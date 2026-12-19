@@ -293,3 +293,31 @@ input,
 textarea {
   max-width: 100%;
 }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+ol.chat {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+ol.chat li {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  overflow-wrap: anywhere;
+}
+ol.chat li.chat-user {
+  justify-self: end;
+  max-width: 90%;
+}
+ol.chat p {
+  margin: 0.25rem 0;
+  white-space: pre-wrap;
+}

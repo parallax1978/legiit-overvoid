@@ -95,6 +95,7 @@ test("a viewer sees everything but can change nothing", async ({ page }) => {
   await expect(page.getByText("Pausing needs the operator role.")).toBeVisible();
   await expect(page.getByRole("heading", { name: /People and roles/ })).toHaveCount(0);
   await expect(page.getByText("Visits: unknown.").first()).toBeVisible();
+  await expect(page.locator("#chat")).toContainText("Off: no chat model is configured (OV_CMO_MODEL).");
 });
 
 test("an operator binds an account a sign-in found; Chris's personal accounts and keys are his alone", async ({ page }) => {

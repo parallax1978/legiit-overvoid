@@ -4,6 +4,7 @@ import { runtime } from "../runtime/wiring";
 import { webTx } from "../web/session";
 import * as read from "../web/dashboard/read";
 import { connectOptions } from "../web/dashboard/connect-options";
+import { CmoChat } from "./_ui/chat";
 import { Activity, Connections, Controls, Costs, Decisions, Developers, Exceptions, Instructions, Learning, People, Results, Status } from "./_ui/sections";
 
 export const dynamic = "force-dynamic";
@@ -50,7 +51,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </form>
         <nav aria-label="Sections">
           <a href="#decisions">Decisions ({d.decisions.length})</a> <a href="#activity">Activity</a> <a href="#results">Results</a> <a href="#learning">Learning</a> <a href="#costs">Costs</a>{" "}
-          <a href="#connections">Accounts</a> <a href="#controls">Controls</a> <a href="#instructions">Direction</a>
+          <a href="#connections">Accounts</a> <a href="#controls">Controls</a> <a href="#instructions">Direction</a> <a href="#chat">Ask</a>
         </nav>
       </header>
       <main>
@@ -67,6 +68,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Developers list={d.tickets} now={now} />
         <Controls st={d.status} p={d.priorities} s={s} />
         <Instructions ins={d.instructions} s={s} now={now} />
+        <section id="chat" aria-labelledby="h-chat" className="card">
+          <h2 id="h-chat">Ask the CMO (optional)</h2>
+          <p className="muted">
+            Answers come from the same records as this page. A direction given here steers work already running; the chat cannot approve, release, buy, advertise or switch a review, which are decided above.
+          </p>
+          {process.env.OV_CMO_MODEL ? <CmoChat /> : <p className="muted">Off: no chat model is configured (OV_CMO_MODEL). Everything else runs without it.</p>}
+        </section>
         {d.people && <People list={d.people} />}
       </main>
     </>
