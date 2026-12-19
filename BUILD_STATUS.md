@@ -6,7 +6,7 @@ Updated: 2026-12-19. Build released by Chris's standalone `BUILD LEGIIT OVERVOID
 
 | Stage | Status | Evidence |
 |---|---|---|
-| Built and tested | In progress: core, database, engine, role harness, pipeline, paid path and source sync done; X adapter and emulator router done; other adapters being built; dashboard, CMO, scenarios, deploy tooling and docs remain | 29 database tests and the unit suite passing |
+| Built and tested | In progress. Done: core guards, database (migrations 0001 to 0016), engine, role harness, pipeline, all 22 families, provider adapters and registry, paid path, measurement with tracking tag, short links and QR, media pipeline, connections and credentials, dashboard, CMO chat with evals, scenario 1 honest run. Remaining: scenario 1 broken variants, scenarios 2 and 4 to 8, owner-decision suites, family acceptance cases, scripts (`verify`, `sim:30d`, `eval:gate`, `overvoid:deploy`, ledger, coverage, handoff zip), CI, section 10 documents, handoff | 772 unit, 129 database, 16 browser tests passing; `pnpm build` passes |
 | Deployed | Pending: no authorized target yet | — |
 | Activated | Pending: no grants, no model provider configured | — |
 | Unattended operation verified | Pending deployment | — |
@@ -33,7 +33,9 @@ Updated: 2026-12-19. Build released by Chris's standalone `BUILD LEGIIT OVERVOID
 
 ## Exact next task
 
-Background adapter work is in flight (YouTube; Search Console, GA4, Bing, Clicky; Meta Facebook, Instagram, Threads; LinkedIn, Bluesky, TikTok, Pinterest, Reddit; GetResponse, ActiveCampaign, Gmail; Discourse, RSS, web fetch, blog, Legiit surfaces; Google Ads and Meta Ads; reporting-only ad platforms). When each lands: review, typecheck, run its tests, commit. Then assemble `src/providers/registry.ts` with every adapter and its production hosts, build the production ProviderContext, and reconcile the paid launch payload (`request.campaign`, `request.approved`) with the Google Ads and Meta Ads adapters. Then: AI answer panel adapter, simulated world and independent judge with `pnpm sim:30d` and scenario 1 with broken variants, media, tracking tag with redirects, short links and event ingestion, dashboard ("Decisions waiting", amount entry for paid proposals, owner-only review controls, pause, connections, shared instructions), API routes, eve CMO with evals, scenarios 2 to 8 and the owner-decision tests, `pnpm verify`, eval gate, deploy tooling, CI, section 10 documents, handoff.
+Task 11: scenario 1 broken variants (each must fail its judge check; a random-choice app must fail; inverted feedback must change final-week choices), scenarios 2 and 4 to 8 from plan section 13, the five owner-decision suites, and one offline acceptance case per family (plan section 12). Then task 12: `scripts/verify.ts`, `scripts/sim.ts`, `scripts/eval-gate.ts`, `scripts/deploy.ts`, `scripts/ledger.ts`, `scripts/coverage-manifest.ts`, `scripts/handoff-zip.ts` (package.json already names them), CI workflows, the section 10 documents (README, AUTONOMY-REPORT, OWNER-GUIDE, COVERAGE and manifest, OPERATING-COSTS, OWNER-CONNECTIONS, developer handoff and zip), a final independent review against the brief and every owner decision, and the developer request presented once at the end. Disclose in the final report the two signed-out reads of legiit.com made during the build (sitemap.xml and /b).
+
+Merged background work (all on this branch): tracking and links (0013), media (0014), connections and credentials (0012). Their caveats for the handoff: a forged Origin header can mark the tag verified; `Origin: null` under a no-referrer policy is refused; no link deactivation path; the tag reports no conversions; host the tag file (Tag Manager ES2018 support unconfirmed); no rate limiting on public routes (recommend a host WAF); media placeholder brand kit until `brand.kit` is recorded; media_render needs ffmpeg on the host; Reddit, Reddit Ads and TikTok Ads have no verified sign-in; disconnect does not revoke at the provider; on Supabase run `select ov.install_vault_access()` once Vault is enabled.
 
 ## Unresolved defects
 
@@ -49,6 +51,9 @@ None open. Fixed in this checkpoint: learning wrote a JSON array through a Postg
 - `scripts/local-pg.sh start` (local Postgres on port 54329)
 - `pnpm test:unit`, `pnpm test:db`, `pnpm test` (both projects)
 - `pnpm exec tsc --noEmit -p .`, `pnpm lint`
+- `pnpm build` (eve build, then next build)
+- `OV_CHROMIUM_PATH=/opt/pw-browsers/chromium pnpm test:browser` (needs `pnpm build` first)
+- `pnpm eval:cmo` (reports "not run" without OV_CMO_MODEL; OV_CMO_JUDGE_MODEL adds semantic grading)
 
 ## Resume instructions
 
