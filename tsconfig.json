@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noEmit": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "allowJs": true,
+    "incremental": true,
+    "types": ["node"],
+    "paths": {
+      "@/*": ["./src/*"],
+      "@overvoid/emulators": ["./packages/emulators/src/index.ts"],
+      "@overvoid/sim-world": ["./packages/sim-world/src/index.ts"],
+      "@overvoid/sim-judge": ["./packages/sim-judge/src/index.ts"],
+      "@overvoid/tracking-tag": ["./packages/tracking-tag/src/index.ts"]
+    },
+    "plugins": [{ "name": "next" }, { "name": "workflow" }]
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  "exclude": ["node_modules", ".next", ".output", ".eve", "dist"]
+}
