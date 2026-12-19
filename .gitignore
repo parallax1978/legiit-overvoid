@@ -1,0 +1,14 @@
+node_modules/
+.next/
+dist/
+coverage-report/
+.env
+.env.*
+!.env.example
+*.log
+.pg/
+.sim-out/
+.turbo/
+*.tsbuildinfo
+.vercel/
+/artifacts/tmp/
