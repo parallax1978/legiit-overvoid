@@ -16,7 +16,7 @@ import type { Handler } from "../runner";
 import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull, valueOrNull, writeChoiceVersion } from "../choices";
-import { accrualAgeHours, compareArms, frequencyStep, guardrailVeto, shouldRollBack } from "../../core/learning";
+import { accrualAgeHours, compareArms, concludeTrial, frequencyStep, guardrailVeto, shouldRollBack } from "../../core/learning";
 import { DIMENSIONS } from "./variants";
 import { USABLE_CAPABILITY } from "./context";
 
@@ -106,10 +106,38 @@ export const learnHandler: Handler = async (ctx) => {
     const visitsAvailable = await visitSourceAvailable(c);
     const evaluateFor = (acct: string, ch: string) => numOrNull(choices, "measurement.evaluate_after_hours", [`account:${acct}`, `channel:${ch}`], now, env);
     const results = await loadResults(c, now, classes, evaluateFor, visitsAvailable);
-    const summary = { results: results.length, lessons: 0, rolledBack: 0, promoted: 0, expired: 0, heldBack: [] as string[], periods: 0, ceilings: 0, comparisons: [] as any[] };
+    const summary = { results: results.length, lessons: 0, rolledBack: 0, promoted: 0, expired: 0, heldBack: [] as string[], periods: 0, ceilings: 0, trials: [] as Array<{ key: string; scope: string; action: string }>, comparisons: [] as any[] };
 
     const expired = await all(c, `update ov.lessons set status = 'expired' where status = 'active' and expires_at <= $1 returning id`, [now]);
     summary.expired = expired.length;
+
+    // 0. Trials are concluded before they lapse (two learning cycles ahead), so a bounded trial never leaves a value
+    //    missing: kept as verified on its own outcomes, returned to the earlier value, or extended unchanged.
+    const learnEvery = numOrNull(choices, "schedule.cadence_seconds", ["schedule:learn"], now, env) ?? DAY / 1000;
+    const dueTrials = await all(c, `select * from ov.operating_choices where superseded_at is null and status = 'trial' and (trial->>'expiresAt')::timestamptz <= $1 order by key, scope`, [new Date(now.getTime() + 2 * learnEvery * 1000)]);
+    for (const t of dueTrials) {
+      const prev = await one(c, `select value, status, trial from ov.operating_choices where key = $1 and scope = $2 and version < $3 order by version desc limit 1`, [t.key, t.scope, t.version]);
+      const started = new Date(t.trial?.startedAt ?? t.created_at);
+      const span = Math.max(DAY, now.getTime() - started.getTime());
+      const acct = String(t.scope).startsWith("account:") ? String(t.scope).slice("account:".length) : null;
+      const mine = results.filter((r) => !acct || r.accountId === acct);
+      const { metric } = primaryMetric(mine, visitsAvailable);
+      const during = mine.filter((r) => r.verifiedAt >= started);
+      const before = mine.filter((r) => r.verifiedAt < started && r.verifiedAt.getTime() >= started.getTime() - span);
+      const per = (rs: ActionResult[]) => (metric ? rs.map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number") : []);
+      const tired = (rs: ActionResult[]) => rs.map((r) => GUARDRAILS.reduce((a, k) => a + (typeof r.metrics[k] === "number" ? (r.metrics[k] as number) : 0), 0));
+      const verdict = concludeTrial({ trialOutcomes: during.length, perItemTrial: per(during), perItemBefore: per(before), fatigueTrial: tired(during), fatigueBefore: tired(before), hasPrevious: !!prev });
+      const evidence = { metric: metric ?? "verified outcomes", window: `${started.toISOString().slice(0, 10)} to ${now.toISOString().slice(0, 10)}`, n: during.length, summary: verdict.why };
+      const basis = { providerRequirements: t.basis?.providerRequirements ?? [], research: t.basis?.research ?? [], firstParty: [...(t.basis?.firstParty ?? []), evidence] };
+      const common = { key: t.key, scope: t.scope, unit: t.unit, basis, changeTrigger: t.change_trigger, applicability: t.applicability, evidenceClass: classes[0] as any, createdBy: "learning", now };
+      const w =
+        verdict.action === "keep"
+          ? await writeChoiceVersion(c, { ...common, value: t.value, status: "verified", trial: null, method: `Trial concluded: ${t.method}`, rationale: verdict.why, uncertainty: `measured on ${during.length} verified outcome(s)` })
+          : verdict.action === "revert"
+            ? await writeChoiceVersion(c, { ...common, value: prev!.value, status: prev!.status === "trial" ? "trial" : prev!.status, trial: prev!.status === "trial" ? { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + span).toISOString(), bound: prev!.trial?.bound ?? "earlier value" } : null, method: "Trial concluded: returned to the value in force before it.", rationale: verdict.why, uncertainty: t.uncertainty })
+            : await writeChoiceVersion(c, { ...common, value: t.value, status: "trial", trial: { ...t.trial, expiresAt: new Date(new Date(t.trial.expiresAt).getTime() + span).toISOString(), extendedAt: now.toISOString() }, method: t.method, rationale: `${t.rationale} Extended: ${verdict.why}.`, uncertainty: t.uncertainty });
+      if (w.written) summary.trials.push({ key: t.key, scope: t.scope, action: verdict.action });
+    }
 
     // 1. Variant preferences per account.
     const byAccount = new Map<string, ActionResult[]>();
@@ -224,12 +252,19 @@ export const learnHandler: Handler = async (ctx) => {
       if (!metric) continue;
       const perPost = (from: Date, to: Date) => mine.filter((r) => r.verifiedAt >= from && r.verifiedAt < to).map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number");
       const fatigue = (from: Date, to: Date) => mine.filter((r) => r.verifiedAt >= from && r.verifiedAt < to).map((r) => GUARDRAILS.reduce((a, k) => a + (typeof r.metrics[k] === "number" ? (r.metrics[k] as number) : 0), 0));
-      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [`post:${p.account_id}:${p.channel}`, recentStart]);
+      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [`post:${p.account_id}:${p.channel}`, recentStart]);
       const reg = deps.providers.adapters;
       let providerMax: number | null = null;
       for (const a of reg.values()) for (const s of a.operations) if (s.channel === p.channel && !s.isRead && s.limits?.perDay) providerMax = providerMax === null ? s.limits.perDay : Math.min(providerMax, s.limits.perDay);
       const step = frequencyStep({ current: cur, providerMax, capacityLimitedDays: limited?.n ?? 0, perPostRecent: perPost(recentStart, now), perPostPrior: perPost(priorStart, recentStart), fatigueRecent: fatigue(recentStart, now), fatiguePrior: fatigue(priorStart, recentStart) });
       if (step.next === cur) continue;
+      // A raise is itself a trial: no further raise until that trial has been concluded on its outcomes (step 0).
+      // Lowering on fatigue or falling results is never held back.
+      const rec = choices.get<number>("posting.max_per_day", `account:${p.account_id}`);
+      if (step.next > cur && rec?.status === "trial" && rec.trial && new Date(rec.trial.expiresAt) > now) {
+        summary.heldBack.push(`posting.max_per_day:${p.account_id}: raise waits for the running trial`);
+        continue;
+      }
       const trialDays = 14;
       const w = await writeChoiceVersion(c, {
         key: "posting.max_per_day", scope: `account:${p.account_id}`, value: step.next, unit: "posts per day (ceiling)", status: "trial",

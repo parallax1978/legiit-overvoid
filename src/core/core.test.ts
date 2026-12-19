@@ -175,3 +175,16 @@ describe("policy engine", () => {
     expect(run({ automation: "allowed_with_conditions" }).verdict).toBe("allow");
   });
 });
+
+describe("trial conclusion (OD-20, OD-22)", () => {
+  it("extends a trial with no verified outcome, keeps one that held, and reverts one that hurt", async () => {
+    const { concludeTrial } = await import("./learning");
+    expect(concludeTrial({ trialOutcomes: 0, perItemTrial: [], perItemBefore: [5, 6], fatigueTrial: [], fatigueBefore: [], hasPrevious: true }).action).toBe("extend");
+    expect(concludeTrial({ trialOutcomes: 6, perItemTrial: [10, 11, 9, 10, 12, 10], perItemBefore: [10, 9, 11, 10], fatigueTrial: [0, 0, 0], fatigueBefore: [0, 0], hasPrevious: true }).action).toBe("keep");
+    expect(concludeTrial({ trialOutcomes: 6, perItemTrial: [4, 5, 4, 5, 4, 5], perItemBefore: [10, 11, 10, 11], fatigueTrial: [], fatigueBefore: [], hasPrevious: true }).action).toBe("revert");
+    expect(concludeTrial({ trialOutcomes: 4, perItemTrial: [10, 10, 10, 10], perItemBefore: [10, 10], fatigueTrial: [3, 4, 3, 4], fatigueBefore: [0, 0, 0], hasPrevious: true }).action).toBe("revert");
+    // The first trial value has nothing earlier to return to: it is extended, never removed.
+    expect(concludeTrial({ trialOutcomes: 6, perItemTrial: [4, 5, 4, 5, 4, 5], perItemBefore: [10, 11, 10, 11], fatigueTrial: [], fatigueBefore: [], hasPrevious: false }).action).toBe("extend");
+  });
+});
+

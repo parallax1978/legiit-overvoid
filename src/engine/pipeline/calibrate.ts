@@ -38,7 +38,9 @@ function srcOf(spec: OperationSpec | undefined): SourceRef[] {
 function needs(choices: ChoiceReader, key: ChoiceKey, scope: string, now: Date): boolean {
   const r = choices.get(key, scope);
   if (!r) return true;
-  return r.status === "trial" && !!r.trial && new Date(r.trial.expiresAt).getTime() - now.getTime() < DAY;
+  // Learning concludes trials before they lapse (kept, returned or extended). Calibration steps in only as a safety
+  // net once a trial has actually lapsed, so a learned value is never overwritten by the first calibration value.
+  return r.status === "trial" && !!r.trial && new Date(r.trial.expiresAt).getTime() <= now.getTime();
 }
 
 function median(xs: number[]): number | null {

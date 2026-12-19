@@ -130,3 +130,26 @@ export function frequencyStep(i: { current: number; providerMax: number | null; 
   }
   return { next: i.current, why: "no change: no capacity shortfall or signal" };
 }
+
+/**
+ * Trial conclusion (OD-20, OD-22): a bounded trial is decided before it lapses, so its end never leaves a value
+ * missing and work never stops because a trial ran out.
+ * - No verified outcome during the trial: nothing to scale on, so it is extended unchanged (still a labelled trial).
+ * - Results per item fell, or fatigue signals rose, against the period before the trial: back to the value in force
+ *   before it, where there was one; otherwise extended unchanged (the first trial value is already the smallest).
+ * - Otherwise the value is kept and recorded as verified on the trial's own outcomes.
+ */
+export function concludeTrial(i: { trialOutcomes: number; perItemTrial: number[]; perItemBefore: number[]; fatigueTrial: number[]; fatigueBefore: number[]; hasPrevious: boolean }): { action: "keep" | "revert" | "extend"; why: string } {
+  if (i.trialOutcomes === 0) return { action: "extend", why: "no verified outcome during the trial: extended unchanged, not scaled" };
+  const t = stats(i.perItemTrial);
+  const b = stats(i.perItemBefore);
+  const ft = stats(i.fatigueTrial);
+  const fb = stats(i.fatigueBefore);
+  const fell = t.n && b.n ? (b.mean - t.mean) / (Math.sqrt(t.sd ** 2 / t.n + b.sd ** 2 / b.n) || 1e-9) >= Z95 : false;
+  const tired = ft.n && fb.n ? (ft.mean - fb.mean) / (Math.sqrt(ft.sd ** 2 / ft.n + fb.sd ** 2 / fb.n) || 1e-9) >= Z95 : false;
+  if (fell || tired) {
+    const why = tired ? "fatigue signals rose during the trial" : "results per item fell during the trial";
+    return i.hasPrevious ? { action: "revert", why: `${why}: back to the value in force before it` } : { action: "extend", why: `${why}, with no earlier value to return to: extended unchanged` };
+  }
+  return { action: "keep", why: `held on ${i.trialOutcomes} verified outcome(s) during the trial with no fall in results per item and no rise in fatigue signals` };
+}

@@ -127,12 +127,14 @@ export const produceHandler: Handler = async (ctx) => {
       // Copy, then targeted repair from machine-readable defects, only while repairs make progress.
       copy = await runRole(deps, "copywriter", { brief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
       content = toContent(wo, copy.output, destination);
-      defects = [...copy.defects, ...family.validate(content, draft), ...channelValidators(content, maxChars)];
+      // Validated against the variant actually chosen (a link-free arm carries no destination by design).
+      const chosenDraft: WorkOrderDraft = { ...draft, variant: variant as WorkOrderDraft["variant"] };
+      defects = [...copy.defects, ...family.validate(content, chosenDraft), ...channelValidators(content, maxChars)];
       while (defects.length && repairs < maxRepairs) {
         const before = defects.length;
         copy = await runRole(deps, "copywriter", { brief, repair: defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
         content = toContent(wo, copy.output, destination);
-        defects = [...copy.defects, ...family.validate(content, draft), ...channelValidators(content, maxChars)];
+        defects = [...copy.defects, ...family.validate(content, chosenDraft), ...channelValidators(content, maxChars)];
         repairs++;
         if (defects.length >= before) break; // no progress: stop repairing
       }

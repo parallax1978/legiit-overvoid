@@ -33,13 +33,13 @@ export function numOrNull(reader: ChoiceReader, key: ChoiceKey, scopes: string[]
  */
 export async function writeChoiceVersion(c: pg.PoolClient, ch: Omit<OperatingChoice, "version" | "createdAt"> & { now: Date }): Promise<{ written: boolean; version: number; errors: string[] }> {
   const { validateChoice } = await import("../core/operating-choices");
-  const cur = await c.query(`select version, value, status from ov.operating_choices where key = $1 and scope = $2 and superseded_at is null for update`, [ch.key, ch.scope]);
+  const cur = await c.query(`select version, value, status, trial from ov.operating_choices where key = $1 and scope = $2 and superseded_at is null for update`, [ch.key, ch.scope]);
   const prev = cur.rows[0];
   const version = (prev?.version ?? 0) + 1;
   const record: OperatingChoice = { ...ch, version, createdAt: ch.now.toISOString() } as OperatingChoice;
   const errors = validateChoice(record);
   if (errors.length) return { written: false, version: prev?.version ?? 0, errors };
-  if (prev && JSON.stringify(prev.value) === JSON.stringify(ch.value) && prev.status === ch.status) return { written: false, version: prev.version, errors: [] };
+  if (prev && JSON.stringify(prev.value) === JSON.stringify(ch.value) && prev.status === ch.status && JSON.stringify(prev.trial ?? null) === JSON.stringify(ch.trial ?? null)) return { written: false, version: prev.version, errors: [] };
   if (prev) await c.query(`update ov.operating_choices set superseded_at = $3 where key = $1 and scope = $2 and superseded_at is null`, [ch.key, ch.scope, ch.now]);
   await c.query(
     `insert into ov.operating_choices (key, scope, version, value, unit, status, basis, method, change_trigger, rationale, uncertainty, applicability, trial, evidence_class, created_at, created_by)

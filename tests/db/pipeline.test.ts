@@ -81,12 +81,24 @@ describe("pipeline (plan sections 5, 6, 10 and 17)", () => {
     // Every write that reached the network was ordinary original content on the granted account, each sent once.
     const posts = w.writes.filter((x) => x.op === "x.posts.create");
     expect(new Set(posts.map((p) => p.key)).size).toBe(posts.length);
-    expect(posts.every((p) => String(p.payload.text).includes("legiit.com/categories/seo"))).toBe(true);
+    // Link use is chosen per item (decision 21): a linked post carries only the verified destination, and a
+    // link-free post carries no other URL.
+    const linked = posts.filter((p) => String(p.payload.text).includes("legiit.com/categories/seo"));
+    expect(linked.length).toBeGreaterThan(0);
+    expect(posts.filter((p) => !linked.includes(p)).every((p) => !/https?:\/\/|www\.|\.com\//.test(String(p.payload.text)))).toBe(true);
     // Delivery counts only after reconciliation.
     expect(await count(`select count(*)::int n from ov.receipts r join ov.actions a on a.id = r.action_id where r.kind = 'public_verified' and a.account_id = 'x-legiit'`)).toBe(verified.length);
-    // No posting quota: the ceiling was never exceeded in any 24 hours.
-    const perDay = await h!.su(`select date_trunc('day', submitted_at) d, count(*)::int n from ov.actions where account_id = 'x-legiit' and kind = 'original' and submitted_at is not null group by 1`);
-    expect(perDay.every((r) => r.n <= 6)).toBe(true);
+    // No posting quota, and the ceiling in force was never exceeded in any rolling 24 hours. Learning may raise it
+    // only as a bounded, labelled trial with a recorded basis.
+    const windows = await h!.su(
+      `select a.id,
+              (select count(*)::int from ov.actions b where b.account_id = a.account_id and b.kind = 'original' and b.created_at > a.created_at - interval '24 hours' and b.created_at <= a.created_at and b.state not in ('voided', 'retired', 'declined', 'skipped', 'expired')) n,
+              (select max((oc.value #>> '{}')::numeric)::int from ov.operating_choices oc where oc.key = 'posting.max_per_day' and oc.scope = 'account:x-legiit' and oc.created_at <= a.created_at and coalesce(oc.superseded_at, 'infinity') > a.created_at - interval '24 hours') ceiling
+         from ov.actions a where a.account_id = 'x-legiit' and a.kind = 'original' and a.state not in ('voided', 'retired', 'declined', 'skipped', 'expired')`);
+    expect(windows.length).toBeGreaterThan(0);
+    expect(windows.filter((r) => r.n > r.ceiling)).toEqual([]);
+    const ceilings = await h!.su(`select value, status, trial from ov.operating_choices where key = 'posting.max_per_day' and scope = 'account:x-legiit' order by version`);
+    expect(ceilings.slice(1).every((r) => r.status !== "trial" || (r.trial?.expiresAt && r.trial?.bound))).toBe(true);
     // Measured, then learned: the question hook earns more in this world, and the lesson says so.
     expect(await count(`select count(*)::int n from ov.action_metrics where metric = 'engagements'`)).toBeGreaterThan(8);
     const lessons = await h!.su(`select id, dimension, prefer from ov.lessons where scope = 'account:x-legiit' and status = 'active'`);

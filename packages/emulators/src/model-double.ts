@@ -157,6 +157,14 @@ const RESPONDERS: Record<string, (input: any) => unknown> = {
     if (b.requestedItem) lines.push(`As requested, the ${b.requestedItem} is below.`);
     if (b.destinationUrl) lines.push(b.destinationUrl);
     let text = lines.join(b.form.startsWith("email") ? "\n\n" : " ");
+    // Targeted repair from machine-readable defects: drop numbers no verified fact supports (never inside a URL).
+    for (const d of (i.repair ?? []) as Array<{ code: string; detail: string }>) {
+      if (d.code !== "unverified_number") continue;
+      const num = /"([^"]+)"/.exec(d.detail)?.[1];
+      if (!num) continue;
+      const esc = num.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      text = text.split(/(\bhttps?:\/\/\S+)/).map((part) => (/^https?:\/\//.test(part) ? part : part.replace(new RegExp(`\\s*\\b${esc}\\b`, "g"), ""))).join("");
+    }
     if (b.maxChars !== null && text.length > b.maxChars) text = text.slice(0, Math.max(1, b.maxChars - 1)).replace(/\s+\S*$/, "") + "…";
     if (b.maxChars !== null && b.destinationUrl && !text.includes(b.destinationUrl) && b.maxChars > b.destinationUrl.length + 10) {
       text = text.slice(0, b.maxChars - b.destinationUrl.length - 1).replace(/\s+\S*$/, "") + " " + b.destinationUrl;

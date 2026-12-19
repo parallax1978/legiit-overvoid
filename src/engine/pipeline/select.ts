@@ -82,13 +82,18 @@ export const selectHandler: Handler = async (ctx) => {
       // Not ready (no granted channel, no verified destination) is not a decline: it is rechecked later.
       if (sc.placementReadiness < 1 && sc.evidenceStrength >= model.qualify.minEvidence && sc.audienceRelevance >= model.qualify.minRelevance) {
         await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [d.id, new Date(now.getTime() + recheck * 1000), { reason: "not ready: no granted channel or verified destination", priorityClass: priorityClass(priorities, cand.products) }]);
-      } else {
+      } else if (!cand.qualifies) {
         await c.query(`update ov.opportunities set state = 'declined', decision = $2, updated_at = $3 where id = $1`, [d.id, { reason: d.reason, components: sc }, now]);
       }
+      // A qualifying item left out for capacity (or displaced by a time-sensitive one) is not declined: it falls
+      // through to the recheck below and stays eligible until its window closes.
     }
-    // Qualifying but not selected (capacity full, or outranked): rechecked at the next cycle, never forced in.
+    // Qualifying but not selected (capacity full, outranked, or above the trial share): rechecked at the next cycle,
+    // never forced in. The pool is recorded so learning can see qualifying work the ceiling held back.
     for (const cand of candidates) {
-      if (selected.includes(cand.id) || decision.declined.some((d) => d.id === cand.id)) continue;
+      if (selected.includes(cand.id) || !cand.qualifies) continue;
+      const sc = comps.get(cand.id)!;
+      if (sc.placementReadiness < 1) continue; // not ready: handled above
       await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [cand.id, new Date(now.getTime() + Math.min(recheck, hoursLeft(cand) * 3600 / 2 || recheck) * 1000), { reason: capacityReason[cand.capacityPool] ?? "capacity used by higher-ranked qualifying work", pool: cand.capacityPool }]);
     }
     return { kind: "done" as const, result: { candidates: candidates.length, selected: selected.length, workOrders: created, declined: decision.declined.length, overrides: decision.overrides.length } };
@@ -124,12 +129,22 @@ function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
   if (d.actionKind === "cold_outreach") return `outreach:${d.accountId}`;
   if (d.actionKind === "paid_launch") return `paid:${d.accountId}`;
   if (d.actionKind === "internal" || o.work_kind === "ticket") return `internal:${o.family}`;
+  // A change to something already published is not a new post: it draws on no posting ceiling. Its only limit is
+  // that one change per live target is in flight at a time (each waits for review B while it applies).
+  if (d.actionKind === "modify_published") return `modify:${d.accountId}:${d.liveTarget?.assetId ?? o.id}`;
   return `post:${d.accountId}:${d.channel}`;
 }
 
 async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<{ slots: number; reason?: string }> {
-  const [kind, account, rest] = pool.split(":");
+  const [kind, account, ...restParts] = pool.split(":");
+  const rest = restParts.join(":");
   if (kind === "internal") return { slots: 1000 };
+  if (kind === "modify") {
+    const open = Number((await one(c,
+      `select (select count(*) from ov.work_orders where account_id = $1 and action_kind = 'modify_published' and meta->'liveTarget'->>'assetId' = $2 and state in ('queued', 'producing', 'checking', 'repairing', 'eligible', 'scheduled'))
+            + (select count(*) from ov.actions where account_id = $1 and kind = 'modify_published' and live_target->>'assetId' = $2 and state in ('eligible', 'pending_review', 'scheduled', 'dispatching', 'submitted', 'uncertain')) as n`, [account, rest]))!.n);
+    return open ? { slots: 0, reason: `a change to ${rest} is already in progress` } : { slots: 1 };
+  }
   if (kind === "unplanned") return { slots: 0, reason: "no granted channel for this work" };
   if (kind === "post") {
     const ceiling = numOrNull(choices, "posting.max_per_day", [`account:${account}`, `channel:${rest}`], now, env);

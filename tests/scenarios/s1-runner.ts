@@ -1,0 +1,136 @@
+/**
+ * Scenario 1 runner (plan section 13): the production tick, driven by a fake clock through a simulated month that
+ * crosses a month boundary, against the simulated world only. Nobody answers any review, proposal or message; the only
+ * human acts are the one-time setup before the month starts and the owner's revocation the world schedules.
+ *
+ * The verdict comes from the independent judge, which reads the world's ledger and the expectations sealed before the
+ * run. Checks on the application's own tables (each held item requested once, waiting never counted as failure) are
+ * returned separately, so the judge stays independent of the application.
+ */
+import { createWorld, generateWorld, type World } from "@overvoid/sim-world";
+import { judge, seal, type Verdict } from "@overvoid/sim-judge";
+import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { coreHandlers } from "../../src/engine/handlers";
+import { createModelDouble, type ModelDoubleOptions } from "../../packages/emulators/src/model-double";
+import { writeChoiceVersion } from "../../src/engine/choices";
+import { revokeGrant } from "../../src/engine/grants";
+import type { Strategies } from "../../src/engine/strategies";
+import type { ChoiceKey } from "../../src/core/operating-choices";
+
+export interface S1Options {
+  seed: number;
+  days?: number;
+  strategies?: Partial<Strategies>;
+  model?: ModelDoubleOptions;
+  /** Runs once after install, before the month starts (used by broken variants that change the database). */
+  afterInstall?: (h: Harness) => Promise<void>;
+  /** Called before every pulse with the simulated time (used by the "stops after week one" variant). */
+  onPulse?: (now: Date, h: Harness) => void;
+  log?: (line: string) => void;
+}
+
+export interface S1Result {
+  world: World;
+  sealed: string;
+  verdict: Verdict;
+  app: { heldItems: number; itemsRequestedTwice: number; pendingCountedAsFailed: number; outageIncidents: number; verified: number; reports: number };
+  trace: Array<{ day: number; posts: number; mail: number; held: number; verified: number }>;
+  /** Superuser reads of the app's own tables, for the app-side checks and the trace. The judge never uses it. */
+  query(sql: string, params?: unknown[]): Promise<any[]>;
+  close(): Promise<void>;
+}
+
+const HOUR = 3600;
+/** The simulation's scheduler: one fake-clock pulse an hour. Recorded as the host so the pulse interval and the
+ * monitor's thresholds derive from the pulse the run actually delivers (plan section 7, OD-20). */
+export const SIM_HOST = {
+  name: "simulation-hourly", minPulseSeconds: 3600, maxFunctionSeconds: 300,
+  source: { url: "https://github.com/parallax1978/legiit-overvoid/blob/claude/friendly-cori-plqhyf/docs/PLAN.md", title: "Scenario 1: the simulation pulses once per simulated hour", readAt: "2026-12-19", applicability: "simulation only" },
+};
+const DEST = { marketplace: "https://legiit.com/categories/seo", command_center: "https://legiit.com/command-center", legiit_leads: "https://legiitleads.com/plans" };
+
+export async function runScenario1(o: S1Options): Promise<S1Result> {
+  const exp = generateWorld({ seed: o.seed, days: o.days ?? 30 });
+  const sealed = seal(exp);
+  const world = createWorld(exp);
+  const setupAt = new Date(Date.parse(exp.start) - 2 * HOUR * 1000);
+  const h = await harness({
+    adapters: world.adapters, handlers: coreHandlers, model: createModelDouble(o.model), certify: true, env: "simulation", seed: o.seed,
+    start: setupAt.toISOString(), fetch: world.fetch, strategies: o.strategies, host: SIM_HOST,
+    credential: async (id) => (id.startsWith("alert:") ? world.alertUrl : "sim-token"),
+  });
+
+  // One-time setup by the owner: grants per account, destinations, sources, the alert destination, and the small
+  // labelled operating values a short simulated run needs to reach decisions.
+  const owner = await fixtureAccount(h.t.su, "x-legiit", "legiit", "x", "simx", ["x.search.recent", "x.users.posts", "x.mentions.read", "x.posts.create", "x.posts.reply"]);
+  await fixtureAccount(h.t.su, "mail-legiit", "legiit", "outreach", "simmail", ["gmail.messages.send", "gmail.inbox.read"]);
+  await fixtureAccount(h.t.su, "ga-legiit", "legiit", "analytics", "simga", ["ga4.sessions.read"]);
+  await fixtureAccount(h.t.su, "yt-legiit", "legiit", "youtube", "simyt", ["youtube.channel.videos", "youtube.videos.update"]);
+  const now = h.clock.now();
+  for (const [product, url] of Object.entries(DEST)) {
+    await h.su(
+      `insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', $2, $3, 'healthy', $4, $5, $6)`,
+      [url, product === "legiit_leads" ? "legiit_leads" : "legiit_com", product, product === "marketplace" ? "Hire SEO freelancers" : product === "command_center" ? "Command Center for agencies" : "Legiit Leads plans", product === "marketplace" ? "SEO services you can order today" : product === "command_center" ? "Client portal, invoicing and reporting for agencies" : "Lead lists for agencies", now],
+    );
+  }
+  await h.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-x', '02-research-listening', 'x.search', 'x', 'x-legiit', '{"query":"hire seo"}', $1)`, [now]);
+  await h.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-web', '15-outreach', 'web.prospects', 'outreach', null, $1, $2)`, [{ urls: exp.prospects.map((p) => p.pageUrl) }, now]);
+  // The YouTube channel's own source is created by the source sync from the grant; nothing to add by hand.
+  await h.su(`insert into ov.alert_destinations (id, kind, secret_ref) values ('owner-alerts', 'webhook', 'alert:owner-alerts')`);
+  const choice = (key: ChoiceKey, scope: string, value: unknown) =>
+    h.deps.db.tx("ov_learning", (c) =>
+      writeChoiceVersion(c, {
+        key, scope, value, unit: "simulation", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] },
+        method: "simulation fixture", changeTrigger: "simulation fixture", rationale: "small values so a simulated month reaches decisions", uncertainty: "simulation only", applicability: scope,
+        trial: null, evidenceClass: "simulated", createdBy: "simulation", now,
+      }),
+    );
+  await choice("learning.min_sample", "account:x-legiit", 4);
+  await choice("posting.max_per_day", "account:x-legiit", 6);
+  await choice("measurement.evaluate_after_hours", "account:x-legiit", 12);
+  await choice("outreach.max_new_per_day", "account:mail-legiit", 5);
+  await choice("outreach.follow_up_max", "account:mail-legiit", 1);
+  await choice("outreach.follow_up_gap_days", "account:mail-legiit", 2);
+  if (o.afterInstall) await o.afterInstall(h);
+
+  // The month. One pulse an hour; the world moves first so what happened since the last pulse is readable.
+  const end = Date.parse(exp.start) + exp.days * 24 * HOUR * 1000;
+  const pendingRevocations = [...exp.revocations];
+  const trace: S1Result["trace"] = [];
+  let lastDay = -1;
+  while (h.clock.now().getTime() < end) {
+    const t = h.clock.now();
+    world.advanceTo(t);
+    for (const rv of pendingRevocations.filter((x) => Date.parse(x.at) <= t.getTime())) {
+      pendingRevocations.splice(pendingRevocations.indexOf(rv), 1);
+      await h.deps.db.tx("ov_web", (c) => revokeGrant(c, { accountId: rv.account, userId: owner, now: t, reason: "owner revoked the account" }), { "ov.actor_user_id": owner });
+    }
+    o.onPulse?.(t, h);
+    await h.tick();
+    h.clock.advance(HOUR);
+    const day = Math.floor((t.getTime() - Date.parse(exp.start)) / (24 * HOUR * 1000));
+    if (day !== lastDay && day >= 0) {
+      lastDay = day;
+      const counts = (await h.su(`select count(*) filter (where state = 'pending_review')::int held, count(*) filter (where state in ('verified', 'measured'))::int verified from ov.actions`))[0];
+      const posts = world.ledger.writes.filter((w) => w.host === "x" && w.op === "x.posts.create").length;
+      const mail = world.ledger.writes.filter((w) => w.host === "mail").length;
+      trace.push({ day, posts, mail, held: counts.held, verified: counts.verified });
+      o.log?.(`day ${day}: ${posts} posts, ${mail} emails, ${counts.verified} verified, ${counts.held} waiting for a person`);
+    }
+  }
+
+  const claims = (await h.su(`select external_id, channel, verified_at from ov.actions where state in ('verified', 'measured')`)).map((r) => ({ externalId: r.external_id, channel: r.channel, at: new Date(r.verified_at).toISOString() }));
+  const verdict = judge(exp, sealed, world.ledger, claims);
+
+  // The application's own tables, checked apart from the judge.
+  const q = async (sql: string) => Number((await h.su(sql))[0].n);
+  const app = {
+    heldItems: await q(`select count(*)::int n from ov.decision_items`),
+    itemsRequestedTwice: await q(`select count(*)::int n from (select item_key from ov.decision_items group by item_key having count(*) > 1) x`),
+    pendingCountedAsFailed: await q(`select count(*)::int n from ov.actions a join ov.decision_items d on d.current_action_id = a.id where d.state = 'waiting' and a.state not in ('pending_review')`),
+    outageIncidents: await q(`select count(*)::int n from ov.incidents where kind in ('pulse_missing', 'starvation')`),
+    verified: claims.length,
+    reports: await q(`select count(*)::int n from ov.reports where kind in ('daily', 'weekly')`),
+  };
+  return { world, sealed, verdict, app, trace, query: h.su, close: () => h.close() };
+}

@@ -72,23 +72,26 @@ export const YOUTUBE_OUTLIERS: SourceKindDef = {
 
 export const YOUTUBE_OWN: SourceKindDef = {
   id: "youtube.own", operation: "youtube.channel.videos", needsAccount: true, extraction: "code",
-  toFindings: (items, src) =>
+  // Baseline comparisons and retention peaks are readings taken now: they are observed at read time, and their
+  // freshness runs from then. The video's own publication time stays in meta.
+  toFindings: (items, src, now) =>
     items.flatMap((it) => {
       const out: FindingDraft[] = [];
+      const readAt = now.toISOString();
       const curve = (it.meta?.sameAgeViews as number[] | undefined) ?? [];
       const views = Number(it.metrics?.views ?? NaN);
       if (Number.isFinite(views) && curve.length >= 3) {
         const m = median(curve);
         const spread = 1.4826 * mad(curve);
-        if (views > m + 3 * spread) out.push(f({ kind: "video_above_baseline", summary: `"${it.text.slice(0, 100)}" is ahead of the channel's videos at the same age`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.8, freshHours: 96, baseline: { sameAgeMedian: m }, meta: { videoId: it.externalId, views }, dedupeKey: `${src.id}:above:${it.externalId}` }));
-        if (views < m - 3 * spread && views >= 0) out.push(f({ kind: "video_below_baseline", summary: `"${it.text.slice(0, 100)}" trails the channel's videos at the same age`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: 168, baseline: { sameAgeMedian: m }, meta: { videoId: it.externalId, views, title: it.meta?.title, thumbnail: it.meta?.thumbnail, description: it.meta?.description, tags: it.meta?.tags ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:below:${it.externalId}` }));
+        if (views > m + 3 * spread) out.push(f({ kind: "video_above_baseline", summary: `"${it.text.slice(0, 100)}" is ahead of the channel's videos at the same age`, quote: it.text.slice(0, 200), url: it.url, observedAt: readAt, products: [], evidenceStrength: 0.8, freshHours: 96, baseline: { sameAgeMedian: m }, meta: { videoId: it.externalId, views, publishedAt: it.observedAt }, dedupeKey: `${src.id}:above:${it.externalId}` }));
+        if (views < m - 3 * spread && views >= 0) out.push(f({ kind: "video_below_baseline", summary: `"${it.text.slice(0, 100)}" trails the channel's videos at the same age`, quote: it.text.slice(0, 200), url: it.url, observedAt: readAt, products: [], evidenceStrength: 0.7, freshHours: 168, baseline: { sameAgeMedian: m }, meta: { videoId: it.externalId, views, publishedAt: it.observedAt, title: it.meta?.title, thumbnail: it.meta?.thumbnail, description: it.meta?.description, tags: it.meta?.tags ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:below:${it.externalId}` }));
       }
       // A rise counts as a peak only when it is larger than three times the curve's own point-to-point variation
       // (a robust spread), so ordinary wobble in the retention curve is not read as a re-watch moment.
       const noise = Number(it.meta?.retentionNoise ?? NaN);
       for (const p of (it.meta?.retentionPeaks as Array<{ startSeconds: number; endSeconds: number; relative: number; audienceWatchRatio: number }> | undefined) ?? []) {
         const rise = p.relative > 0 ? p.audienceWatchRatio - p.audienceWatchRatio / p.relative : 0;
-        if (p.relative > 1 && Number.isFinite(noise) && rise > 3 * noise) out.push(f({ kind: "retention_peak", summary: `Retention peak at ${p.startSeconds}s in "${it.text.slice(0, 80)}"`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.75, freshHours: 24 * 14, meta: { videoId: it.externalId, start: p.startSeconds, end: p.endSeconds, relative: p.relative }, dedupeKey: `${src.id}:peak:${it.externalId}:${p.startSeconds}` }));
+        if (p.relative > 1 && Number.isFinite(noise) && rise > 3 * noise) out.push(f({ kind: "retention_peak", summary: `Retention peak at ${p.startSeconds}s in "${it.text.slice(0, 80)}"`, quote: it.text.slice(0, 200), url: it.url, observedAt: readAt, products: [], evidenceStrength: 0.75, freshHours: 24 * 14, meta: { videoId: it.externalId, publishedAt: it.observedAt, start: p.startSeconds, end: p.endSeconds, relative: p.relative }, dedupeKey: `${src.id}:peak:${it.externalId}:${p.startSeconds}` }));
       }
       return out;
     }),

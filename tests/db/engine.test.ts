@@ -202,4 +202,16 @@ describe("engine (plan sections 9 and 11)", () => {
     expect((await h!.su(`select ov.monitor_check($1) r`, [h!.clock.now()]))[0].r).toEqual({ status: "paused" });
     expect(await h!.su(`select kind from ov.incidents where closed_at is null`)).toEqual([]);
   });
+
+  it("a monitor check before the first pulse raises nothing; a pulse that never starts is caught from installation", async () => {
+    await setup();
+    await h!.su(`delete from ov.heartbeats where name = 'tick'`);
+    await h!.su(`select ov.monitor_check($1)`, [h!.clock.now()]);
+    expect(await h!.su(`select kind from ov.incidents`)).toEqual([]);
+    const late = Number((await h!.su(`select ov.choice_seconds('monitor.incident_after_seconds') s`))[0].s);
+    h!.clock.advance(late + 1);
+    await h!.su(`select ov.monitor_check($1)`, [h!.clock.now()]);
+    expect(await h!.su(`select kind from ov.incidents where closed_at is null`)).toEqual([{ kind: "pulse_missing" }]);
+    expect((await h!.su(`select reason from ov.recovery_requests`))[0].reason).toMatch(/never ran/);
+  });
 });
