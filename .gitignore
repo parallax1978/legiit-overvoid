@@ -12,3 +12,7 @@ coverage-report/
 *.tsbuildinfo
 .vercel/
 /artifacts/tmp/
+/.swc
+.eve/
+.output/
+next-env.d.ts

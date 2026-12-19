@@ -5,7 +5,7 @@ import { withEve } from "eve/next";
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ["pg", "@resvg/resvg-js"],
+  serverExternalPackages: ["pg", "@resvg/resvg-js", "playwright", "playwright-core"],
   transpilePackages: ["@overvoid/tracking-tag"],
 };
 

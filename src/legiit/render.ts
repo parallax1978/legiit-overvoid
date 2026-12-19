@@ -252,16 +252,16 @@ export function playwrightCandidates(): Array<{ id: string; path: string; load: 
   const seen = new Set<string>();
   for (const id of ["playwright", "playwright-core", "@playwright/test"]) {
     // NODE_PATH semantics: a module "id" lives at <entry>/<id>.
-    for (const target of [id, ...extra.map((dir) => path.join(dir, id))]) {
+    for (const target of [id, ...extra.map((dir) => path.join(/*turbopackIgnore: true*/ dir, id))]) {
       let resolved: string;
       try {
-        resolved = req.resolve(target);
+        resolved = req.resolve(/*turbopackIgnore: true*/ target);
       } catch {
         continue;
       }
       if (seen.has(resolved)) continue;
       seen.add(resolved);
-      out.push({ id, path: resolved, load: () => req(resolved) });
+      out.push({ id, path: resolved, load: () => req(/*turbopackIgnore: true*/ resolved) });
     }
   }
   return out;
