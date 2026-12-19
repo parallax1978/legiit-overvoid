@@ -110,7 +110,20 @@ describe("vault access (migration 0012)", () => {
   it("confines names to ov/ so the monitor's own secret cannot be read or overwritten", async () => {
     await expect(w.h.deps.db.tx("ov_app", (c) => c.query(`select ov.secret_put('overvoid_recovery_token', 'x', '')`))).rejects.toThrow(/outside ov/);
     expect((await w.h.deps.db.tx("ov_app", (c) => c.query(`select ov.secret_get('overvoid_recovery_token') as v`))).rows[0].v).toBeNull();
-    await expect(vaultSecretStore(w.h.deps.db).get("overvoid_recovery_token")).rejects.toThrow();
+    expect(await vaultSecretStore(w.h.deps.db).get("overvoid_recovery_token")).toBeNull();
+    await expect(vaultSecretStore(w.h.deps.db).put("overvoid_recovery_token", "x")).rejects.toThrow();
+  });
+  it("reads reach an alert destination's URL only while an active destination names it, and never the monitor's token", async () => {
+    await q(w, `insert into vault.secrets (name, secret) values ('owner_alert_url', 'https://hooks.example/owner')`);
+    const v = vaultSecretStore(w.h.deps.db);
+    expect(await v.get("owner_alert_url")).toBeNull();
+    await q(w, `insert into ov.alert_destinations (id, kind, secret_ref) values ('owner', 'webhook', 'owner_alert_url'), ('sneaky', 'webhook', 'overvoid_recovery_token')`);
+    expect(await v.get("owner_alert_url")).toBe("https://hooks.example/owner");
+    expect((await w.h.deps.db.tx("ov_app", (c) => c.query(`select ov.secret_get('overvoid_recovery_token') as v`))).rows[0].v).toBeNull();
+    await q(w, `update ov.alert_destinations set active = false where id = 'owner'`);
+    expect(await v.get("owner_alert_url")).toBeNull();
+    await expect(w.h.deps.db.tx("ov_app", (c) => c.query(`select ov.secret_put('owner_alert_url', 'x', '')`))).rejects.toThrow(/outside ov/);
+    await q(w, `delete from ov.alert_destinations`);
   });
   it("workers read through the function only; the dashboard role can store and delete but never read", async () => {
     await expect(w.h.deps.db.tx("ov_app", (c) => c.query(`select * from vault.decrypted_secrets`))).rejects.toThrow(/permission denied/);
@@ -320,6 +333,16 @@ describe("credential resolver: every key form", () => {
       expect(await resolve(id!), id).toBeNull();
     }
     for (const k of ["app:reddit", "app:unknown", "unknown-account", ""]) expect(await resolve(k), k).toBeNull();
+  });
+
+  it("alert:<destination> resolves to an active destination's URL from the store", async () => {
+    const ref = "ov/alert/00000000-0000-4000-8000-0000000000a1";
+    await w.ports.store.put(ref, "https://hooks.example/owner");
+    await q(w, `insert into ov.alert_destinations (id, kind, secret_ref) values ('owner-alerts', 'webhook', $1)`, [ref]);
+    expect(await resolve("alert:owner-alerts")).toBe("https://hooks.example/owner");
+    expect(await resolve("alert:nobody")).toBeNull();
+    await q(w, `update ov.alert_destinations set active = false where id = 'owner-alerts'`);
+    expect(await resolve("alert:owner-alerts")).toBeNull();
   });
 
   it("an account bound to a connection that no longer covers its product resolves to nothing", async () => {

@@ -221,8 +221,15 @@ export function createCredentialResolver(p: ConnectionsPorts): CredentialResolve
     return null;
   }
 
+  /** `alert:<destination>`: the webhook URL of an active alert destination, stored in the vault under its secret_ref. */
+  async function alertUrl(destination: string): Promise<string | null> {
+    const row = await p.db.tx("ov_app", (c) => one<{ secret_ref: string }>(c, `select secret_ref from ov.alert_destinations where id = $1 and active`, [destination]));
+    return row ? p.store.get(row.secret_ref) : null;
+  }
+
   async function resolve(key: string): Promise<string | null> {
     if (/^(app|ai):/.test(key)) return appKey(key);
+    if (key.startsWith("alert:")) return alertUrl(key.slice("alert:".length));
     const acct = await p.db.tx("ov_app", (c) => one<{ id: string; provider: string; external_id: string; connection_id: string | null }>(c, `select id, provider, external_id, connection_id from ov.accounts where id = $1`, [key]));
     if (!acct) {
       const m = /^(.+):x-domain$/.exec(key);

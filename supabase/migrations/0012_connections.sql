@@ -111,7 +111,7 @@ grant execute on function ov.connection_needs_connection(uuid, text) to ov_app, 
 
 -- ---------------------------------------------------------------------------------------------
 -- Vault access (Supabase only). Secret names are confined to the ov/ prefix, so these functions can never read the
--- monitor's own vault entries. Reads are for workers (ov_app) only; the dashboard can store and delete, never read.
+-- monitor's own vault entries; the one exception is reading the URL of an active alert destination. Reads are for workers (ov_app) only; the dashboard can store and delete, never read.
 -- Locally and in tests the vault schema is absent and nothing is installed; the application then reports every
 -- stored credential as unavailable. Run `select ov.install_vault_access()` after enabling Vault on an existing
 -- database.
@@ -136,7 +136,10 @@ begin
   execute $f$
   create or replace function ov.secret_get(p_name text) returns text
   language sql stable security definer set search_path = ov, pg_catalog as $b$
-    select decrypted_secret from vault.decrypted_secrets where name = p_name and p_name ~ '^ov/[a-z]+/[0-9a-f-]{36}(/[a-z_]+)?$';
+    select decrypted_secret from vault.decrypted_secrets where name = p_name
+      and (p_name ~ '^ov/[a-z]+/[0-9a-f-]{36}(/[a-z_]+)?$'
+           -- an alert destination's URL (0004 keeps its vault name in alert_destinations.secret_ref), never the monitor's token
+           or (p_name <> 'overvoid_recovery_token' and exists (select 1 from ov.alert_destinations d where d.secret_ref = p_name and d.active)));
   $b$;
   $f$;
   execute $f$

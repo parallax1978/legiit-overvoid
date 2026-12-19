@@ -1,7 +1,7 @@
 /**
  * Secret stores. Supabase Vault is the reference: values are written and read only through the SECURITY DEFINER
  * functions of migration 0012 (ov.secret_put / ov.secret_get / ov.secret_delete), which accept names under `ov/`
- * only. Reads are granted to the worker role alone; the dashboard role may store and delete but never read back.
+ * only (reads also reach an active alert destination's URL). Reads are granted to the worker role alone; the dashboard role may store and delete but never read back.
  * The in-memory store is for tests.
  *
  * Reference names carry only kinds and uuids (`ov/conn/<uuid>/access`), never account names or values.
@@ -24,6 +24,15 @@ export function assertRef(ref: string): void {
   if (!REF.test(ref)) throw new Error("secret reference is not an ov/ name");
 }
 
+/**
+ * Reads also reach an alert destination's URL, whose vault name 0004 keeps in ov.alert_destinations.secret_ref.
+ * The database decides: ov.secret_get returns such a name only while an active destination references it.
+ */
+const READABLE = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,199}$/;
+function assertReadable(ref: string): void {
+  if (!REF.test(ref) && !READABLE.test(ref)) throw new Error("secret reference is not a readable name");
+}
+
 function onClient(c: pg.PoolClient): Omit<SecretStore, "within" | "kind"> {
   return {
     async put(ref, value, description = "") {
@@ -31,7 +40,7 @@ function onClient(c: pg.PoolClient): Omit<SecretStore, "within" | "kind"> {
       await c.query(`select ov.secret_put($1, $2, $3)`, [ref, value, description]);
     },
     async get(ref) {
-      assertRef(ref);
+      assertReadable(ref);
       const r = await c.query(`select ov.secret_get($1) as v`, [ref]);
       return (r.rows[0]?.v as string | null) ?? null;
     },
@@ -65,7 +74,7 @@ export function memorySecretStore(): SecretStore & { peek(ref: string): string |
       m.set(ref, value);
     },
     async get(ref: string) {
-      assertRef(ref);
+      assertReadable(ref);
       return m.get(ref) ?? null;
     },
     async delete(ref: string) {
