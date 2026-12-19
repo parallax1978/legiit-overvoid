@@ -1,0 +1,715 @@
+import Link from "next/link";
+import type * as read from "../../web/dashboard/read";
+import type { WebSession } from "../../web/session";
+import { decideAction, directionAction, grantAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, reviewControlAction } from "../actions";
+import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, money, pct, plain, when } from "./format";
+
+type R<F extends (...a: never[]) => unknown> = Awaited<ReturnType<F>>;
+const can = (s: WebSession, role: string) => s.isOwner || s.roles.includes(role as never);
+const SHORT: Record<string, string> = { review_a: "review A", review_b: "review B", rule_c: "rule C", purchase: "purchase" };
+const short = (k: string) => SHORT[k] ?? k.replace(/^exception:/, "").replace(/_/g, " ");
+
+export function Status({ st, s, now }: { st: R<typeof read.status>; s: WebSession; now: Date }) {
+  const pulseLate = st.pulse.last && st.pulse.intervalSeconds ? st.pulse.last.ageSeconds > st.pulse.intervalSeconds * 3 : null;
+  return (
+    <section id="status" aria-labelledby="h-status" className="card">
+      <h2 id="h-status">Status</h2>
+      <p className={st.orgPaused ? "state bad" : "state ok"}>{st.orgPaused ? "Everything is paused." : "Running."}</p>
+      <ul className="facts">
+        <li>
+          Scheduler pulse: {st.pulse.last ? `last ${when(st.pulse.last.at, now)}` : "no pulse recorded yet"}
+          {st.pulse.intervalSeconds ? ` · interval ${duration(st.pulse.intervalSeconds)} (${CHOICE_STATUS_LABEL[st.pulse.basis ?? ""] ?? "basis unknown"})` : ""}
+          {pulseLate ? " · late" : ""}
+        </li>
+        <li>Independent monitor: {st.monitor ? `last check ${when(st.monitor.at, now)}` : "no check recorded yet"}</li>
+        {st.reviewControls.map((r) => (
+          <li key={r.control}>
+            {r.control === "review_a" ? "Review A (replies and requested items)" : "Review B (changes to published content)"}: <strong>{r.enabled ? "on" : "off"}</strong>
+          </li>
+        ))}
+        {st.pauses.filter((p) => p.scopeKind !== "org").map((p) => (
+          <li key={`${p.scopeKind}:${p.scopeId}`}>
+            Paused {p.scopeKind.replace("_", " ")} {p.scopeId}
+            {p.by ? ` by ${p.by}` : ""}
+            {p.reason ? ` · ${p.reason}` : ""}
+          </li>
+        ))}
+        {st.openIncidents.map((i) => (
+          <li key={i.id} className="bad">
+            Incident: {i.kind.replace(/_/g, " ")} ({i.scope}) since {when(i.openedAt, now)}
+          </li>
+        ))}
+      </ul>
+      {can(s, "operator") ? (
+        <form action={pauseAction} className="row">
+          <input type="hidden" name="scopeKind" value="org" />
+          <input type="hidden" name="scopeId" value="*" />
+          <input type="hidden" name="paused" value={st.orgPaused ? "false" : "true"} />
+          {!st.orgPaused && <input name="reason" placeholder="Reason (optional)" aria-label="Reason for pausing everything" />}
+          <button type="submit" className={st.orgPaused ? "" : "danger"}>{st.orgPaused ? "Resume everything" : "Pause everything"}</button>
+        </form>
+      ) : (
+        <p className="muted">Pausing needs the operator role.</p>
+      )}
+    </section>
+  );
+}
+
+function Requirement({ r }: { r: read.RequirementView }) {
+  return (
+    <li className={`req ${r.state}`}>
+      <span>{r.label}</span> <span className="chip">{r.state === "open" ? "waiting" : r.state}</span>
+      {r.state === "open" && <span className="muted"> · decided by {r.whoCanDecide.join(" or ")}{r.youCanDecide ? " · you can decide" : ""}</span>}
+      {r.scope.amount && <span> · {money(r.scope.amount.amountMinor, r.scope.amount.currency)}</span>}
+    </li>
+  );
+}
+
+export function Decisions({ items, proposals, s, now }: { items: R<typeof read.decisionsWaiting>; proposals: R<typeof read.proposalsNeedingValues>; s: WebSession; now: Date }) {
+  const pitches = items.filter((i) => i.requirements.some((r) => r.kind === "rule_c" && r.youCanDecide));
+  return (
+    <section id="decisions" aria-labelledby="h-decisions" className="card">
+      <h2 id="h-decisions">Decisions waiting ({items.length})</h2>
+      {items.length === 0 && <p className="muted">Nothing is waiting for a person. Everything that needs no review keeps running.</p>}
+      {pitches.length > 1 && (
+        <form action={decideAction} className="batch">
+          <input type="hidden" name="verdict" value="approve" />
+          <input type="hidden" name="kind" value="rule_c" />
+          <fieldset>
+            <legend>Approve several pitches proposing you at once (exact pitch and named recipients)</legend>
+            {pitches.map((p) => (
+              <label key={p.id} className="check">
+                <input type="checkbox" name="itemId" value={p.id} /> {p.title}: {p.preview.recipients.map((r) => r.name ?? r.address ?? r.id).join(", ")}
+              </label>
+            ))}
+          </fieldset>
+          <button type="submit">Approve selected pitches</button>
+        </form>
+      )}
+      <ol className="items">
+        {items.map((i) => {
+          const mine = i.requirements.filter((r) => r.youCanDecide);
+          const step = mine.some((r) => r.needsStepUp) && !s.stepUp;
+          return (
+            <li key={i.id} className="item">
+              <h3>
+                <Link href={`/items/${i.id}`}>{i.title}</Link>
+              </h3>
+              <p className="muted">
+                Waiting {when(i.requestedAt, now)}
+                {i.expiresAt ? ` · expires ${when(i.expiresAt, now)}` : ""}
+                {i.action?.accountName ? ` · ${i.action.accountName}${i.action.identity === "chris_personal" ? " (Chris personal)" : ""}` : ""}
+              </p>
+              {i.preview.before !== null && i.preview.before !== undefined ? <p className="muted">Change to published content: see the exact before and after.</p> : null}
+              <blockquote className="preview">{i.preview.text.slice(0, 600) || i.preview.title || i.summary}</blockquote>
+              {i.preview.recipients.length > 0 && <p>To: {i.preview.recipients.map((r) => r.name ?? r.address ?? r.id).join(", ")}</p>}
+              {i.preview.attachments.length > 0 && <p>Attachments: {i.preview.attachments.map((a) => a.name ?? a.hash.slice(0, 8)).join(", ")}</p>}
+              <ul className="reqs">
+                {i.requirements.map((r) => (
+                  <Requirement key={r.kind} r={r} />
+                ))}
+              </ul>
+              {mine.length > 0 ? (
+                <form action={decideAction} className="row">
+                  <input type="hidden" name="itemId" value={i.id} />
+                  {mine.map((r) => (
+                    <input key={r.kind} type="hidden" name="kind" value={r.kind} />
+                  ))}
+                  <input name="note" placeholder="Note (optional)" aria-label="Note" />
+                  <button type="submit" name="verdict" value="approve">
+                    {step ? "Approve (second sign-in step first)" : `Approve ${mine.map((r) => short(r.kind)).join(" + ")}`}
+                  </button>
+                  <button type="submit" name="verdict" value="reject" className="secondary">
+                    Reject
+                  </button>
+                </form>
+              ) : (
+                <p className="muted">Nothing here for your role to decide.</p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {proposals.length > 0 && (
+        <>
+          <h3>Paid proposals that need values before they can be approved</h3>
+          {proposals.map((p) => (
+            <form key={p.id} action={paidValuesAction} className="stack">
+              <input type="hidden" name="proposalId" value={p.id} />
+              <p>
+                {p.platform} · needs {p.needs.join(", ")}
+              </p>
+              {p.needs.includes("amount") && (
+                <label>
+                  Maximum total (including fees and overdelivery reserve) <input name="amount" inputMode="decimal" required />
+                </label>
+              )}
+              {p.needs.includes("currency") && (
+                <label>
+                  Currency <input name="currency" maxLength={3} required />
+                </label>
+              )}
+              {p.needs.includes("locations") && (
+                <label>
+                  Countries (two-letter codes) <input name="locations" required />
+                </label>
+              )}
+              {p.needs.includes("schedule") && (
+                <label>
+                  Days to run <input name="runDays" inputMode="numeric" required />
+                </label>
+              )}
+              <button type="submit" disabled={!can(s, "purchase_approver")}>
+                Record values
+              </button>
+            </form>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function Exceptions({ list, now }: { list: R<typeof read.exceptions>; now: Date }) {
+  if (!list.length) return null;
+  return (
+    <section id="exceptions" aria-labelledby="h-exceptions" className="card">
+      <h2 id="h-exceptions">Needs attention ({list.length})</h2>
+      <ol>
+        {list.map((e) => (
+          <li key={e.id}>
+            <strong>{e.summary}</strong> <span className="muted">({e.scope}, {when(e.at, now)})</span>
+            {Array.isArray(e.tried) && e.tried.length > 0 && <p>Tried: {e.tried.map(plain).join("; ")}</p>}
+            {e.smallestFix && <p>Smallest fix: {e.smallestFix}</p>}
+            <p className="muted">Without a response: {e.ifNoAnswer}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+export function Activity({ a, now }: { a: R<typeof read.activity>; now: Date }) {
+  return (
+    <section id="activity" aria-labelledby="h-activity" className="card">
+      <h2 id="h-activity">Activity, last 7 days</h2>
+      <h3>Delivered and verified ({a.delivered.length})</h3>
+      {a.delivered.length === 0 ? (
+        <p className="muted">No verified deliveries in this period.</p>
+      ) : (
+        <ul>
+          {a.delivered.map((d) => (
+            <li key={d.id}>
+              {d.channel} {d.kind}
+              {d.account ? ` · ${d.account}` : ""} · {d.state === "delivered_not_public" ? "delivered, not public" : "verified"} {when(d.verifiedAt, now)} · {EVIDENCE_LABEL[d.evidenceClass] ?? d.evidenceClass}
+              {d.url ? (
+                <>
+                  {" "}
+                  · <a href={d.url}>view</a>
+                </>
+              ) : null}
+              {d.workOrderId ? (
+                <>
+                  {" "}
+                  · <Link href={`/work/${d.workOrderId}`}>inspect</Link>
+                </>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3>Pending checks ({a.pendingChecks.length})</h3>
+      <ul>
+        {a.pendingChecks.map((p) => (
+          <li key={p.id}>
+            {p.channel} {p.kind} · {p.state === "uncertain" ? "outcome unknown, being reconciled" : p.state} {p.submittedAt ? when(p.submittedAt, now) : ""}
+          </li>
+        ))}
+      </ul>
+      {a.notDelivered.length > 0 && (
+        <>
+          <h3>Not delivered ({a.notDelivered.length})</h3>
+          <ul>
+            {a.notDelivered.map((p) => (
+              <li key={p.id}>
+                {p.channel} {p.kind} · {p.state === "unverified" ? "unverified (never retried, no credit)" : "failed"} · {p.reason ?? ""}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {a.missedOpportunities.length > 0 && (
+        <>
+          <h3>Missed opportunities ({a.missedOpportunities.length})</h3>
+          <ul>
+            {a.missedOpportunities.map((m, n) => (
+              <li key={n}>
+                {m.family} · {m.angle} · {m.inReview ? "expired while waiting for a person" : `stalled at ${m.stage}: ${m.reason}`}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <h3>Upcoming and follow-ups ({a.upcoming.length})</h3>
+      <ul>
+        {a.upcoming.map((u) => (
+          <li key={u.id}>
+            {u.at ? when(u.at, now) : "when its checks pass"} · {u.channel} {u.followUp ? "follow-up" : u.kind}
+            {u.family ? ` · ${u.family}` : ""}
+            {u.angle ? ` · ${u.angle}` : ""}
+          </li>
+        ))}
+      </ul>
+      <h3>Being considered</h3>
+      <ul>
+        {a.opportunities.map((o) => (
+          <li key={o.id}>
+            {o.family} · {o.angle} · {(o.products ?? []).join(", ")} · score {o.score === null ? "unknown" : o.score.toFixed(2)}
+            {o.deadline ? ` · window closes ${when(o.deadline, now)}` : ""}
+          </li>
+        ))}
+      </ul>
+      {a.declined.length > 0 && (
+        <details>
+          <summary>Declined, with reasons ({a.declined.length})</summary>
+          <ul>
+            {a.declined.map((d, n) => (
+              <li key={n}>
+                {d.family} · {d.angle} · {d.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function Visits({ v }: { v: unknown }) {
+  const x = v as { status: string; reason?: string; byDestination?: Record<string, { new: number; returning: number; unknown: number; qualified: number; filtered: number }> };
+  if (x.status !== "measured" || !x.byDestination) return <p className="muted">Visits: unknown. {x.reason}</p>;
+  return (
+    <table>
+      <caption>Visits by destination and visitor</caption>
+      <thead>
+        <tr>
+          <th scope="col">Destination</th>
+          <th scope="col">New</th>
+          <th scope="col">Returning</th>
+          <th scope="col">Unknown</th>
+          <th scope="col">Qualified</th>
+          <th scope="col">Filtered out</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(x.byDestination).map(([g, b]) => (
+          <tr key={g}>
+            <th scope="row">{DESTINATION_LABEL[g] ?? g}</th>
+            <td>{b.new}</td>
+            <td>{b.returning}</td>
+            <td>{b.unknown}</td>
+            <td>{b.qualified}</td>
+            <td>{b.filtered}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function Results({ r }: { r: R<typeof read.results> }) {
+  return (
+    <section id="results" aria-labelledby="h-results" className="card">
+      <h2 id="h-results">Results</h2>
+      {(["day", "week"] as const).map((k) => {
+        const b = r[k];
+        return (
+          <div key={k}>
+            <h3>{k === "day" ? "Last 24 hours" : "Last 7 days"}</h3>
+            <p>
+              Found {b.discovery.findings} signals · delivered and verified {b.delivered.count} · relevant link-free mentions {b.awareness.verifiedMentions} (awareness, not visits)
+            </p>
+            <Visits v={b.visits} />
+            {b.excludedOutcomes.count > 0 && <p className="muted">{b.excludedOutcomes.count} seller registrations or unclear registrations were excluded and earn no credit.</p>}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+export function Learning({ l, a, now }: { l: R<typeof read.learning>; a: R<typeof read.activity>; now: Date }) {
+  return (
+    <section id="learning" aria-labelledby="h-learning" className="card">
+      <h2 id="h-learning">What it learned and what it will do next</h2>
+      <h3>Lessons</h3>
+      {l.lessons.length === 0 ? (
+        <p className="muted">No lessons yet: results are still maturing, and only verified real results count.</p>
+      ) : (
+        <ul>
+          {l.lessons.map((x) => (
+            <li key={x.id}>
+              {x.statement} <span className="muted">({x.scope}, {x.status}, applied {x.applied} times, {when(x.at, now)})</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {l.playbooks.length > 0 && (
+        <>
+          <h3>Playbook versions</h3>
+          <ul>
+            {l.playbooks.map((p, n) => (
+              <li key={n}>
+                {p.family} · {p.name} v{p.version} · {p.status}
+                {p.rolloutShare !== null ? ` · ${pct(p.rolloutShare)} of new work` : ""}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <h3>Next</h3>
+      <ul>
+        {a.upcoming.slice(0, 8).map((u) => (
+          <li key={u.id}>
+            {u.at ? when(u.at, now) : "pending checks"} · {u.channel} · {u.angle ?? u.kind}
+          </li>
+        ))}
+        {a.upcoming.length === 0 && <li className="muted">Nothing scheduled. The search continues; nothing is published as filler.</li>}
+      </ul>
+      <details>
+        <summary>Operating choices and their basis ({l.operatingChoices.length})</summary>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Choice</th>
+              <th scope="col">Value</th>
+              <th scope="col">Basis</th>
+            </tr>
+          </thead>
+          <tbody>
+            {l.operatingChoices.map((c) => (
+              <tr key={`${c.key}:${c.scope}`}>
+                <th scope="row">
+                  {c.key}
+                  {c.scope !== "global" ? ` (${c.scope})` : ""}
+                </th>
+                <td>
+                  {plain(c.value)} {c.unit ?? ""}
+                </td>
+                <td>
+                  {CHOICE_STATUS_LABEL[c.status] ?? c.status} · {c.rationale}
+                  {c.changeTrigger ? ` Changes when: ${c.changeTrigger}` : ""}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
+    </section>
+  );
+}
+
+export function Costs({ c, t }: { c: R<typeof read.costs>; t: R<typeof read.touches> }) {
+  const ops = c.lines.filter((x) => x.category !== "ad_spend");
+  const ads = c.lines.filter((x) => x.category === "ad_spend");
+  return (
+    <section id="costs" aria-labelledby="h-costs" className="card">
+      <h2 id="h-costs">Usage and costs, last 30 days</h2>
+      {ops.length === 0 ? (
+        <p className="muted">No usage recorded yet.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Provider</th>
+              <th scope="col">Category</th>
+              <th scope="col">Amount</th>
+              <th scope="col">Source</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ops.map((x) => (
+              <tr key={`${x.provider}:${x.category}:${x.basis}`}>
+                <th scope="row">{x.provider}</th>
+                <td>{x.category}</td>
+                <td>
+                  {money(x.amountMinor, x.currency)}
+                  {x.entriesWithUnknownAmount ? ` (+${x.entriesWithUnknownAmount} unknown)` : ""}
+                </td>
+                <td>{x.basis === "provider_report" ? "provider report" : "estimate"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p>Ad spend: {ads.length ? ads.map((x) => `${x.provider} ${money(x.amountMinor, x.currency)}`).join(" · ") : "none (every campaign needs its own approval)"}</p>
+      <h3>How much it needed people, last 7 days</h3>
+      <ul className="facts">
+        <li>
+          Decisions: {t.decisions.total} (reviews {t.decisions.reviews}, pitches proposing Chris {t.decisions.speakingPitches}, purchases and ads {t.decisions.purchasesAndAds}, other {t.decisions.other})
+        </li>
+        <li>Manual steps per delivered campaign: {t.manualStepsPerDeliveredCampaign === null ? "no deliveries yet" : t.manualStepsPerDeliveredCampaign.toFixed(2)}</li>
+        <li>
+          Time waiting for a person: median {duration(t.waitingForAPerson.medianSeconds)} · {t.waitingForAPerson.waitingNow} waiting now
+          {t.waitingForAPerson.oldestWaitingSeconds !== null ? `, oldest ${duration(t.waitingForAPerson.oldestWaitingSeconds)}` : ""}
+        </li>
+        <li>Diverted to staff (support, refunds, disputes, selling questions): {t.divertedToStaff}</li>
+        <li>Automatic recovery: {t.automaticRecovery.troubled ? `${pct(t.automaticRecovery.rate)} of ${t.automaticRecovery.troubled} troubled jobs` : "no job needed recovery"}</li>
+        <li>Operating cost per verified outcome: {money(t.costPerVerifiedOutcome.amountMinor)}</li>
+        {t.recurringReasons.length > 0 && <li>Recurring reasons: {t.recurringReasons.map((r) => `${r.kind} (${r.n})`).join(", ")}</li>}
+      </ul>
+    </section>
+  );
+}
+
+export function Connections({ c, s, now }: { c: R<typeof read.connections>; s: WebSession; now: Date }) {
+  return (
+    <section id="connections" aria-labelledby="h-connections" className="card">
+      <h2 id="h-connections">Accounts, permissions and connections</h2>
+      {c.accounts.length === 0 && <p className="muted">No accounts connected yet. Connecting grants nothing by itself; a person grants each account.</p>}
+      <ul className="items">
+        {c.accounts.map((a) => (
+          <li key={a.id} className="item">
+            <strong>{a.name}</strong> · {a.channel} · {a.identity === "chris_personal" ? "Chris personal" : "Legiit"}
+            <p>{a.grant ? `Granted: ${a.grant.operations.join(", ")} (by ${a.grant.by ?? "unknown"}, ${when(a.grant.grantedAt, now)})` : "Not granted: nothing runs on this account."}</p>
+            {can(s, "operator") && (a.identity !== "chris_personal" || s.isOwner) && (
+              <form action={grantAction} className="row">
+                <input type="hidden" name="accountId" value={a.id} />
+                <input name="operations" defaultValue={a.grant?.operations.join(" ") ?? ""} aria-label={`Operations granted for ${a.name}`} placeholder="operations, e.g. x.post" />
+                <button type="submit" name="op" value="grant">
+                  {a.grant ? "Update grant" : "Grant"}
+                </button>
+                {a.grant && (
+                  <button type="submit" name="op" value="revoke" className="secondary">
+                    Revoke
+                  </button>
+                )}
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+      <h3>Connections</h3>
+      <ul>
+        {c.connections.map((x) => (
+          <li key={x.id} className={x.status === "connected" ? "" : "bad"}>
+            {x.provider} ({x.identity === "chris_personal" ? "Chris personal" : "Legiit"}) · {x.status}
+            {x.expiresAt ? ` · expires ${when(x.expiresAt, now)}` : ""}
+            {x.lastError ? ` · ${x.lastError}` : ""}
+          </li>
+        ))}
+        {c.connections.length === 0 && <li className="muted">None yet.</li>}
+      </ul>
+      <details>
+        <summary>Per-operation status ({c.capabilities.length})</summary>
+        <ul>
+          {c.capabilities.map((x) => (
+            <li key={`${x.operation}:${x.accountId}`}>
+              {x.operation}
+              {x.accountId !== "*" ? ` (${x.accountId})` : ""} · {x.status.replace(/_/g, " ")}
+              {x.fix ? ` · fix: ${x.fix}` : ""}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+}
+
+export function Controls({ st, p, s }: { st: R<typeof read.status>; p: R<typeof read.priorities>; s: WebSession }) {
+  return (
+    <section id="controls" aria-labelledby="h-controls" className="card">
+      <h2 id="h-controls">Controls</h2>
+      <h3>Reviews (owner only, each on its own)</h3>
+      <ul>
+        {st.reviewControls.map((r) => (
+          <li key={r.control}>
+            {r.control === "review_a" ? "Review A: every outgoing reply or requested item waits for a person" : "Review B: every change to published content waits for a person"} · <strong>{r.enabled ? "on" : "off"}</strong>
+            {s.isOwner && (
+              <form action={reviewControlAction} className="inline">
+                <input type="hidden" name="control" value={r.control} />
+                <input type="hidden" name="enabled" value={r.enabled ? "false" : "true"} />
+                <button type="submit" className="secondary">
+                  Turn {r.enabled ? "off" : "on"}
+                </button>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="muted">Turning a review off applies to new work only; anything already waiting stays waiting. Turning it on holds every affected unsent action at once. Pitches proposing Chris always wait for him.</p>
+      {can(s, "operator") && (
+        <form action={pauseAction} className="row">
+          <label>
+            Pause or resume{" "}
+            <select name="scopeKind" defaultValue="channel">
+              <option value="campaign">campaign</option>
+              <option value="account">account</option>
+              <option value="channel">channel</option>
+              <option value="family">family</option>
+              <option value="spend_category">spend category</option>
+            </select>
+          </label>
+          <input name="scopeId" required placeholder="id, e.g. x or 09" aria-label="Scope id" />
+          <input name="reason" placeholder="Reason (optional)" aria-label="Reason" />
+          <button type="submit" name="paused" value="true">
+            Pause
+          </button>
+          <button type="submit" name="paused" value="false" className="secondary">
+            Resume
+          </button>
+        </form>
+      )}
+      {p && (
+        <details>
+          <summary>Priorities (version {p.version})</summary>
+          <form action={prioritiesAction} className="stack">
+            {Object.entries(p.record.classes as Record<string, string>).map(([prod, cls]) => (
+              <label key={prod}>
+                <input type="hidden" name="product" value={prod} />
+                {prod.replace(/_/g, " ")}{" "}
+                <select name={`class:${prod}`} defaultValue={cls} disabled={!s.isOwner}>
+                  <option value="primary">primary</option>
+                  <option value="distant_third">distant third</option>
+                  <option value="eligible">eligible</option>
+                  <option value="low">low</option>
+                </select>
+              </label>
+            ))}
+            {(["minEvidence", "minRelevance", "maxHoursToClose", "maxPrimaryDelayCost"] as const).map((k) => (
+              <label key={k}>
+                {k} <input name={k} defaultValue={String(p.record.override[k])} inputMode="decimal" disabled={!s.isOwner} />
+              </label>
+            ))}
+            {(["primary", "distant_third", "eligible", "low"] as const).map((k) => (
+              <label key={k}>
+                weight {k.replace("_", " ")} <input name={`w:${k}`} defaultValue={String(p.record.weights[k])} inputMode="decimal" disabled={!s.isOwner} />
+              </label>
+            ))}
+            <p className="muted">Basis: {p.record.basis.rationale}</p>
+            {s.isOwner && (
+              <>
+                <label>
+                  Why this change <textarea name="rationale" required />
+                </label>
+                <button type="submit">Save as a new version</button>
+              </>
+            )}
+          </form>
+        </details>
+      )}
+    </section>
+  );
+}
+
+export function Instructions({ ins, s, now }: { ins: R<typeof read.instructions>; s: WebSession; now: Date }) {
+  const edit = can(s, "instruction_editor");
+  return (
+    <section id="instructions" aria-labelledby="h-instructions" className="card">
+      <h2 id="h-instructions">Direction and shared instructions</h2>
+      {edit && (
+        <form action={directionAction} className="stack">
+          <label>
+            Direction for the CMO <textarea name="text" required placeholder="For example: focus on Command Center buyers in the UK this month." />
+          </label>
+          <button type="submit">Record direction</button>
+        </form>
+      )}
+      <ul>
+        {ins.directions.map((d) => (
+          <li key={d.id}>
+            {d.text} <span className="muted">({d.status}, {d.by ?? "unknown"}, {when(d.at, now)})</span>
+            {edit && d.status === "active" && (
+              <form action={directionAction} className="inline">
+                <input type="hidden" name="id" value={d.id} />
+                <button type="submit" name="status" value="withdrawn" className="secondary">
+                  Withdraw
+                </button>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+      <h3>Shared instructions</h3>
+      <ul>
+        {ins.shared.map((i) => (
+          <li key={i.id} className={i.active ? "" : "muted"}>
+            <strong>{i.scope}</strong>: {i.text} <span className="muted">({i.by ?? "unknown"}, {when(i.at, now)}; affects {i.affectedPlaybooks.length ? i.affectedPlaybooks.join(", ") : "future work in this scope"})</span>
+            {edit && (
+              <form action={instructionAction} className="inline">
+                <input type="hidden" name="id" value={i.id} />
+                <button type="submit" name="active" value={i.active ? "false" : "true"} className="secondary">
+                  {i.active ? "Deactivate" : "Reactivate"}
+                </button>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+      {edit && (
+        <form action={instructionAction} className="stack">
+          <label>
+            Scope <input name="scope" defaultValue="global" aria-describedby="scope-help" />
+          </label>
+          <small id="scope-help" className="muted">
+            global, family:NN or channel:name. Instructions steer work inside the owner decisions and cannot change them.
+          </small>
+          <label>
+            Instruction <textarea name="text" required />
+          </label>
+          <button type="submit">Add instruction</button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+export function People({ list }: { list: R<typeof read.people> }) {
+  const roles = ["reviewer", "instruction_editor", "purchase_approver", "operator", "viewer"];
+  return (
+    <section id="people" aria-labelledby="h-people" className="card">
+      <h2 id="h-people">People and roles (owner only)</h2>
+      <ul className="items">
+        {list.map((p) => (
+          <li key={p.id} className="item">
+            <strong>{p.name}</strong> {p.email} {p.isOwner ? "· owner" : ""} {p.active ? "" : "· deactivated"} {p.mfaEnrolled ? "· second step enrolled" : ""}
+            {!p.isOwner && (
+              <form action={personAction} className="row">
+                <input type="hidden" name="userId" value={p.id} />
+                {roles.map((r) => (
+                  <label key={r} className="check">
+                    <input type="checkbox" name="role" value={r} defaultChecked={p.roles.includes(r)} /> {r.replace("_", " ")}
+                  </label>
+                ))}
+                <button type="submit" name="op" value="roles">
+                  Save roles
+                </button>
+                <button type="submit" name="op" value={p.active ? "deactivate" : "activate"} className="secondary">
+                  {p.active ? "Deactivate" : "Reactivate"}
+                </button>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+      <form action={personAction} className="stack">
+        <input type="hidden" name="op" value="invite" />
+        <label>
+          Email <input name="email" type="email" required />
+        </label>
+        <label>
+          Name <input name="name" required />
+        </label>
+        <fieldset>
+          <legend>Roles</legend>
+          {roles.map((r) => (
+            <label key={r} className="check">
+              <input type="checkbox" name="role" value={r} /> {r.replace("_", " ")}
+            </label>
+          ))}
+        </fieldset>
+        <button type="submit">Invite</button>
+      </form>
+    </section>
+  );
+}

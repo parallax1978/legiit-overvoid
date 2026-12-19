@@ -1,0 +1,166 @@
+"use server";
+/**
+ * Dashboard form actions. Each one resolves the signed-in person, calls the checked service function and returns to
+ * the page with a short notice. A purchase approval without the second sign-in step goes to that step first.
+ */
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { currentSession } from "../web/current";
+import { runtime } from "../runtime/wiring";
+import { AuthRequired, Forbidden, StepUpRequired } from "../web/session";
+import * as w from "../web/dashboard/write";
+
+type Done = { notice: string; anchor?: string };
+const label = (k: string) => ({ review_a: "review A", review_b: "review B", rule_c: "Chris (rule C)", purchase: "a purchase approval" })[k] ?? k;
+
+function back(path: string, q: Record<string, string>, anchor?: string): never {
+  const qs = new URLSearchParams(q).toString();
+  redirect(`${path}${qs ? `?${qs}` : ""}${anchor ? `#${anchor}` : ""}`);
+}
+
+async function run(form: FormData, fn: (ctx: { db: Awaited<ReturnType<typeof runtime>>["db"]; now: Date; s: Awaited<ReturnType<typeof currentSession>> }) => Promise<Done>): Promise<never> {
+  const path = safePath(String(form.get("returnTo") ?? "/"));
+  let done: Done;
+  try {
+    const deps = await runtime();
+    done = await fn({ db: deps.db, now: deps.clock.now(), s: await currentSession() });
+  } catch (e) {
+    if (e instanceof AuthRequired) redirect("/sign-in");
+    if (e instanceof StepUpRequired) redirect(`/auth/mfa?next=${encodeURIComponent(path)}`);
+    if (e instanceof Forbidden || e instanceof w.InvalidInput) back(path, { error: e.message });
+    throw e;
+  }
+  revalidatePath("/");
+  back(path, { notice: done.notice }, done.anchor);
+}
+
+function safePath(p: string): string {
+  return p.startsWith("/") && !p.startsWith("//") ? p.split("#")[0]!.split("?")[0]! : "/";
+}
+
+const str = (f: FormData, k: string) => {
+  const v = f.get(k);
+  return typeof v === "string" ? v.trim() : "";
+};
+const list = (f: FormData, k: string) => f.getAll(k).filter((x): x is string => typeof x === "string" && x.length > 0);
+const optInt = (f: FormData, k: string) => (str(f, k) ? Number(str(f, k)) : undefined);
+
+export async function decideAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const verdict = str(form, "verdict");
+    const r = await w.decide(db, s, { itemIds: list(form, "itemId"), verdict, kinds: list(form, "kind").length ? list(form, "kind") : undefined, note: str(form, "note") || undefined }, now);
+    const open = r.flatMap((x) => x.stillOpen);
+    const what = verdict === "approve" ? "Approved" : "Rejected";
+    return { notice: open.length ? `${what}. Still waiting for: ${[...new Set(open)].map(label).join(", ")}.` : `${what}.`, anchor: "decisions" };
+  });
+}
+
+export async function reviewControlAction(form: FormData) {
+  return run(form, async ({ db, s }) => {
+    const control = str(form, "control");
+    const on = str(form, "enabled") === "true";
+    await w.setReviewControl(db, s, control, on);
+    return { notice: `${control === "review_a" ? "Review A" : "Review B"} is now ${on ? "on" : "off"}.`, anchor: "controls" };
+  });
+}
+
+export async function pauseAction(form: FormData) {
+  return run(form, async ({ db, s }) => {
+    const paused = str(form, "paused") === "true";
+    await w.setPause(db, s, { scopeKind: str(form, "scopeKind"), scopeId: str(form, "scopeId") || "*", paused, reason: str(form, "reason") || undefined });
+    return { notice: paused ? "Paused." : "Resumed.", anchor: "status" };
+  });
+}
+
+export async function paidValuesAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const locations = str(form, "locations").split(/[\s,]+/).filter(Boolean).map((x) => x.toUpperCase());
+    const amount = str(form, "amount");
+    await w.setPaidValues(
+      db,
+      s,
+      str(form, "proposalId"),
+      {
+        amountMinor: amount ? Math.round(Number(amount) * 100) : undefined,
+        currency: str(form, "currency").toUpperCase() || undefined,
+        locations: locations.length ? locations : undefined,
+        runDays: optInt(form, "runDays"),
+      },
+      now,
+    );
+    return { notice: "Values recorded. The new version will appear in Decisions waiting for its purchase approval.", anchor: "decisions" };
+  });
+}
+
+export async function instructionAction(form: FormData) {
+  return run(form, async ({ db, s }) => {
+    const id = str(form, "id");
+    if (id) {
+      await w.setSharedInstructionActive(db, s, id, str(form, "active") === "true");
+      return { notice: "Instruction updated.", anchor: "instructions" };
+    }
+    await w.addSharedInstruction(db, s, { scope: str(form, "scope") || "global", text: str(form, "text") });
+    return { notice: "Instruction added.", anchor: "instructions" };
+  });
+}
+
+export async function directionAction(form: FormData) {
+  return run(form, async ({ db, s }) => {
+    const id = str(form, "id");
+    if (id) {
+      await w.setDirectionStatus(db, s, id, str(form, "status"));
+      return { notice: "Direction updated.", anchor: "instructions" };
+    }
+    await w.addDirection(db, s, str(form, "text"));
+    return { notice: "Direction recorded. The CMO reads it on its next planning run.", anchor: "instructions" };
+  });
+}
+
+export async function prioritiesAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const n = (k: string) => Number(str(form, k));
+    const classes = Object.fromEntries(list(form, "product").map((p) => [p, str(form, `class:${p}`)]));
+    await w.setPriorities(
+      db,
+      s,
+      {
+        classes,
+        override: { minEvidence: n("minEvidence"), minRelevance: n("minRelevance"), maxHoursToClose: n("maxHoursToClose"), maxPrimaryDelayCost: n("maxPrimaryDelayCost") },
+        weights: { primary: n("w:primary"), distant_third: n("w:distant_third"), eligible: n("w:eligible"), low: n("w:low") },
+        rationale: str(form, "rationale"),
+      },
+      now,
+    );
+    return { notice: "Priorities saved as a new version.", anchor: "controls" };
+  });
+}
+
+export async function personAction(form: FormData) {
+  return run(form, async ({ db, s }) => {
+    const id = str(form, "userId");
+    const op = str(form, "op");
+    if (op === "invite") {
+      await w.invitePerson(db, s, { email: str(form, "email"), name: str(form, "name"), roles: list(form, "role") });
+      return { notice: "Invitation recorded. They can sign in with that address.", anchor: "people" };
+    }
+    if (op === "roles") {
+      await w.setPersonRoles(db, s, id, list(form, "role"));
+      return { notice: "Roles updated.", anchor: "people" };
+    }
+    await w.setPersonActive(db, s, id, op === "activate");
+    return { notice: op === "activate" ? "Reactivated." : "Deactivated.", anchor: "people" };
+  });
+}
+
+export async function grantAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const accountId = str(form, "accountId");
+    if (str(form, "op") === "revoke") {
+      await w.revokeGrant(db, s, accountId, now);
+      return { notice: "Grant revoked. Queued work for this account stops at once.", anchor: "connections" };
+    }
+    const operations = str(form, "operations").split(/[\s,]+/).filter(Boolean);
+    await w.grantAccount(db, s, { accountId, operations, expiresAt: str(form, "expiresAt") ? new Date(str(form, "expiresAt")).toISOString() : undefined }, now);
+    return { notice: "Grant recorded. Eligible work starts once each operation's checks pass.", anchor: "connections" };
+  });
+}

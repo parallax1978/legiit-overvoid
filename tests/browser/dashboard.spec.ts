@@ -1,0 +1,98 @@
+// The dashboard in a real browser, on phone and desktop sizes: invite-only sign-in, decisions waiting with entries
+// that need several approvals, the second sign-in step for purchases, owner-only controls, pause everything, the
+// before-and-after preview, and accessibility.
+import { test, expect, type Page } from "@playwright/test";
+import { AxeBuilder } from "@axe-core/playwright";
+import { startApp, type App } from "./support";
+
+let app: App & { items: Record<string, string> };
+test.describe.configure({ mode: "serial" });
+test.beforeAll(async () => {
+  app = await startApp();
+});
+test.afterAll(async () => app?.stop());
+
+async function signIn(page: Page, who: string) {
+  await page.context().clearCookies();
+  await page.goto(`${app.url}/sign-in`);
+  await page.getByLabel("Email").fill(`${who}@example.test`);
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+const noHorizontalScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+
+test("signed out, the dashboard sends you to sign-in; an address that is not invited gets nothing", async ({ page }) => {
+  await page.goto(app.url);
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await signIn(page, "stranger");
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await expect(page.getByText("Decisions waiting")).toHaveCount(0);
+});
+
+test("a reviewer approves review A on a guest reply; the entry keeps waiting for Chris", async ({ page }, info) => {
+  await signIn(page, "reviewer");
+  await expect(page.getByRole("heading", { name: /Decisions waiting \(3\)/ })).toBeVisible();
+  const guest = page.locator("li.item", { has: page.getByRole("link", { name: /Pitch proposing Chris/ }) });
+  await expect(guest.getByText("Rule C · pitch proposing Chris (owner only)")).toBeVisible();
+  await guest.getByRole("button", { name: /^Approve review A$/ }).click();
+  await expect(page.getByRole("status")).toContainText("Still waiting for: Chris (rule C)");
+  await expect(page.getByRole("heading", { name: /Decisions waiting \(3\)/ })).toBeVisible();
+  await expect(page.locator("#controls").getByRole("button", { name: /Turn (off|on)/ })).toHaveCount(0);
+  expect(await noHorizontalScroll(page)).toBe(true);
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  if (info.project.name === "phone") await page.screenshot({ path: test.info().outputPath("reviewer-phone.png"), fullPage: false });
+});
+
+test("the before-and-after preview of a change to published content", async ({ page }) => {
+  await signIn(page, "reviewer");
+  await page.goto(`${app.url}/items/${app.items.refresh}`);
+  await expect(page.getByRole("heading", { name: "Live now" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "After approval" })).toBeVisible();
+  await expect(page.getByText("Updated intro with verified facts.")).toBeVisible();
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(a11y.violations.map((v) => v.id)).toEqual([]);
+});
+
+test("a purchase approval needs the second sign-in step first", async ({ page }) => {
+  await signIn(page, "approver");
+  const fee = page.locator("li.item", { hasText: "$500 placement fee" });
+  await fee.getByRole("button", { name: /second sign-in step first/ }).click();
+  await expect(page).toHaveURL(/\/auth\/mfa/);
+  await page.getByRole("button", { name: "Complete second step" }).click();
+  await expect(page.getByText("second step done")).toBeVisible();
+  await page.locator("li.item", { hasText: "$500 placement fee" }).getByRole("button", { name: /^Approve purchase$/ }).click();
+  await expect(page.getByRole("status")).toContainText("Still waiting for: review A");
+});
+
+test("the owner decides rule C, switches review B off and on, and can pause everything", async ({ page }) => {
+  await signIn(page, "owner");
+  const guest = page.locator("li.item", { has: page.getByRole("link", { name: /Pitch proposing Chris/ }) });
+  if ((await guest.count()) > 0) {
+    await guest.getByRole("button", { name: /^Approve/ }).click();
+    await expect(page.getByRole("status")).toHaveText("Approved.");
+  }
+  await expect(page.getByRole("link", { name: /Pitch proposing Chris/ })).toHaveCount(0);
+  const b = page.locator("#controls li", { hasText: "Review B" });
+  await b.getByRole("button", { name: "Turn off" }).click();
+  await expect(page.getByRole("status")).toHaveText("Review B is now off.");
+  await expect(page.locator("#controls li", { hasText: "Review A" })).toContainText("on");
+  await page.locator("#controls li", { hasText: "Review B" }).getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByRole("status")).toHaveText("Review B is now on.");
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await expect(page.getByText("Everything is paused.")).toBeVisible();
+  await page.getByRole("button", { name: "Resume everything" }).click();
+  await expect(page.getByText("Running.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "People and roles (owner only)" })).toBeVisible();
+  expect(await noHorizontalScroll(page)).toBe(true);
+});
+
+test("a viewer sees everything but can change nothing", async ({ page }) => {
+  await signIn(page, "viewer");
+  await expect(page.getByRole("heading", { name: /Decisions waiting/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Pause everything" })).toHaveCount(0);
+  await expect(page.getByText("Pausing needs the operator role.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /People and roles/ })).toHaveCount(0);
+  await expect(page.getByText("Visits: unknown.").first()).toBeVisible();
+});

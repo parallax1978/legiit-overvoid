@@ -1,0 +1,67 @@
+import { redirect } from "next/navigation";
+import { currentSession } from "../web/current";
+import { runtime } from "../runtime/wiring";
+import { webTx } from "../web/session";
+import * as read from "../web/dashboard/read";
+import { Activity, Connections, Controls, Costs, Decisions, Exceptions, Instructions, Learning, People, Results, Status } from "./_ui/sections";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * The one dashboard (brief section 3): private, mobile-first, no separate management screens. The system runs the
+ * same whether or not anyone opens it.
+ */
+export default async function Dashboard({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const s = await currentSession();
+  if (!s) redirect("/sign-in");
+  const q = await searchParams;
+  const deps = await runtime();
+  const now = deps.clock.now();
+  const d = await webTx(deps.db, s, async (c) => ({
+    status: await read.status(c, now),
+    decisions: await read.decisionsWaiting(c, s),
+    proposals: await read.proposalsNeedingValues(c),
+    exceptions: await read.exceptions(c),
+    activity: await read.activity(c, now),
+    results: await read.results(c, now),
+    learning: await read.learning(c),
+    costs: await read.costs(c, now),
+    touches: await read.touches(c, now),
+    connections: await read.connections(c),
+    instructions: await read.instructions(c),
+    priorities: await read.priorities(c),
+    people: s.isOwner ? await read.people(c) : null,
+  }));
+  return (
+    <>
+      <header className="top">
+        <h1>Legiit Overvoid</h1>
+        <p className="muted">
+          {s.displayName} · {s.isOwner ? "owner" : s.roles.join(", ") || "no role"} · {s.stepUp ? "second step done" : <a href="/auth/mfa?next=/">second sign-in step</a>}
+        </p>
+        <form action="/auth/sign-out" method="post">
+          <button type="submit" className="secondary">Sign out</button>
+        </form>
+        <nav aria-label="Sections">
+          <a href="#decisions">Decisions ({d.decisions.length})</a> <a href="#activity">Activity</a> <a href="#results">Results</a> <a href="#learning">Learning</a> <a href="#costs">Costs</a>{" "}
+          <a href="#connections">Accounts</a> <a href="#controls">Controls</a> <a href="#instructions">Direction</a>
+        </nav>
+      </header>
+      <main>
+        {q.notice && <p role="status" className="notice">{q.notice}</p>}
+        {q.error && <p role="alert" className="error">{q.error}</p>}
+        <Status st={d.status} s={s} now={now} />
+        <Decisions items={d.decisions} proposals={d.proposals} s={s} now={now} />
+        <Exceptions list={d.exceptions} now={now} />
+        <Activity a={d.activity} now={now} />
+        <Results r={d.results} />
+        <Learning l={d.learning} a={d.activity} now={now} />
+        <Costs c={d.costs} t={d.touches} />
+        <Connections c={d.connections} s={s} now={now} />
+        <Controls st={d.status} p={d.priorities} s={s} />
+        <Instructions ins={d.instructions} s={s} now={now} />
+        {d.people && <People list={d.people} />}
+      </main>
+    </>
+  );
+}

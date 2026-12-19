@@ -17,3 +17,5 @@ coverage-report/
 .output/
 next-env.d.ts
 .claude/worktrees/
+test-results/
+playwright-report/

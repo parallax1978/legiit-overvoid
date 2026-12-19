@@ -90,3 +90,20 @@ export async function verifyTotp(client: SupabaseClient, factorId: string, code:
 export async function signOut(client: SupabaseClient): Promise<void> {
   await client.auth.signOut();
 }
+
+/** Remove enrolments that were started but never verified, so a fresh one can be shown. */
+export async function clearUnverifiedFactors(client: SupabaseClient): Promise<void> {
+  for (const f of await listTotpFactors(client)) if (f.status !== "verified") await client.auth.mfa.unenroll({ factorId: f.id });
+}
+
+/** The base URL sign-in links return to: the configured public URL of this deployment. */
+export function publicBaseUrl(env: Record<string, string | undefined> = process.env): string | null {
+  const u = env.OV_PUBLIC_URL;
+  if (!u) return null;
+  try {
+    const x = new URL(u);
+    return x.protocol === "https:" || x.hostname === "localhost" || x.hostname === "127.0.0.1" ? x.origin : null;
+  } catch {
+    return null;
+  }
+}
