@@ -30,8 +30,8 @@ beforeAll(async () => {
 afterAll(async () => t?.drop());
 
 const as = (who: string, via = "dashboard") => ({ "ov.actor_user_id": u[who]!, "ov.actor_via": via });
-const web = <T>(who: string | null, sql: string, params: unknown[] = [], via = "dashboard") =>
-  t.db.tx("ov_web", (c) => c.query(sql, params) as Promise<T>, who ? as(who, via) : {});
+const web = (who: string | null, sql: string, params: unknown[] = [], via = "dashboard") =>
+  t.db.tx("ov_web", (c) => c.query(sql, params), who ? as(who, via) : {});
 
 describe("dashboard writes need the person's role", () => {
   it("a viewer cannot pause; an operator can, and the change is attributed to them whatever the client sent", async () => {
