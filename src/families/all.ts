@@ -7,6 +7,7 @@ import type { Product } from "../core/types";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyModule, FindingRow, OpportunityDraft, OpportunityRow, TicketDraft, WorkOrderDraft } from "./types";
 import { destinationFor, networkDefects, opportunityFromFinding, planOn, productsFrom, SOCIAL } from "./kit";
 import * as S from "./sources";
+import { firstPartyEligibility } from "../core/policy/contact-eligibility";
 
 const HOUR = 3600_000;
 const ENGAGE = ["engagements", "qualified_visits"];
@@ -262,14 +263,23 @@ const F14 = fam({
 function outreachFamily(id: "15-outreach" | "16-digital-pr" | "17-partnerships" | "19-creators", name: string, kinds: string[], triggers: string[], successEvent: string, sourceKinds: FamilyModule["sourceKinds"]): FamilyModule {
   return fam({
     id, name, sourceKinds, triggers, successEvent,
-    fromFindings: (ctx, fs) =>
-      fs
-        .filter((f) => kinds.includes(f.kind))
-        // A contact whose eligibility the recorded rules do not establish is not contacted.
-        .filter((f) => f.meta?.contact && f.meta?.contactBasis === "eligible")
-        .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: id, origin: "prospects", workKind: "cold_outreach", windowHours: 24 * 21, angle: (x) => x.summary, mentionTarget: f.url }), meta: { contact: f.meta.contact, contactName: f.meta?.title ?? null, pageUrl: f.url, sequenceKind: id === "16-digital-pr" ? "pr" : id === "17-partnerships" ? "partner" : id === "19-creators" ? "creator" : "cold_outreach" } })),
+    fromFindings: (ctx, fs) => [
+      // A cold message goes only to a contact whose eligibility the verified rules establish (contact-eligibility.ts).
+      ...fs
+        .filter((f) => kinds.includes(f.kind) && f.kind !== "press_request")
+        .filter((f) => f.meta?.contact && f.meta?.eligibility?.status === "eligible")
+        .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: id, origin: "prospects", workKind: "cold_outreach", windowHours: 24 * 21, angle: (x) => x.summary, mentionTarget: f.url }), meta: { contact: f.meta.contact, contactName: f.meta?.title ?? null, pageUrl: f.url, eligibility: f.meta.eligibility, sequenceKind: id === "16-digital-pr" ? "pr" : id === "17-partnerships" ? "partner" : id === "19-creators" ? "creator" : "cold_outreach" } })),
+      // A journalist's request is answered as a requested item (held for review A): drafted from verified material,
+      // sent only to the platform's allowlisted reply address, and only where the platform's AI-pitch rule is recorded
+      // as allowing it (PRESS_REQUESTS).
+      ...(kinds.includes("press_request") ? fs : [])
+        .filter((f) => f.kind === "press_request" && f.meta?.contact && f.meta?.contactBasis === "requested" && f.meta?.aiPitches === "allowed")
+        .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: id, origin: "press", workKind: "requested_item", windowHours: 48, angle: (x) => x.summary }), meta: { contact: f.meta.contact, pageUrl: f.url, requestedItem: "quote", requestedTopic: f.summary, conversationId: `press:${f.id}`, platform: f.meta?.platform ?? null } })),
+    ],
     plan: (ctx, opp) =>
-      planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["reply", "placement_found", "bounces", "complaints"] }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact) }], meta: { ...w.meta, sequenceKind: opp.meta?.sequenceKind, pageUrl: opp.meta?.pageUrl } })),
+      opp.work_kind === "requested_item"
+        ? planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "requested_item", metrics: ["reply", "placement_found"] }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact) }], conversationId: String(opp.meta?.conversationId), meta: { ...w.meta, requestedItem: opp.meta?.requestedItem, requestedTopic: opp.meta?.requestedTopic, conversationId: opp.meta?.conversationId, pageUrl: opp.meta?.pageUrl } }))
+        : planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["reply", "placement_found", "bounces", "complaints"] }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact) }], meta: { ...w.meta, sequenceKind: opp.meta?.sequenceKind, pageUrl: opp.meta?.pageUrl, eligibility: opp.meta?.eligibility ?? null } })),
   });
 }
 const F15 = outreachFamily("15-outreach", "Outreach", ["resource_page_omits_legiit", "dead_link_old_host", "unlinked_mention", "contribution_invitation"], ["a prospect opportunity", "a reply", "an evidence-based follow-up time for a non-responder"], "the placement is fetched and the mention or link found", [S.WEB_PROSPECTS]);
@@ -284,9 +294,9 @@ const F18 = fam({
   triggers: ["programme terms change", "a verified existing seller has an audience", "a kit gets no clicks"],
   successEvent: "a partner placement that sends buyers to an existing service, with attribution intact",
   fromFindings: (ctx, fs) =>
-    by(fs, "verified_seller_audience").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "18-affiliate-existing-sellers", origin: "sellers", workKind: "cold_outreach", objective: "buyer_distribution_by_existing_sellers", intents: ["existing_sellers"], angle: (x) => `Share pack for ${x.meta?.service ?? "your existing service"}: send buyers to it` }), destinationUrl: f.meta?.serviceUrl ?? null, meta: { contact: f.meta?.contact, sellerStatus: "verified_existing_seller", segment: f.meta?.segment ?? null } })),
+    by(fs, "verified_seller_audience").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "18-affiliate-existing-sellers", origin: "sellers", workKind: "cold_outreach", objective: "buyer_distribution_by_existing_sellers", intents: ["existing_sellers"], angle: (x) => `Share pack for ${x.meta?.service ?? "your existing service"}: send buyers to it` }), destinationUrl: f.meta?.serviceUrl ?? null, meta: { contact: f.meta?.contact, sellerStatus: "verified_existing_seller", segment: f.meta?.segment ?? null, eligibility: firstPartyEligibility(f.meta?.subscribed === true, String(f.meta?.segment ?? "seller record")) } })),
   plan: (ctx, opp) =>
-    planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["placement_found", "qualified_visits"], sellerOnly: true, segment: (opp.meta?.segment as string) ?? null }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact), sellerStatus: String(opp.meta?.sellerStatus ?? "unknown") }] })),
+    planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["placement_found", "qualified_visits"], sellerOnly: true, segment: (opp.meta?.segment as string) ?? null }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact), sellerStatus: String(opp.meta?.sellerStatus ?? "unknown") }], meta: { ...w.meta, eligibility: opp.meta?.eligibility ?? null } })),
   validate: (c, wo) => {
     const d = validate(c, wo);
     if (/\b(custom|special|higher) (commission|rate)\b/i.test(c.text)) d.push({ code: "custom_rate", detail: "no custom rate is offered" });

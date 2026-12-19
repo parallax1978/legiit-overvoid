@@ -112,17 +112,32 @@ const CopyIn = z.object({
     recipientName: z.string().nullable(),
     requestedItem: z.string().nullable(),
     hook: z.enum(["question", "statement"]).nullable().optional(),
+    /** The ad creative the platform requires for this operation (counts and lengths), or null when none applies. */
+    ad: z.object({ headlines: z.object({ min: z.number().int(), max: z.number().int(), maxChars: z.number().int() }), descriptions: z.object({ min: z.number().int(), max: z.number().int(), maxChars: z.number().int() }) }).nullable().optional(),
   }),
   repair: z.array(z.object({ code: z.string(), detail: z.string() })).optional(),
 });
 /** Forms whose asset carries a title (for an ad, its headline). */
 export const TITLED_FORMS: readonly string[] = ["article", "video", "search_campaign", "social_campaign"];
+/** Ad creative against the platform's own counts and lengths (characters as the platform counts them: code points). */
+export function adCreativeDefects(c: { headlines: string[]; descriptions: string[] }, lim: { headlines: { min: number; max: number; maxChars: number }; descriptions: { min: number; max: number; maxChars: number } }): Array<{ code: string; detail: string }> {
+  const d: Array<{ code: string; detail: string }> = [];
+  for (const [name, items, l] of [["headlines", c.headlines, lim.headlines], ["descriptions", c.descriptions, lim.descriptions]] as const) {
+    const unique = [...new Set(items.map((x) => x.trim()).filter(Boolean))];
+    if (unique.length < l.min || unique.length > l.max) d.push({ code: `ad_${name}_count`, detail: `${unique.length} distinct ${name}; the platform needs ${l.min} to ${l.max}` });
+    for (const x of unique) if ([...x].length > l.maxChars) d.push({ code: `ad_${name}_too_long`, detail: `"${x}" is ${[...x].length} characters; at most ${l.maxChars}` });
+  }
+  return d;
+}
 const CopyOut = z.object({
   title: z.string().max(200).nullable(),
   text: z.string().min(1),
   altText: z.string().max(400).nullable(),
   factIds: z.array(z.string()),
   hashtags: z.array(z.string()).max(5),
+  /** Ad headlines and descriptions, when the brief names ad limits. */
+  headlines: z.array(z.string()).max(30).optional(),
+  descriptions: z.array(z.string()).max(10).optional(),
 });
 
 // Designer: layout spec for the deterministic renderer.
@@ -215,13 +230,15 @@ export const ROLE_SPECS = {
       "In Chris's personal voice, state nothing he has not verifiably said or done. Respect maxChars when it is set.",
       "When repair defects are given, fix exactly those and keep the valid parts.",
       "Articles, videos and ad campaigns (forms article, video, search_campaign, social_campaign) need a title; for an ad it is the headline.",
+      "When the brief gives ad limits, also write headlines and descriptions within exactly those counts and lengths; each must stand on its own.",
     ].join("\n"),
     input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/2", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
     validate: (o: z.infer<typeof CopyOut>, i: z.infer<typeof CopyIn>) => {
       const d: Array<{ code: string; detail: string }> = [];
       if (i.brief.maxChars !== null && o.text.length > i.brief.maxChars) d.push({ code: "too_long", detail: `${o.text.length} > ${i.brief.maxChars}` });
       if (TITLED_FORMS.includes(i.brief.form) && !o.title?.trim()) d.push({ code: "no_title", detail: `a ${i.brief.form} needs a title` });
-      d.push(...claimsOnlyFromFacts(`${o.title ?? ""} ${o.text}`, i.brief.facts));
+      if (i.brief.ad) d.push(...adCreativeDefects({ headlines: o.headlines ?? [], descriptions: o.descriptions ?? [] }, i.brief.ad));
+      d.push(...claimsOnlyFromFacts(`${o.title ?? ""} ${o.text} ${(o.headlines ?? []).join(" ")} ${(o.descriptions ?? []).join(" ")}`, i.brief.facts));
       const unknownFacts = o.factIds.filter((f) => !i.brief.facts.some((x) => x.id === f));
       if (unknownFacts.length) d.push({ code: "unknown_fact_ids", detail: unknownFacts.join(",") });
       for (const u of o.text.match(urlRe) ?? []) if (i.brief.destinationUrl && !u.startsWith(i.brief.destinationUrl.split("?")[0]!)) d.push({ code: "foreign_url", detail: u });

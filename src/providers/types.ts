@@ -45,6 +45,14 @@ export interface OperationSpec {
   readKind?: "discovery" | "inbound" | "history" | "metrics" | "visits";
   /** Documented delay before the provider reports metrics for a new object (a provider fact). */
   metricsDelayHours?: { value: number; source: { url: string; readAt: string } };
+  /** Ad creative the platform requires for this operation (a provider fact): counts and lengths, never truncated. */
+  creativeLimits?: CreativeLimits;
+}
+
+export interface CreativeLimits {
+  headlines: { min: number; max: number; maxChars: number };
+  descriptions: { min: number; max: number; maxChars: number };
+  source: { url: string; readAt: string };
 }
 
 export interface OperationLimits {
@@ -124,6 +132,9 @@ export interface ProviderAdapter {
   read?(ctx: ProviderContext, input: { operation: string; accountId: string | null; externalAccountId: string | null; cursor: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult>;
   /** Metric readings for delivered objects. A metric the provider does not report comes back as `value: null`. */
   metrics?(ctx: ProviderContext, input: { operation: string; accountId: string; externalAccountId: string; externalIds: string[] }): Promise<{ items: MetricItem[] }>;
+  /** A local check of an execute request against the platform's own rules, with no network call. Paid proposals
+   * run it before a version reaches the approval list, so an approval is never spent on terms that cannot launch. */
+  preflight?(input: { operation: string; payload: Record<string, any>; actionKey: string; now: Date }): Promise<FailureInfo | null>;
   /** Read-only per-operation probe: no test posts or emails. */
   probe?(ctx: ProviderContext, input: { operation: string; accountId: string; externalAccountId: string }): Promise<{ ok: boolean; detail: string }>;
 }

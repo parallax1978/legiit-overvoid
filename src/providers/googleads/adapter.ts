@@ -149,6 +149,7 @@ export const GOOGLE_ADS_OPERATIONS: OperationSpec[] = [
     restriction: R_LAUNCH,
     endpoint: { method: "POST", url: `${API}/customers/{customerId}/googleAds:mutate`, docs: SOURCES.mutateRequest },
     limits: { note: QUOTA_NOTE, source: src(SOURCES.quotas) },
+    creativeLimits: { headlines: { min: RSA.headlines[0], max: RSA.headlines[1], maxChars: RSA.headlineChars }, descriptions: { min: RSA.descriptions[0], max: RSA.descriptions[1], maxChars: RSA.descriptionChars }, source: src(SOURCES.rsaHelp) },
   },
   {
     id: OP_PAUSE, provider: "googleads", channel: "google_ads", title: "Pause one managed campaign",
@@ -747,6 +748,14 @@ export const googleAdsAdapter: ProviderAdapter = {
   id: "googleads",
   hostKeys: [HOST],
   operations: GOOGLE_ADS_OPERATIONS,
+
+  // The same launch planner the execute call runs, without the network: an approval is never spent on terms that
+  // the platform cannot take (creative limits, keywords, a flight the total budget cannot cover, bidding).
+  async preflight(input) {
+    if (input.operation !== OP_CREATE) return null;
+    const r = await planLaunch(input.payload, input.actionKey, input.now);
+    return "class" in r ? r : null;
+  },
 
   async execute(ctx, input): Promise<ExecuteResult> {
     const spec = GOOGLE_ADS_OPERATIONS.find((o) => o.id === input.operation);

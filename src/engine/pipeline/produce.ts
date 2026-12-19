@@ -17,11 +17,12 @@ import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/t
 import { contentHashOf, createAction } from "../outbox";
 import { openException } from "../exceptions";
 import type { ActionKind, ChannelId, Product } from "../../core/types";
-import { untrusted } from "../../roles/specs";
+import { untrusted, adCreativeDefects } from "../../roles/specs";
 import { chooseVariant, DIMENSIONS } from "./variants";
 import { nextSendTime } from "./timing";
 import { openSequence } from "./sequences";
-import { draftPaidProposal, paidCapacity } from "./paid";
+import { draftPaidProposal, paidCapacity, preflightFrom } from "./paid";
+import { complianceFooter, type Requirement, type SenderIdentity } from "../../core/policy/contact-eligibility";
 
 export const produceHandler: Handler = async (ctx) => {
   const { deps } = ctx;
@@ -48,9 +49,27 @@ export const produceHandler: Handler = async (ctx) => {
     const account = wo.account_id ? await one(c, `select identity from ov.accounts where id = $1`, [wo.account_id]) : null;
     const audienceRow = wo.audience?.segment ? await one(c, `select * from ov.audiences where id = $1`, [wo.audience.segment]) : null;
     const choices = await loadChoices(c);
-    return { opp, findings, facts, lessons, account, audienceRow, choices };
+    const senderRow = OUTREACH_KINDS.has(wo.action_kind) ? await one(c, `select value from ov.settings where key = 'outreach.sender'`) : null;
+    return { opp, findings, facts, lessons, account, audienceRow, choices, sender: (senderRow?.value ?? null) as Partial<SenderIdentity> | null };
   });
   const { opp, findings, facts, lessons, account, audienceRow, choices } = loaded;
+  // Cold outreach carries the lines the recipient's verified rule requires (sender identity, postal address,
+  // opt-out), written in code. When the recorded sender identity cannot meet them, nothing is drafted and one
+  // exception names the missing item; other work continues.
+  let footer: string[] = [];
+  if (OUTREACH_KINDS.has(wo.action_kind)) {
+    const reqs = ((wo.meta?.eligibility?.requirements ?? []) as Requirement[]).filter(Boolean);
+    const f = complianceFooter(reqs, { name: loaded.sender?.name ?? null, postalAddress: loaded.sender?.postalAddress ?? null, replyAddress: loaded.sender?.replyAddress ?? null });
+    if ("missing" in f) {
+      await ctx.tx("ov_app", async (c) => {
+        await c.query(`update ov.work_orders set state = 'queued', updated_at = $2 where id = $1`, [wo.id, now]);
+        await openException(c, { kind: "outreach_sender_identity", scope: "outreach", summary: `Cold outreach waits: ${f.missing} is not recorded, and the recipients' rules require it.`, tried: [wo.id], ifNoAnswer: "Outreach drafts wait; every other kind of work continues.", smallestFix: "Record the sender identity in the dashboard (setting outreach.sender: name, postal address, reply address)." });
+      });
+      const wait = num(choices, "scheduler.pulse_interval_seconds", [], now, env);
+      return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "setup", reason: `sender identity: ${f.missing}` };
+    }
+    footer = f.lines;
+  }
   // Paid drafts: the open-proposal list is sized by its operating choice; a full list spends no model call.
   if (wo.action_kind === "paid_launch") {
     const cap = await ctx.tx("ov_app", (c) => paidCapacity(c, choices, now, env));
@@ -65,6 +84,7 @@ export const produceHandler: Handler = async (ctx) => {
     const reg = deps.providers.op(wo.operation);
     // A length bound only where the provider publishes one (recorded with its source); otherwise the form decides.
     const maxChars = reg?.spec.textLimit?.maxChars ?? null;
+    const adLimits = reg?.spec.creativeLimits ? { headlines: reg.spec.creativeLimits.headlines, descriptions: reg.spec.creativeLimits.descriptions } : null;
     const maxRepairs = numOrNull(choices, "jobs.max_attempts", ["job_class:produce"], now, env) ?? 0;
     const voice = account?.identity === "chris_personal" ? ("chris_personal" as const) : ("legiit_brand" as const);
     let strat: { output: { angle: string; objective: string; cta: string }; runId: string | null; certHash: string | null };
@@ -93,7 +113,7 @@ export const produceHandler: Handler = async (ctx) => {
       responderFlags = { proposesChris: resp.output.proposesChris, acceptsFee: resp.output.acceptsFee };
       strat = { output: { angle: wo.angle, objective: wo.objective ?? "awareness", cta: "reply" }, runId: null, certHash: null };
       content = { channel: wo.channel, form: wo.form, title: null, text: resp.output.text, links: (resp.output.text.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
-      defects = [...resp.defects, ...family.validate(content, draft), ...channelValidators(content, maxChars)];
+      defects = [...resp.defects, ...family.validate(content, draft), ...channelValidators(content, maxChars, adLimits)];
     } else {
       // Strategy, with validated lessons applied (the strategist may move fit and angle quality one bounded step).
       const s1 = await runRole(deps, "strategist", {
@@ -119,6 +139,7 @@ export const produceHandler: Handler = async (ctx) => {
         destinationUrl: destination,
         cta: s1.output.cta,
         maxChars,
+        ad: adLimits,
         voice,
         recipientName: (draft.recipients?.[0] as any)?.name ?? null,
         requestedItem: wo.meta?.requestedItem ?? null,
@@ -129,12 +150,12 @@ export const produceHandler: Handler = async (ctx) => {
       content = toContent(wo, copy.output, destination);
       // Validated against the variant actually chosen (a link-free arm carries no destination by design).
       const chosenDraft: WorkOrderDraft = { ...draft, variant: variant as WorkOrderDraft["variant"] };
-      defects = [...copy.defects, ...family.validate(content, chosenDraft), ...channelValidators(content, maxChars)];
+      defects = [...copy.defects, ...family.validate(content, chosenDraft), ...channelValidators(content, maxChars, adLimits)];
       while (defects.length && repairs < maxRepairs) {
         const before = defects.length;
         copy = await runRole(deps, "copywriter", { brief, repair: defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
         content = toContent(wo, copy.output, destination);
-        defects = [...copy.defects, ...family.validate(content, chosenDraft), ...channelValidators(content, maxChars)];
+        defects = [...copy.defects, ...family.validate(content, chosenDraft), ...channelValidators(content, maxChars, adLimits)];
         repairs++;
         if (defects.length >= before) break; // no progress: stop repairing
       }
@@ -148,6 +169,7 @@ export const produceHandler: Handler = async (ctx) => {
       if (wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch) {
         content = { ...content, text: `${content.text}\n\n${wo.meta.pitch.split("\n").map((l: string) => `> ${l}`).join("\n")}` };
       }
+      if (footer.length) content = { ...content, text: `${content.text}\n\n${footer.join("\n")}` };
     }
     const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? [])].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     const review = await runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: content.title, text: content.text }, brief: { angle: strat.output.angle, audience: (wo.audience?.intents ?? []).join(","), cta: strat.output.cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
@@ -190,6 +212,7 @@ export const produceHandler: Handler = async (ctx) => {
         title: content.title,
         links: content.links,
         imageText: content.imageText ?? [],
+        ...(content.headlines ? { ad: { headlines: content.headlines, descriptions: content.descriptions ?? [] } } : {}),
         ctas: [{ type: strat.output.cta, text: strat.output.cta, href: destination ?? undefined }],
         destinations: wo.destination_url && destination ? [wo.destination_url] : [],
         family: wo.family,
@@ -213,8 +236,8 @@ export const produceHandler: Handler = async (ctx) => {
       };
       if (actionKind === "paid_launch") {
         // A proposal version, not a send: it waits for its own purchase approval (policy engine) once it exists.
-        const r = await draftPaidProposal(c, { wo, payload, assetVersionId: av!.id, sendAt, spendEffect: reg?.spec.spendEffect ?? "may_commit_or_increase", choices, now, env });
-        const state = r.kind === "action" ? "scheduled" : r.kind === "needs" ? "eligible" : "retired";
+        const r = await draftPaidProposal(c, { wo, payload, assetVersionId: av!.id, sendAt, spendEffect: reg?.spec.spendEffect ?? "may_commit_or_increase", choices, now, env, preflight: preflightFrom(deps, now) });
+        const state = r.kind === "action" ? "scheduled" : r.kind === "needs" || r.kind === "blocked" ? "eligible" : "retired";
         await c.query(`update ov.work_orders set state = $2, variant = $3, audience_gate_id = $4, meta = meta || $5, updated_at = $6 where id = $1`, [wo.id, state, variant, g!.id, { paid: r }, now]);
         if (wo.opportunity_id) await c.query(`update ov.opportunities set state = 'acted', updated_at = $2 where id = $1 and state = 'selected'`, [wo.opportunity_id, now]);
         return { kind: "done" as const, result: { paid: r } };
@@ -254,17 +277,21 @@ export const produceHandler: Handler = async (ctx) => {
   }
 };
 
-function toContent(wo: any, out: { title: string | null; text: string; altText: string | null }, destination: string | null): AssetDraftContent {
+const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up"]);
+
+function toContent(wo: any, out: { title: string | null; text: string; altText: string | null; headlines?: string[]; descriptions?: string[] }, destination: string | null): AssetDraftContent {
   const links = (out.text.match(/\bhttps?:\/\/[^\s)]+/g) ?? []).filter((u: string, i: number, a: string[]) => a.indexOf(u) === i);
   if (destination && !links.includes(destination)) links.push(destination);
-  return { channel: wo.channel, form: wo.form, title: out.title, text: out.text, links, altText: out.altText };
+  return { channel: wo.channel, form: wo.form, title: out.title, text: out.text, links, altText: out.altText, ...(out.headlines ? { headlines: out.headlines } : {}), ...(out.descriptions ? { descriptions: out.descriptions } : {}) };
 }
 
 /** Provider text limits are provider facts recorded on the operation; empty text never passes. */
-function channelValidators(c: AssetDraftContent, maxChars: number | null): Defect[] {
+function channelValidators(c: AssetDraftContent, maxChars: number | null, ad: Parameters<typeof adCreativeDefects>[1] | null): Defect[] {
   const d: Defect[] = [];
   if (!c.text.trim()) d.push({ code: "empty", detail: "no text" });
   if (maxChars !== null && c.text.length > maxChars) d.push({ code: "too_long", detail: `${c.text.length} > ${maxChars}` });
+  // Ad creative the platform requires: checked in code, never truncated (the approved creative is what launches).
+  if (ad) d.push(...adCreativeDefects({ headlines: c.headlines ?? [], descriptions: c.descriptions ?? [] }, ad));
   return d;
 }
 

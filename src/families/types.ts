@@ -143,6 +143,9 @@ export interface AssetDraftContent {
   links: string[];
   imageText?: string[];
   altText?: string | null;
+  /** Ad headlines and descriptions, where the operation's platform requires them. */
+  headlines?: string[];
+  descriptions?: string[];
 }
 
 export interface FamilyContext {
@@ -179,6 +182,9 @@ export interface SourceKindDef {
    * recorded, in which case the adapter refuses the read rather than assume a value). */
   params?: (source: { config: Record<string, any>; cursor: Record<string, any>; choice: (key: ChoiceKey) => number | null }) => Record<string, unknown>;
   toFindings?: (items: import("../providers/types").DiscoveryItem[], source: { id: string; config: Record<string, any> }, now: Date) => FindingDraft[];
+  /** For model-extracted sources: code that checks and completes each extracted finding against the raw item and the
+   * source's recorded configuration (for example a reply address allowlisted by the owner). Returning null drops it. */
+  refine?: (draft: FindingDraft, item: import("../providers/types").DiscoveryItem, source: { id: string; config: Record<string, any> }) => FindingDraft | null;
   /** For computed sources: read Overvoid's own tables (read-only) and return findings. */
   compute?: (c: import("pg").PoolClient, source: { id: string; config: Record<string, any> }, now: Date) => Promise<FindingDraft[]>;
 }

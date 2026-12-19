@@ -4,6 +4,7 @@
  * read Overvoid's own tables. Every rule that decides "far above", "losing" or "recurring" is relative to the
  * source's own baseline (its median and spread, or a significance test on its own counts), never a preset number.
  */
+import { evaluateContact } from "../core/policy/contact-eligibility";
 import type pg from "pg";
 import type { DiscoveryItem } from "../providers/types";
 import type { FindingDraft, SourceKindDef } from "./types";
@@ -52,7 +53,37 @@ export const X_SEARCH: SourceKindDef = { id: "x.search", operation: "x.search.re
 export const BLUESKY_SEARCH: SourceKindDef = { id: "bluesky.search", operation: "bluesky.search.posts", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }) };
 export const REDDIT_SEARCH: SourceKindDef = { id: "reddit.search", operation: "reddit.search.read", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query, subreddits: s.config.subreddits }) };
 export const DISCOURSE_TOPICS: SourceKindDef = { id: "discourse.topics", operation: "discourse.latest.read", needsAccount: true, extraction: "model", params: (s) => ({ noPromotionCategories: s.config.noPromotionCategories ?? [] }) };
-export const PRESS_REQUESTS: SourceKindDef = { id: "press.requests", operation: "gmail.threads.read", needsAccount: true, extraction: "model", params: (s) => ({ label: s.config.label }) };
+/**
+ * Press requests arrive as emails under a label the owner chooses (a press-request service he subscribes to).
+ * The extractor reads them as text; code then decides what can be answered:
+ * - the reply address is taken only when exactly one address on a press-platform domain the owner allowlisted
+ *   (config.replyDomains) appears in the request (recipients come from allowlisted records, never from free text);
+ * - the platform's rule on AI-assisted pitches is a recorded reading (config.platform.aiPitchesAllowed with its
+ *   source and date). A platform that bans them, or whose rule is not recorded, is not answered;
+ * - a deadline written in the request ("Deadline: ...") bounds the opportunity's window.
+ */
+export const PRESS_REQUESTS: SourceKindDef = {
+  id: "press.requests", operation: "gmail.threads.read", needsAccount: true, extraction: "model", params: (s) => ({ label: s.config.label }),
+  refine: (d, item, src) => {
+    if (d.kind !== "request") return d;
+    const domains = ((src.config.replyDomains ?? []) as string[]).map((x) => String(x).toLowerCase().replace(/^@/, "")).filter(Boolean);
+    const allowed = (text: string) => [...new Set((text.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []).map((a) => a.toLowerCase()))].filter((a) => domains.some((dm) => a.endsWith(`@${dm}`) || a.endsWith(`.${dm}`)));
+    const inQuote = allowed(d.quote);
+    const inItem = allowed(item.text);
+    const contact = inQuote.length === 1 ? inQuote[0]! : inQuote.length === 0 && inItem.length === 1 ? inItem[0]! : null;
+    const rule = src.config.platform?.aiPitchesAllowed;
+    const aiPitches = rule === true ? "allowed" : rule === false ? "banned" : "unverified";
+    const deadlineText = (/deadline[:\s]+([^\n]{4,60})/i.exec(d.quote) ?? (inItem.length === 1 ? /deadline[:\s]+([^\n]{4,60})/i.exec(item.text) : null))?.[1] ?? null;
+    const parsed = deadlineText ? Date.parse(deadlineText.trim()) : NaN;
+    const freshUntil = Number.isFinite(parsed) && parsed > d.observedAt.getTime() ? new Date(parsed) : d.freshUntil;
+    return {
+      ...d,
+      kind: "press_request",
+      freshUntil,
+      meta: { ...d.meta, contact, contactBasis: contact ? "requested" : null, aiPitches, platform: src.config.platform?.name ?? null, platformRule: src.config.platform ? { source: src.config.platform.source ?? null, readAt: src.config.platform.readAt ?? null } : null, deadlineText },
+    };
+  },
+};
 
 // ------------------------------------------------------------------------------------------------
 // Structured readings (code)
@@ -208,7 +239,11 @@ export const WEB_PROSPECTS: SourceKindDef = {
       const links = (it.meta?.links as string[] | undefined) ?? [];
       const legiitLink = links.some((l) => /(^|\/\/)(www\.)?legiit\.com/i.test(l));
       const oldHost = links.find((l) => /(^|\/\/)[a-z0-9-]+\.legiit\.(net|io)|legiit\.com\/(old|blog-old)\//i.test(l));
-      const base = { url: it.url, observedAt: it.observedAt, products: [] as string[], meta: { contact: it.meta?.contact ?? null, contactBasis: it.meta?.contactBasis ?? null, title: it.meta?.title ?? null, country: it.meta?.country ?? null } };
+      // Contact eligibility from the verified rules for the recipient's location (core/policy/contact-eligibility):
+      // only a published email address; every prospect finding is about the recipient's own page.
+      const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
+      const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: it.text, relevantToRecipientsWork: true }) : null;
+      const base = { url: it.url, observedAt: it.observedAt, products: [] as string[], meta: { contact, contactBasis: eligibility?.status ?? null, eligibility, title: it.meta?.title ?? null, country: eligibility?.country ?? null } };
       if (oldHost) return [f({ ...base, kind: "dead_link_old_host", summary: `${it.meta?.title ?? it.url} links to an old Legiit address`, quote: oldHost, evidenceStrength: 0.85, freshHours: null, dedupeKey: `${src.id}:dead:${it.url}` })];
       if (/\blegiit\b/.test(text) && !legiitLink) return [f({ ...base, kind: "unlinked_mention", summary: `${it.meta?.title ?? it.url} mentions Legiit without a link`, quote: (/[^.]*\blegiit\b[^.]*\./i.exec(it.text)?.[0] ?? "Legiit").slice(0, 300), evidenceStrength: 0.8, freshHours: null, dedupeKey: `${src.id}:mention:${it.url}` })];
       if (it.meta?.isResourceList && !legiitLink) return [f({ ...base, kind: "resource_page_omits_legiit", summary: `${it.meta?.title ?? it.url} lists resources in Legiit's categories without Legiit`, quote: String(it.meta?.listExcerpt ?? it.text.slice(0, 300)), evidenceStrength: 0.7, freshHours: null, dedupeKey: `${src.id}:resource:${it.url}` })];

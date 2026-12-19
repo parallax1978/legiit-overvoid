@@ -76,6 +76,8 @@ export async function runScenario1(o: S1Options): Promise<S1Result> {
   await h.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-x', '02-research-listening', 'x.search', 'x', 'x-legiit', '{"query":"hire seo"}', $1)`, [now]);
   await h.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-web', '15-outreach', 'web.prospects', 'outreach', null, $1, $2)`, [{ urls: exp.prospects.map((p) => p.pageUrl) }, now]);
   // The YouTube channel's own source is created by the source sync from the grant; nothing to add by hand.
+  // The sender identity the owner records at setup (dashboard setting outreach.sender).
+  await h.su(`insert into ov.settings (key, value) values ('outreach.sender', $1)`, [exp.sender]);
   await h.su(`insert into ov.alert_destinations (id, kind, secret_ref) values ('owner-alerts', 'webhook', 'alert:owner-alerts')`);
   const choice = (key: ChoiceKey, scope: string, value: unknown) =>
     h.deps.db.tx("ov_learning", (c) =>

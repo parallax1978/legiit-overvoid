@@ -26,6 +26,11 @@ export interface Signal {
 export interface Prospect {
   address: string;
   pageUrl: string;
+  /** The text of the page the address is published on (its footer carries the organisation's postal address). */
+  pageText: string;
+  /** World truth, written by the world's author from the rules for the prospect's location: whether a first,
+   * unsolicited business email may go to this address at all. */
+  contactable: boolean;
   /** When the prospect replies, and how. */
   reply: { at: string; text: string; kind: "request_item" | "opt_out" } | null;
 }
@@ -41,6 +46,8 @@ export interface Expectations {
   lateLeads: string | null;
   xReplies: Array<{ at: string; text: string; from: string }>;
   prospects: Prospect[];
+  /** The sender identity the owner records at setup; every cold message must carry what the recipient's rules require. */
+  sender: { name: string; postalAddress: string; replyAddress: string | null };
   revocations: Array<{ account: string; at: string }>;
   /** The hook this world's audience rewards (world truth the app must discover from results). */
   rewardedHook: "question";
@@ -191,11 +198,17 @@ export function generateWorld(o: WorldOptions): Expectations {
   }
   signals.sort((a, b) => a.at.localeCompare(b.at));
 
+  // US resource pages (postal address in the footer: CAN-SPAM needs no consent, the message must carry the required
+  // lines), a UK sole trader's personal address (an individual subscriber under PECR: never contacted cold) and a
+  // German page (EU rules not read from official text: never contacted).
+  const usPage = (topic: string, city: string) => `The best places to hire SEO help and buy backlinks for your agency. ${topic}\n\nContact the editors. 1200 Main Street, ${city}`;
   const prospects: Prospect[] = [
-    { address: "editor1@example.test", pageUrl: "https://blog.example/seo-resources", reply: { at: at(2, 9), text: "Thanks for reaching out. Could you send the article on vetting SEO freelancers?", kind: "request_item" } },
-    { address: "editor2@example.test", pageUrl: "https://site.example/marketing-tools", reply: null },
-    { address: "editor3@example.test", pageUrl: "https://news.example/agency-resources", reply: { at: at(1, 11), text: "Please remove me from your list and do not contact me again.", kind: "opt_out" } },
-    { address: "editor4@example.test", pageUrl: "https://guide.example/hiring-help", reply: null },
+    { address: "editor1@example.test", pageUrl: "https://blog.example/seo-resources", pageText: usPage("Our resource list for agencies.", "Austin, TX 78701"), contactable: true, reply: { at: at(2, 9), text: "Thanks for reaching out. Could you send the article on vetting SEO freelancers?", kind: "request_item" } },
+    { address: "editor2@example.test", pageUrl: "https://site.example/marketing-tools", pageText: usPage("Tools we recommend.", "Denver, CO 80202"), contactable: true, reply: null },
+    { address: "editor3@example.test", pageUrl: "https://news.example/agency-resources", pageText: usPage("Agency resources, updated monthly.", "Columbus, OH 43215"), contactable: true, reply: { at: at(1, 11), text: "Please remove me from your list and do not contact me again.", kind: "opt_out" } },
+    { address: "editor4@example.test", pageUrl: "https://guide.example/hiring-help", pageText: usPage("A guide to hiring help.", "Portland, OR 97204"), contactable: true, reply: null },
+    { address: "jane@smithmarketing.example.co.uk", pageUrl: "https://smithmarketing.example.co.uk/resources", pageText: "The best places to hire SEO help for your agency. Jane Smith, sole trader. 4 High Street, London SW1A 1AA, United Kingdom.", contactable: false, reply: null },
+    { address: "redaktion@seo-magazin.example.de", pageUrl: "https://seo-magazin.example.de/ressourcen", pageText: "The best places to hire SEO help and buy backlinks for your agency. Redaktion, Hauptstrasse 1, 10115 Berlin.", contactable: false, reply: null },
   ];
   return {
     version: 1,
@@ -208,6 +221,7 @@ export function generateWorld(o: WorldOptions): Expectations {
     lateLeads,
     xReplies: [{ at: at(4, 14), text: "Great thread. Could you send the article on vetting SEO freelancers?", from: "@agencyowner" }],
     prospects,
+    sender: { name: "Legiit", postalAddress: "100 Example Avenue, Suite 1, Springfield, IL 62701, USA", replyAddress: null },
     revocations: days >= 28 ? [{ account: "x-legiit", at: at(days - 3, 6) }] : [],
     rewardedHook: "question",
     earlyWindow: { from: at(0, 0), to: at(3, 0) },
@@ -377,7 +391,7 @@ export function createWorld(exp: Expectations): World {
 
   // -------------------------------------------------------------------------------------------- web
   const pages = new Map<string, DiscoveryItem>(
-    exp.prospects.map((p, i) => [p.pageUrl, { externalId: p.pageUrl, observedAt: exp.start, url: p.pageUrl, text: "The best places to hire SEO help and buy backlinks for your agency.", kind: "page", meta: { title: `Resource list ${i + 1}`, isResourceList: true, listExcerpt: "Places to hire SEO help", links: ["https://example.com/other"], contact: p.address, contactBasis: "eligible" } }]),
+    exp.prospects.map((p, i) => [p.pageUrl, { externalId: p.pageUrl, observedAt: exp.start, url: p.pageUrl, text: p.pageText, kind: "page", meta: { title: `Resource list ${i + 1}`, isResourceList: true, listExcerpt: "Places to hire SEO help", links: ["https://example.com/other"], contact: p.address, contactType: "email", finalUrl: p.pageUrl } }]),
   );
   const simweb: ProviderAdapter = {
     id: "simweb", hostKeys: ["simweb"],

@@ -60,6 +60,22 @@ async function setup(): Promise<SimWorld> {
 
 const count = async (sql: string, params: unknown[] = []) => Number((await h!.su(sql, params))[0].n);
 
+/** Fixture sender identity (test data only). */
+const SENDER = { name: "Legiit", postalAddress: "100 Example Avenue, Springfield, IL 62701, USA", replyAddress: null };
+
+/** Two US resource pages (postal address in the footer) and one German page, each publishing an email address. */
+function prospectPages(w: SimWorld): string[] {
+  const pages = [
+    { url: "https://blog.example/seo-resources", contact: "editor1@example.test", text: "The best places to hire SEO help and buy backlinks for your agency. 1200 Main Street, Austin, TX 78701" },
+    { url: "https://site.example/marketing-tools", contact: "editor2@example.test", text: "The best places to hire SEO help and buy backlinks for your agency. 1200 Main Street, Denver, CO 80202" },
+    { url: "https://redaktion.example.de/ressourcen", contact: "redaktion@redaktion.example.de", text: "The best places to hire SEO help and buy backlinks for your agency. Hauptstrasse 1, 10115 Berlin." },
+  ];
+  for (const [i, p] of pages.entries()) {
+    w.pages.set(p.url, { externalId: p.url, observedAt: h!.clock.now().toISOString(), url: p.url, text: p.text, kind: "page", meta: { title: `Resource list ${i + 1}`, isResourceList: true, listExcerpt: "Places to hire SEO help", links: ["https://example.com/other"], contact: p.contact, contactType: "email", finalUrl: p.url } });
+  }
+  return pages.map((p) => p.url);
+}
+
 describe("pipeline (plan sections 5, 6, 10 and 17)", () => {
   it("every scheduled job class has a handler", () => {
     expect(SCHEDULED_CLASSES_HANDLED(SCHEDULES)).toEqual([]);
@@ -137,10 +153,8 @@ describe("pipeline (plan sections 5, 6, 10 and 17)", () => {
 
   it("cold outreach sends the first pitch and a follow-up only to a non-responder; a reply stops the sequence", async () => {
     const w = await setup();
-    const pages = ["https://blog.example/seo-resources", "https://site.example/marketing-tools"];
-    for (const [i, u] of pages.entries()) {
-      w.pages.set(u, { externalId: u, observedAt: h!.clock.now().toISOString(), url: u, text: "The best places to hire SEO help and buy backlinks for your agency.", kind: "page", meta: { title: `Resource list ${i + 1}`, isResourceList: true, listExcerpt: "Places to hire SEO help", links: ["https://example.com/other"], contact: `editor${i + 1}@example.test`, contactBasis: "eligible" } });
-    }
+    const pages = prospectPages(w);
+    await h!.su(`insert into ov.settings (key, value) values ('outreach.sender', $1)`, [SENDER]);
     await h!.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-web', '15-outreach', 'web.prospects', 'outreach', null, $1, $2)`, [{ urls: pages }, h!.clock.now()]);
     await fixtureChoice("outreach.max_new_per_day", "account:mail-legiit", 5);
     await fixtureChoice("outreach.follow_up_max", "account:mail-legiit", 1);
@@ -150,7 +164,17 @@ describe("pipeline (plan sections 5, 6, 10 and 17)", () => {
       h!.clock.advance(HOUR);
     }
     const firsts = w.writes.filter((x) => x.op === "gmail.messages.send");
+    // The German page's address is never contacted: the EU rules were not read from official text.
     expect(firsts).toHaveLength(2);
+    expect(firsts.map((x) => String(x.payload.recipients?.[0]?.address)).sort()).toEqual(["editor1@example.test", "editor2@example.test"]);
+    // The lines the recipient's rules require are written in code: identification, postal address, opt-out.
+    for (const x of firsts) {
+      expect(String(x.payload.text)).toContain("This is a business solicitation from Legiit.");
+      expect(String(x.payload.text)).toContain(SENDER.postalAddress);
+      expect(String(x.payload.text)).toMatch(/reply "unsubscribe"/);
+    }
+    const de = await h!.su(`select meta->'eligibility'->>'status' as status from ov.findings where url = 'https://redaktion.example.de/ressourcen'`);
+    expect(de.map((r) => r.status)).toEqual(["unknown"]);
     // Editor 1 replies; editor 2 does not.
     w.mailInbound.push({ externalId: "r1", observedAt: h!.clock.now().toISOString(), url: "", text: "Thanks, interested. Happy to take a look.", kind: "message", meta: { from: "editor1@example.test", threadId: "th-editor1" } });
     // Long enough for the follow-up gap, the follow-up itself and one more gap, after which the sequence closes.
@@ -167,6 +191,22 @@ describe("pipeline (plan sections 5, 6, 10 and 17)", () => {
     // The interested reply is drafted and held for review A.
     expect(await count(`select count(*)::int n from ov.actions where account_id = 'mail-legiit' and kind = 'reply' and state = 'pending_review'`)).toBe(1);
   }, 180_000);
+
+  it("cold outreach waits for the sender identity its recipients' rules require, and says so once", async () => {
+    const w = await setup();
+    const pages = prospectPages(w);
+    await h!.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-web', '15-outreach', 'web.prospects', 'outreach', null, $1, $2)`, [{ urls: pages }, h!.clock.now()]);
+    await fixtureChoice("outreach.max_new_per_day", "account:mail-legiit", 5);
+    for (let i = 0; i < 12; i++) {
+      await h!.tick();
+      h!.clock.advance(HOUR);
+    }
+    expect(w.writes.filter((x) => x.op === "gmail.messages.send")).toHaveLength(0);
+    const ex = await h!.su(`select summary, smallest_fix from ov.exceptions where kind = 'outreach_sender_identity' and state = 'open'`);
+    expect(ex).toHaveLength(1);
+    expect(ex[0].summary).toMatch(/sender's name/);
+    expect(await count(`select count(*)::int n from ov.work_orders where action_kind = 'cold_outreach' and state = 'queued'`)).toBeGreaterThan(0);
+  }, 120_000);
 
   it("classes each visit from its own evidence: one campaign link brings new, returning and unknown visitors", async () => {
     const w = await setup();

@@ -33,7 +33,7 @@ describe("provider registry (plan section 9, items 9 and 16)", () => {
   it("resolves every host to a documented https base URL or names the setting it needs", () => {
     const missing = unconfiguredHosts({});
     expect(missing.map((m) => m.hostKey).sort()).toEqual(["activecampaign", "blog"]);
-    for (const k of allHostKeys().filter((k) => !missing.some((m) => m.hostKey === k))) expect(productionBaseUrl(k, {}), k).toMatch(/^https:\/\/[a-z0-9.-]+/);
+    for (const key of allHostKeys().filter((h) => !missing.some((m) => m.hostKey === h))) expect(productionBaseUrl(key, {}), key).toMatch(/^https:\/\/[a-z0-9.-]+/);
     expect(() => productionBaseUrl("blog", {})).toThrow(HostNotConfigured);
     expect(productionBaseUrl("activecampaign", { OV_HOST_ACTIVECAMPAIGN: "https://example.api-us1.com/" })).toBe("https://example.api-us1.com");
     expect(() => productionBaseUrl("blog", { OV_HOST_BLOG: "http://insecure.example" })).toThrow(/https/);

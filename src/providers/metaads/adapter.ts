@@ -678,6 +678,13 @@ export const metaAdsAdapter: ProviderAdapter = {
   hostKeys: [HOST],
   operations: META_ADS_OPERATIONS,
 
+  // The launch planner without the network: the Page, EU payor and beneficiary, objective, placements and creative.
+  async preflight(input) {
+    if (input.operation !== OP_CREATE) return null;
+    const r = await planLaunch(input.payload, input.actionKey, input.now);
+    return "class" in r ? r : null;
+  },
+
   async execute(ctx, input): Promise<ExecuteResult> {
     const spec = META_ADS_OPERATIONS.find((o) => o.id === input.operation);
     if (!spec || spec.isRead) return { outcome: "failed", failure: deny(`unknown write operation ${input.operation}`) };

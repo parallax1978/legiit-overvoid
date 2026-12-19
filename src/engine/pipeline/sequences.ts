@@ -38,8 +38,8 @@ export async function openSequence(
     const row = await one(
       c,
       `insert into ov_contacts.contacts (email, name, source, eligibility) values (lower($1), $2, $3, $4)
-       on conflict (email) do update set name = coalesce(ov_contacts.contacts.name, excluded.name) returning id`,
-      [r.address, r.name ?? wo.meta?.contactName ?? null, String(wo.meta?.pageUrl ?? `work_order:${wo.id}`), { status: "eligible", basis: "finding contact basis recorded at intake", checkedAt: now.toISOString() }],
+       on conflict (email) do update set name = coalesce(ov_contacts.contacts.name, excluded.name), eligibility = excluded.eligibility returning id`,
+      [r.address, r.name ?? wo.meta?.contactName ?? null, String(wo.meta?.pageUrl ?? `work_order:${wo.id}`), { ...(wo.meta?.eligibility ?? { status: "unknown", reasons: ["no eligibility evaluation recorded"] }), checkedAt: now.toISOString() }],
     );
     contactId = row!.id;
   }
@@ -143,6 +143,8 @@ async function stepOne(c: pg.PoolClient, id: string, now: Date, env: "production
       // recipients covers it; any change to the pitch needs his fresh approval.
       pitch: s.meta?.pitch ?? null,
       proposesChris: !!s.meta?.pitch,
+      // The recipient's evaluated rule travels with the follow-up so it carries the same required lines.
+      eligibility: wo.meta?.eligibility ?? null,
     },
   };
   await createWorkOrders(c, opp, [draft], false, now);

@@ -26,7 +26,7 @@ const DEST = "https://legiit.com/categories/seo";
 const R = { summary: "test double", automated: "allowed" as const, conditions: [], sources: [] };
 
 /** A deterministic ads double at the external boundary, with a ledger of every write. */
-function adsDouble() {
+function adsDouble(opts: { preflight?: ProviderAdapter["preflight"] } = {}) {
   const writes: Array<{ op: string; key: string; payload: any; id: string }> = [];
   const metrics = new Map<string, Record<string, number | null>>();
   const ops: OperationSpec[] = [
@@ -54,6 +54,7 @@ function adsDouble() {
     async probe() {
       return { ok: true, detail: "ok" };
     },
+    ...(opts.preflight ? { preflight: opts.preflight } : {}),
   };
   return { adapter, writes, metrics };
 }
@@ -64,8 +65,8 @@ async function choice(key: ChoiceKey, scope: string, value: unknown) {
   );
 }
 
-async function setup() {
-  const ads = adsDouble();
+async function setup(opts: { preflight?: ProviderAdapter["preflight"] } = {}) {
+  const ads = adsDouble(opts);
   h = await harness({ adapters: [ads.adapter], handlers: coreHandlers, model: createModelDouble(), certify: true });
   const owner = await fixtureAccount(h.t.su, "gads", "legiit", "google_ads", "simads", ["googleads.campaigns.create", "googleads.campaigns.pause", "googleads.reporting.read"]);
   await h.su(`update ov.accounts set meta = '{"currency":"USD"}' where id = 'gads'`);
@@ -191,6 +192,39 @@ describe("paid path (OD-27)", () => {
     expect(Number(after.spend_minor)).toBe(12_000);
     // Only the managed campaign was touched; no further create happened.
     expect(ads.writes.filter((w) => w.op === "googleads.campaigns.create")).toHaveLength(1);
+  }, 120_000);
+
+  it("a version the platform would refuse is never offered for approval; it is rebuilt once the account setting is recorded", async () => {
+    const seen: any[] = [];
+    // The double's own platform check: a launch needs an account setting recorded at connection.
+    const { ads, approver } = await setup({
+      preflight: async (input) => {
+        seen.push(input.payload);
+        return input.payload.googleAds?.loginCustomerId ? null : { class: "setup_required", message: "the launch request needs googleAds.loginCustomerId" };
+      },
+    });
+    await run(6);
+    const p = (await h!.su(`select * from ov.paid_proposals where kind = 'campaign'`))[0];
+    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [p.id, { amountMinor: 50_000 }, approver]), { "ov.actor_user_id": approver });
+    await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${p.id}:1`, { proposalId: p.id }, h!.clock.now()]));
+    await run(3);
+    // Checked on the exact request (approved terms included), refused: no version, no launch action, no decision item.
+    expect(seen.at(-1).approved).toMatchObject({ maxTotalMinor: 50_000, sharedBudget: false, currency: "USD" });
+    const blocked = (await h!.su(`select needs, state_reason, current_version_id from ov.paid_proposals where id = $1`, [p.id]))[0];
+    expect(blocked.needs).toEqual(["setup"]);
+    expect(blocked.state_reason).toMatch(/loginCustomerId/);
+    expect(blocked.current_version_id).toBeNull();
+    expect(await h!.su(`select count(*)::int n from ov.actions where kind = 'paid_launch'`)).toEqual([{ n: 0 }]);
+    expect(await h!.su(`select count(*)::int n from ov.exceptions where kind = 'paid_setup' and scope = 'account:gads' and state = 'open'`)).toEqual([{ n: 1 }]);
+    // The operator records the setting on the account; the version is rebuilt with the stated amount and waits.
+    await h!.su(`update ov.accounts set meta = meta || '{"googleAds":{"loginCustomerId":"1234567890"}}' where id = 'gads'`);
+    await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${p.id}:2`, { proposalId: p.id }, h!.clock.now()]));
+    await run(3);
+    const launch = (await h!.su(`select state, payload from ov.actions where kind = 'paid_launch'`))[0];
+    expect(launch.state).toBe("pending_review");
+    expect(launch.payload.request.googleAds).toEqual({ loginCustomerId: "1234567890" });
+    expect(ads.writes).toHaveLength(0);
+    expect(await h!.su(`select count(*)::int n from ov.exceptions where kind = 'paid_setup' and state = 'open'`)).toEqual([{ n: 0 }]);
   }, 120_000);
 
   it("refuses a pause that could move spend elsewhere, and a pause naming another campaign", async () => {

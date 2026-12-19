@@ -31,6 +31,7 @@ import { canonicalJson } from "../../core/canonical";
 import { enforcedCap, isSafeReduction } from "../../core/money";
 import type { ActionKind, ChannelId, EvidenceClass, SpendEffect } from "../../core/types";
 import { createHash } from "node:crypto";
+import type { FailureInfo } from "../../core/recovery";
 
 type Choices = Awaited<ReturnType<typeof loadChoices>>;
 type Env = "production" | "other";
@@ -56,6 +57,34 @@ export function opFor(deps: Pick<Deps, "providers">, channel: string, want: { ki
 // ---------------------------------------------------------------------------------------------------------------
 // Drafting
 
+/**
+ * The ads adapter's own check of an exact launch request, run before a version is offered for approval: a version
+ * the platform would refuse (a missing Facebook Page, EU ads without payer and beneficiary, creative outside the
+ * platform's limits) is never put in front of a person. Pure: no provider call.
+ */
+export type Preflight = (operation: string, request: Record<string, any>, actionKey: string) => Promise<FailureInfo | null>;
+export function preflightFrom(deps: Pick<Deps, "providers">, now: Date): Preflight {
+  return async (operation, request, actionKey) => {
+    const r = deps.providers.op(operation);
+    return r?.adapter.preflight ? r.adapter.preflight({ operation, payload: request, actionKey, now }) : null;
+  };
+}
+
+/** Platform settings recorded on the ads account at connection (never invented): sent with the launch request. */
+function platformSettings(channel: string, meta: Record<string, any> | null | undefined): Record<string, unknown> {
+  if (channel === "meta_ads") {
+    const m = meta?.metaAds ?? {};
+    const keep = ["pageId", "dsaPayor", "dsaBeneficiary", "locales", "specialAdCategories", "callToAction", "imageHash", "picture", "creativeFeaturesOptIn"];
+    return { metaAds: Object.fromEntries(keep.filter((k) => m[k] !== undefined && m[k] !== null).map((k) => [k, m[k]])) };
+  }
+  if (channel === "google_ads") {
+    const g = meta?.googleAds ?? {};
+    const keep = ["matchType", "loginCustomerId"];
+    return { googleAds: Object.fromEntries(keep.filter((k) => g[k] !== undefined && g[k] !== null).map((k) => [k, g[k]])) };
+  }
+  return {};
+}
+
 export interface PaidDraftInput {
   wo: any;
   /** The action payload produce built (text, creative, links, ctas, seller subject, request, ...). */
@@ -66,11 +95,13 @@ export interface PaidDraftInput {
   choices: Choices;
   now: Date;
   env: Env;
+  preflight: Preflight;
 }
 
 export type PaidDraftResult =
   | { kind: "action"; actionId: string; proposalId: string; versionId: string }
   | { kind: "needs"; proposalId: string; needs: string[] }
+  | { kind: "blocked"; proposalId: string; reason: string }
   | { kind: "merged"; into: string }
   | { kind: "list_full"; open: number; max: number };
 
@@ -130,7 +161,7 @@ export async function draftPaidProposal(c: pg.PoolClient, i: PaidDraftInput): Pr
   const locations: string[] | null = wo.meta?.country ? [String(wo.meta.country)] : Array.isArray(wo.meta?.locations) && wo.meta.locations.length ? wo.meta.locations : null;
 
   const startsAt = new Date(Math.max(now.getTime(), i.sendAt.getTime()));
-  const spec = paidSpec(wo, payload, { locations, startsAt, runDays });
+  const spec = paidSpec(wo, payload, { locations, startsAt, runDays, accountMeta: acct?.meta ?? null });
   const evidence = {
     basedOn: wo.meta?.basedOn ?? null,
     organic: wo.meta?.organic ?? null,
@@ -161,12 +192,13 @@ export async function draftPaidProposal(c: pg.PoolClient, i: PaidDraftInput): Pr
 
   const reserve = reserveShare ?? 0;
   const maxTotal = Math.ceil((cpc!.cpcMinor * minSample!) / (1 - reserve));
-  const v = await newVersion(c, p.id, { draft, maxTotalMinor: maxTotal, reserveMinor: Math.floor(maxTotal * reserve), currency: currency!, locations: locations!, runDays: runDays!, now });
+  const v = await newVersion(c, p.id, { draft, maxTotalMinor: maxTotal, reserveMinor: Math.floor(maxTotal * reserve), currency: currency!, locations: locations!, runDays: runDays!, now, preflight: i.preflight });
+  if ("blocked" in v) return { kind: "blocked", proposalId: p.id, reason: v.blocked.message };
   return { kind: "action", proposalId: p.id, versionId: v.versionId, actionId: v.actionId };
 }
 
 /** The exact campaign a version proposes (amounts and dates are added per version). */
-function paidSpec(wo: any, payload: Record<string, any>, o: { locations: string[] | null; startsAt: Date; runDays: number | null }) {
+function paidSpec(wo: any, payload: Record<string, any>, o: { locations: string[] | null; startsAt: Date; runDays: number | null; accountMeta: Record<string, any> | null }) {
   const req = payload.request ?? {};
   const sentences = String(payload.text ?? "").split(/(?<=[.!?])\s+/).map((s: string) => s.trim()).filter(Boolean);
   return {
@@ -177,13 +209,18 @@ function paidSpec(wo: any, payload: Record<string, any>, o: { locations: string[
       form: wo.form,
       headline: payload.title ?? null,
       text: payload.text,
-      headlines: [payload.title, ...sentences].filter((s): s is string => !!s),
-      descriptions: sentences,
+      // The platform's own creative (for a responsive search ad: its headlines and descriptions) when the copy
+      // carries it; otherwise the headline and the sentences of the text.
+      headlines: Array.isArray(payload.ad?.headlines) ? payload.ad.headlines : [payload.title, ...sentences].filter((s): s is string => !!s),
+      descriptions: Array.isArray(payload.ad?.descriptions) ? payload.ad.descriptions : sentences,
     },
     targeting: {
       intents: wo.audience?.intents ?? [],
       locations: o.locations,
-      languages: [String(wo.meta?.locale ?? "en").slice(0, 2)],
+      // What the platform will actually target: a Search campaign targets the copy's language; a Meta ad set
+      // targets languages only through the locales recorded on the account (otherwise every language).
+      languages: wo.channel === "meta_ads" ? [] : [String(wo.meta?.locale ?? "en").slice(0, 2)],
+      ...(wo.channel === "meta_ads" && Array.isArray(o.accountMeta?.metaAds?.locales) && o.accountMeta.metaAds.locales.length ? { locales: o.accountMeta.metaAds.locales } : {}),
       keywords: Array.isArray(wo.meta?.keywords) ? wo.meta.keywords : [],
       expansion: { lookalike: false, broadMatch: false, interestExpansion: false },
     },
@@ -200,7 +237,7 @@ function paidSpec(wo: any, payload: Record<string, any>, o: { locations: string[
  * edit always needs a fresh approval; a launched proposal cannot get a new version (a restart, increase or extension
  * is a new proposal).
  */
-export async function newVersion(c: pg.PoolClient, proposalId: string, v: { draft: any; maxTotalMinor: number; reserveMinor: number; currency: string; locations: string[]; runDays: number; now: Date }): Promise<{ versionId: string; actionId: string }> {
+export async function newVersion(c: pg.PoolClient, proposalId: string, v: { draft: any; maxTotalMinor: number; reserveMinor: number; currency: string; locations: string[]; runDays: number; now: Date; preflight: Preflight }): Promise<{ versionId: string; actionId: string } | { blocked: FailureInfo }> {
   const prop = await one(c, `select * from ov.paid_proposals where id = $1 for update`, [proposalId]);
   if (!prop) throw new Error("no such proposal");
   if (!["draft", "waiting", "approved"].includes(prop.state)) throw new Error(`a ${prop.state} proposal cannot get a new version`);
@@ -210,6 +247,25 @@ export async function newVersion(c: pg.PoolClient, proposalId: string, v: { draf
   const spec = { ...d.spec, targeting: { ...d.spec.targeting, locations: v.locations }, schedule: { startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() } };
   const cap = enforcedCap(v.maxTotalMinor, v.reserveMinor);
   const n = Number((await one(c, `select coalesce(max(version), 0) + 1 as n from ov.paid_proposal_versions where proposal_id = $1`, [proposalId]))!.n);
+  const acct = await one(c, `select meta from ov.accounts where id = $1`, [d.accountId]);
+  const request = {
+    ...d.payload.request,
+    ...platformSettings(d.channel, acct?.meta),
+    campaign: spec,
+    approved: { totalBudgetMinor: cap, maxTotalMinor: v.maxTotalMinor, reserveMinor: v.reserveMinor, currency: v.currency, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), sharedBudget: false, portfolioBidding: false, bidding: spec.bidding, placements: spec.placements, locations: spec.targeting.locations },
+  };
+  // The platform's own rules, checked on the exact request before anyone is asked to approve it.
+  const actionKey = `paid:${proposalId}:v${n}`;
+  const refused = await v.preflight(d.operation, request, actionKey);
+  if (refused) {
+    const need = refused.class === "setup_required" ? "setup" : refused.class === "content_defect" ? "terms" : "platform";
+    await c.query(`update ov.paid_proposals set needs = $2, state_reason = $3, updated_at = $4 where id = $1`, [proposalId, [need], `the platform would refuse this version: ${refused.message}`, v.now]);
+    if (refused.class === "setup_required") {
+      await openException(c, { kind: "paid_setup", scope: `account:${d.accountId}`, summary: `Paid proposals on ${d.channel} wait for account setup: ${refused.message}`, tried: [proposalId], ifNoAnswer: "Proposals for this ads account stay drafts and are not offered for approval; everything else continues.", smallestFix: "Record the missing setting on the ads account in the dashboard (Connections)." });
+    }
+    return { blocked: refused };
+  }
+  await resolveException(c, "paid_setup", `account:${d.accountId}`, v.now);
   const hash = sha({ spec, max: v.maxTotalMinor, reserve: v.reserveMinor, currency: v.currency, startsAt, endsAt });
   const ver = await one(
     c,
@@ -227,17 +283,13 @@ export async function newVersion(c: pg.PoolClient, proposalId: string, v: { draf
     proposal: { version: n, summary, spec, maxTotalMinor: v.maxTotalMinor, reserveMinor: v.reserveMinor, enforcedCapMinor: cap, currency: v.currency, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), evidence: d.evidence },
     // The money this action commits, stated exactly (policy: a purchase approval is required whatever else applies).
     financial: { commits: true, description: summary, amountMinor: v.maxTotalMinor, currency: v.currency },
-    request: {
-      ...d.payload.request,
-      campaign: spec,
-      approved: { totalBudgetMinor: cap, maxTotalMinor: v.maxTotalMinor, reserveMinor: v.reserveMinor, currency: v.currency, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), sharedBudget: false, portfolioBidding: false, bidding: spec.bidding, placements: spec.placements, locations: spec.targeting.locations },
-    },
+    request,
     title: d.payload.title,
     text: d.payload.text,
     decisionItemKey: `paid:${proposalId}`,
   };
   const res = await createAction(c, {
-    actionKey: `paid:${proposalId}:v${n}`,
+    actionKey,
     workOrderId: d.workOrderId,
     assetVersionId: d.assetVersionId,
     channel: d.channel,
@@ -273,15 +325,21 @@ export const paidVersionHandler: Handler = async (ctx) => {
     const acct = await one(c, `select meta from ov.accounts where id = $1`, [p.account_id]);
     const currency = (typeof r.currency === "string" && /^[A-Z]{3}$/.test(r.currency) ? r.currency : null) ?? acct?.meta?.currency ?? null;
     const locations: string[] | null = Array.isArray(r.locations) && r.locations.length ? r.locations.map(String) : p.draft?.spec?.targeting?.locations ?? null;
-    const amount = Number(r.amountMinor);
+    // The amount a person states, else the one the account's own cost-per-click evidence gave (a version rebuilt
+    // after an account setting was recorded keeps its evidence-based amount).
+    const evidenced = p.draft?.evidence?.costPerClick && p.draft?.evidence?.sample?.clicks ? Math.ceil((Number(p.draft.evidence.costPerClick.minor) * Number(p.draft.evidence.sample.clicks)) / (1 - reserveShare)) : NaN;
+    const stated = Number(r.amountMinor);
+    const amount = Number.isInteger(stated) && stated > 0 ? stated : evidenced;
     const missing = [!(Number.isInteger(amount) && amount > 0) && "amount", !currency && "currency", !locations && "locations", runDays === null && "schedule"].filter(Boolean) as string[];
     if (missing.length) {
       await c.query(`update ov.paid_proposals set needs = $2, updated_at = $3 where id = $1`, [id, missing, now]);
       return { kind: "done", result: { needs: missing } };
     }
-    const draft = { ...p.draft, evidence: { ...p.draft.evidence, amount: { minor: amount, source: "stated by a person in the dashboard", by: p.requested_by } } };
-    const v = await newVersion(c, id, { draft, maxTotalMinor: amount, reserveMinor: Math.floor(amount * reserveShare), currency: currency!, locations: locations!, runDays: runDays!, now });
+    const amountEvidence = amount === stated ? { minor: amount, source: "stated by a person in the dashboard", by: p.requested_by } : { minor: amount, source: "this ads account's cost per click times the learning sample (as drafted)" };
+    const draft = { ...p.draft, evidence: { ...p.draft.evidence, amount: amountEvidence } };
     await c.query(`update ov.paid_proposals set draft = $2 where id = $1`, [id, draft]);
+    const v = await newVersion(c, id, { draft, maxTotalMinor: amount, reserveMinor: Math.floor(amount * reserveShare), currency: currency!, locations: locations!, runDays: runDays!, now, preflight: preflightFrom(ctx.deps, now) });
+    if ("blocked" in v) return { kind: "done", result: { blocked: v.blocked.message } };
     return { kind: "done", result: v };
   });
 };

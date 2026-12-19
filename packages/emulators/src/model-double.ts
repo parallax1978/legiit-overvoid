@@ -169,7 +169,19 @@ const RESPONDERS: Record<string, (input: any) => unknown> = {
     if (b.maxChars !== null && b.destinationUrl && !text.includes(b.destinationUrl) && b.maxChars > b.destinationUrl.length + 10) {
       text = text.slice(0, b.maxChars - b.destinationUrl.length - 1).replace(/\s+\S*$/, "") + " " + b.destinationUrl;
     }
-    return { title: b.form === "article" || b.form === "video" ? b.angle.slice(0, 120) : b.form === "search_campaign" || b.form === "social_campaign" ? b.angle.replace(/^Paid test of a proven angle: /, "").slice(0, 30).replace(/\s+\S*$/, "") : null, text, altText: b.form === "image_post" ? b.angle.slice(0, 200) : null, factIds: facts.map((f) => f.id), hashtags: [] };
+    // Ad creative within the platform's counts and lengths, written from the angle and the verified facts only.
+    const ad = b.ad as null | undefined | { headlines: { min: number; max: number; maxChars: number }; descriptions: { min: number; max: number; maxChars: number } };
+    const fit = (s: string, n: number) => {
+      const t = s.replace(/[.?!]+$/, "").trim();
+      return [...t].length <= n ? t : [...t].slice(0, n).join("").replace(/\s+\S*$/, "").trim();
+    };
+    const extra = ad ? (() => {
+      const topicAd = topic.replace(/^Paid test of a proven angle: /, "");
+      const hs = [...new Set([topicAd, ...facts.map((x) => x.statement), "Compare providers on Legiit", "Hire help that fits your brief", "Browse buyer reviews first"].map((x) => fit(x, ad.headlines.maxChars)).filter((x) => x.length > 0))].slice(0, ad.headlines.max);
+      const ds = [...new Set([`${topicAd}.`, ...facts.map((x) => x.statement), "Find the service you need and hire with confidence on Legiit."].map((x) => fit(x, ad.descriptions.maxChars)).filter((x) => x.length > 0))].slice(0, ad.descriptions.max);
+      return { headlines: hs, descriptions: ds };
+    })() : {};
+    return { ...extra, title: b.form === "article" || b.form === "video" ? b.angle.slice(0, 120) : b.form === "search_campaign" || b.form === "social_campaign" ? b.angle.replace(/^Paid test of a proven angle: /, "").slice(0, 30).replace(/\s+\S*$/, "") : null, text, altText: b.form === "image_post" ? b.angle.slice(0, 200) : null, factIds: facts.map((f) => f.id), hashtags: [] };
   },
   designer(i) {
     return { layout: "list", headline: String(i.headline).slice(0, 90), sub: null, bullets: (i.facts as Array<{ statement: string }>).slice(0, 3).map((f) => f.statement.slice(0, 80)), factIds: (i.facts as Array<{ id: string }>).slice(0, 3).map((f) => f.id) };

@@ -93,7 +93,7 @@ export const discoverHandler: Handler = async (ctx) => {
         const run = await runRole(deps, "extractor", { source: { kind: source.kind, url: item.url, fetchedAt: now.toISOString() }, item: untrusted(item.text, source.kind), hints: { products: ["marketplace", "command_center", "legiit_leads"], audiences: ["buyers_of_services", "agency_owners"] } }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
         for (const f of run.output.findings) {
           if (run.defects.some((d) => d.detail === f.quote.slice(0, 80))) continue; // a quote not found in the source is dropped
-          drafts.push({
+          const extracted: FindingDraft & { signalIds: string[] } = {
             kind: f.kind,
             summary: f.topic,
             quote: f.quote,
@@ -105,7 +105,9 @@ export const discoverHandler: Handler = async (ctx) => {
             meta: { buyerIntent: f.buyerIntent, language: f.language, country: f.country, service: f.service, author: item.author ?? null, itemKind: item.kind, metrics: item.metrics ?? {}, ...item.meta },
             dedupeKey: `${source.id}:${item.externalId}:${sha(f.quote).slice(0, 12)}`,
             signalIds: [id],
-          });
+          };
+          const refined = kind.refine ? kind.refine(extracted, item, { id: source.id, config: source.config }) : extracted;
+          if (refined) drafts.push({ ...refined, signalIds: [id] });
         }
       } catch (e) {
         if (e instanceof RoleRefused && ["no_model", "no_model_choice", "not_certified"].includes(e.code)) {
