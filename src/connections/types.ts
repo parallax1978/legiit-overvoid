@@ -3,12 +3,17 @@
  * reference); the database keeps only a reference name. Nothing here logs, returns to the browser or prints a value.
  */
 
+import type pg from "pg";
+
 /** Where secret values live. `ref` is an opaque name stored in ov.connections.secret_ref. */
 export interface SecretStore {
   readonly kind: string;
   put(ref: string, value: string, description?: string): Promise<void>;
   get(ref: string): Promise<string | null>;
   delete(ref: string): Promise<void>;
+  /** The same store inside an open transaction, so a secret is written or removed together with the rows that name it
+   * (a store kept outside the database ignores the transaction). */
+  within(c: pg.PoolClient): SecretStore;
 }
 
 /**

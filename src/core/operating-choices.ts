@@ -49,6 +49,8 @@ export const CHOICE_KEYS = [
   "reconcile.probe_after_minutes",
   "catchup.max_items_after_outage",
   "review.draft_expiry_hours",
+  "connections.state_ttl_seconds", // how long a started sign-in may take to come back
+  "connections.expiry_warning_hours", // lead time before an authorization can no longer be renewed
 ] as const;
 export type ChoiceKey = (typeof CHOICE_KEYS)[number];
 
