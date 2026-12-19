@@ -10,7 +10,7 @@ import type { EvidenceClass } from "../core/types";
 import type { EnvironmentName } from "../core/policy/engine";
 import { seedRoles } from "../roles/harness";
 
-export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "learn", "missed_window_scan", "destination_check", "cost_collect", "health_probe", "alert_deliver", "inbound_poll"] as const;
+export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "learn", "missed_window_scan", "destination_check", "cost_collect", "health_probe", "alert_deliver", "inbound_poll", "sequence_step", "visits_collect"] as const;
 
 export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: EnvironmentName; projectRef: string; host: HostFacts; now: Date }): Promise<void> {
   const targetKind = input.env === "production" ? "real" : "emulator";
@@ -38,5 +38,16 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
   ];
   for (const [id, name, sellerOnly, url] of products) await c.query(`insert into ov.products (id, name, seller_only, url) values ($1, $2, $3, $4) on conflict (id) do nothing`, [id, name, sellerOnly, url]);
   await seedRoles(c);
+  // Qualified visit v1: an engaged session in Google Analytics' published definition, at the destination group the
+  // campaign intended. Legiit has no documented qualified-visit rule yet; a new version replaces this one when it does.
+  await c.query(`insert into ov.metric_definitions (metric, version, definition) values ('qualified_visit', 1, $1) on conflict do nothing`, [QUALIFIED_VISIT_V1]);
   for (const s of SCHEDULES) await c.query(`insert into ov.schedules (id, job_class, choice_key, next_due_at) values ($1, $1, 'schedule.cadence_seconds', $2) on conflict (id) do nothing`, [s, input.now]);
 }
+
+export const QUALIFIED_VISIT_V1 = {
+  rule: { engagedSecondsOver: 10, minPageViews: 2, keyEventCounts: true, requireIntendedGroup: true },
+  status: "labelled_assumption",
+  basis: [{ url: "https://support.google.com/analytics/answer/12195621", title: "[GA4] Engagement rate and bounce rate", readAt: "2026-12-19", quote: "An engaged session is a session that meets any of the following criteria: Lasts longer than 10 seconds; Has a key event; Has 2 or more screen or page views" }],
+  rationale: "Relevant people over volume (OD-03): a visit counts as qualified only when the visitor engaged by the analytics source's published definition and landed on the destination group the campaign intended. Filtered traffic (bots, staff, previews, link scanners, prefetches) never qualifies.",
+  changeTrigger: "Legiit documents its own qualified-visit rule, or the analytics source changes its engaged-session definition.",
+};

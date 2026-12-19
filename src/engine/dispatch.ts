@@ -9,7 +9,7 @@ import { envClass } from "./deps";
 import { all, one } from "../db/pool";
 import { evaluatePolicy, type DispatchFacts, type PolicyResult } from "../core/policy/engine";
 import { evaluateSellerRule, type GateResult, type RenderedDestination, type SellerRuleSubject } from "../core/policy/seller-rule";
-import type { ControlState } from "../core/policy/approvals";
+import { scopeFor, type ControlState } from "../core/policy/approvals";
 import type { RequirementKind } from "../core/types";
 import { toPolicyAction, type ActionRow } from "./action-model";
 import { holdForReview, loadDecisions, rolesLookup } from "./decisions";
@@ -52,7 +52,7 @@ export const dispatchHandler: Handler = async (ctx) => {
       ctx: { openConversationHandles: openHandles, heldReplyDraftIds: heldDrafts },
       controls,
       persistedRequirements: a.requirement_kinds as RequirementKind[],
-      decisions: await loadDecisions(c, a.decision_item_id),
+      decisions: await loadDecisions(c, a.decision_item_id, a.payload?.pitch || a.payload?.proposesChris ? scopeFor("rule_c", toPolicyAction(a)).pitchHash : null),
       currentRoles: await rolesLookup(c),
       facts,
       classifier: { proposesChris: a.payload?.classifier?.proposesChris, commitsMoney: a.payload?.classifier?.commitsMoney },
@@ -83,7 +83,6 @@ export const dispatchHandler: Handler = async (ctx) => {
       await c.query(`update ov.actions set state = 'submitted', external_id = $2, public_url = $3, submitted_at = $4 where id = $1`, [a.id, result.externalId, result.publicUrl ?? null, deps.clock.now()]);
       await c.query(`insert into ov.receipts (action_id, kind, evidence, external_id, evidence_class) values ($1, 'submitted', $2, $3, $4)`, [a.id, { publicUrl: result.publicUrl ?? null }, result.externalId, a.evidence_class]);
       await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id }, dueAt: probeAt, fairnessKey: `reconcile:${a.channel}` });
-      if (a.payload?.sequenceId) await c.query(`update ov.sequences set step = step + 1 where id = $1`, [a.payload.sequenceId]);
       return { kind: "done", result: { submitted: result.externalId } };
     }
     if (result.outcome === "unknown") {

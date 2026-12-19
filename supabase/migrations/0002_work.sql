@@ -54,7 +54,7 @@ create table ov.audiences (
   seller_only boolean not null default false,
   verification jsonb not null default '{}', -- {source:'first_party_seller_record', verifiedAt, allMembersVerified}
   provider_ref text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 
 -- ---------------------------------------------------------------------------------------------
@@ -98,7 +98,7 @@ create table ov.findings (
   products text[] not null default '{}',
   evidence_strength numeric not null check (evidence_strength between 0 and 1),
   fresh_until timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 
 create table ov.seller_gate_records (
@@ -111,7 +111,7 @@ create table ov.seller_gate_records (
   passed boolean not null,
   outcome text not null check (outcome in ('pass', 'retire', 'skip', 'defer')),
   violations jsonb not null default '[]',
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 create index seller_gate_subject on ov.seller_gate_records (subject_type, subject_id, gate);
 
@@ -141,8 +141,8 @@ create table ov.opportunities (
   intake_gate_id uuid references ov.seller_gate_records(id),
   dedupe_key text unique,
   evidence_class text not null default 'live',
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
+  updated_at timestamptz not null default ov.now(),
   -- Every opportunity carries evidence (no opportunity without evidence) and passes the intake gate before scoring.
   check (array_length(finding_ids, 1) >= 1 or origin in ('cmo_direction', 'calendar_roll')),
   check (state = 'detected' or state = 'retired' or intake_gate_id is not null),
@@ -155,7 +155,7 @@ create table ov.missed_windows (
   stage text not null,
   reason text not null,
   in_review boolean not null default false, -- expired while waiting for a person: not a defect
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 
 create table ov.defects (
@@ -164,7 +164,7 @@ create table ov.defects (
   subject text not null,
   detail jsonb not null default '{}',
   regression_case text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 
 -- ---------------------------------------------------------------------------------------------
@@ -190,8 +190,8 @@ create table ov.work_orders (
   playbook_version_id uuid,
   is_trial boolean not null default false,
   evidence_class text not null default 'live',
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
+  updated_at timestamptz not null default ov.now(),
   check (state in ('queued', 'retired', 'blocked') or work_order_gate_id is not null)
 );
 
@@ -201,7 +201,7 @@ create table ov.assets (
   kind text not null,
   channel text not null,
   derived_from uuid[] not null default '{}', -- inputs: a reply draft's descendants stay replies
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 
 create table ov.asset_versions (
@@ -216,7 +216,7 @@ create table ov.asset_versions (
   model_cert_hash text,
   rights jsonb not null default '[]',
   claims text[] not null default '{}',
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   unique (asset_id, version)
 );
 create or replace function ov.guard_asset_version() returns trigger language plpgsql as $$
@@ -240,7 +240,7 @@ create table ov.decision_items (
   preview jsonb not null default '{}', -- exact content, before/after for live changes, recipients, attachments
   state text not null default 'waiting' check (state in ('waiting', 'approved', 'rejected', 'expired', 'superseded', 'sent')),
   current_action_id uuid,
-  requested_at timestamptz not null default now(),
+  requested_at timestamptz not null default ov.now(),
   request_count int not null default 1,
   expires_at timestamptz,
   resolved_at timestamptz
@@ -254,7 +254,7 @@ create table ov.approval_decisions (
   verdict text not null check (verdict in ('approve', 'reject')),
   covers jsonb not null, -- [ApprovalScope]: each requirement scope this decision explicitly covers
   step_up boolean not null default false,
-  decided_at timestamptz not null default now(),
+  decided_at timestamptz not null default ov.now(),
   note text
 );
 
@@ -291,8 +291,8 @@ create table ov.actions (
   last_policy jsonb,
   state_reason text,
   evidence_class text not null default 'live' check (evidence_class in ('live', 'sandbox', 'simulated', 'assisted')),
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
+  updated_at timestamptz not null default ov.now(),
   -- Invariant: every non-terminal state has a wake time, a job, a reconciliation rule or a named decision.
   check (state <> 'pending_review' or decision_item_id is not null),
   check (state not in ('eligible', 'scheduled', 'deferred') or wake_at is not null),
@@ -321,7 +321,7 @@ begin
   if tg_op = 'UPDATE' and old.state in ('verified', 'unverified', 'declined', 'expired', 'voided', 'retired', 'skipped') and new.state <> old.state then
     raise exception 'action % is final (%)', old.id, old.state;
   end if;
-  new.updated_at := now();
+  new.updated_at := ov.now();
   return new;
 end $$;
 create trigger actions_guard before insert or update on ov.actions for each row execute function ov.guard_action();
@@ -334,7 +334,7 @@ create table ov.action_requirements (
   scope_hash text not null,
   state text not null default 'open' check (state in ('open', 'satisfied', 'rejected', 'void', 'expired')),
   decision_id uuid references ov.approval_decisions(id),
-  updated_at timestamptz not null default now(),
+  updated_at timestamptz not null default ov.now(),
   primary key (action_id, kind)
 );
 
@@ -346,7 +346,7 @@ create table ov.receipts (
   evidence jsonb not null,
   external_id text,
   evidence_class text not null check (evidence_class in ('live', 'sandbox', 'simulated', 'assisted')),
-  observed_at timestamptz not null default now(),
+  observed_at timestamptz not null default ov.now(),
   recorded_by text not null default current_user
 );
 create or replace function ov.guard_receipt() returns trigger language plpgsql as $$

@@ -62,9 +62,18 @@ function summarize(a: ActionRow, kinds: RequirementKind[]): string {
   return `${kinds.join(" + ")}: ${t}`;
 }
 
-export async function loadDecisions(c: pg.PoolClient, itemId: string | null): Promise<Decision[]> {
-  if (!itemId) return [];
-  const rows = await all(c, `select * from ov.approval_decisions where decision_item_id = $1`, [itemId]);
+export async function loadDecisions(c: pg.PoolClient, itemId: string | null, pitchHash?: string | null): Promise<Decision[]> {
+  // Rule C list approvals: Chris's approval of an exact pitch and its named recipients also covers later messages
+  // (follow-ups to non-responders) that keep that pitch unchanged; scopeCovers checks pitch, recipients, account and
+  // attachments. No other requirement kind is shared across actions.
+  if (!itemId && !pitchHash) return [];
+  const rows = await all(
+    c,
+    `select * from ov.approval_decisions where decision_item_id = $1
+     union
+     select * from ov.approval_decisions where $2::text is not null and verdict = 'approve' and covers @> jsonb_build_array(jsonb_build_object('kind', 'rule_c', 'pitchHash', $2::text))`,
+    [itemId, pitchHash ?? null],
+  );
   return rows.map((r) => ({ id: r.id, deciderUserId: r.decider_user_id, verdict: r.verdict, covers: r.covers as ApprovalScope[], stepUp: r.step_up, decidedAt: new Date(r.decided_at).toISOString() }));
 }
 

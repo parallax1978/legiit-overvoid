@@ -12,6 +12,14 @@ export interface Db {
   close(): Promise<void>;
 }
 
+/**
+ * Bind a database to the engine clock: every transaction sets ov.now, which the schema's timestamp defaults read.
+ * Production passes the real clock; simulation passes its fake clock.
+ */
+export function withClock(db: Db, now: () => Date): Db {
+  return { pool: db.pool, close: () => db.close(), tx: (role, fn, settings = {}) => db.tx(role, fn, { "ov.now": now().toISOString(), ...settings }) };
+}
+
 export function createDb(connectionString: string, opts: { max?: number } = {}): Db {
   const pool = new pg.Pool({ connectionString, max: opts.max ?? 10 });
   pool.on("error", () => {

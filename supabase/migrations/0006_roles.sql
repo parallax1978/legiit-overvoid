@@ -20,7 +20,7 @@ create table ov.role_runs (
   duration_ms int not null,
   job_id uuid references ov.jobs(id),
   evidence_class text not null default 'live' check (evidence_class in ('live', 'sandbox', 'simulated', 'assisted')),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 create index role_runs_role on ov.role_runs (role_id, created_at);
 create index role_runs_cert on ov.role_runs (cert_hash);

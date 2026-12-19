@@ -6,6 +6,12 @@ create extension if not exists pgcrypto;
 create schema if not exists ov;
 create schema if not exists ov_contacts; -- contact data stored apart from analytics
 
+-- The engine's clock. Each transaction sets ov.now from the engine clock (real time in production, the fake clock in
+-- simulation), so every recorded timestamp follows the same clock as the decisions that wrote it.
+create or replace function ov.now() returns timestamptz language sql stable as $$
+  select coalesce(nullif(current_setting('ov.now', true), '')::timestamptz, now())
+$$;
+
 -- Database roles. The runtime login switches into one of these per transaction (SET LOCAL ROLE), so grants apply.
 do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'ov_app') then create role ov_app nologin; end if;
@@ -25,7 +31,7 @@ create table ov.env_identity (
   name text not null check (name in ('production', 'staging', 'test', 'simulation')),
   target_kind text not null check (target_kind in ('real', 'emulator')),
   project_ref text not null,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   check ((name = 'production') = (target_kind = 'real'))
 );
 
@@ -38,7 +44,7 @@ create table ov.users (
   is_owner boolean not null default false,
   mfa_enrolled boolean not null default false,
   active boolean not null default true,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 create unique index users_single_owner on ov.users ((true)) where is_owner; -- the owner role is Chris's alone
 
@@ -46,7 +52,7 @@ create table ov.user_roles (
   user_id uuid not null references ov.users(id) on delete cascade,
   role text not null check (role in ('owner', 'reviewer', 'instruction_editor', 'purchase_approver', 'operator', 'viewer')),
   granted_by uuid references ov.users(id),
-  granted_at timestamptz not null default now(),
+  granted_at timestamptz not null default ov.now(),
   primary key (user_id, role)
 );
 create or replace function ov.guard_owner_role() returns trigger language plpgsql as $$
@@ -80,7 +86,7 @@ create table ov.accounts (
   provider text not null,
   external_id text not null,
   display_name text not null,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   unique (provider, external_id),
   unique (id, identity)
 );
@@ -95,7 +101,7 @@ create table ov.connections (
   expires_at timestamptz,
   last_checked_at timestamptz,
   last_error text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 
 -- Standing grants: one per account, bound to the account's identity by a composite key (a mismatch is refused).
@@ -110,7 +116,7 @@ create table ov.grants (
   brand_rules jsonb not null default '{}',
   limits jsonb not null default '{}',
   granted_by uuid not null references ov.users(id),
-  granted_at timestamptz not null default now(),
+  granted_at timestamptz not null default ov.now(),
   expires_at timestamptz,
   revoked_at timestamptz,
   foreign key (account_id, identity) references ov.accounts(id, identity)
@@ -135,7 +141,7 @@ create table ov.model_certificates (
   tools_hash text not null,
   validators_hash text not null,
   cert_hash text not null unique,
-  passed_at timestamptz not null default now(),
+  passed_at timestamptz not null default ov.now(),
   valid boolean not null default true,
   report jsonb not null default '{}'
 );
@@ -147,7 +153,7 @@ create table ov.pause_controls (
   scope_id text not null,
   paused boolean not null,
   changed_by uuid references ov.users(id),
-  changed_at timestamptz not null default now(),
+  changed_at timestamptz not null default ov.now(),
   reason text,
   primary key (scope_kind, scope_id)
 );
@@ -157,7 +163,7 @@ create table ov.review_controls (
   control text primary key check (control in ('review_a', 'review_b')),
   enabled boolean not null,
   changed_by uuid references ov.users(id),
-  changed_at timestamptz not null default now()
+  changed_at timestamptz not null default ov.now()
 );
 insert into ov.review_controls (control, enabled) values ('review_a', true), ('review_b', true);
 create table ov.review_control_history (
@@ -165,7 +171,7 @@ create table ov.review_control_history (
   control text not null,
   enabled boolean not null,
   changed_by uuid,
-  changed_at timestamptz not null default now()
+  changed_at timestamptz not null default ov.now()
 );
 create or replace function ov.guard_review_controls() returns trigger language plpgsql security definer set search_path = ov, pg_catalog as $$
 begin
@@ -174,7 +180,7 @@ begin
   if not ov.actor_is_owner_on_dashboard() then
     raise exception 'only the owner, signed in on the dashboard, can change review controls (OD-16)';
   end if;
-  new.changed_at := now();
+  new.changed_at := ov.now();
   new.changed_by := current_setting('ov.actor_user_id', true)::uuid;
   insert into ov.review_control_history (control, enabled, changed_by) values (new.control, new.enabled, new.changed_by);
   return new;
@@ -186,7 +192,7 @@ create table ov.priorities (
   version int primary key,
   record jsonb not null,
   set_by uuid references ov.users(id),
-  set_at timestamptz not null default now()
+  set_at timestamptz not null default ov.now()
 );
 create or replace function ov.guard_priorities() returns trigger language plpgsql as $$
 begin
@@ -202,7 +208,7 @@ create trigger priorities_guard before insert or update or delete on ov.prioriti
 -- Audit log: append-only.
 create table ov.audit_log (
   id bigserial primary key,
-  at timestamptz not null default now(),
+  at timestamptz not null default ov.now(),
   actor text not null,
   action text not null,
   subject text,

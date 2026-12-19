@@ -1,0 +1,196 @@
+/**
+ * Family lead modules (plan section 12). Each family owns its sources, turns findings into evidence-bearing
+ * opportunities, plans channel work for a selected opportunity and validates its network-specific outputs.
+ * Everything else (scoring with Chris's priorities, the seller gates, production, review holds, dispatch,
+ * verification, measurement and learning) is the shared engine.
+ */
+import type { ActionKind, ChannelId, Product } from "../core/types";
+import type { ScoreComponents } from "../core/scoring";
+import type { Objective } from "../core/policy/seller-rule";
+
+export const FAMILY_IDS = [
+  "01-virtual-cmo",
+  "02-research-listening",
+  "03-product-marketing",
+  "04-seo",
+  "05-ai-search",
+  "06-editorial",
+  "07-free-tools",
+  "08-landing-measurement",
+  "09-organic-social",
+  "10-video-podcasts",
+  "11-brand-creative",
+  "12-community",
+  "13-paid",
+  "14-email",
+  "15-outreach",
+  "16-digital-pr",
+  "17-partnerships",
+  "18-affiliate-existing-sellers",
+  "19-creators",
+  "20-events",
+  "21-international-experiments",
+  "22-operations-qa",
+] as const;
+export type FamilyId = (typeof FAMILY_IDS)[number];
+
+export type WorkKind = "original" | "newsletter" | "return_campaign" | "cold_outreach" | "follow_up" | "reply" | "requested_item" | "modify_published" | "paid_launch" | "paid_reduce" | "paid_pause" | "purchase" | "internal" | "ticket";
+
+export interface FindingRow {
+  id: string;
+  family: string;
+  kind: string;
+  summary: string;
+  quote: string;
+  url: string;
+  observed_at: string | Date;
+  products: string[];
+  evidence_strength: number;
+  fresh_until: string | Date | null;
+  baseline: Record<string, unknown>;
+  meta: Record<string, any>;
+  source_id: string | null;
+}
+
+export interface OpportunityDraft {
+  family: FamilyId;
+  origin: string; // e.g. "listening", "search_console", "forum", "sitemap", "calendar_roll"
+  findingIds: string[];
+  products: Product[];
+  objective: Objective;
+  audienceIntents: string[];
+  angle: string;
+  workKind: WorkKind;
+  channel?: ChannelId | null;
+  accountId?: string | null;
+  destinationUrl?: string | null;
+  mentionTarget?: string | null;
+  locale?: string | null;
+  deadline?: Date | null;
+  nextCheckAt: Date;
+  ownerRole: string;
+  dedupeKey: string;
+  /** Components the family can state from its evidence; the engine fills readiness, expected results and costs. */
+  components: Partial<Pick<ScoreComponents, "evidenceStrength" | "audienceRelevance" | "learningValue" | "risk">>;
+  meta?: Record<string, unknown>;
+}
+
+export interface GrantedOperation {
+  accountId: string;
+  identity: "legiit" | "chris_personal";
+  channel: ChannelId;
+  operation: string;
+  status: string; // capability status
+}
+
+export interface OpportunityRow {
+  id: string;
+  family: FamilyId;
+  origin: string;
+  finding_ids: string[];
+  products: Product[];
+  objective: Objective;
+  audience_intents: string[];
+  angle: string;
+  work_kind: WorkKind;
+  channel: ChannelId | null;
+  account_id: string | null;
+  destination_url: string | null;
+  mention_target: string | null;
+  locale: string | null;
+  deadline: Date | null;
+  meta: Record<string, any>;
+  evidence_class: string;
+}
+
+export interface WorkOrderDraft {
+  channel: ChannelId;
+  accountId: string | null;
+  operation: string;
+  form: string;
+  actionKind: ActionKind;
+  audience: { intents: string[]; descriptors: string[]; sellerOnly: boolean; segment?: string | null };
+  destinationUrl: string | null;
+  mentionTarget: string | null;
+  /** Metrics this work is judged on, and the decisions they feed (decisions declare their dependencies). */
+  measurement: { metrics: string[]; dependsOn: string[] };
+  role: "copywriter" | "designer" | "responder" | "analyst";
+  recipients?: Array<{ id: string; address: string; sellerStatus?: string }>;
+  conversationId?: string | null;
+  liveTarget?: { assetId: string; url: string; stateHash: string } | null;
+  variant?: Record<string, string | number | boolean>;
+  meta?: Record<string, unknown>;
+}
+
+export interface TicketDraft {
+  url: string;
+  kind: string;
+  detail: Record<string, unknown>;
+  dedupeKey: string;
+}
+
+export interface Defect {
+  code: string;
+  detail: string;
+}
+
+export interface AssetDraftContent {
+  channel: ChannelId;
+  form: string;
+  title: string | null;
+  text: string;
+  links: string[];
+  imageText?: string[];
+  altText?: string | null;
+}
+
+export interface FamilyContext {
+  now: Date;
+  /** Operations granted and with a usable capability status, per account. */
+  granted: GrantedOperation[];
+  /** Verified healthy buyer destinations by product (from the directory). */
+  destinations: Array<{ url: string; product: string | null; group: string; status: string; destinationClass: string; title: string | null }>;
+}
+
+/** A finding produced by code from structured readings (no model call), e.g. a video above its same-age baseline. */
+export interface FindingDraft {
+  kind: string;
+  summary: string;
+  quote: string;
+  url: string;
+  observedAt: Date;
+  products: string[];
+  evidenceStrength: number;
+  freshUntil: Date | null;
+  baseline?: Record<string, unknown>;
+  meta?: Record<string, unknown>;
+  dedupeKey: string;
+}
+
+export interface SourceKindDef {
+  id: string;
+  /** Provider read operation used (null for sources computed from Overvoid's own tables). */
+  operation: string | null;
+  needsAccount: boolean;
+  /** "model": raw external text goes to the tool-less extractor. "code": structured readings become findings by code. */
+  extraction: "model" | "code";
+  params?: (source: { config: Record<string, any>; cursor: Record<string, any> }) => Record<string, unknown>;
+  toFindings?: (items: import("../providers/types").DiscoveryItem[], source: { id: string; config: Record<string, any> }, now: Date) => FindingDraft[];
+  /** For computed sources: read Overvoid's own tables (read-only) and return findings. */
+  compute?: (c: import("pg").PoolClient, source: { id: string; config: Record<string, any> }, now: Date) => Promise<FindingDraft[]>;
+}
+
+export interface FamilyModule {
+  id: FamilyId;
+  name: string;
+  /** Source kinds the lead module owns. */
+  sourceKinds: SourceKindDef[];
+  /** When the family acts with nobody assigning work (plan section 12), in words, for the coverage manifest. */
+  triggers: string[];
+  successEvent: string;
+  fromFindings(ctx: FamilyContext, findings: FindingRow[]): OpportunityDraft[];
+  /** URL-level tickets for Legiit developers (SEO defects, tracking loss, llms.txt drift). */
+  tickets?(ctx: FamilyContext, findings: FindingRow[]): TicketDraft[];
+  plan(ctx: FamilyContext, opp: OpportunityRow): WorkOrderDraft[];
+  validate(content: AssetDraftContent, wo: WorkOrderDraft): Defect[];
+}

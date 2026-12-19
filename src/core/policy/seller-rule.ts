@@ -69,7 +69,8 @@ export const AUDIENCE_INTENTS = [
   "journalists",
   "creators",
   "community_members",
-  "general_relevant",
+  "general_relevant", // an account's own relevant audience when the evidence names no narrower group
+  "conversation_participants", // a reply to a person who wrote first
 ] as const;
 export type AudienceIntent = (typeof AUDIENCE_INTENTS)[number];
 

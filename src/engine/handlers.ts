@@ -1,9 +1,41 @@
 import type { Handler } from "./runner";
 import { dispatchHandler } from "./dispatch";
 import { reconcileHandler } from "./reconcile";
+import { discoverHandler } from "./pipeline/discover";
+import { selectHandler } from "./pipeline/select";
+import { produceHandler } from "./pipeline/produce";
+import { measureHandler } from "./pipeline/measure";
+import { learnHandler } from "./pipeline/learn";
+import { calibrateHandler, healthProbeHandler } from "./pipeline/calibrate";
+import { inboundPollHandler } from "./pipeline/inbound";
+import { calendarRollHandler, missedWindowScanHandler } from "./pipeline/calendar";
+import { sequenceStepHandler } from "./pipeline/sequences";
+import { visitsCollectHandler } from "./pipeline/visits";
+import { alertDeliverHandler, costCollectHandler, destinationCheckHandler } from "./pipeline/ops";
+import { reportDailyHandler, reportWeeklyHandler } from "./pipeline/reports";
 
-/** Job class → handler. Families and services register theirs here. */
+/** Job class → handler. Every job class the engine or a schedule creates has exactly one handler here. */
 export const coreHandlers: Record<string, Handler> = {
   dispatch: dispatchHandler,
   reconcile: reconcileHandler,
+  discover: discoverHandler,
+  select: selectHandler,
+  produce: produceHandler,
+  measure: measureHandler,
+  learn: learnHandler,
+  calibrate: calibrateHandler,
+  health_probe: healthProbeHandler,
+  inbound_poll: inboundPollHandler,
+  calendar_roll: calendarRollHandler,
+  missed_window_scan: missedWindowScanHandler,
+  sequence_step: sequenceStepHandler,
+  visits_collect: visitsCollectHandler,
+  destination_check: destinationCheckHandler,
+  cost_collect: costCollectHandler,
+  alert_deliver: alertDeliverHandler,
+  report_daily: reportDailyHandler,
+  report_weekly: reportWeeklyHandler,
 };
+
+/** Every schedule installed by bootstrap has a handler (checked by tests). */
+export const SCHEDULED_CLASSES_HANDLED = (classes: readonly string[]): string[] => classes.filter((c) => !coreHandlers[c]);

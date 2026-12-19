@@ -5,13 +5,13 @@ create table ov.alert_destinations (
   kind text not null check (kind in ('webhook')),
   secret_ref text not null, -- vault reference to the destination URL (it may embed a token)
   active boolean not null default true,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 
 create table ov.settings (
   key text primary key,
   value jsonb not null,
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default ov.now()
 );
 
 -- ---------------------------------------------------------------------------------------------
@@ -112,7 +112,7 @@ create or replace function ov.close_incident(p_kind text, p_scope text, p_at tim
   update ov.incidents set closed_at = p_at where kind = p_kind and scope = p_scope and closed_at is null;
 $$;
 
-create or replace function ov.monitor_check(p_now timestamptz default now()) returns jsonb language plpgsql as $$
+create or replace function ov.monitor_check(p_now timestamptz default ov.now()) returns jsonb language plpgsql as $$
 declare
   v_late numeric := ov.choice_seconds('monitor.pulse_late_after_seconds');
   v_incident numeric := ov.choice_seconds('monitor.incident_after_seconds');

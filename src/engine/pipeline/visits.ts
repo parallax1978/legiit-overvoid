@@ -1,0 +1,167 @@
+/**
+ * Visit ingestion (OD-05, OD-06, OD-11). Sessions come from the analytics source Chris connects (GA4, Clicky or the
+ * first-party tag) through a read operation whose readKind is "visits". Each visit is classified from its own
+ * permitted first-party evidence: destination group (Legiit.com, Legiit Leads, other), visitor status (new,
+ * returning, unknown) and seller status. The campaign that brought the visit is attribution only and never sets a
+ * visit's class. Registrations are recorded as outcomes; seller registrations and unclear registrations are
+ * excluded and earn no credit. Missing data stays unknown.
+ */
+import type pg from "pg";
+import type { Handler } from "../runner";
+import { all, one } from "../../db/pool";
+import { classifyVisitor, classifyVisitSellerStatus, destinationGroup, type VisitorEvidence } from "../../core/measurement";
+import { isExcludedOutcome, type OutcomeEventType, type RegistrationType } from "../../core/policy/seller-rule";
+import type { DiscoveryItem } from "../../providers/types";
+import { USABLE_CAPABILITY } from "./context";
+
+const FILTERS = new Set(["bot", "staff", "preview", "synthetic", "link_scanner", "prefetch"]);
+
+/** The versioned qualified-visit definition in force (metric_definitions, metric 'qualified_visit'). */
+export interface QualifiedVisitDefinition {
+  /** Engaged session per the analytics source's published definition: any one criterion is enough. */
+  engagedSecondsOver: number;
+  minPageViews: number;
+  keyEventCounts: boolean;
+  /** Only visits to the intended destination group count as qualified for that campaign. */
+  requireIntendedGroup: boolean;
+}
+
+export interface VisitRow {
+  eventId: string;
+  occurredAt: Date;
+  sessionKey: string | null;
+  filterReason: string | null;
+  measurable: boolean;
+  qualified: boolean;
+  destinationGroup: "legiit_com" | "legiit_leads" | "other";
+  visitorStatus: "new" | "returning" | "unknown";
+  sellerStatus: "verified_existing_seller" | "not_seller" | "unknown";
+  campaignId: string | null;
+  landingUrl: string | null;
+}
+
+/** Pure classification of one session record (exported for tests). */
+export function classifyVisit(item: DiscoveryItem, def: QualifiedVisitDefinition, intendedGroup: string | null): VisitRow {
+  const m = (item.meta ?? {}) as Record<string, any>;
+  const landing = typeof m.landingUrl === "string" ? m.landingUrl : item.url || null;
+  const group = landing ? destinationGroup(landing) : "other";
+  let campaignId: string | null = null;
+  if (landing) {
+    try {
+      campaignId = new URL(landing).searchParams.get("ov_c");
+    } catch {
+      campaignId = null;
+    }
+  }
+  const filterReason = typeof m.filter === "string" && FILTERS.has(m.filter) ? m.filter : null;
+  const evidence: VisitorEvidence = {
+    consent: m.consent === "granted" || m.consent === "denied" ? m.consent : "unknown",
+    firstPartyId: m.firstPartyId && typeof m.firstPartyId.seenBefore === "boolean" ? { seenBefore: m.firstPartyId.seenBefore } : null,
+    signedIn: m.signedIn && typeof m.signedIn.accountExistedBeforeVisit === "boolean" ? { accountExistedBeforeVisit: m.signedIn.accountExistedBeforeVisit, isSeller: typeof m.signedIn.isSeller === "boolean" ? m.signedIn.isSeller : null } : null,
+    analyticsFlag: m.analyticsFlag === "new" || m.analyticsFlag === "returning" ? m.analyticsFlag : null,
+  };
+  const secs = typeof m.engagementSeconds === "number" ? m.engagementSeconds : null;
+  const views = typeof m.pageViews === "number" ? m.pageViews : null;
+  const keyEvent = typeof m.keyEvent === "boolean" ? m.keyEvent : null;
+  const measurable = !!landing && (secs !== null || views !== null || keyEvent !== null);
+  const engaged = (secs !== null && secs > def.engagedSecondsOver) || (views !== null && views >= def.minPageViews) || (def.keyEventCounts && keyEvent === true);
+  const qualified = !filterReason && measurable && engaged && (!def.requireIntendedGroup || !intendedGroup || intendedGroup === group);
+  return {
+    eventId: String(m.eventId ?? item.externalId),
+    occurredAt: new Date(item.observedAt),
+    sessionKey: typeof m.sessionKey === "string" ? m.sessionKey : null,
+    filterReason,
+    measurable,
+    qualified,
+    destinationGroup: group,
+    visitorStatus: classifyVisitor(evidence),
+    sellerStatus: classifyVisitSellerStatus(evidence),
+    campaignId,
+    landingUrl: landing,
+  };
+}
+
+export const visitsCollectHandler: Handler = async (ctx) => {
+  const { deps } = ctx;
+  const now = deps.clock.now();
+  const reads = await ctx.tx("ov_app", (c) =>
+    all(
+      c,
+      `select a.id as account_id, a.external_id, op as operation from ov.accounts a
+         join ov.grants g on g.account_id = a.id and g.revoked_at is null and (g.expires_at is null or g.expires_at > $1)
+         cross join lateral unnest(g.operations) op
+         join ov.capability_status s on s.operation = op and s.account_id = a.id and s.status = any($2)`,
+      [now, USABLE_CAPABILITY],
+    ),
+  );
+  const def = await ctx.tx("ov_app", (c) => loadDefinition(c));
+  let inserted = 0;
+  let outcomes = 0;
+  let sources = 0;
+  for (const r of reads) {
+    const reg = deps.providers.op(r.operation);
+    if (!reg?.adapter.read || reg.spec.readKind !== "visits") continue;
+    if (!def) return { kind: "done", result: { skipped: "no qualified-visit definition recorded" } };
+    sources++;
+    const key = `visits.cursor.${r.account_id}.${r.operation}`;
+    const cursor = (await ctx.tx("ov_app", (c) => one(c, `select value from ov.settings where key = $1`, [key])))?.value ?? {};
+    ctx.usage.providerCalls++;
+    const res = await reg.adapter.read(deps.providerCtx, { operation: r.operation, accountId: r.account_id, externalAccountId: r.external_id, cursor, params: {} });
+    const n = await ctx.tx("ov_reconciler", async (c) => {
+      let v = 0;
+      let o = 0;
+      for (const item of res.items as DiscoveryItem[]) {
+        if (item.kind === "outcome") {
+          o += await recordOutcome(c, item, r.operation, deps.env.name === "production" ? "live" : "simulated");
+          continue;
+        }
+        const pre = classifyVisit(item, def.definition, null);
+        const action = pre.campaignId ? await one(c, `select a.id, a.evidence_class, a.asset_version_id, a.payload, w.destination_url from ov.actions a join ov.work_orders w on w.id = a.work_order_id where w.id::text = $1 and a.state in ('verified', 'delivered_not_public') order by a.verified_at desc limit 1`, [pre.campaignId]) : null;
+        const intended = action?.destination_url ? destinationGroup(action.destination_url) : null;
+        const row = classifyVisit(item, def.definition, intended);
+        const raw = await one(c, `insert into ov.events_raw (event_id, source, received_at, payload) values ($1, $2, $3, $4) on conflict (event_id) do nothing returning id`, [row.eventId, r.operation, now, item]);
+        if (!raw) continue; // replaying the same events changes nothing
+        const asset = action?.asset_version_id ? await one(c, `select asset_id from ov.asset_versions where id = $1`, [action.asset_version_id]) : null;
+        await c.query(
+          `insert into ov.visits (event_id, occurred_at, session_key, filter_reason, measurable, qualified, destination_group, visitor_status, seller_status, campaign_id, asset_id, placement_id, variant_id, action_id, landing_url, metric_version, evidence_class)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+          [row.eventId, row.occurredAt, row.sessionKey, row.filterReason, row.measurable, row.qualified, row.destinationGroup, row.visitorStatus, row.sellerStatus, row.campaignId, asset?.asset_id ?? null, action ? String(action.payload?.request?.form ?? "") || null : null, action ? JSON.stringify(action.payload?.variant ?? {}) : null, action?.id ?? null, row.landingUrl, def.version, action?.evidence_class ?? (deps.env.name === "production" ? "live" : "simulated")],
+        );
+        v++;
+      }
+      return { v, o };
+    });
+    inserted += n.v;
+    outcomes += n.o;
+    await ctx.tx("ov_app", (c) => c.query(`insert into ov.settings (key, value, updated_at) values ($1, $2, $3) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`, [key, res.cursor, now]));
+  }
+  return { kind: "done", result: { sources, visits: inserted, outcomes } };
+};
+
+async function loadDefinition(c: pg.PoolClient): Promise<{ version: number; definition: QualifiedVisitDefinition } | null> {
+  const row = await one(c, `select version, definition from ov.metric_definitions where metric = 'qualified_visit' order by version desc limit 1`);
+  return row ? { version: row.version, definition: row.definition.rule as QualifiedVisitDefinition } : null;
+}
+
+/** Registrations and other conversions. Seller and unclear registrations are recorded only as excluded (OD-11). */
+async function recordOutcome(c: pg.PoolClient, item: DiscoveryItem, source: string, defaultClass: string): Promise<number> {
+  const m = (item.meta ?? {}) as Record<string, any>;
+  const KNOWN: OutcomeEventType[] = ["registration", "first_service_listing", "seller_recruitment_lead", "visit", "trial_start", "demo_booked", "purchase", "subscription", "reply", "placement", "mention", "click", "engagement"];
+  if (!KNOWN.includes(m.type)) return 0; // an outcome type with no definition is not recorded as a result
+  const type = m.type as OutcomeEventType;
+  const reg: RegistrationType | undefined = m.registrationType === "buyer" || m.registrationType === "seller" ? m.registrationType : type === "registration" ? "unknown" : undefined;
+  const excluded = isExcludedOutcome({ type, registrationType: reg });
+  let campaignId: string | null = null;
+  try {
+    campaignId = m.landingUrl ? new URL(String(m.landingUrl)).searchParams.get("ov_c") : null;
+  } catch {
+    campaignId = null;
+  }
+  const action = campaignId ? await one(c, `select a.id, a.evidence_class from ov.actions a where a.work_order_id::text = $1 and a.state in ('verified', 'delivered_not_public') limit 1`, [campaignId]) : null;
+  const row = await one(
+    c,
+    `insert into ov.outcomes (event_id, type, registration_type, excluded, action_id, campaign_id, occurred_at, value, evidence_class) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (event_id) do nothing returning id`,
+    [String(m.eventId ?? item.externalId), type, reg ?? null, excluded, action?.id ?? null, campaignId, new Date(item.observedAt), { source }, action?.evidence_class ?? defaultClass],
+  );
+  return row ? 1 : 0;
+}

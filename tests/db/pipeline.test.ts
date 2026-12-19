@@ -1,0 +1,199 @@
+/**
+ * The first complete path (plan section 17, step 7): discovery → selection → production → dispatch → reconcile →
+ * measure → learn → later work that applies the lesson, with replies held for review A, cold outreach with a
+ * follow-up only to a non-responder, and a daily report. Everything runs through the production tick and handlers
+ * under a fake clock, against deterministic doubles at the external boundary only.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { simAdapters, simWorld, type SimWorld } from "../support/sim-adapters";
+import { coreHandlers, SCHEDULED_CLASSES_HANDLED } from "../../src/engine/handlers";
+import { createModelDouble } from "../../packages/emulators/src/model-double";
+import { writeChoiceVersion } from "../../src/engine/choices";
+import { SCHEDULES } from "../../src/db/bootstrap";
+import type { ChoiceKey } from "../../src/core/operating-choices";
+import type { DiscoveryItem } from "../../src/providers/types";
+
+let h: Harness | undefined;
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+const HOUR = 3600;
+const DEST = "https://legiit.com/categories/seo";
+
+async function fixtureChoice(key: ChoiceKey, scope: string, value: unknown) {
+  const now = h!.clock.now();
+  await h!.deps.db.tx("ov_learning", (c) =>
+    writeChoiceVersion(c, {
+      key, scope, value, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] },
+      method: "test fixture", changeTrigger: "test fixture", rationale: "small values so a short simulated run reaches decisions", uncertainty: "fixture", applicability: scope,
+      trial: null, evidenceClass: "simulated", createdBy: "test", now,
+    }),
+  );
+}
+
+let serial = 0;
+function buyerPost(w: SimWorld, at: Date, text: string): void {
+  serial++;
+  w.xSearch.push({ externalId: `q${serial}`, observedAt: at.toISOString(), url: `https://simx/p/q${serial}`, text, kind: "post", author: `@buyer${serial}`, metrics: { likes: 3, replies: 1 } });
+}
+
+async function setup(): Promise<SimWorld> {
+  const w = simWorld();
+  h = await harness({ adapters: simAdapters(w), handlers: coreHandlers, model: createModelDouble(), certify: true });
+  await fixtureAccount(h.t.su, "x-legiit", "legiit", "x", "simx", ["x.search.recent", "x.users.posts", "x.mentions.read", "x.posts.create", "x.posts.reply"]);
+  await fixtureAccount(h.t.su, "mail-legiit", "legiit", "outreach", "simmail", ["gmail.messages.send", "gmail.inbox.read"]);
+  const now = h.clock.now();
+  await h.su(
+    `insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', 'legiit_com', 'marketplace', 'healthy', 'Hire SEO freelancers', 'SEO services you can order today', $2)`,
+    [DEST, now],
+  );
+  await h.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-x', '02-research-listening', 'x.search', 'x', 'x-legiit', '{"query":"hire seo"}', $1)`, [now]);
+  // Small, labelled values so a few simulated days reach measurement and learning decisions.
+  await fixtureChoice("learning.min_sample", "account:x-legiit", 4);
+  await fixtureChoice("posting.max_per_day", "account:x-legiit", 6);
+  await fixtureChoice("measurement.evaluate_after_hours", "account:x-legiit", 12);
+  return w;
+}
+
+const count = async (sql: string, params: unknown[] = []) => Number((await h!.su(sql, params))[0].n);
+
+describe("pipeline (plan sections 5, 6, 10 and 17)", () => {
+  it("every scheduled job class has a handler", () => {
+    expect(SCHEDULED_CLASSES_HANDLED(SCHEDULES)).toEqual([]);
+  });
+
+  it("discovers, selects, produces, sends, verifies, measures, learns and applies the lesson to later work", async () => {
+    const w = await setup();
+    const topics = ["Need to hire an SEO freelancer for backlinks, any good recommendations?", "Looking for someone to outsource SEO audits for my clients. Recommend anyone?", "Any good freelancer for local SEO? Need to hire this week."];
+    for (let hour = 0; hour < 24 * 5; hour++) {
+      if (hour % 3 === 0) buyerPost(w, h!.clock.now(), `${topics[hour % topics.length]} (${hour})`);
+      await h!.tick();
+      h!.clock.advance(HOUR);
+    }
+
+    expect(await count(`select count(*)::int n from ov.findings where family = '02-research-listening'`)).toBeGreaterThan(10);
+    expect(await count(`select count(*)::int n from ov.opportunities where family = '02-research-listening' and state in ('selected', 'acted')`)).toBeGreaterThan(5);
+    const verified = await h!.su(`select id, payload from ov.actions where account_id = 'x-legiit' and kind = 'original' and state in ('verified', 'measured')`);
+    expect(verified.length).toBeGreaterThan(8);
+    // Every write that reached the network was ordinary original content on the granted account, each sent once.
+    const posts = w.writes.filter((x) => x.op === "x.posts.create");
+    expect(new Set(posts.map((p) => p.key)).size).toBe(posts.length);
+    expect(posts.every((p) => String(p.payload.text).includes("legiit.com/categories/seo"))).toBe(true);
+    // Delivery counts only after reconciliation.
+    expect(await count(`select count(*)::int n from ov.receipts r join ov.actions a on a.id = r.action_id where r.kind = 'public_verified' and a.account_id = 'x-legiit'`)).toBe(verified.length);
+    // No posting quota: the ceiling was never exceeded in any 24 hours.
+    const perDay = await h!.su(`select date_trunc('day', submitted_at) d, count(*)::int n from ov.actions where account_id = 'x-legiit' and kind = 'original' and submitted_at is not null group by 1`);
+    expect(perDay.every((r) => r.n <= 6)).toBe(true);
+    // Measured, then learned: the question hook earns more in this world, and the lesson says so.
+    expect(await count(`select count(*)::int n from ov.action_metrics where metric = 'engagements'`)).toBeGreaterThan(8);
+    const lessons = await h!.su(`select id, dimension, prefer from ov.lessons where scope = 'account:x-legiit' and status = 'active'`);
+    const hook = lessons.find((l) => l.dimension === "hook");
+    expect(hook?.prefer?.arm).toBe("question");
+    // Applied learning: a later work order records that it applied the lesson, and its post uses the question hook.
+    const applied = await h!.su(`select la.work_order_id, a.payload from ov.lesson_applications la join ov.actions a on a.work_order_id = la.work_order_id where la.lesson_id = $1`, [hook!.id]);
+    expect(applied.length).toBeGreaterThan(0);
+    expect(applied.every((r) => r.payload.variant.hook === "question")).toBe(true);
+    // A daily report was stored.
+    expect(await count(`select count(*)::int n from ov.reports where kind = 'daily'`)).toBeGreaterThan(0);
+  }, 300_000);
+
+  it("a reply asking for an item stops nothing else and waits for review A; nothing is sent until approved", async () => {
+    const w = await setup();
+    for (let i = 0; i < 3; i++) {
+      buyerPost(w, h!.clock.now(), "Need to hire an SEO freelancer for backlinks, any good recommendations?");
+      await h!.tick();
+      h!.clock.advance(HOUR);
+    }
+    const reply: DiscoveryItem = { externalId: "m1", observedAt: h!.clock.now().toISOString(), url: "https://simx/p/m1", text: "Great thread. Could you send the article on vetting SEO freelancers?", kind: "reply", author: "@agencyowner", meta: { threadId: "t-1", from: "@agencyowner" } };
+    w.xInbound.push(reply);
+    for (let i = 0; i < 6; i++) {
+      await h!.tick();
+      h!.clock.advance(HOUR);
+    }
+    const held = await h!.su(`select id, state, kind from ov.actions where account_id = 'x-legiit' and kind in ('reply', 'requested_item')`);
+    expect(held).toHaveLength(1);
+    expect(held[0].state).toBe("pending_review");
+    expect(w.writes.filter((x) => x.op === "x.posts.reply")).toHaveLength(0);
+    const items = await h!.su(`select count(*)::int n from ov.decision_items where state = 'waiting'`);
+    expect(items[0].n).toBe(1);
+    // Original work kept running while the reply waited.
+    expect(w.writes.filter((x) => x.op === "x.posts.create").length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("cold outreach sends the first pitch and a follow-up only to a non-responder; a reply stops the sequence", async () => {
+    const w = await setup();
+    const pages = ["https://blog.example/seo-resources", "https://site.example/marketing-tools"];
+    for (const [i, u] of pages.entries()) {
+      w.pages.set(u, { externalId: u, observedAt: h!.clock.now().toISOString(), url: u, text: "The best places to hire SEO help and buy backlinks for your agency.", kind: "page", meta: { title: `Resource list ${i + 1}`, isResourceList: true, listExcerpt: "Places to hire SEO help", links: ["https://example.com/other"], contact: `editor${i + 1}@example.test`, contactBasis: "eligible" } });
+    }
+    await h!.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-web', '15-outreach', 'web.prospects', 'outreach', null, $1, $2)`, [{ urls: pages }, h!.clock.now()]);
+    await fixtureChoice("outreach.max_new_per_day", "account:mail-legiit", 5);
+    await fixtureChoice("outreach.follow_up_max", "account:mail-legiit", 1);
+    await fixtureChoice("outreach.follow_up_gap_days", "account:mail-legiit", 2);
+    for (let i = 0; i < 12; i++) {
+      await h!.tick();
+      h!.clock.advance(HOUR);
+    }
+    const firsts = w.writes.filter((x) => x.op === "gmail.messages.send");
+    expect(firsts).toHaveLength(2);
+    // Editor 1 replies; editor 2 does not.
+    w.mailInbound.push({ externalId: "r1", observedAt: h!.clock.now().toISOString(), url: "", text: "Thanks, interested. Happy to take a look.", kind: "message", meta: { from: "editor1@example.test", threadId: "th-editor1" } });
+    // Long enough for the follow-up gap, the follow-up itself and one more gap, after which the sequence closes.
+    for (let i = 0; i < 24 * 5; i++) {
+      await h!.tick();
+      h!.clock.advance(HOUR);
+    }
+    const sends = w.writes.filter((x) => x.op === "gmail.messages.send");
+    const to = (s: (typeof sends)[number]) => String(s.payload.recipients?.[0]?.address);
+    expect(sends.filter((s) => to(s) === "editor2@example.test")).toHaveLength(2); // pitch + one follow-up
+    expect(sends.filter((s) => to(s) === "editor1@example.test")).toHaveLength(1); // the reply stopped the sequence
+    const seqs = await h!.su(`select s.state, c.email from ov.sequences s join ov_contacts.contacts c on c.id = s.contact_id order by c.email`);
+    expect(seqs.map((s) => s.state)).toEqual(["stopped", "completed"]);
+    // The interested reply is drafted and held for review A.
+    expect(await count(`select count(*)::int n from ov.actions where account_id = 'mail-legiit' and kind = 'reply' and state = 'pending_review'`)).toBe(1);
+  }, 180_000);
+
+  it("classes each visit from its own evidence: one campaign link brings new, returning and unknown visitors", async () => {
+    const w = await setup();
+    await fixtureAccount(h!.t.su, "ga-legiit", "legiit", "analytics", "simga", ["ga4.sessions.read"]);
+    for (let i = 0; i < 6; i++) {
+      if (i === 0) buyerPost(w, h!.clock.now(), "Need to hire an SEO freelancer for backlinks, any good recommendations?");
+      await h!.tick();
+      h!.clock.advance(HOUR);
+    }
+    const post = (await h!.su(`select id, work_order_id, payload->>'text' as text from ov.actions where account_id = 'x-legiit' and kind = 'original' and state = 'verified' limit 1`))[0];
+    expect(post).toBeTruthy();
+    const link = /https:\/\/legiit\.com\S+/.exec(post.text)![0];
+    expect(new URL(link).searchParams.get("ov_c")).toBe(post.work_order_id);
+    const at = h!.clock.now().toISOString();
+    const session = (id: string, meta: Record<string, unknown>) => ({ externalId: id, observedAt: at, url: link, text: "", kind: "session", meta: { landingUrl: link, engagementSeconds: 45, pageViews: 3, ...meta } });
+    w.sessions.push(
+      session("s-new", { consent: "granted", firstPartyId: { seenBefore: false } }),
+      session("s-ret", { consent: "granted", firstPartyId: { seenBefore: true } }),
+      session("s-unk", { consent: "denied" }),
+      session("s-bot", { filter: "bot" }),
+      { externalId: "s-leads", observedAt: at, url: "https://legiitleads.com/plans", text: "", kind: "session", meta: { landingUrl: "https://legiitleads.com/plans", engagementSeconds: 30, consent: "granted", firstPartyId: { seenBefore: false } } },
+    );
+    for (let i = 0; i < 7; i++) {
+      await h!.tick();
+      h!.clock.advance(HOUR);
+    }
+    const v = await h!.su(`select event_id, visitor_status, destination_group, filter_reason, qualified, campaign_id, action_id from ov.visits order by event_id`);
+    const by = Object.fromEntries(v.map((r) => [r.event_id, r]));
+    expect(by["s-new"].visitor_status).toBe("new");
+    expect(by["s-ret"].visitor_status).toBe("returning");
+    expect(by["s-unk"].visitor_status).toBe("unknown");
+    expect(by["s-bot"].filter_reason).toBe("bot");
+    expect(by["s-bot"].qualified).toBe(false);
+    // Attribution only: the campaign is recorded on each visit and never decides its class.
+    for (const k of ["s-new", "s-ret", "s-unk"]) {
+      expect(by[k].campaign_id).toBe(post.work_order_id);
+      expect(by[k].action_id).toBe(post.id);
+      expect(by[k].destination_group).toBe("legiit_com");
+    }
+    expect(by["s-leads"].destination_group).toBe("legiit_leads");
+  }, 120_000);
+});

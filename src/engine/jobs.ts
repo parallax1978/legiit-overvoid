@@ -39,7 +39,8 @@ const PAUSED = `exists (select 1 from ov.pause_controls p where p.paused and (
   (p.scope_kind = 'account' and p.scope_id = j.payload->>'accountId') or
   (p.scope_kind = 'family' and p.scope_id = j.payload->>'family') or
   (p.scope_kind = 'campaign' and p.scope_id = j.payload->>'campaignId') or
-  (p.scope_kind = 'spend_category' and p.scope_id = j.payload->>'spendCategory')))`;
+  (p.scope_kind = 'spend_category' and p.scope_id = j.payload->>'spendCategory'))) or exists (
+  select 1 from ov.job_class_isolation i where i.job_class = j.class and i.released_at is null)`;
 
 /** Claim up to `n` due jobs, round-robin across fairness keys. Paused scopes are skipped. */
 export async function claim(c: pg.PoolClient, now: Date, n: number, leaseSeconds: number): Promise<JobRow[]> {
@@ -48,7 +49,7 @@ export async function claim(c: pg.PoolClient, now: Date, n: number, leaseSeconds
     `with due as (
        select j.id, row_number() over (partition by j.fairness_key order by j.due_at, j.id) as rn, j.due_at
        from ov.jobs j
-       where j.state in ('queued', 'deferred') and j.due_at <= $1 and not ${PAUSED}
+       where j.state in ('queued', 'deferred') and j.due_at <= $1 and not (${PAUSED})
        order by rn, j.due_at
        limit $2 * 4
      ), picked as (

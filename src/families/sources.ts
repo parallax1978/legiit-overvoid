@@ -1,0 +1,332 @@
+/**
+ * Source kinds shared by lead modules. Provider-backed kinds name the read operation they use; raw external text
+ * goes to the tool-less extractor ("model"), structured readings become findings in code ("code"). Computed kinds
+ * read Overvoid's own tables. Every rule that decides "far above", "losing" or "recurring" is relative to the
+ * source's own baseline (its median and spread, or a significance test on its own counts), never a preset number.
+ */
+import type pg from "pg";
+import type { DiscoveryItem } from "../providers/types";
+import type { FindingDraft, SourceKindDef } from "./types";
+
+const HOUR = 3600_000;
+const DAY = 24 * HOUR;
+const Z95 = 1.959964;
+
+export function median(xs: number[]): number {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length ? s[Math.floor(s.length / 2)]! : 0;
+}
+export function mad(xs: number[]): number {
+  const m = median(xs);
+  return median(xs.map((x) => Math.abs(x - m)));
+}
+/** Robust outlier against the subject's own history: above median + 3 × scaled MAD (a standard robust rule). */
+export function robustOutlier(value: number, own: number[]): { outlier: boolean; ratio: number } {
+  if (own.length < 3) return { outlier: false, ratio: 0 };
+  const m = median(own);
+  const spread = 1.4826 * mad(own);
+  return { outlier: value > m + 3 * Math.max(spread, 1e-9), ratio: m > 0 ? value / m : Infinity };
+}
+/** Two Poisson counts: is `cur` significantly below `prev`? */
+export function significantDrop(cur: number, prev: number): boolean {
+  if (prev + cur === 0) return false;
+  return (prev - cur) / Math.sqrt(prev + cur) >= Z95;
+}
+/** Observed rate significantly below an expected rate (binomial normal approximation). */
+export function significantlyBelow(successes: number, trials: number, expectedRate: number): boolean {
+  if (trials <= 0 || expectedRate <= 0 || expectedRate >= 1) return false;
+  const se = Math.sqrt((expectedRate * (1 - expectedRate)) / trials);
+  return (expectedRate - successes / trials) / se >= Z95;
+}
+
+const isSponsored = (it: DiscoveryItem) => it.meta?.sponsored === true || /#(ad|sponsored)\b|\bpaid partnership\b/i.test(it.text);
+
+function f(d: Omit<FindingDraft, "observedAt" | "freshUntil" | "baseline" | "meta"> & { observedAt: string | Date; freshHours?: number | null; baseline?: Record<string, unknown>; meta?: Record<string, unknown> }): FindingDraft {
+  const at = new Date(d.observedAt);
+  return { kind: d.kind, summary: d.summary, quote: d.quote, url: d.url, observedAt: at, products: d.products, evidenceStrength: d.evidenceStrength, freshUntil: d.freshHours ? new Date(at.getTime() + d.freshHours * HOUR) : null, baseline: d.baseline ?? {}, meta: d.meta ?? {}, dedupeKey: d.dedupeKey };
+}
+
+// ------------------------------------------------------------------------------------------------
+// Provider-backed listening (raw text → extractor)
+export const X_SEARCH: SourceKindDef = { id: "x.search", operation: "x.search.recent", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }) };
+export const BLUESKY_SEARCH: SourceKindDef = { id: "bluesky.search", operation: "bluesky.search.posts", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }) };
+export const REDDIT_SEARCH: SourceKindDef = { id: "reddit.search", operation: "reddit.search.read", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query, subreddits: s.config.subreddits }) };
+export const DISCOURSE_TOPICS: SourceKindDef = { id: "discourse.topics", operation: "discourse.latest.read", needsAccount: true, extraction: "model" };
+export const PRESS_REQUESTS: SourceKindDef = { id: "press.requests", operation: "gmail.threads.read", needsAccount: true, extraction: "model", params: (s) => ({ label: s.config.label }) };
+
+// ------------------------------------------------------------------------------------------------
+// Structured readings (code)
+export const YOUTUBE_OUTLIERS: SourceKindDef = {
+  id: "youtube.outliers", operation: "youtube.search.list", needsAccount: true, extraction: "code", params: (s) => ({ query: s.config.query }),
+  toFindings: (items, src) =>
+    items.flatMap((it) => {
+      if (isSponsored(it)) return []; // a sponsored spike is not organic demand
+      const own = (it.meta?.channelRecentViews as number[] | undefined) ?? [];
+      const views = Number(it.metrics?.views ?? NaN);
+      if (!Number.isFinite(views)) return [];
+      const o = robustOutlier(views, own);
+      if (!o.outlier) return [];
+      return [f({ kind: "outlier", summary: `${it.text.slice(0, 120)} (${o.ratio.toFixed(1)}× its channel's median)`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: Math.min(1, 0.6 + Math.min(0.3, Math.log10(o.ratio) / 3)), freshHours: 72, baseline: { channelMedian: median(own), n: own.length }, meta: { channel: it.meta?.channelId, channelTitle: it.meta?.channelTitle, subscribers: it.meta?.subscribers ?? null, buyerIntent: it.meta?.buyerIntent ?? "unknown", topic: it.meta?.topic ?? null }, dedupeKey: `${src.id}:${it.externalId}` })];
+    }),
+};
+
+export const YOUTUBE_OWN: SourceKindDef = {
+  id: "youtube.own", operation: "youtube.channel.videos", needsAccount: true, extraction: "code",
+  toFindings: (items, src) =>
+    items.flatMap((it) => {
+      const out: FindingDraft[] = [];
+      const curve = (it.meta?.sameAgeViews as number[] | undefined) ?? [];
+      const views = Number(it.metrics?.views ?? NaN);
+      if (Number.isFinite(views) && curve.length >= 3) {
+        const m = median(curve);
+        const spread = 1.4826 * mad(curve);
+        if (views > m + 3 * spread) out.push(f({ kind: "video_above_baseline", summary: `"${it.text.slice(0, 100)}" is ahead of the channel's videos at the same age`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.8, freshHours: 96, baseline: { sameAgeMedian: m }, meta: { videoId: it.externalId, views }, dedupeKey: `${src.id}:above:${it.externalId}` }));
+        if (views < m - 3 * spread && views >= 0) out.push(f({ kind: "video_below_baseline", summary: `"${it.text.slice(0, 100)}" trails the channel's videos at the same age`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: 168, baseline: { sameAgeMedian: m }, meta: { videoId: it.externalId, views, title: it.meta?.title, thumbnail: it.meta?.thumbnail, description: it.meta?.description }, dedupeKey: `${src.id}:below:${it.externalId}` }));
+      }
+      for (const p of (it.meta?.retentionPeaks as Array<{ startSeconds: number; endSeconds: number; relative: number }> | undefined) ?? []) {
+        if (p.relative > 1) out.push(f({ kind: "retention_peak", summary: `Retention peak at ${p.startSeconds}s in "${it.text.slice(0, 80)}"`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.75, freshHours: 24 * 14, meta: { videoId: it.externalId, start: p.startSeconds, end: p.endSeconds, relative: p.relative }, dedupeKey: `${src.id}:peak:${it.externalId}:${p.startSeconds}` }));
+      }
+      return out;
+    }),
+};
+
+export const GSC_PAGES: SourceKindDef = {
+  id: "gsc.pages", operation: "gsc.searchanalytics.query", needsAccount: true, extraction: "code",
+  toFindings: (items, src) => {
+    // The property's own dominant country (most impressions in this reading) is its home market; demand from any
+    // other country is an international signal. No country is assumed to be home.
+    const byCountry = new Map<string, number>();
+    for (const it of items) {
+      const c = it.meta?.country as string | undefined;
+      if (c && c !== "unknown") byCountry.set(c, (byCountry.get(c) ?? 0) + Number(it.metrics?.impressions ?? 0));
+    }
+    const home = [...byCountry.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    return items.flatMap((it) => {
+      const m = it.metrics ?? {};
+      const clicks = Number(m.clicks ?? 0);
+      const prev = Number(m.prevClicks ?? 0);
+      const impr = Number(m.impressions ?? 0);
+      const expectedCtr = Number(it.meta?.expectedCtr ?? NaN); // the property's own CTR at this position
+      const out: FindingDraft[] = [];
+      const country = (it.meta?.country as string | undefined) ?? null;
+      if (significantDrop(clicks, prev)) out.push(f({ kind: "page_losing_clicks", summary: `${it.url} lost search clicks (${prev} → ${clicks})`, quote: `clicks ${prev} → ${clicks}; impressions ${impr}`, url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.85, freshHours: 24 * 14, baseline: { prevClicks: prev }, meta: { query: it.meta?.query ?? null, country, page: it.url }, dedupeKey: `${src.id}:drop:${it.externalId}` }));
+      if (Number.isFinite(expectedCtr) && significantlyBelow(clicks, impr, expectedCtr)) out.push(f({ kind: "low_ctr", summary: `${it.url} gets fewer clicks than the site's own rate at its position`, quote: `CTR ${(clicks / Math.max(1, impr) * 100).toFixed(1)}% vs ${(expectedCtr * 100).toFixed(1)}% expected; ${impr} impressions`, url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.8, freshHours: 24 * 14, baseline: { expectedCtr }, meta: { query: it.meta?.query ?? null, country, page: it.url }, dedupeKey: `${src.id}:ctr:${it.externalId}` }));
+      if (country && country !== "unknown" && home && country !== home && impr > 0 && clicks > 0) out.push(f({ kind: "country_signal", summary: `Search demand from ${country} for ${it.meta?.query ?? it.url}`, quote: `${impr} impressions, ${clicks} clicks from ${country}`, url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.6, freshHours: 24 * 30, meta: { country, home, query: it.meta?.query ?? null }, dedupeKey: `${src.id}:country:${country}:${it.meta?.query ?? it.url}` }));
+      return out;
+    });
+  },
+};
+
+export const LEGIIT_SITEMAP: SourceKindDef = {
+  id: "legiit.sitemap", operation: "legiit.sitemap.read", needsAccount: false, extraction: "code",
+  toFindings: (items, src) =>
+    items.map((it) => {
+      const sub = /\/categories\/[^/]+\/[^/]+/.test(new URL(it.url).pathname);
+      const svc = /\/services?\//.test(new URL(it.url).pathname) || /^\/[^/]+\/[^/]+$/.test(new URL(it.url).pathname);
+      return f({ kind: sub ? "new_subcategory" : svc ? "new_service" : "new_page", summary: `New on legiit.com: ${it.text || it.url}`, quote: it.url, url: it.url, observedAt: it.observedAt, products: ["marketplace"], evidenceStrength: 0.7, freshHours: 24 * 14, meta: { inventory: it.meta?.inventory ?? null, thin: it.meta?.thin ?? null, service: svc ? it.url : null }, dedupeKey: `${src.id}:${it.externalId}` });
+    }),
+};
+
+export const LEGIIT_RENDER: SourceKindDef = {
+  id: "legiit.render", operation: "legiit.pages.render", needsAccount: false, extraction: "code",
+  toFindings: (items, src) =>
+    items.flatMap((it) => ((it.meta?.issues as string[] | undefined) ?? []).map((issue) => f({ kind: `site_issue:${issue}`, summary: `${issue.replace(/_/g, " ")} on ${it.url}`, quote: String(it.meta?.evidence ?? issue), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.9, freshHours: null, meta: { issue }, dedupeKey: `${src.id}:${issue}:${it.url}` }))),
+};
+
+export const BLOG_INVENTORY: SourceKindDef = {
+  id: "blog.inventory", operation: "blog.feed.read", needsAccount: false, extraction: "code",
+  toFindings: (items, src, now) =>
+    items.flatMap((it) => {
+      const out: FindingDraft[] = [];
+      if (it.meta?.internalLinks === 0) out.push(f({ kind: "no_internal_links", summary: `"${it.text.slice(0, 100)}" has no internal links`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: null, meta: { title: it.text, body: it.meta?.body ?? null }, dedupeKey: `${src.id}:links:${it.externalId}` }));
+      const year = Number(/\b(20\d\d)\b/.exec(it.text)?.[1] ?? NaN);
+      if (Number.isFinite(year) && year < now.getUTCFullYear()) out.push(f({ kind: "dated_title", summary: `"${it.text.slice(0, 100)}" carries ${year} in its title`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.75, freshHours: null, meta: { title: it.text, year, body: it.meta?.body ?? null }, dedupeKey: `${src.id}:dated:${it.externalId}:${now.getUTCFullYear()}` }));
+      return out;
+    }),
+};
+
+export const AI_PANEL: SourceKindDef = {
+  id: "ai.panel", operation: "ai.answers.query", needsAccount: false, extraction: "code", params: (s) => ({ questions: s.config.questions }),
+  toFindings: (items, src) =>
+    items.flatMap((it) => {
+      const out: FindingDraft[] = [];
+      const facts = (src.config.facts ?? {}) as Record<string, string>;
+      for (const claim of (it.meta?.statedFacts as Array<{ key: string; value: string }> | undefined) ?? []) {
+        if (facts[claim.key] !== undefined && String(facts[claim.key]) !== String(claim.value)) out.push(f({ kind: "ai_wrong_fact", summary: `An answer engine states ${claim.key} = ${claim.value}; the verified value is ${facts[claim.key]}`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.85, freshHours: 24 * 30, meta: { key: claim.key, stated: claim.value, verified: facts[claim.key], surface: it.meta?.surface, question: it.meta?.question }, dedupeKey: `${src.id}:fact:${claim.key}:${it.meta?.surface}:${claim.value}` }));
+      }
+      const cited = (it.meta?.citedDomains as string[] | undefined) ?? [];
+      if (!it.meta?.mentionsLegiit && cited.length) out.push(f({ kind: "ai_competitor_only", summary: `For "${it.meta?.question}", ${it.meta?.surface} cites ${cited.slice(0, 3).join(", ")} and not Legiit`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: 24 * 30, meta: { question: it.meta?.question, surface: it.meta?.surface, cited }, dedupeKey: `${src.id}:gap:${it.meta?.surface}:${it.meta?.question}` }));
+      // Uncited praise is not a ranking: nothing is recorded for it.
+      return out;
+    }),
+};
+
+export const PODCAST_FEED: SourceKindDef = {
+  id: "podcast.feed", operation: "rss.feed.read", needsAccount: false, extraction: "code",
+  toFindings: (items, src) => items.map((it) => f({ kind: "new_episode", summary: `New episode: ${it.text.slice(0, 120)}`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: 24 * 14, meta: { enclosure: it.meta?.enclosure ?? null, transcript: it.meta?.transcriptUrl ?? null }, dedupeKey: `${src.id}:${it.externalId}` })),
+};
+
+export const WEB_PROSPECTS: SourceKindDef = {
+  id: "web.prospects", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }),
+  toFindings: (items, src) =>
+    items.flatMap((it) => {
+      const text = it.text.toLowerCase();
+      const links = (it.meta?.links as string[] | undefined) ?? [];
+      const legiitLink = links.some((l) => /(^|\/\/)(www\.)?legiit\.com/i.test(l));
+      const oldHost = links.find((l) => /(^|\/\/)[a-z0-9-]+\.legiit\.(net|io)|legiit\.com\/(old|blog-old)\//i.test(l));
+      const base = { url: it.url, observedAt: it.observedAt, products: [] as string[], meta: { contact: it.meta?.contact ?? null, contactBasis: it.meta?.contactBasis ?? null, title: it.meta?.title ?? null, country: it.meta?.country ?? null } };
+      if (oldHost) return [f({ ...base, kind: "dead_link_old_host", summary: `${it.meta?.title ?? it.url} links to an old Legiit address`, quote: oldHost, evidenceStrength: 0.85, freshHours: null, dedupeKey: `${src.id}:dead:${it.url}` })];
+      if (/\blegiit\b/.test(text) && !legiitLink) return [f({ ...base, kind: "unlinked_mention", summary: `${it.meta?.title ?? it.url} mentions Legiit without a link`, quote: (/[^.]*\blegiit\b[^.]*\./i.exec(it.text)?.[0] ?? "Legiit").slice(0, 300), evidenceStrength: 0.8, freshHours: null, dedupeKey: `${src.id}:mention:${it.url}` })];
+      if (it.meta?.isResourceList && !legiitLink) return [f({ ...base, kind: "resource_page_omits_legiit", summary: `${it.meta?.title ?? it.url} lists resources in Legiit's categories without Legiit`, quote: String(it.meta?.listExcerpt ?? it.text.slice(0, 300)), evidenceStrength: 0.7, freshHours: null, dedupeKey: `${src.id}:resource:${it.url}` })];
+      if (it.meta?.acceptsContributions) return [f({ ...base, kind: "contribution_invitation", summary: `${it.meta?.title ?? it.url} invites contributions`, quote: String(it.meta?.invitationExcerpt ?? "").slice(0, 300), evidenceStrength: 0.65, freshHours: null, dedupeKey: `${src.id}:contrib:${it.url}` })];
+      return [];
+    }),
+};
+
+// ------------------------------------------------------------------------------------------------
+// Computed from Overvoid's own tables (read-only)
+type C = pg.PoolClient;
+
+export const RESULTS_REVIEW: SourceKindDef = {
+  id: "results.review", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    const rows = (await c.query(
+      `with r as (
+         select a.id, a.account_id, a.channel, a.public_url, a.payload->>'text' as text, w.family, w.products, w.angle, w.destination_url,
+                (select value from ov.action_metrics m where m.action_id = a.id and m.metric = (w.measurement->'metrics'->>0) and m.value is not null order by observed_at desc limit 1) as v
+           from ov.actions a join ov.work_orders w on w.id = a.work_order_id
+          where a.state = 'verified' and a.kind = 'original' and a.verified_at between $1 and $2)
+       select r.*, (select percentile_cont(0.5) within group (order by v) from r r2 where r2.account_id = r.account_id) as med,
+              (select percentile_cont(0.75) within group (order by v) from r r2 where r2.account_id = r.account_id) as p75,
+              (select count(*) from r r2 where r2.account_id = r.account_id and r2.v is not null) as n
+         from r where v is not null`,
+      [new Date(now.getTime() - 30 * DAY), new Date(now.getTime() - 2 * DAY)],
+    )).rows;
+    return rows.filter((r) => Number(r.n) >= 4 && Number(r.v) > Number(r.p75)).map((r) => f({ kind: "result_above_baseline", summary: `Worked on ${r.channel}: ${String(r.angle).slice(0, 140)}`, quote: String(r.text ?? "").slice(0, 300), url: r.public_url ?? "", observedAt: now, products: r.products ?? [], evidenceStrength: 0.85, freshHours: 24 * 7, baseline: { accountMedian: Number(r.med), p75: Number(r.p75), n: Number(r.n) }, meta: { actionId: r.id, accountId: r.account_id, channel: r.channel, family: r.family, value: Number(r.v), destination: r.destination_url, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.id}` }));
+  },
+};
+
+export const DERIVATIVES: SourceKindDef = {
+  id: "derivatives", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    const rows = (await c.query(`select a.id, a.channel, a.public_url, a.payload->>'title' as title, a.payload->>'text' as text, w.products, w.destination_url from ov.actions a join ov.work_orders w on w.id = a.work_order_id where a.state = 'verified' and a.kind = 'original' and a.channel in ('legiit_blog', 'youtube', 'overvoid_site') and a.verified_at > $1`, [new Date(now.getTime() - 7 * DAY)])).rows;
+    return rows.map((r) => f({ kind: "new_long_form", summary: `New ${r.channel === "youtube" ? "video" : "article"}: ${r.title ?? String(r.text).slice(0, 80)}`, quote: String(r.title ?? r.text ?? "").slice(0, 300), url: r.public_url ?? "", observedAt: now, products: r.products ?? [], evidenceStrength: 0.8, freshHours: 24 * 7, meta: { actionId: r.id, longFormUrl: r.public_url, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.id}` }));
+  },
+};
+
+export const NEWSLETTER_MATERIAL: SourceKindDef = {
+  id: "newsletter.material", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    const segment = String(src.config.segment ?? "all");
+    const last = (await c.query(`select max(created_at) at from ov.actions where kind in ('newsletter') and payload->>'segment' = $1 and state not in ('voided', 'retired', 'declined', 'skipped')`, [segment])).rows[0]?.at;
+    const since = last ? new Date(last) : new Date(now.getTime() - 30 * DAY);
+    const items = (await c.query(`select a.id, a.public_url, coalesce(a.payload->>'title', left(a.payload->>'text', 100)) as title, w.products from ov.actions a join ov.work_orders w on w.id = a.work_order_id where a.state = 'verified' and a.kind = 'original' and a.channel in ('legiit_blog', 'youtube', 'overvoid_site') and a.verified_at > $1 order by a.verified_at`, [since])).rows;
+    if (!items.length) return [];
+    return [f({ kind: "newsletter_material", summary: `${items.length} verified new item(s) for the ${segment} segment since the last issue`, quote: items.map((i) => i.title).join(" | ").slice(0, 300), url: items[0].public_url ?? "", observedAt: now, products: [...new Set(items.flatMap((i) => i.products ?? []))] as string[], evidenceStrength: 0.8, freshHours: 24 * 7, meta: { segment, items: items.map((i) => ({ id: i.id, url: i.public_url, title: i.title })), buyerIntent: "buyer" }, dedupeKey: `${src.id}:${segment}:${items.map((i) => i.id).join(",").slice(0, 200)}` })];
+  },
+};
+
+export const RETURN_DUE: SourceKindDef = {
+  id: "return.due", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    const segs = (await c.query(`select id, name from ov.audiences where 'existing_customers' = any(intents) and not seller_only`)).rows;
+    const out: FindingDraft[] = [];
+    for (const s of segs) {
+      const last = (await c.query(`select max(created_at) at from ov.actions where kind = 'return_campaign' and payload->>'segment' = $1 and state not in ('voided', 'retired', 'declined', 'skipped')`, [s.id])).rows[0]?.at;
+      const week = Math.floor(now.getTime() / (7 * DAY));
+      out.push(f({ kind: "return_due", summary: `Existing customers in ${s.name} have not had a return campaign${last ? ` since ${new Date(last).toISOString().slice(0, 10)}` : ""}`, quote: s.name, url: "", observedAt: now, products: ["marketplace"], evidenceStrength: 0.7, freshHours: 24 * 7, meta: { segment: s.id, lastReturn: last ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${s.id}:${week}` }));
+    }
+    return out;
+  },
+};
+
+export const EVENTS_VERIFIED: SourceKindDef = {
+  id: "events.verified", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    const rows = (await c.query(`select key, value from ov.facts where status = 'verified' and key like 'event.%'`)).rows;
+    const out: FindingDraft[] = [];
+    for (const r of rows) {
+      const ev = r.value ?? {};
+      const at = ev.startsAt ? new Date(ev.startsAt) : null;
+      if (!at) continue;
+      for (const [milestone, offsetDays] of [["announce", -14], ["reminder", -1], ["replay", 1]] as const) {
+        const due = new Date(at.getTime() + offsetDays * DAY);
+        if (due.getTime() - now.getTime() > 3 * DAY || now.getTime() - due.getTime() > DAY) continue;
+        out.push(f({ kind: `event_${milestone}`, summary: `${milestone} for ${ev.title ?? r.key}`, quote: String(ev.title ?? r.key), url: ev.url ?? "", observedAt: now, products: ev.products ?? [], evidenceStrength: 0.9, freshHours: 48, meta: { eventKey: r.key, milestone, startsAt: ev.startsAt, url: ev.url ?? null, speakerChris: ev.speakerChris === true, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.key}:${milestone}` }));
+      }
+    }
+    return out;
+  },
+};
+
+export const INTERNATIONAL_SIGNALS: SourceKindDef = {
+  id: "international.signals", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    // Home market: the country most of the window's country-tagged findings come from (Legiit's own data, never an
+    // assumed country). Every other country with corroborated demand is an international opportunity.
+    const rows = (await c.query(
+      `with w as (select * from ov.findings where observed_at > $1 and meta->>'country' is not null and meta->>'country' <> 'unknown'),
+            home as (select meta->>'country' as country from w group by 1 order by count(*) desc, 1 limit 1)
+       select meta->>'country' as country, count(distinct coalesce(source_id, url))::int sources, count(*)::int n, array_agg(id) ids, max(summary) summary
+         from w where (kind = 'country_signal' or meta->>'country' is distinct from (select country from home)) group by 1`,
+      [new Date(now.getTime() - 14 * DAY)],
+    )).rows;
+    const week = Math.floor(now.getTime() / (7 * DAY));
+    // Evidence from two or more independent sources (the corroboration rule used for every recurring signal).
+    return rows.filter((r) => r.sources >= 2).map((r) => f({ kind: "country_opportunity", summary: `Demand from ${r.country} seen in ${r.n} findings across ${r.sources} sources`, quote: String(r.summary).slice(0, 300), url: "", observedAt: now, products: [], evidenceStrength: Math.min(0.9, 0.5 + r.sources * 0.1), freshHours: 24 * 14, meta: { country: r.country, findingIds: r.ids, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.country}:${week}` }));
+  },
+};
+
+export const EDITORIAL_GAPS: SourceKindDef = {
+  id: "editorial.gaps", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    const rows = (await c.query(
+      `select lower(regexp_replace(f.summary, '[^a-zA-Z0-9 ]', '', 'g')) as topic, count(distinct coalesce(f.source_id, f.url))::int sources,
+              coalesce(array_agg(distinct p) filter (where p is not null), '{}') prods, max(f.quote) quote, max(f.url) url
+         from ov.findings f left join lateral unnest(f.products) p on true
+        where f.kind in ('question', 'demand', 'complaint', 'comparison') and f.observed_at > $1
+        group by 1 having count(distinct coalesce(f.source_id, f.url)) >= 2`,
+      [new Date(now.getTime() - 30 * DAY)],
+    )).rows;
+    const existing = (await c.query(`select payload->>'text' as title, payload->>'url' as url from ov.signals s join ov.sources so on so.id = s.source_id where so.kind = 'blog.inventory'`)).rows;
+    return rows.map((r) => {
+      const words = String(r.topic).split(/\s+/).filter((w) => w.length > 3);
+      const match = existing.find((e) => words.filter((w) => String(e.title ?? "").toLowerCase().includes(w)).length >= Math.max(2, Math.ceil(words.length * 0.6)));
+      return f({ kind: match ? "refresh_candidate" : "content_gap", summary: match ? `Recurring question already covered by ${match.url}: ${r.topic}` : `Recurring question with no article: ${r.topic}`, quote: String(r.quote).slice(0, 300), url: match?.url ?? r.url, observedAt: now, products: (r.prods ?? []) as string[], evidenceStrength: Math.min(0.9, 0.5 + r.sources * 0.1), freshHours: 24 * 30, meta: { topic: r.topic, sources: r.sources, existingUrl: match?.url ?? null, existingTitle: match?.title ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.topic.slice(0, 120)}` });
+    });
+  },
+};
+
+export const COMPUTABLE_QUESTIONS: SourceKindDef = {
+  id: "tools.computable", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    const rows = (await c.query(`select id, summary, quote, url, products from ov.findings where kind in ('question', 'demand') and observed_at > $1 and (summary ~* '(how much|cost|price|pricing|budget|rate)' or quote ~* '(how much does|what does .* cost|what should i pay)')`, [new Date(now.getTime() - 30 * DAY)])).rows;
+    const seo = rows.filter((r) => /\b(seo|backlink|link building|content|outsourc)/i.test(`${r.summary} ${r.quote}`));
+    if (seo.length < 2) return [];
+    return [f({ kind: "computable_question", summary: "Buyers keep asking what outsourcing SEO work costs", quote: String(seo[0].quote).slice(0, 300), url: seo[0].url, observedAt: now, products: ["marketplace"], evidenceStrength: Math.min(0.9, 0.5 + seo.length * 0.05), freshHours: 24 * 30, meta: { tool: "seo_outsourcing_cost", findingIds: seo.map((r) => r.id), buyerIntent: "buyer" }, dedupeKey: `${src.id}:seo_outsourcing_cost` })];
+  },
+};
+
+export const OPS_HEALTH: SourceKindDef = {
+  id: "ops.health", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    const out: FindingDraft[] = [];
+    for (const d of (await c.query(`select url, failure, last_rendered_at from ov.destinations where status = 'failing'`)).rows) {
+      out.push(f({ kind: "destination_failing", summary: `Destination failing: ${d.url}`, quote: String(d.failure ?? "failing render"), url: d.url, observedAt: now, products: [], evidenceStrength: 0.95, freshHours: null, meta: { failure: d.failure }, dedupeKey: `${src.id}:dest:${d.url}:${new Date(d.last_rendered_at ?? now).toISOString().slice(0, 10)}` }));
+    }
+    const visitSource = (await c.query(`select 1 from ov.capability_status where status in ('implemented_unverified', 'tested_in_sandbox', 'verified_live') and (operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') limit 1`)).rows.length > 0;
+    if (visitSource) {
+      // Tracking loss is judged against the source's own event rate: the silence since the last event is flagged
+      // when that many hours at the source's average hourly rate (events over the span they arrived in, up to four
+      // weeks) would make zero events significantly unlikely (the same Poisson test as every other drop). A source
+      // with no history raises nothing.
+      const r = (await c.query(`select max(received_at) as last, min(received_at) as first, count(*)::int n from ov.events_raw where received_at > $1`, [new Date(now.getTime() - 28 * DAY)])).rows[0];
+      const last = r?.last ? new Date(r.last) : null;
+      const spanHours = last && r?.first ? (last.getTime() - new Date(r.first).getTime()) / HOUR : 0;
+      const hourly = spanHours > 0 ? Number(r.n) / spanHours : 0;
+      const silentHours = last ? (now.getTime() - last.getTime()) / HOUR : 0;
+      if (last && hourly > 0 && significantDrop(0, hourly * silentHours)) out.push(f({ kind: "tracking_loss", summary: `No visit events for ${Math.round(silentHours)} hours while a visit source is connected`, quote: `last event ${last.toISOString()}; about ${hourly.toFixed(2)} events an hour before`, url: "", observedAt: now, products: [], evidenceStrength: 0.9, freshHours: null, meta: { silentHours, hourlyRate: hourly }, dedupeKey: `${src.id}:tracking:${last.toISOString()}` }));
+    }
+    return out;
+  },
+};

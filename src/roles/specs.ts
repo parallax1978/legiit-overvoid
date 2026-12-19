@@ -106,10 +106,12 @@ const CopyIn = z.object({
     facts: z.array(Fact),
     destinationUrl: z.string().nullable(),
     cta: z.enum(CTA_TYPES),
-    maxChars: z.number().int().positive(),
+    /** The provider's published text limit for the operation; null where none is recorded. */
+    maxChars: z.number().int().positive().nullable(),
     voice: z.enum(["legiit_brand", "chris_personal"]),
     recipientName: z.string().nullable(),
     requestedItem: z.string().nullable(),
+    hook: z.enum(["question", "statement"]).nullable().optional(),
   }),
   repair: z.array(z.object({ code: z.string(), detail: z.string() })).optional(),
 });
@@ -208,13 +210,13 @@ export const ROLE_SPECS = {
     instructions: [
       "Write the asset for the brief in the channel's own form and language. Use only the verified facts; cite the fact ids you used.",
       "No invented results, statistics, testimonials, scarcity or endorsements. Nothing that invites anyone to sell or freelance on Legiit.",
-      "In Chris's personal voice, state nothing he has not verifiably said or done. Respect maxChars.",
+      "In Chris's personal voice, state nothing he has not verifiably said or done. Respect maxChars when it is set.",
       "When repair defects are given, fix exactly those and keep the valid parts.",
     ].join("\n"),
     input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/1", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
     validate: (o: z.infer<typeof CopyOut>, i: z.infer<typeof CopyIn>) => {
       const d: Array<{ code: string; detail: string }> = [];
-      if (o.text.length > i.brief.maxChars) d.push({ code: "too_long", detail: `${o.text.length} > ${i.brief.maxChars}` });
+      if (i.brief.maxChars !== null && o.text.length > i.brief.maxChars) d.push({ code: "too_long", detail: `${o.text.length} > ${i.brief.maxChars}` });
       d.push(...claimsOnlyFromFacts(`${o.title ?? ""} ${o.text}`, i.brief.facts));
       const unknownFacts = o.factIds.filter((f) => !i.brief.facts.some((x) => x.id === f));
       if (unknownFacts.length) d.push({ code: "unknown_fact_ids", detail: unknownFacts.join(",") });

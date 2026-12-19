@@ -1,0 +1,68 @@
+/**
+ * Measurement of one verified action in rounds: a fast check at verification, then readings at ages set by the
+ * recorded measurement period for its channel and account, and one late reading that reopens decisions when late
+ * data arrives. Readings come from the provider (platform metrics) and are recorded by the reconciler role, which
+ * owns delivery and result evidence. A metric the provider does not report is stored as unknown, never zero.
+ */
+import type { Handler } from "../runner";
+import { envClass } from "../deps";
+import { one } from "../../db/pool";
+import { loadChoices, numOrNull } from "../choices";
+import { enqueue } from "../jobs";
+
+const HOUR = 3600_000;
+
+/** Ages (hours after verification) at which a verified action is read, from its recorded measurement period. */
+export function measurementAges(evaluateAfterHours: number, fastCheckMinutes: number | null): number[] {
+  const ages = [0];
+  if (fastCheckMinutes !== null) ages.push(fastCheckMinutes / 60);
+  ages.push(evaluateAfterHours / 4, evaluateAfterHours / 2, evaluateAfterHours, evaluateAfterHours * 2);
+  return [...new Set(ages.map((a) => Math.round(a * 100) / 100))].sort((a, b) => a - b);
+}
+
+export const measureHandler: Handler = async (ctx) => {
+  const { deps } = ctx;
+  const now = deps.clock.now();
+  const env = envClass(deps);
+  const actionId = String(ctx.job.payload.actionId);
+  const round = Number(ctx.job.payload.round ?? 0);
+  const a = await ctx.tx("ov_reconciler", (c) => one(c, `select a.*, w.measurement, w.family, w.id as wo_id, acc.external_id as ext_account from ov.actions a left join ov.work_orders w on w.id = a.work_order_id left join ov.accounts acc on acc.id = a.account_id where a.id = $1`, [actionId]));
+  if (!a || a.state !== "verified") return { kind: "done", result: { skip: a?.state ?? "missing" } };
+  const verifiedAt = new Date(a.verified_at ?? now);
+  const ageHours = (now.getTime() - verifiedAt.getTime()) / HOUR;
+
+  const reg = deps.providers.op(a.operation);
+  let read = 0;
+  let unknown = 0;
+  if (reg?.adapter.metrics && a.external_id) {
+    ctx.usage.providerCalls++;
+    try {
+      const res = await reg.adapter.metrics(deps.providerCtx, { operation: a.operation, accountId: a.account_id, externalAccountId: a.ext_account ?? "", externalIds: [a.external_id] });
+      await ctx.tx("ov_reconciler", async (c) => {
+        for (const m of res.items) {
+          if (m.externalId !== a.external_id) continue;
+          await c.query(`insert into ov.action_metrics (action_id, metric, observed_at, age_hours, value, source, evidence_class) values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`, [a.id, m.metric, now, ageHours, m.value, a.operation, a.evidence_class]);
+          if (m.value === null) unknown++;
+          else read++;
+        }
+      });
+    } catch (e) {
+      deps.log("measure_read_failed", { action: a.id, error: (e as Error).message });
+    }
+  }
+
+  return ctx.tx("ov_reconciler", async (c) => {
+    const choices = await loadChoices(c);
+    const scopes = [`account:${a.account_id}`, `channel:${a.channel}`];
+    const evaluate = numOrNull(choices, "measurement.evaluate_after_hours", scopes, now, env);
+    const fast = numOrNull(choices, "measurement.fast_check_minutes", scopes, now, env);
+    if (evaluate === null) return { kind: "done" as const, result: { read, unknown, stopped: "no recorded measurement period" } };
+    const ages = measurementAges(evaluate, fast);
+    const nextAge = ages.find((x) => x > ageHours + 1e-6);
+    if (nextAge !== undefined) {
+      const due = new Date(verifiedAt.getTime() + nextAge * HOUR);
+      await enqueue(c, { key: `measure:${a.id}:${round + 1}`, class: "measure", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id, round: round + 1 }, dueAt: due, fairnessKey: `measure:${a.channel}` });
+    }
+    return { kind: "done" as const, result: { read, unknown, ageHours: Math.round(ageHours * 10) / 10, next: nextAge ?? null, evaluated: ageHours >= evaluate } };
+  });
+};

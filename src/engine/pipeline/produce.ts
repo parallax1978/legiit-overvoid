@@ -1,0 +1,299 @@
+/**
+ * Production of one work order: strategist (with validated lessons applied) → copywriter with targeted repair from
+ * machine-readable defects → network validators → the seller-rule classifier (second check, can only add a block)
+ * → a reviewer in fresh context → an immutable asset version → the audience seller gate → the outbox.
+ * Replies and changes to published content are created like any other action and are held at dispatch by the
+ * policy engine (reviews A and B, rule C, purchases). Nothing here can release a hold.
+ */
+import type pg from "pg";
+import type { Handler, JobCtx } from "../runner";
+import { envClass } from "../deps";
+import { all, one } from "../../db/pool";
+import { loadChoices, num, numOrNull } from "../choices";
+import { runRole, RoleRefused, type RoleRun } from "../../roles/harness";
+import { evaluateSellerRule } from "../../core/policy/seller-rule";
+import { familyById } from "../../families/registry";
+import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/types";
+import { contentHashOf, createAction } from "../outbox";
+import { openException } from "../exceptions";
+import type { ActionKind, ChannelId, Product } from "../../core/types";
+import { untrusted } from "../../roles/specs";
+import { chooseVariant, DIMENSIONS } from "./variants";
+import { nextSendTime } from "./timing";
+import { openSequence } from "./sequences";
+
+export const produceHandler: Handler = async (ctx) => {
+  const { deps } = ctx;
+  const now = deps.clock.now();
+  const env = envClass(deps);
+  const woId = String(ctx.job.payload.workOrderId);
+  const wo = await ctx.tx("ov_app", async (c) => {
+    const w = await one(c, `select * from ov.work_orders where id = $1 for update`, [woId]);
+    if (!w || !["queued", "repairing"].includes(w.state)) return null;
+    await c.query(`update ov.work_orders set state = 'producing', updated_at = $2 where id = $1`, [woId, now]);
+    return w;
+  });
+  if (!wo) return { kind: "done", result: { skipped: "not queued" } };
+  const family = familyById(wo.family);
+  if (!family) return { kind: "dead", error: `unknown family ${wo.family}` };
+
+  const loaded = await ctx.tx("ov_app", async (c) => {
+    const opp = wo.opportunity_id ? await one(c, `select * from ov.opportunities where id = $1`, [wo.opportunity_id]) : null;
+    const findings = opp?.finding_ids?.length ? await all(c, `select kind, quote, url from ov.findings where id = any($1)`, [opp.finding_ids]) : [];
+    const facts = (await all(c, `select key, value from ov.facts where status = 'verified' order by key`)).map((f) => ({ id: f.key as string, statement: String(f.value?.statement ?? f.value), source: f.value?.source ?? undefined }));
+    const lessons = deps.strategies.applyLessons
+      ? await all(c, `select id, statement, dimension, prefer, baseline from ov.lessons where status = 'active' and expires_at > $1 and evidence_class = $2 and scope = any($3) order by created_at desc`, [now, wo.evidence_class, [`account:${wo.account_id}`, `account:${wo.account_id}:family:${wo.family}`, `channel:${wo.channel}`, `family:${wo.family}`, "global"]])
+      : [];
+    const account = wo.account_id ? await one(c, `select identity from ov.accounts where id = $1`, [wo.account_id]) : null;
+    const audienceRow = wo.audience?.segment ? await one(c, `select * from ov.audiences where id = $1`, [wo.audience.segment]) : null;
+    const choices = await loadChoices(c);
+    return { opp, findings, facts, lessons, account, audienceRow, choices };
+  });
+  const { opp, findings, facts, lessons, account, audienceRow, choices } = loaded;
+  const draft: WorkOrderDraft = { channel: wo.channel, accountId: wo.account_id, operation: wo.operation, form: wo.form, actionKind: wo.action_kind, audience: wo.audience, destinationUrl: wo.destination_url, mentionTarget: wo.mention_target, measurement: wo.measurement, role: wo.role, recipients: wo.meta?.recipients ?? [], conversationId: wo.meta?.conversationId ?? null, liveTarget: wo.meta?.liveTarget ?? null, variant: wo.variant, meta: wo.meta };
+
+  try {
+    const reg = deps.providers.op(wo.operation);
+    // A length bound only where the provider publishes one (recorded with its source); otherwise the form decides.
+    const maxChars = reg?.spec.textLimit?.maxChars ?? null;
+    const maxRepairs = numOrNull(choices, "jobs.max_attempts", ["job_class:produce"], now, env) ?? 0;
+    const voice = account?.identity === "chris_personal" ? ("chris_personal" as const) : ("legiit_brand" as const);
+    let strat: { output: { angle: string; objective: string; cta: string }; runId: string | null; certHash: string | null };
+    let copy: RoleRun<any>;
+    let content: AssetDraftContent;
+    let defects: Defect[];
+    let repairs = 0;
+    let variant: Record<string, unknown> = { ...wo.variant };
+    let applied: typeof lessons = [];
+    let destination: string | null = null;
+    let attachments: Array<{ id: string; hash: string; kind: string; title: string }> = [];
+    let responderFlags = { proposesChris: false, acceptsFee: false };
+
+    if (wo.role === "responder") {
+      // A reply or requested item: drafted from the typed classification (never the raw reply), held at dispatch.
+      const cls = wo.meta?.classification ?? {};
+      let item: { kind: string; title: string; body: string } | null = null;
+      if (wo.meta?.requestedItem) {
+        const itemBrief = { angle: wo.meta?.requestedTopic ?? wo.angle, channel: wo.channel, form: String(wo.meta.requestedItem), language: (cls.language ?? "en").slice(0, 2), locale: null, facts, destinationUrl: null, cta: "none" as const, maxChars: null, voice, recipientName: wo.meta?.counterpartName ?? null, requestedItem: String(wo.meta.requestedItem), hook: null };
+        const itemRun = await runRole(deps, "copywriter", { brief: itemBrief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        item = { kind: String(wo.meta.requestedItem), title: itemRun.output.title ?? String(wo.meta.requestedTopic ?? wo.meta.requestedItem), body: itemRun.output.text };
+        attachments = [{ id: `item:${wo.id}`, hash: contentHashOf({ title: item.title, body: item.body }), kind: item.kind, title: item.title }];
+      }
+      const resp = await runRole(deps, "responder", { classification: cls, conversation: { channel: wo.channel, counterpartName: wo.meta?.counterpartName ?? null, ourPitchSummary: String(wo.meta?.ourPitchSummary ?? "").slice(0, 600) }, facts, item }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      copy = resp;
+      responderFlags = { proposesChris: resp.output.proposesChris, acceptsFee: resp.output.acceptsFee };
+      strat = { output: { angle: wo.angle, objective: wo.objective ?? "awareness", cta: "reply" }, runId: null, certHash: null };
+      content = { channel: wo.channel, form: wo.form, title: null, text: resp.output.text, links: (resp.output.text.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
+      defects = [...resp.defects, ...family.validate(content, draft), ...channelValidators(content, maxChars)];
+    } else {
+      // Strategy, with validated lessons applied (the strategist may move fit and angle quality one bounded step).
+      const s1 = await runRole(deps, "strategist", {
+        opportunity: { id: wo.opportunity_id ?? wo.id, kind: opp?.work_kind ?? wo.kind, product: (wo.products?.[0] as string) ?? "unknown", topic: wo.angle, evidence: findings.map((f) => ({ quote: f.quote, url: f.url })).slice(0, 5), audience: wo.audience?.segment ?? (wo.audience?.intents ?? []).join(","), language: (wo.meta?.locale ?? "en").slice(0, 2), country: wo.meta?.country ?? null },
+        facts,
+        channels: [wo.channel],
+        lessons: lessons.map((l) => ({ id: l.id, statement: l.statement })),
+        playbook: `${wo.family}/${wo.form}`,
+      }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      strat = { output: s1.output, runId: s1.runId, certHash: s1.certHash };
+      // Variants: a validated lesson picks its arm for its rollout share (applied learning); otherwise exploration.
+      const chosen = chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random);
+      variant = { ...chosen.variant, ...wo.variant };
+      applied = lessons.filter((l) => chosen.applied.includes(l.id) && !(l.dimension && wo.variant?.[l.dimension] !== undefined));
+      destination = variant.link === false ? null : wo.destination_url ? trackedUrl(wo.destination_url, wo) : null;
+      const brief = {
+        angle: s1.output.angle,
+        channel: wo.channel,
+        form: wo.form,
+        language: (wo.meta?.locale ?? "en").slice(0, 2),
+        locale: wo.meta?.locale ?? null,
+        facts,
+        destinationUrl: destination,
+        cta: s1.output.cta,
+        maxChars,
+        voice,
+        recipientName: (draft.recipients?.[0] as any)?.name ?? null,
+        requestedItem: wo.meta?.requestedItem ?? null,
+        hook: (variant.hook as "question" | "statement" | undefined) ?? null,
+      };
+      // Copy, then targeted repair from machine-readable defects, only while repairs make progress.
+      copy = await runRole(deps, "copywriter", { brief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      content = toContent(wo, copy.output, destination);
+      defects = [...copy.defects, ...family.validate(content, draft), ...channelValidators(content, maxChars)];
+      while (defects.length && repairs < maxRepairs) {
+        const before = defects.length;
+        copy = await runRole(deps, "copywriter", { brief, repair: defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        content = toContent(wo, copy.output, destination);
+        defects = [...copy.defects, ...family.validate(content, draft), ...channelValidators(content, maxChars)];
+        repairs++;
+        if (defects.length >= before) break; // no progress: stop repairing
+      }
+      // Locale adaptation (for example British spelling for a UK audience), with URL preservation checked.
+      if (wo.meta?.locale && /^en-(GB|AU|NZ|IE)$/i.test(wo.meta.locale)) {
+        const loc = await runRole(deps, "localiser", { text: content.text, locale: wo.meta.locale, glossary: [] }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        if (!loc.defects.length) content = { ...content, text: loc.output.text };
+      }
+      // A follow-up to a pitch proposing Chris keeps that pitch verbatim (rule C: an approved pitch covers its
+      // follow-ups only while it is unchanged).
+      if (wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch) {
+        content = { ...content, text: `${content.text}\n\n${wo.meta.pitch.split("\n").map((l: string) => `> ${l}`).join("\n")}` };
+      }
+    }
+    const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? [])].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+    const review = await runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: content.title, text: content.text }, brief: { angle: strat.output.angle, audience: (wo.audience?.intents ?? []).join(","), cta: strat.output.cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+    const qualityPassed = defects.length === 0 && review.output.pass && !classifier.output.recruits;
+
+    return await ctx.tx("ov_app", async (c) => {
+      const asset = await one(c, `insert into ov.assets (work_order_id, kind, channel, derived_from) values ($1, $2, $3, $4) returning id`, [wo.id, wo.form, wo.channel, wo.meta?.derivedFrom ?? []]);
+      const certs = [strat, copy, classifier, review].map((r) => r.certHash).filter(Boolean);
+      const av = await one(
+        c,
+        `insert into ov.asset_versions (asset_id, version, content, content_hash, inputs, quality, quality_passed, model_cert_hash, claims) values ($1, 1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), facts: copy.output.factIds ?? [], certs, attachments }, { defects, repairs, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? []],
+      );
+      for (const l of applied) {
+        await c.query(`insert into ov.lesson_applications (lesson_id, work_order_id, applied_at) values ($1, $2, $3) on conflict do nothing`, [l.id, wo.id, now]);
+      }
+      if (!qualityPassed) {
+        await c.query(`update ov.work_orders set state = 'blocked', variant = $2, updated_at = $3 where id = $1`, [wo.id, variant, now]);
+        await c.query(`insert into ov.defects (kind, subject, detail) values ('quality', $1, $2)`, [wo.id, { defects, reviewer: review.output, recruits: classifier.output.recruits }]);
+        return { kind: "done" as const, result: { blocked: defects.map((d) => d.code).concat(review.output.pass ? [] : ["review"]).concat(classifier.output.recruits ? ["seller_classifier"] : []) } };
+      }
+      // Audience gate: targeting, segments, prospect lists, community choice.
+      const sellerVerification = audienceRow?.seller_only ? { source: (audienceRow.verification?.source ?? "none") as "first_party_seller_record" | "none", verifiedAt: audienceRow.verification?.verifiedAt, allMembersVerified: !!audienceRow.verification?.allMembersVerified } : undefined;
+      const recipients = (draft.recipients ?? []).map((r) => ({ id: r.id, sellerStatus: (r.sellerStatus ?? "unknown") as any }));
+      const targeting = { intents: wo.audience?.intents ?? [], descriptors: wo.audience?.descriptors ?? [], sellerOnly: !!wo.audience?.sellerOnly, sellerVerification, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } };
+      const gate = evaluateSellerRule("audience", { objective: wo.objective ?? strat.output.objective, products: (wo.products ?? []) as Product[], targeting, recipients: wo.audience?.sellerOnly ? recipients : undefined, creative: { text: content.text, title: content.title ?? undefined, ctas: [{ type: strat.output.cta, text: strat.output.cta }], links: content.links } });
+      const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('audience', 'work_order', $1, $2, $3, $4, $5, $6) returning id`, [wo.id, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);
+      if (!gate.passed) {
+        await c.query(`update ov.work_orders set state = 'retired', audience_gate_id = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, g!.id, { retired: gate.outcome === "skip" ? "seller-only audience not verifiable: skipped" : "seller rule" }, now]);
+        return { kind: "done" as const, result: { retired: gate.outcome } };
+      }
+      const sendAt = await nextSendTime(c, { accountId: wo.account_id, channel: wo.channel, kind: wo.action_kind, choices, now, env, random: deps.random });
+      const actionKind: ActionKind = wo.action_kind;
+      const proposesChris = wo.meta?.proposesChris === true || responderFlags.proposesChris;
+      const pitch = proposesChris ? (typeof wo.meta?.pitch === "string" && wo.meta.pitch ? wo.meta.pitch : content.text) : undefined;
+      // A first cold pitch opens its sequence; follow-ups to non-responders come from it (sequences.ts).
+      const seq = actionKind === "cold_outreach" ? await openSequence(c, { wo, recipients: draft.recipients ?? [], sendAt, choices, now, env, pitch: pitch ?? null, subject: content.title }) : null;
+      const payload = {
+        text: content.text,
+        title: content.title,
+        links: content.links,
+        imageText: content.imageText ?? [],
+        ctas: [{ type: strat.output.cta, text: strat.output.cta, href: destination ?? undefined }],
+        destinations: wo.destination_url && destination ? [wo.destination_url] : [],
+        family: wo.family,
+        campaignId: wo.id,
+        variant,
+        segment: wo.audience?.segment ?? null,
+        seller: { objective: wo.objective ?? strat.output.objective, products: wo.products ?? [], targeting, recipients: wo.audience?.sellerOnly ? recipients : undefined },
+        requiredChoices: requiredChoicesFor(wo),
+        request: providerRequest(wo, content, draft),
+        before: wo.meta?.before ?? null,
+        after: wo.action_kind === "modify_published" ? content : null,
+        proposesChris,
+        pitch,
+        financial: responderFlags.acceptsFee ? { commits: true, description: "drafted reply accepts a fee" } : (wo.meta?.financial ?? undefined),
+        classifier: { proposesChris: responderFlags.proposesChris, commitsMoney: responderFlags.acceptsFee },
+        attachments,
+        conversationId: draft.conversationId ?? null,
+        sequenceId: seq?.id ?? wo.meta?.sequenceId ?? undefined,
+        sendAt: sendAt.toISOString(),
+        decisionItemKey: wo.meta?.decisionItemKey ?? undefined,
+      };
+      const res = await createAction(c, {
+        actionKey: `wo:${wo.id}:1`,
+        workOrderId: wo.id,
+        assetVersionId: av!.id,
+        channel: wo.channel,
+        operation: wo.operation,
+        spendEffect: reg?.spec.spendEffect ?? "may_commit_or_increase",
+        accountId: wo.account_id,
+        kind: actionKind,
+        recipients: (draft.recipients ?? []).map((r) => ({ id: r.id, address: r.address })),
+        attachments: attachments.length ? attachments.map((a) => ({ id: a.id, hash: a.hash })) : (wo.meta?.attachments ?? []),
+        liveTarget: draft.liveTarget ?? null,
+        conversationId: draft.conversationId ?? null,
+        payload,
+        sendAt,
+        evidenceClass: wo.evidence_class,
+      });
+      if (seq) await c.query(`update ov.sequences set first_action_id = $2 where id = $1`, [seq.id, res.id]);
+      await c.query(`update ov.work_orders set state = 'scheduled', variant = $2, audience_gate_id = $3, next_decision_at = $4, updated_at = $5 where id = $1`, [wo.id, variant, g!.id, sendAt, now]);
+      if (wo.opportunity_id) await c.query(`update ov.opportunities set state = 'acted', updated_at = $2 where id = $1 and state = 'selected'`, [wo.opportunity_id, now]);
+      return { kind: "done" as const, result: { action: res.id, sendAt: sendAt.toISOString(), applied: applied.length } };
+    });
+  } catch (e) {
+    if (e instanceof RoleRefused && ["no_model", "no_model_choice", "not_certified", "test_double_in_production"].includes(e.code)) {
+      await ctx.tx("ov_app", async (c) => {
+        await c.query(`update ov.work_orders set state = 'queued', updated_at = $2 where id = $1`, [wo.id, now]);
+        await openException(c, { kind: "capability", scope: `capability:${e.code}`, summary: `Production waits: ${e.message}`, tried: [wo.id], ifNoAnswer: "Work orders wait; discovery, measurement and everything that needs no model continue.", smallestFix: "Configure a model provider; the private model check runs automatically." });
+      });
+      const wait = num(await ctx.tx("ov_app", (c) => loadChoices(c)), "scheduler.pulse_interval_seconds", [], now, env);
+      return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "capability", reason: e.message };
+    }
+    throw e;
+  }
+};
+
+function toContent(wo: any, out: { title: string | null; text: string; altText: string | null }, destination: string | null): AssetDraftContent {
+  const links = (out.text.match(/\bhttps?:\/\/[^\s)]+/g) ?? []).filter((u: string, i: number, a: string[]) => a.indexOf(u) === i);
+  if (destination && !links.includes(destination)) links.push(destination);
+  return { channel: wo.channel, form: wo.form, title: out.title, text: out.text, links, altText: out.altText };
+}
+
+/** Provider text limits are provider facts recorded on the operation; empty text never passes. */
+function channelValidators(c: AssetDraftContent, maxChars: number | null): Defect[] {
+  const d: Defect[] = [];
+  if (!c.text.trim()) d.push({ code: "empty", detail: "no text" });
+  if (maxChars !== null && c.text.length > maxChars) d.push({ code: "too_long", detail: `${c.text.length} > ${maxChars}` });
+  return d;
+}
+
+function channelRules(channel: string): string[] {
+  const common = ["Claims only from verified facts", "No seller or freelancer recruitment", "No false urgency, fake testimonials or impersonation"];
+  if (channel === "instagram") return [...common, "Captions carry no clickable link"];
+  if (channel === "x") return [...common, "Automated account label is set on the account; no unsolicited mentions"];
+  return common;
+}
+
+function requiredChoicesFor(wo: any): Array<{ key: string; scopes: string[] }> {
+  const acct = wo.account_id ? [`account:${wo.account_id}`] : [];
+  const req: Array<{ key: string; scopes: string[] }> = [{ key: "measurement.evaluate_after_hours", scopes: [`channel:${wo.channel}`, ...acct] }];
+  if (wo.action_kind === "original") req.push({ key: "posting.max_per_day", scopes: acct });
+  if (wo.action_kind === "cold_outreach" || wo.action_kind === "follow_up") req.push({ key: "outreach.max_new_per_day", scopes: acct });
+  if (wo.action_kind === "newsletter" || wo.action_kind === "return_campaign") req.push({ key: "newsletter.min_days_between_issues", scopes: [`segment:${wo.audience?.segment ?? "all"}`, ...acct] });
+  return req;
+}
+
+/** The provider request body is built by the family's operation mapping; adapters translate it to the API call. */
+function providerRequest(wo: any, content: AssetDraftContent, draft: WorkOrderDraft): Record<string, unknown> {
+  return {
+    text: content.text,
+    title: content.title,
+    link: content.links[0] ?? null,
+    altText: content.altText ?? null,
+    recipients: draft.recipients ?? [],
+    conversationId: draft.conversationId ?? null,
+    threadId: wo.meta?.threadId ?? null,
+    subject: wo.meta?.subject ?? content.title ?? null,
+    inReplyTo: wo.meta?.inReplyTo ?? null,
+    liveTarget: draft.liveTarget ?? null,
+    segment: wo.audience?.segment ?? null,
+    form: wo.form,
+    media: wo.meta?.media ?? [],
+    ...wo.meta?.request,
+  };
+}
+
+/** Stable campaign, asset and variant ids on every link; existing parameters (affiliate ids, Legiit tracking) are kept. */
+export function trackedUrl(url: string, wo: { id: string; channel: string; family: string }): string {
+  const u = new URL(url);
+  if (!u.searchParams.has("utm_source")) u.searchParams.set("utm_source", "overvoid");
+  if (!u.searchParams.has("utm_medium")) u.searchParams.set("utm_medium", wo.channel);
+  if (!u.searchParams.has("utm_campaign")) u.searchParams.set("utm_campaign", wo.family);
+  u.searchParams.set("ov_c", wo.id);
+  return u.toString();
+}
+
+export { DIMENSIONS };
+export type { JobCtx, pg };

@@ -1,0 +1,221 @@
+/**
+ * Operations jobs: destination re-rendering, cost collection with the usage guard, and alert delivery.
+ * None of these needs a person; each reports once through an exception when something needs one.
+ */
+import type pg from "pg";
+import type { Handler } from "../runner";
+import { envClass } from "../deps";
+import { all, one } from "../../db/pool";
+import { loadChoices, numOrNull } from "../choices";
+import { checkDestination, type RenderedDestination } from "../../core/policy/seller-rule";
+import { destinationGroup } from "../../core/measurement";
+import { sha256 } from "../../core/policy/approvals";
+import { canonicalJson } from "../../core/canonical";
+import { openException, resolveException } from "../exceptions";
+import { backoffSeconds } from "../../core/recovery";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+export const RENDER_OPERATION = "legiit.pages.render";
+
+// ---------------------------------------------------------------------------------------------
+// Destinations: every linked destination is rendered (final URL after redirects, title, main offer, inventory).
+// Status codes prove nothing on legiit.com, so health comes from the rendered page. A failing destination is
+// never used by new work (familyContext reads healthy ones only) and dispatch rechecks before every linked send.
+// ---------------------------------------------------------------------------------------------
+
+export interface RenderedPage {
+  url: string;
+  finalUrl: string;
+  redirectChain: string[];
+  title: string;
+  mainOffer: string;
+  primaryCtas: Array<{ text: string; href: string }>;
+  navLinks: Array<{ text: string; href: string }>;
+  inventory: { count: number | null; empty: boolean | null };
+  soft404: boolean;
+  loginGated: boolean;
+  appShellEmpty: boolean;
+}
+
+/** Health of a rendered destination (exported for tests). */
+export function destinationHealth(p: RenderedPage, requestedGroup: string): { status: "healthy" | "failing"; failure: string | null } {
+  if (p.soft404) return { status: "failing", failure: "soft 404: the page renders a not-found state" };
+  if (p.loginGated) return { status: "failing", failure: "login-gated: signed-out visitors cannot see the offer" };
+  if (p.appShellEmpty) return { status: "failing", failure: "the app shell rendered no main content" };
+  if (p.inventory.empty === true || p.inventory.count === 0) return { status: "failing", failure: "empty inventory: no services listed" };
+  if (destinationGroup(p.finalUrl) !== requestedGroup) return { status: "failing", failure: `redirects out of its destination group to ${p.finalUrl}` };
+  if (!p.title.trim() && !p.mainOffer.trim()) return { status: "failing", failure: "no title or main offer rendered" };
+  return { status: "healthy", failure: null };
+}
+
+export const destinationCheckHandler: Handler = async (ctx) => {
+  const { deps } = ctx;
+  const now = deps.clock.now();
+  const reg = deps.providers.op(RENDER_OPERATION);
+  if (!reg?.adapter.read) return { kind: "done", result: { skipped: `${RENDER_OPERATION} not registered` } };
+  const rows = await ctx.tx("ov_app", (c) => all(c, `select * from ov.destinations order by last_rendered_at nulls first`));
+  if (!rows.length) return { kind: "done", result: { checked: 0 } };
+  ctx.usage.providerCalls++;
+  const res = await reg.adapter.read(deps.providerCtx, { operation: RENDER_OPERATION, accountId: null, externalAccountId: null, cursor: {}, params: { urls: rows.map((r) => r.url) } });
+  const byUrl = new Map(res.items.map((i: any) => [String(i.url), i]));
+  let changed = 0;
+  let failing = 0;
+  await ctx.tx("ov_app", async (c) => {
+    for (const d of rows) {
+      const it: any = byUrl.get(d.url);
+      if (!it) {
+        await c.query(`update ov.destinations set status = 'stale', failure = 'not rendered in the last check' where id = $1 and status <> 'stale'`, [d.id]);
+        continue;
+      }
+      const m = it.meta ?? {};
+      const page: RenderedPage = {
+        url: d.url,
+        finalUrl: String(m.finalUrl ?? d.url),
+        redirectChain: (m.redirectChain as string[]) ?? [],
+        title: String(m.title ?? ""),
+        mainOffer: String(m.mainOffer ?? ""),
+        primaryCtas: (m.primaryCtas as RenderedPage["primaryCtas"]) ?? [],
+        navLinks: (m.navLinks as RenderedPage["navLinks"]) ?? [],
+        inventory: { count: typeof m.inventory?.count === "number" ? m.inventory.count : null, empty: typeof m.inventory?.empty === "boolean" ? m.inventory.empty : null },
+        soft404: !!m.soft404,
+        loginGated: !!m.loginGated,
+        appShellEmpty: !!m.appShellEmpty,
+      };
+      const health = destinationHealth(page, d.destination_group);
+      const rendered: RenderedDestination = { requestedUrl: d.url, redirectChain: page.redirectChain, finalUrl: page.finalUrl, title: page.title, mainOffer: page.mainOffer, primaryCtas: page.primaryCtas, navLinks: page.navLinks, directoryClass: d.destination_class };
+      const recruits = checkDestination(rendered).length > 0;
+      const hash = sha256(canonicalJson({ finalUrl: page.finalUrl, title: page.title, mainOffer: page.mainOffer, primaryCtas: page.primaryCtas, inventory: page.inventory }));
+      if (hash !== d.render_hash || health.status !== d.status) changed++;
+      if (health.status === "failing") failing++;
+      await c.query(
+        `update ov.destinations set final_url = $2, redirect_chain = $3, title = $4, main_offer = $5, primary_ctas = $6, inventory = $7, status = $8, failure = $9, last_rendered_at = $10, render_hash = $11,
+           destination_class = case when $12 then 'seller_recruitment' else destination_class end where id = $1`,
+        [d.id, page.finalUrl, page.redirectChain, page.title, page.mainOffer, JSON.stringify(page.primaryCtas), page.inventory, health.status, health.failure, now, hash, recruits],
+      );
+    }
+    if (failing) {
+      await openException(c, { kind: "destinations_failing", scope: "destinations", summary: `${failing} linked destination(s) failed their rendered check; new work routes to healthy pages with the same intent and URL-level tickets are open.`, tried: ["rendered every destination"], ifNoAnswer: "Work keeps using healthy destinations; link-free work is unaffected.", smallestFix: "Legiit developers fix the pages listed in the tickets." });
+      for (const d of await all(c, `select url, failure from ov.destinations where status = 'failing'`)) {
+        await c.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key) values ('08-landing-measurement', $1, 'destination_failing', $2, $3) on conflict (dedupe_key) do nothing`, [d.url, { failure: d.failure, checkedAt: now.toISOString() }, `destination_failing:${d.url}`]);
+      }
+    } else {
+      await resolveException(c, "destinations_failing", "destinations", now);
+    }
+  });
+  return { kind: "done", result: { checked: rows.length, changed, failing } };
+};
+
+// ---------------------------------------------------------------------------------------------
+// Costs: measured usage per job class and model, priced with provider rates recorded with source and date.
+// Without a recorded rate the amount stays unknown (never zero). Usage far outside a job class's own measured
+// range isolates that job class and sends one exception (no budget, no approval for routine metered use).
+// ---------------------------------------------------------------------------------------------
+
+export interface CostRates {
+  /** Per million tokens, in minor units, by model id. */
+  models?: Record<string, { inPerMTokMinor: number; outPerMTokMinor: number; source: string; readAt: string }>;
+  workflowPerThousandEventsMinor?: { value: number; source: string; readAt: string };
+  renderPerCpuHourMinor?: { value: number; source: string; readAt: string };
+  /** Per provider operation call (for example a post or a read), in minor units. */
+  operations?: Record<string, { perCallMinor: number; source: string; readAt: string }>;
+}
+
+export const costCollectHandler: Handler = async (ctx) => {
+  const { deps } = ctx;
+  const now = deps.clock.now();
+  const env = envClass(deps);
+  return ctx.tx("ov_app", async (c) => {
+    const last = await one(c, `select max(period_end) as at from ov.costs where basis = 'estimate'`);
+    const start = last?.at ? new Date(last.at) : new Date(now.getTime() - DAY);
+    if (now.getTime() - start.getTime() < HOUR) return { kind: "done" as const, result: { skipped: "period too short" } };
+    const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
+    const rows: Array<{ provider: string; category: string; amount: number | null; usage: Record<string, unknown>; jobClass: string | null }> = [];
+    // Model usage by model id.
+    for (const m of await all(c, `select model_id, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp, count(*)::int as runs from ov.role_runs where created_at > $1 and created_at <= $2 and purpose = 'live' group by model_id`, [start, now])) {
+      const r = rates.models?.[m.model_id];
+      const amount = r ? Math.round((Number(m.inp) / 1e6) * r.inPerMTokMinor + (Number(m.outp) / 1e6) * r.outPerMTokMinor) : null;
+      rows.push({ provider: `model:${m.model_id}`, category: "model", amount, usage: { inputTokens: Number(m.inp), outputTokens: Number(m.outp), runs: m.runs, rate: r ?? null }, jobClass: null });
+    }
+    // Durable job events and rendering, by job class.
+    const usage = await all(c, `select j.class, coalesce(sum((r.usage->>'events')::numeric), 0) as events, coalesce(sum((r.usage->>'renderSeconds')::numeric), 0) as render, coalesce(sum((r.usage->>'providerCalls')::numeric), 0) as calls, count(*)::int as runs from ov.job_runs r join ov.jobs j on j.id = r.job_id where r.finished_at > $1 and r.finished_at <= $2 group by j.class`, [start, now]);
+    for (const u of usage) {
+      const ev = Number(u.events);
+      const rs = Number(u.render);
+      const wf = rates.workflowPerThousandEventsMinor;
+      const rr = rates.renderPerCpuHourMinor;
+      rows.push({ provider: "workflow", category: "workflow", amount: wf ? Math.round((ev / 1000) * wf.value) : null, usage: { events: ev, runs: u.runs, providerCalls: Number(u.calls) }, jobClass: u.class });
+      if (rs > 0) rows.push({ provider: "render", category: "render", amount: rr ? Math.round((rs / 3600) * rr.value) : null, usage: { renderSeconds: rs }, jobClass: u.class });
+    }
+    // Provider calls priced per operation (sends counted from the outbox).
+    for (const o of await all(c, `select operation, count(*)::int as n from ov.actions where submitted_at > $1 and submitted_at <= $2 group by operation`, [start, now])) {
+      const r = rates.operations?.[o.operation];
+      rows.push({ provider: o.operation.split(".")[0]!, category: "api", amount: r ? r.perCallMinor * o.n : null, usage: { operation: o.operation, calls: o.n }, jobClass: "dispatch" });
+    }
+    for (const r of rows) {
+      await c.query(`insert into ov.costs (provider, category, amount_minor, usage, period_start, period_end, basis, job_class) values ($1, $2, $3, $4, $5, $6, 'estimate', $7)`, [r.provider, r.category, r.amount, r.usage, start, now, r.jobClass]);
+    }
+    // Usage guard: compare each job class's events and calls with its own prior daily range.
+    const choices = await loadChoices(c);
+    const factor = numOrNull(choices, "alerts.usage_outlier_factor", [], now, env);
+    const isolated: string[] = [];
+    if (factor !== null) {
+      for (const u of usage) {
+        const hist = await all(c, `select (usage->>'events')::numeric + coalesce((usage->>'providerCalls')::numeric, 0) as v from ov.costs where category = 'workflow' and job_class = $1 and period_end <= $2 and period_end > $3 order by period_end`, [u.class, start, new Date(start.getTime() - 28 * DAY)]);
+        if (hist.length < 7) continue; // no measured range yet
+        const vals = hist.map((h) => Number(h.v)).sort((a, b) => a - b);
+        const p99 = vals[Math.min(vals.length - 1, Math.floor(0.99 * vals.length))]!;
+        const current = Number(u.events) + Number(u.calls);
+        if (p99 > 0 && current > factor * p99) {
+          const ins = await one(c, `insert into ov.job_class_isolation (job_class, isolated_at, reason) values ($1, $2, $3) on conflict (job_class) do nothing returning job_class`, [u.class, now, `usage ${current} > ${factor} × p99 ${p99}`]);
+          if (ins) {
+            isolated.push(u.class);
+            await openException(c, { kind: "usage_outlier", scope: `job_class:${u.class}`, summary: `Job class ${u.class} used ${current} events and calls in the last period, more than ${factor} times its own measured p99 (${p99}). It is isolated; everything else continues.`, tried: ["compared with the trailing 28 days of its own usage"], ifNoAnswer: "The job class stays isolated; other work continues.", smallestFix: "An operator inspects the job class and releases it from the dashboard." });
+          }
+        }
+      }
+    }
+    return { kind: "done" as const, result: { rows: rows.length, unknownAmounts: rows.filter((r) => r.amount === null).length, isolated } };
+  });
+};
+
+// ---------------------------------------------------------------------------------------------
+// Alerts: the database monitor posts alerts directly; this job is the application-side delivery path for the
+// same outbox. Each alert is retried until the destination confirms receipt. The destination URL comes from the
+// vault and is never logged.
+// ---------------------------------------------------------------------------------------------
+
+export const alertDeliverHandler: Handler = async (ctx) => {
+  const { deps } = ctx;
+  const now = deps.clock.now();
+  const env = envClass(deps);
+  const pending = await ctx.tx("ov_app", (c) => all(c, `select o.*, d.secret_ref from ov.alert_outbox o join ov.alert_destinations d on d.id = o.destination where o.state in ('pending', 'sent', 'failed') and o.next_attempt_at <= $1 and d.active order by o.created_at limit 50`, [now]));
+  const choices = await ctx.tx("ov_app", (c) => loadChoices(c));
+  const base = numOrNull(choices, "jobs.retry_base_seconds", ["job_class:alert_deliver"], now, env);
+  const cap = numOrNull(choices, "jobs.retry_cap_seconds", ["job_class:alert_deliver"], now, env);
+  let confirmed = 0;
+  for (const a of pending) {
+    const url = await deps.providerCtx.credential(`alert:${a.destination}`);
+    let ok = false;
+    let detail = "no destination URL in the vault";
+    if (url) {
+      ctx.usage.providerCalls++;
+      try {
+        const res = await deps.providerCtx.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: a.id, ...a.payload }) });
+        ok = res.status >= 200 && res.status < 300;
+        detail = `HTTP ${res.status}`;
+      } catch (e) {
+        detail = (e as Error).name;
+      }
+    }
+    await ctx.tx("ov_app", (c) =>
+      ok
+        ? c.query(`update ov.alert_outbox set state = 'confirmed', confirmed_at = $2, confirmation = $3, attempts = attempts + 1 where id = $1`, [a.id, now, detail])
+        : c.query(`update ov.alert_outbox set state = 'failed', attempts = attempts + 1, confirmation = $3, next_attempt_at = $2 where id = $1`, [a.id, base === null || cap === null ? now : new Date(now.getTime() + backoffSeconds(a.attempts, base, cap, deps.random) * 1000), detail]),
+    );
+    if (ok) confirmed++;
+  }
+  return { kind: "done", result: { attempted: pending.length, confirmed } };
+};
+
+export type { pg };

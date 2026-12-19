@@ -4,6 +4,7 @@
 import type pg from "pg";
 import { freshDb, type TestDb } from "./db";
 import { bootstrap } from "../../src/db/bootstrap";
+import { withClock } from "../../src/db/pool";
 import { InProcessExecutor } from "../../src/engine/executor";
 import { createRegistry, type Deps } from "../../src/engine/deps";
 import { defaultStrategies, type Strategies } from "../../src/engine/strategies";
@@ -53,15 +54,17 @@ export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Rec
   const clock = new FakeClock(Date.parse(opts.start ?? "2027-01-04T12:00:00Z"));
   const c = await t.su.connect();
   try {
+    await c.query("select set_config('ov.now', $1, false)", [clock.now().toISOString()]);
     await bootstrap(c, { env: opts.env ?? "test", projectRef: t.name, host: TEST_HOST, now: clock.now() });
   } finally {
+    await c.query("select set_config('ov.now', '', false)").catch(() => undefined);
     c.release();
   }
   const executor = new InProcessExecutor(opts.handlers);
   const fetchImpl: Fetch = opts.fetch ?? (async () => new Response("no network in tests", { status: 599 }));
   const providerCtx: ProviderContext = { fetch: fetchImpl, baseUrl: (k) => `https://${k}.emulator.local`, credential: async () => "test-token", now: clock.now };
   const deps: Deps = {
-    db: t.db, clock, random: seededRandom(opts.seed ?? 7), env: { name: opts.env ?? "test", targetKind: "emulator" },
+    db: withClock(t.db, () => clock.now()), clock, random: seededRandom(opts.seed ?? 7), env: { name: opts.env ?? "test", targetKind: "emulator" },
     providers: createRegistry(opts.adapters), providerCtx, model: opts.model ?? null, executor,
     strategies: { ...defaultStrategies, ...opts.strategies }, log: () => undefined,
   };

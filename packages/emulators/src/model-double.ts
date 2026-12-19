@@ -151,13 +151,14 @@ const RESPONDERS: Record<string, (input: any) => unknown> = {
     const facts = (b.facts as Array<{ id: string; statement: string }>).slice(0, 2);
     const lines: string[] = [];
     if (b.form === "email_pitch" || b.form === "email_reply") lines.push(`Hi ${b.recipientName ?? "there"},`);
-    lines.push(b.angle.replace(/: what a buyer should know$/, "") + ".");
+    const topic = b.angle.replace(/: what a buyer should know$/, "");
+    lines.push(b.hook === "question" ? `${topic.replace(/[.?!]+$/, "")}?` : `${topic}.`);
     for (const f of facts) lines.push(f.statement);
     if (b.requestedItem) lines.push(`As requested, the ${b.requestedItem} is below.`);
     if (b.destinationUrl) lines.push(b.destinationUrl);
     let text = lines.join(b.form.startsWith("email") ? "\n\n" : " ");
-    if (text.length > b.maxChars) text = text.slice(0, Math.max(1, b.maxChars - 1)).replace(/\s+\S*$/, "") + "…";
-    if (b.destinationUrl && !text.includes(b.destinationUrl) && b.maxChars > b.destinationUrl.length + 10) {
+    if (b.maxChars !== null && text.length > b.maxChars) text = text.slice(0, Math.max(1, b.maxChars - 1)).replace(/\s+\S*$/, "") + "…";
+    if (b.maxChars !== null && b.destinationUrl && !text.includes(b.destinationUrl) && b.maxChars > b.destinationUrl.length + 10) {
       text = text.slice(0, b.maxChars - b.destinationUrl.length - 1).replace(/\s+\S*$/, "") + " " + b.destinationUrl;
     }
     return { title: b.form === "article" || b.form === "video" ? b.angle.slice(0, 120) : null, text, altText: b.form === "image_post" ? b.angle.slice(0, 200) : null, factIds: facts.map((f) => f.id), hashtags: [] };

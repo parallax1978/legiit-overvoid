@@ -18,8 +18,8 @@ create table ov.jobs (
   wake_condition text,
   result jsonb,
   evidence_class text not null default 'live',
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
+  updated_at timestamptz not null default ov.now(),
   check (state <> 'running' or lease_until is not null),
   check (state <> 'deferred' or wake_condition is not null or due_at is not null)
 );
@@ -56,7 +56,7 @@ create table ov.incidents (
   id uuid primary key default gen_random_uuid(),
   kind text not null, -- pulse_missing, starvation, database_unreachable, monitor_missing, channel_degraded, usage_outlier
   scope text not null,
-  opened_at timestamptz not null default now(),
+  opened_at timestamptz not null default ov.now(),
   closed_at timestamptz,
   detail jsonb not null default '{}',
   repeats int not null default 0
@@ -71,15 +71,15 @@ create table ov.alert_outbox (
   payload jsonb not null,
   state text not null default 'pending' check (state in ('pending', 'sent', 'confirmed', 'failed')),
   attempts int not null default 0,
-  next_attempt_at timestamptz not null default now(),
-  created_at timestamptz not null default now(),
+  next_attempt_at timestamptz not null default ov.now(),
+  created_at timestamptz not null default ov.now(),
   confirmed_at timestamptz,
   confirmation text
 );
 
 create table ov.recovery_requests (
   id bigserial primary key,
-  requested_at timestamptz not null default now(),
+  requested_at timestamptz not null default ov.now(),
   reason text not null,
   handled_at timestamptz,
   http_request_id bigint
@@ -103,7 +103,7 @@ create table ov.operating_choices (
   applicability text not null,
   trial jsonb,
   evidence_class text not null check (evidence_class in ('live', 'sandbox', 'simulated', 'assisted')),
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   created_by text not null,
   superseded_at timestamptz,
   unique (key, scope, version),
@@ -114,7 +114,7 @@ create unique index operating_choices_current on ov.operating_choices (key, scop
 create table ov.scoring_models (
   version int primary key,
   model jsonb not null,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   evidence jsonb not null default '[]'
 );
 
@@ -134,7 +134,7 @@ create table ov.playbook_versions (
   rollback_trigger jsonb not null default '{}',
   evidence jsonb not null default '[]',
   parent_version_id uuid references ov.playbook_versions(id),
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   unique (playbook_id, version)
 );
 
@@ -155,7 +155,7 @@ create table ov.role_versions (
   quality_bar jsonb not null default '{}',
   time_limit_seconds int not null,
   hash text not null,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   unique (role_id, version)
 );
 
@@ -166,13 +166,13 @@ create table ov.lessons (
   evidence jsonb not null,
   status text not null default 'active' check (status in ('active', 'expired', 'rolled_back', 'superseded')),
   applied_count int not null default 0,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   expires_at timestamptz not null
 );
 create table ov.lesson_applications (
   lesson_id uuid not null references ov.lessons(id),
   work_order_id uuid not null references ov.work_orders(id),
-  applied_at timestamptz not null default now(),
+  applied_at timestamptz not null default ov.now(),
   primary key (lesson_id, work_order_id)
 );
 
@@ -183,7 +183,7 @@ create table ov.experiments (
   metric text not null,
   min_sample int not null,
   state text not null default 'running' check (state in ('running', 'decided', 'abandoned')),
-  started_at timestamptz not null default now(),
+  started_at timestamptz not null default ov.now(),
   decision_at timestamptz,
   result jsonb
 );
@@ -194,7 +194,7 @@ create table ov.metric_definitions (
   metric text not null,
   version int not null,
   definition jsonb not null,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   primary key (metric, version)
 );
 
@@ -202,7 +202,7 @@ create table ov.events_raw (
   id uuid primary key default gen_random_uuid(),
   event_id text not null unique, -- de-duplication
   source text not null,
-  received_at timestamptz not null default now(),
+  received_at timestamptz not null default ov.now(),
   payload jsonb not null
 );
 
@@ -284,7 +284,7 @@ create table ov.costs (
   period_end timestamptz not null,
   basis text not null check (basis in ('provider_report', 'estimate')),
   job_class text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 
 -- ---------------------------------------------------------------------------------------------
@@ -300,14 +300,14 @@ create table ov_contacts.contacts (
   eligibility jsonb not null default '{}', -- {status:'eligible'|'not_established', basis, checkedAt}
   seller_status text not null default 'unknown' check (seller_status in ('verified_existing_seller', 'not_seller', 'unknown')),
   customer_status text not null default 'unknown' check (customer_status in ('existing_customer', 'not_customer', 'unknown')),
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   unique (email)
 );
 create table ov_contacts.suppressions (
   address text primary key, -- lower-cased email or handle
   reason text not null check (reason in ('opt_out', 'unsubscribe', 'complaint', 'bounce', 'manual', 'legal')),
   source text not null,
-  at timestamptz not null default now()
+  at timestamptz not null default ov.now()
 );
 
 create table ov.conversations (
@@ -320,7 +320,7 @@ create table ov.conversations (
   state text not null default 'open' check (state in ('open', 'stopped', 'closed')),
   routed_to text, -- 'support' for refunds, disputes and selling questions
   last_inbound_at timestamptz,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   unique (channel, external_thread_id)
 );
 create table ov.inbound_messages (
@@ -343,7 +343,7 @@ create table ov.sequences (
   step int not null default 0,
   next_at timestamptz,
   stopped_reason text,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   check (state <> 'active' or next_at is not null)
 );
 
@@ -355,7 +355,7 @@ create table ov.paid_proposals (
   account_id text references ov.accounts(id),
   state text not null default 'draft' check (state in ('draft', 'waiting', 'approved', 'launched', 'declined', 'lapsed', 'superseded')),
   merged_into uuid references ov.paid_proposals(id),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default ov.now()
 );
 create table ov.paid_proposal_versions (
   id uuid primary key default gen_random_uuid(),
@@ -369,7 +369,7 @@ create table ov.paid_proposal_versions (
   ends_at timestamptz not null,
   evidence jsonb not null,
   hash text not null,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   unique (proposal_id, version),
   check (reserve_minor < max_total_minor and ends_at > starts_at)
 );
@@ -392,7 +392,7 @@ create table ov.spend_reservations (
   id uuid primary key default gen_random_uuid(),
   proposal_version_id uuid not null references ov.paid_proposal_versions(id),
   decision_id uuid not null unique references ov.approval_decisions(id),
-  consumed_at timestamptz not null default now(),
+  consumed_at timestamptz not null default ov.now(),
   launch_action_id uuid unique references ov.actions(id)
 );
 
@@ -407,7 +407,7 @@ create table ov.exceptions (
   if_no_answer text not null,
   smallest_fix text,
   state text not null default 'open' check (state in ('open', 'resolved', 'superseded')),
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   resolved_at timestamptz
 );
 create unique index exceptions_one_open on ov.exceptions (kind, scope) where state = 'open';
@@ -418,7 +418,7 @@ create table ov.shared_instructions (
   text text not null,
   structured jsonb not null default '{}',
   created_by uuid not null references ov.users(id),
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   active boolean not null default true
 );
 create table ov.cmo_directions (
@@ -426,7 +426,7 @@ create table ov.cmo_directions (
   text text not null,
   structured jsonb not null,
   created_by uuid not null references ov.users(id),
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   status text not null default 'active' check (status in ('active', 'done', 'withdrawn'))
 );
 create table ov.reports (
@@ -437,6 +437,6 @@ create table ov.reports (
   body jsonb not null,
   material boolean not null,
   sent_at timestamptz,
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default ov.now(),
   unique (kind, period_start)
 );

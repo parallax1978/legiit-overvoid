@@ -36,6 +36,44 @@ export interface OperationSpec {
   restriction: Restriction;
   /** Documented endpoint, for the coverage manifest and contract tests. */
   endpoint: { method: string; url: string; docs: string };
+  /** Provider-published limits for this operation, with source and date (inputs to operating choices, not choices). */
+  limits?: OperationLimits;
+  /** Text limits the platform enforces for this operation (a provider fact, used by validators). */
+  textLimit?: { maxChars: number; source: { url: string; readAt: string } };
+  /** For reads: what the read is for. Discovery feeds findings; inbound feeds conversations; history feeds
+   * calibration of operating choices; metrics feed measurement; visits feed the visit ledger. */
+  readKind?: "discovery" | "inbound" | "history" | "metrics" | "visits";
+  /** Documented delay before the provider reports metrics for a new object (a provider fact). */
+  metricsDelayHours?: { value: number; source: { url: string; readAt: string } };
+}
+
+export interface OperationLimits {
+  perDay?: number;
+  perHour?: number;
+  per15Min?: number;
+  perMonth?: number;
+  note?: string;
+  source: { url: string; readAt: string };
+}
+
+/** A normalised item returned by discovery and listening reads. */
+export interface DiscoveryItem {
+  externalId: string;
+  observedAt: string;
+  url: string;
+  text: string;
+  kind: string; // post, reply, comment, topic, query, page, video, mention, message
+  author?: string | null;
+  metrics?: Record<string, number | null>;
+  meta?: Record<string, unknown>;
+}
+
+/** A metric reading for one delivered object. `value: null` means the provider did not report it (unknown, never zero). */
+export interface MetricItem {
+  externalId: string;
+  metric: string;
+  value: number | null;
+  observedAt: string;
 }
 
 export type Fetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
@@ -84,6 +122,8 @@ export interface ProviderAdapter {
   /** Match by external id, embedded key, content hash or tracking id. Never resends. */
   reconcile(ctx: ProviderContext, input: { operation: string; accountId: string; externalAccountId: string; actionKey: string; externalId: string | null; contentHash: string; publicUrl: string | null; payload: Record<string, any> }): Promise<ReconcileResult>;
   read?(ctx: ProviderContext, input: { operation: string; accountId: string | null; externalAccountId: string | null; cursor: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult>;
+  /** Metric readings for delivered objects. A metric the provider does not report comes back as `value: null`. */
+  metrics?(ctx: ProviderContext, input: { operation: string; accountId: string; externalAccountId: string; externalIds: string[] }): Promise<{ items: MetricItem[] }>;
   /** Read-only per-operation probe: no test posts or emails. */
   probe?(ctx: ProviderContext, input: { operation: string; accountId: string; externalAccountId: string }): Promise<{ ok: boolean; detail: string }>;
 }

@@ -1,0 +1,252 @@
+/**
+ * Calibration (plan section 7): the first operating choices for a newly granted account, written with their basis.
+ * Inputs are the provider's published limits for each granted operation (recorded on the operation with source
+ * and date) and the account's own history where a history read is granted. Where the account has no history the
+ * value is a limited, labelled trial that expires; learning then replaces it from verified results, and calibration
+ * renews an expiring trial from current data. Nothing here is a quota: every value is a ceiling or a period.
+ *
+ * Runs under the learning role, the only role that writes operating choices. Source scheduling (reactivating a
+ * source once its cadence exists) is done under the application role.
+ */
+import type pg from "pg";
+import type { Handler, JobCtx } from "../runner";
+import { envClass } from "../deps";
+import { all, one } from "../../db/pool";
+import { loadChoices, numOrNull, valueOrNull, writeChoiceVersion } from "../choices";
+import { enqueue } from "../jobs";
+import type { ChoiceKey, ChoiceReader } from "../../core/operating-choices";
+import type { DiscoveryItem, OperationSpec } from "../../providers/types";
+import type { EvidenceClass, SourceRef } from "../../core/types";
+import { sourceKindById } from "../../families/registry";
+import { USABLE_CAPABILITY } from "./context";
+
+const HOUR = 3600_000;
+const DAY = 24 * HOUR;
+/** Length of a first trial: two weeks spans every weekday twice, so day-of-week effects do not decide a first comparison. */
+const TRIAL_DAYS = 14;
+
+function evidenceClassOf(envName: string): EvidenceClass {
+  return envName === "production" ? "live" : envName === "staging" ? "sandbox" : "simulated";
+}
+
+function srcOf(spec: OperationSpec | undefined): SourceRef[] {
+  const s = spec?.limits?.source ?? spec?.metricsDelayHours?.source;
+  return s ? [{ url: s.url, title: `${spec!.provider} ${spec!.id} limits`, readAt: s.readAt, applicability: spec!.id }] : [];
+}
+
+function needs(choices: ChoiceReader, key: ChoiceKey, scope: string, now: Date): boolean {
+  const r = choices.get(key, scope);
+  if (!r) return true;
+  return r.status === "trial" && !!r.trial && new Date(r.trial.expiresAt).getTime() - now.getTime() < DAY;
+}
+
+function median(xs: number[]): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)]!;
+}
+
+/** Hours (UTC) whose mean engagement in the account's own history is at or above the median hour, as windows. */
+export function activeWindows(items: Array<{ observedAt: string; value: number }>, minPosts: number): Array<[number, number]> | null {
+  if (items.length < minPosts) return null;
+  const byHour = new Map<number, number[]>();
+  for (const it of items) {
+    const h = new Date(it.observedAt).getUTCHours();
+    byHour.set(h, [...(byHour.get(h) ?? []), it.value]);
+  }
+  const means = [...byHour.entries()].map(([h, v]) => [h, v.reduce((a, b) => a + b, 0) / v.length] as const);
+  const med = median(means.map(([, m]) => m))!;
+  const hours = means.filter(([, m]) => m >= med).map(([h]) => h).sort((a, b) => a - b);
+  const windows: Array<[number, number]> = [];
+  for (const h of hours) {
+    const last = windows[windows.length - 1];
+    if (last && last[1] === h) last[1] = h + 1;
+    else windows.push([h, h + 1]);
+  }
+  return windows.length ? windows : null;
+}
+
+/** Discovery sizing from a read operation's limits: reads per cycle and cycles per day for each source sharing it. */
+export function discoverySizing(spec: OperationSpec | undefined, sourcesSharing: number): { cadenceSeconds: number; maxReads: number; why: string } {
+  const n = Math.max(1, sourcesSharing);
+  const perDay = spec?.limits?.perDay ?? (spec?.limits?.per15Min ? spec.limits.per15Min * 96 : spec?.limits?.perHour ? spec.limits.perHour * 24 : null);
+  if (perDay === null) {
+    return { cadenceSeconds: 3600, maxReads: 100, why: "No published read limit: hourly cycles keep findings inside the hour-scale windows opportunities are tracked in, with one page of results per cycle." };
+  }
+  const budget = Math.floor(perDay / n);
+  const cycles = Math.max(1, Math.min(24, Math.floor(budget / 10)));
+  const maxReads = Math.max(1, Math.floor(budget / cycles));
+  return { cadenceSeconds: Math.ceil(86400 / cycles), maxReads, why: `Provider limit of ${perDay} reads per day shared by ${n} source(s): ${cycles} cycles per day of up to ${maxReads} items stays inside the limit.` };
+}
+
+export const calibrateHandler: Handler = async (ctx) => {
+  const { deps } = ctx;
+  const now = deps.clock.now();
+  const env = envClass(deps);
+  const accountId = String(ctx.job.payload.accountId);
+  const ec = evidenceClassOf(deps.env.name);
+  const acct = await ctx.tx("ov_learning", (c) => one(c, `select * from ov.accounts where id = $1`, [accountId]));
+  if (!acct) return { kind: "done", result: { skipped: "no account" } };
+  const ops = await ctx.tx("ov_learning", (c) =>
+    all(c, `select op as operation, s.status from ov.grants g cross join lateral unnest(g.operations) op join ov.capability_status s on s.operation = op and s.account_id = g.account_id where g.account_id = $1 and g.revoked_at is null and (g.expires_at is null or g.expires_at > $2) and s.status = any($3)`, [accountId, now, USABLE_CAPABILITY]),
+  );
+  const specs = ops.map((o) => deps.providers.op(o.operation)).filter((x): x is NonNullable<typeof x> => !!x);
+  const writes = specs.filter((s) => !s.spec.isRead);
+  const historyOp = specs.find((s) => s.spec.isRead && s.spec.readKind === "history");
+
+  // The account's own history, where a history read is granted.
+  let history: DiscoveryItem[] = [];
+  if (historyOp?.adapter.read) {
+    ctx.usage.providerCalls++;
+    try {
+      const r = await historyOp.adapter.read(deps.providerCtx, { operation: historyOp.spec.id, accountId, externalAccountId: acct.external_id, cursor: {}, params: { since: new Date(now.getTime() - 60 * DAY).toISOString() } });
+      history = r.items as DiscoveryItem[];
+    } catch (e) {
+      deps.log("calibrate_history_failed", { accountId, error: (e as Error).message });
+    }
+  }
+
+  const written: string[] = [];
+  await ctx.tx("ov_learning", async (c) => {
+    const choices = await loadChoices(c);
+    const minSample = numOrNull(choices, "learning.min_sample", [`account:${accountId}`], now, env) ?? null;
+    const write = async (key: ChoiceKey, scope: string, value: unknown, unit: string, status: "verified" | "trial" | "labelled_assumption", basis: { providerRequirements: SourceRef[]; firstParty: Array<{ metric: string; window: string; n: number; summary: string }> }, method: string, changeTrigger: string, rationale: string, uncertainty: string) => {
+      const w = await writeChoiceVersion(c, {
+        key, scope, value, unit, status, basis: { providerRequirements: basis.providerRequirements, research: [], firstParty: basis.firstParty }, method, changeTrigger, rationale, uncertainty, applicability: scope,
+        trial: status === "trial" ? { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + TRIAL_DAYS * DAY).toISOString(), bound: `${key} = ${JSON.stringify(value)} for ${TRIAL_DAYS} days unless results say otherwise` } : null,
+        evidenceClass: ec, createdBy: "calibration", now,
+      });
+      if (w.written) written.push(`${key}@${scope}`);
+      else if (w.errors.length) deps.log("calibrate_invalid_choice", { key, scope, errors: w.errors });
+    };
+    const scope = `account:${accountId}`;
+    const posts = history.filter((h) => h.kind === "post" || h.kind === "video" || h.kind === "message" || h.kind === "campaign");
+    const last30 = posts.filter((p) => now.getTime() - new Date(p.observedAt).getTime() <= 30 * DAY);
+    const spanDays = last30.length ? (now.getTime() - Math.min(...last30.map((p) => new Date(p.observedAt).getTime()))) / DAY : 0;
+    const histBasis = (summary: string, n: number) => ({ providerRequirements: [], firstParty: [{ metric: "own published items", window: "last 30 days", n, summary }] });
+
+    const posting = writes.find((w) => w.spec.actionKinds.includes("original"));
+    if (posting && needs(choices, "posting.max_per_day", scope, now)) {
+      const providerMax = posting.spec.limits?.perDay ?? null;
+      if (last30.length && spanDays >= TRIAL_DAYS) {
+        const perDay = Math.max(1, Math.ceil(last30.length / Math.min(30, spanDays)));
+        await write("posting.max_per_day", scope, providerMax ? Math.min(providerMax, perDay) : perDay, "posts per day (ceiling)", "trial", histBasis(`the account published ${last30.length} items over ${spanDays.toFixed(0)} days`, last30.length), "The account's own established daily rate, as a ceiling, inside the provider limit.", "Learning raises it one step when qualifying work is held back and results hold; lowers it on fatigue.", "Starting from what this audience already receives avoids a sudden change in volume while results are measured.", "medium: past rate, not yet tested higher or lower");
+      } else if (minSample !== null) {
+        const perDay = Math.ceil((2 * minSample) / TRIAL_DAYS);
+        const value = providerMax ? Math.min(providerMax, perDay) : perDay;
+        await write("posting.max_per_day", scope, value, "posts per day (ceiling)", "trial", { providerRequirements: srcOf(posting.spec), firstParty: [] }, `Smallest ceiling at which a two-arm comparison can reach the minimum sample (${minSample}) within a ${TRIAL_DAYS}-day trial, inside the provider limit. Only qualifying work fills it.`, "Fatigue signals lower it at once; results per post and qualifying supply move it afterwards.", "No history on this account: a limited, labelled trial sized to what a first comparison needs.", "high: no first-party data");
+      }
+    }
+    const ceiling = valueOrNull<number>(await loadChoices(c), "posting.max_per_day", [scope], now, env);
+    if (posting && ceiling && needs(choices, "posting.min_gap_minutes", scope, now)) {
+      const times = last30.map((p) => new Date(p.observedAt).getTime()).sort((a, b) => a - b);
+      const gaps = times.slice(1).map((t, i) => (t - times[i]!) / 60_000);
+      if (gaps.length >= 5) {
+        const g = Math.round(median(gaps)! / 2);
+        await write("posting.min_gap_minutes", scope, g, "minutes", "trial", histBasis(`median gap between the account's posts is ${Math.round(median(gaps)!)} minutes`, gaps.length), "Half the account's median gap between posts.", "Fatigue or results per post moving with spacing.", "Lets posts follow audience activity while never stacking closer than the account normally does.", "medium");
+      } else {
+        await write("posting.min_gap_minutes", scope, Math.floor(1440 / (ceiling * 2)), "minutes", "labelled_assumption", { providerRequirements: [], firstParty: [] }, "Half the even spacing of the daily ceiling.", "The account's own spacing once five gaps exist.", "Posts may cluster in the audience's active hours but never stack back to back.", "high: no first-party data");
+      }
+    }
+    if (posting && needs(choices, "timing.active_hours_utc", scope, now)) {
+      const engaged = posts.map((p) => ({ observedAt: p.observedAt, value: Number(p.metrics?.engagements ?? p.metrics?.likes ?? NaN) })).filter((x) => Number.isFinite(x.value));
+      const windows = minSample !== null ? activeWindows(engaged, minSample) : null;
+      if (windows) await write("timing.active_hours_utc", scope, windows, "UTC hour windows", "verified", histBasis(`hours whose mean engagement is at or above the median hour across ${engaged.length} posts`, engaged.length), "Hours (UTC) at or above the median hour for engagement in the account's own history.", "A shift in measured activity by hour.", "Sends go in the periods the audience's own activity supports.", "medium: past engagement by hour");
+    }
+    // Every account that sends anything needs a measurement period: the operation with a published reporting delay,
+    // else the posting operation, else any write (outreach is measured on replies and placements).
+    const metricsOp = writes.find((w) => w.spec.metricsDelayHours) ?? posting ?? writes[0];
+    if (metricsOp && needs(choices, "measurement.evaluate_after_hours", scope, now)) {
+      const delay = metricsOp.spec.metricsDelayHours?.value ?? 0;
+      await write("measurement.evaluate_after_hours", scope, delay + 48, "hours", "labelled_assumption", { providerRequirements: srcOf(metricsOp.spec), firstParty: [] }, "Provider reporting delay plus two days until the account's own accrual curves exist (accrualAgeHours replaces it).", "The account's own curves reach the minimum sample.", "A first comparison is not made before feed distribution and reporting have had time to happen; replaced by measured curves.", "high: no first-party curves");
+    }
+    const outreach = writes.find((w) => w.spec.actionKinds.includes("cold_outreach"));
+    if (outreach && needs(choices, "outreach.max_new_per_day", scope, now)) {
+      const sends = history.filter((h) => h.kind === "message" && now.getTime() - new Date(h.observedAt).getTime() <= 30 * DAY);
+      const providerMax = outreach.spec.limits?.perDay ?? null;
+      if (sends.length >= TRIAL_DAYS) {
+        const perDay = Math.max(1, Math.ceil(sends.length / 30));
+        await write("outreach.max_new_per_day", scope, providerMax ? Math.min(providerMax, perDay) : perDay, "new contacts per day", "trial", histBasis(`the sending account sent ${sends.length} messages in 30 days`, sends.length), "The sending account's established daily volume, inside the provider limit.", "Bounce, complaint or reply rates; a provider warning.", "Keeps volume where the account's reputation was built.", "medium");
+      } else {
+        const value = Math.min(providerMax ?? 10, 10);
+        await write("outreach.max_new_per_day", scope, value, "new contacts per day", "trial", { providerRequirements: srcOf(outreach.spec), firstParty: [] }, "A small first batch so bounce, complaint and reply rates become readable within the trial before volume rises.", "Raised only on verified deliverability and replies; lowered on bounces or complaints.", "No sending history: a limited, labelled trial.", "high: no first-party data");
+      }
+      for (const [key, value, unit, why] of [["outreach.follow_up_max", 2, "follow-ups", "Two follow-ups to a non-responder give a reply rate per touch to measure; more waits for evidence that later touches earn useful replies."], ["outreach.follow_up_gap_days", 4, "days", "Four days spans a working week's reading pattern with one weekend at most, so each touch is seen."]] as const) {
+        if (needs(choices, key, scope, now)) await write(key, scope, value, unit, "trial", { providerRequirements: srcOf(outreach.spec), firstParty: [] }, why, "Reply, opt-out and complaint rates per touch.", "No sending history: a limited, labelled trial.", "high: no first-party data");
+      }
+    }
+    const newsletter = writes.find((w) => w.spec.actionKinds.includes("newsletter") || w.spec.actionKinds.includes("return_campaign"));
+    if (newsletter) {
+      const segments = await all(c, `select id from ov.audiences where account_id = $1`, [accountId]).catch(() => [] as any[]);
+      for (const seg of [{ id: "all" }, ...segments]) {
+        const s = `segment:${seg.id}`;
+        if (!needs(choices, "newsletter.min_days_between_issues", s, now)) continue;
+        const campaigns = history.filter((h) => h.kind === "campaign" && (seg.id === "all" || h.meta?.segment === seg.id)).map((h) => new Date(h.observedAt).getTime()).sort((a, b) => a - b);
+        const gaps = campaigns.slice(1).map((t, i) => (t - campaigns[i]!) / DAY);
+        if (gaps.length >= 3) await write("newsletter.min_days_between_issues", s, Math.max(1, Math.round(median(gaps)!)), "days", "trial", histBasis(`median ${median(gaps)!.toFixed(1)} days between past issues`, gaps.length), "The list's own established spacing.", "Complaint, unsubscribe or deliverability movement; verified visits per issue.", "Keeps the rhythm the list already tolerates while results are measured.", "medium");
+        else await write("newsletter.min_days_between_issues", s, 7, "days", "trial", { providerRequirements: srcOf(newsletter.spec), firstParty: [] }, "Weekly at most until the segment's own tolerance is measured: four readings a month on engagement, unsubscribes and complaints.", "Complaint, unsubscribe or deliverability movement.", "No send history for this segment: a limited, labelled trial.", "high: no first-party data");
+      }
+    }
+  });
+
+  // Sources owned by the account (and public sources of its families): reads per cycle and cadence from limits.
+  const sources = await ctx.tx("ov_learning", (c) => all(c, `select * from ov.sources where account_id = $1 or account_id is null`, [accountId]));
+  const reactivate: string[] = [];
+  await ctx.tx("ov_learning", async (c) => {
+    const choices = await loadChoices(c);
+    for (const s of sources) {
+      const kind = sourceKindById(s.kind);
+      const spec = kind?.operation ? deps.providers.op(kind.operation)?.spec : undefined;
+      const sharing = sources.filter((x) => x.kind === s.kind).length;
+      const size = discoverySizing(spec, sharing);
+      const scope = `source:${s.id}`;
+      for (const [key, value, unit] of [["schedule.cadence_seconds", size.cadenceSeconds, "seconds"], ["listening.max_reads_per_cycle", size.maxReads, "items"]] as const) {
+        if (!needs(choices, key, scope, now)) continue;
+        const w = await writeChoiceVersion(c, {
+          key, scope, value, unit, status: "labelled_assumption", basis: { providerRequirements: srcOf(spec), research: [], firstParty: [] },
+          method: "discoverySizing: the read limit shared across sources on the operation; hourly where no limit is published.", changeTrigger: "Findings per run (a source that rarely changes is read less often), rate-limit responses, or a limit change.",
+          rationale: size.why, uncertainty: "medium: change rate of the source not yet measured", applicability: scope, trial: null, evidenceClass: ec, createdBy: "calibration", now,
+        });
+        if (w.written) written.push(`${key}@${scope}`);
+      }
+      if (!s.active && s.last_error === "no recorded cadence for this source") reactivate.push(s.id);
+    }
+  });
+  if (reactivate.length) {
+    await ctx.tx("ov_app", async (c) => {
+      for (const id of reactivate) await c.query(`update ov.sources set active = true, last_error = null, next_run_at = $2 where id = $1`, [id, now]);
+    });
+  }
+  return { kind: "done", result: { written, reactivated: reactivate.length, history: history.length } };
+};
+
+/** Health probe (schedule): read-only per-operation checks; then calibration for every granted account. */
+export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
+  const { deps } = ctx;
+  const now = deps.clock.now();
+  const rows = await ctx.tx("ov_app", (c) => all(c, `select g.account_id, a.external_id, op from ov.grants g join ov.accounts a on a.id = g.account_id cross join lateral unnest(g.operations) op where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1)`, [now]));
+  let ok = 0;
+  let degraded = 0;
+  for (const r of rows) {
+    const reg = deps.providers.op(r.op);
+    if (!reg?.adapter.probe) continue;
+    ctx.usage.providerCalls++;
+    const p = await reg.adapter.probe(deps.providerCtx, { operation: r.op, accountId: r.account_id, externalAccountId: r.external_id }).catch((e) => ({ ok: false, detail: (e as Error).message }));
+    await ctx.tx("ov_app", async (c) => {
+      if (p.ok) {
+        await c.query(`update ov.capability_status set status = case when status in ('degraded', 'needs_connection') then 'implemented_unverified' else status end, last_check_at = $3, fix = null where operation = $1 and account_id = $2`, [r.op, r.account_id, now]);
+        ok++;
+      } else {
+        await c.query(`update ov.capability_status set status = 'degraded', last_check_at = $3, fix = $4 where operation = $1 and account_id = $2 and status <> 'blocked'`, [r.op, r.account_id, now, p.detail]);
+        degraded++;
+      }
+    });
+  }
+  const accounts = [...new Set(rows.map((r) => r.account_id as string))];
+  await ctx.tx("ov_app", async (c) => {
+    for (const a of accounts) await enqueue(c, { key: `calibrate:${a}:${Math.floor(now.getTime() / DAY)}`, class: "calibrate", payload: { accountId: a }, dueAt: now, fairnessKey: "calibrate" });
+  });
+  return { kind: "done", result: { probed: ok + degraded, ok, degraded, calibrations: accounts.length } };
+};
+
+export type { pg };

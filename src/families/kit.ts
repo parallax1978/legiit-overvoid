@@ -1,0 +1,216 @@
+/**
+ * Shared tools for the 22 lead modules: turning findings into evidence-bearing opportunities, planning work only on
+ * granted operations, choosing a verified destination, and network validators. Families add their own sources,
+ * triggers and checks on top. Nothing here decides priorities (the engine applies Chris's priorities) or the seller
+ * rule (enforced by code gates in the engine); these helpers only describe the work.
+ */
+import type { ActionKind, ChannelId, Product } from "../core/types";
+import type { Objective } from "../core/policy/seller-rule";
+import type { AssetDraftContent, Defect, FamilyContext, FamilyId, FindingRow, GrantedOperation, OpportunityDraft, OpportunityRow, WorkKind, WorkOrderDraft } from "./types";
+
+const HOUR = 3600_000;
+
+export const SOCIAL: ChannelId[] = ["x", "linkedin", "facebook", "instagram", "threads", "bluesky", "tiktok", "pinterest"];
+
+/**
+ * Product from evidence: the finding's own product tags first; otherwise words in the quote. Unknown stays unknown
+ * (an empty list), and the engine treats an item with no product as eligible with no priority boost.
+ */
+export function productsFrom(f: Pick<FindingRow, "products" | "quote" | "summary">): Product[] {
+  if (f.products?.length) return f.products.filter((p) => p !== "unknown") as Product[];
+  const t = `${f.summary} ${f.quote}`.toLowerCase();
+  const out: Product[] = [];
+  if (/\b(client portal|agency (crm|software|dashboard)|white[- ]label (report|dashboard)|command center|manage (my |our )?clients)\b/.test(t)) out.push("command_center");
+  if (/\b(seo leads|lead list|prospect list|find (seo )?clients for (my|our) agency|local business leads)\b/.test(t)) out.push("legiit_leads");
+  if (/\b(hire|outsourc|freelancer for|buy (a |an )?(service|gig)|find (a |an )?(writer|designer|developer|seo|editor)|backlinks?|guest post|logo|website design|content writer)\b/.test(t)) out.push("marketplace");
+  return out;
+}
+
+export function relevanceFrom(f: FindingRow): number {
+  const intent = f.meta?.buyerIntent;
+  return intent === "buyer" ? 0.8 : intent === "not_buyer" ? 0.2 : 0.5;
+}
+
+/** Default objective by work: buyer acquisition for a linked buyer item, awareness for link-free work. */
+export function objectiveFor(products: Product[], linkFree: boolean): Objective {
+  if (products.includes("seller_plus") || products.includes("seller_advertising")) return "existing_seller_monetization";
+  return linkFree ? "awareness" : "buyer_acquisition";
+}
+
+export interface FindingOppOptions {
+  family: FamilyId;
+  origin: string;
+  workKind?: WorkKind;
+  channel?: ChannelId | null;
+  accountId?: string | null;
+  linkFree?: boolean;
+  /** Hours the opportunity stays open from the finding (from the finding's own freshness when it has one). */
+  windowHours?: number | null;
+  angle?: (f: FindingRow) => string;
+  objective?: Objective;
+  intents?: string[];
+  meta?: (f: FindingRow) => Record<string, unknown>;
+  locale?: string | null;
+  mentionTarget?: string | null;
+}
+
+export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: FindingOppOptions): OpportunityDraft {
+  const products = productsFrom(f);
+  const fresh = f.fresh_until ? new Date(f.fresh_until) : null;
+  const deadline = fresh ?? (o.windowHours ? new Date(new Date(f.observed_at).getTime() + o.windowHours * HOUR) : null);
+  const dest = o.linkFree ? null : destinationFor(ctx, products, f.meta?.service ?? null);
+  return {
+    family: o.family,
+    origin: o.origin,
+    findingIds: [f.id],
+    products,
+    objective: o.objective ?? objectiveFor(products, !!o.linkFree || !dest),
+    // Targeting, not classification: the finding's buyer intent stays recorded (unknown stays unknown) while work
+    // with no evidenced buyer intent is aimed at the account's own relevant audience.
+    audienceIntents: o.intents ?? (f.meta?.buyerIntent === "buyer" ? ["buyers_of_services"] : ["general_relevant"]),
+    angle: o.angle ? o.angle(f) : f.summary,
+    workKind: o.workKind ?? "original",
+    channel: o.channel ?? null,
+    accountId: o.accountId ?? null,
+    destinationUrl: dest,
+    mentionTarget: o.mentionTarget ?? null,
+    locale: o.locale ?? (f.meta?.country === "GB" ? "en-GB" : f.meta?.country === "AU" ? "en-AU" : null),
+    deadline,
+    nextCheckAt: ctx.now,
+    ownerRole: "strategist",
+    dedupeKey: `${o.family}:${o.origin}:${f.id}`,
+    components: { evidenceStrength: f.evidence_strength, audienceRelevance: relevanceFrom(f) },
+    meta: { findingKind: f.kind, sourceUrl: f.url, ...(o.meta ? o.meta(f) : {}) },
+  };
+}
+
+/**
+ * A verified healthy buyer destination for the products (and the single service when evidence names one), from the
+ * directory. Legiit.com, Legiit Leads and other destinations stay separate groups. Null when none is verified:
+ * the work is then link-free or waits.
+ */
+export function destinationFor(ctx: FamilyContext, products: Product[], service: string | null): string | null {
+  const healthy = ctx.destinations.filter((d) => d.status === "healthy" && (d.destinationClass === "buyer" || d.destinationClass === "neutral"));
+  if (service) {
+    const s = healthy.find((d) => d.url.includes(service) || (d.title ?? "").toLowerCase().includes(service.toLowerCase()));
+    if (s) return s.url;
+  }
+  for (const p of products) {
+    const d = healthy.find((x) => x.product === p);
+    if (d) return d.url;
+  }
+  return null;
+}
+
+/** Granted, usable write operations on these channels that can carry this kind of action. */
+export function grantedWrites(ctx: FamilyContext, channels: ReadonlyArray<ChannelId>, kind: ActionKind, opSupports: (op: string, kind: ActionKind) => boolean): GrantedOperation[] {
+  return ctx.granted.filter((g) => channels.includes(g.channel) && opSupports(g.operation, kind));
+}
+
+/**
+ * Operation catalogue the families plan with: which action kinds each write operation can carry. The provider
+ * adapters declare the same in their OperationSpec (the engine refuses a mismatch at dispatch); this table lets a
+ * family plan without importing every adapter.
+ */
+export const WRITE_OPS: Record<string, { kinds: ActionKind[]; form: string; role: WorkOrderDraft["role"] }> = {
+  "x.posts.create": { kinds: ["original"], form: "post", role: "copywriter" },
+  "x.posts.reply": { kinds: ["reply"], form: "reply", role: "responder" },
+  "linkedin.org.posts.create": { kinds: ["original"], form: "post", role: "copywriter" },
+  "linkedin.org.comments.reply": { kinds: ["reply"], form: "reply", role: "responder" },
+  "facebook.page.posts.create": { kinds: ["original"], form: "post", role: "copywriter" },
+  "facebook.page.comments.reply": { kinds: ["reply"], form: "reply", role: "responder" },
+  "instagram.media.publish": { kinds: ["original"], form: "image_post", role: "copywriter" },
+  "instagram.comments.reply": { kinds: ["reply"], form: "reply", role: "responder" },
+  "threads.posts.create": { kinds: ["original"], form: "post", role: "copywriter" },
+  "threads.replies.create": { kinds: ["reply"], form: "reply", role: "responder" },
+  "bluesky.posts.create": { kinds: ["original"], form: "post", role: "copywriter" },
+  "bluesky.posts.reply": { kinds: ["reply"], form: "reply", role: "responder" },
+  "tiktok.video.publish": { kinds: ["original"], form: "vertical_video", role: "copywriter" },
+  "pinterest.pins.create": { kinds: ["original"], form: "pin", role: "copywriter" },
+  "youtube.videos.insert": { kinds: ["original"], form: "video", role: "copywriter" },
+  "youtube.videos.update": { kinds: ["modify_published"], form: "video_metadata", role: "copywriter" },
+  "youtube.comments.reply": { kinds: ["reply"], form: "reply", role: "responder" },
+  "discourse.topics.create": { kinds: ["original"], form: "topic", role: "copywriter" },
+  "discourse.posts.reply": { kinds: ["reply"], form: "reply", role: "responder" },
+  "blog.posts.create": { kinds: ["original"], form: "article", role: "copywriter" },
+  "blog.posts.update": { kinds: ["modify_published"], form: "article_refresh", role: "copywriter" },
+  "site.pages.publish": { kinds: ["original"], form: "landing_page", role: "copywriter" },
+  "site.pages.update": { kinds: ["modify_published"], form: "landing_page_change", role: "copywriter" },
+  "site.redirects.set": { kinds: ["modify_published"], form: "redirect", role: "copywriter" },
+  "getresponse.newsletters.send": { kinds: ["newsletter", "return_campaign"], form: "newsletter", role: "copywriter" },
+  "activecampaign.campaigns.send": { kinds: ["newsletter", "return_campaign"], form: "newsletter", role: "copywriter" },
+  "gmail.messages.send": { kinds: ["cold_outreach", "follow_up", "reply", "requested_item"], form: "email", role: "copywriter" },
+  "googleads.campaigns.create": { kinds: ["paid_launch"], form: "search_campaign", role: "copywriter" },
+  "googleads.campaigns.pause": { kinds: ["paid_pause"], form: "pause", role: "analyst" },
+  "googleads.budgets.reduce": { kinds: ["paid_reduce"], form: "reduce", role: "analyst" },
+  "metaads.campaigns.create": { kinds: ["paid_launch"], form: "social_campaign", role: "copywriter" },
+  "metaads.campaigns.pause": { kinds: ["paid_pause"], form: "pause", role: "analyst" },
+  "metaads.budgets.reduce": { kinds: ["paid_reduce"], form: "reduce", role: "analyst" },
+};
+
+export const opSupports = (op: string, kind: ActionKind) => !!WRITE_OPS[op]?.kinds.includes(kind);
+
+export interface PlanSpec {
+  channels: ReadonlyArray<ChannelId>;
+  actionKind: ActionKind;
+  metrics: string[];
+  dependsOn?: string[];
+  /** Plan on one account per channel (no identical posts across accounts on networks that forbid it). */
+  onePerChannel?: boolean;
+  linkFree?: boolean;
+  segment?: string | null;
+  sellerOnly?: boolean;
+  meta?: Record<string, unknown>;
+}
+
+/**
+ * Work orders on granted operations only. The opportunity's own account wins; otherwise the Legiit identity is used,
+ * and Chris's personal accounts only when the opportunity names that identity (separate grants, OD-07).
+ */
+export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec): WorkOrderDraft[] {
+  const wantIdentity = opp.meta?.identity === "chris_personal" ? "chris_personal" : "legiit";
+  const candidates = grantedWrites(ctx, spec.channels, spec.actionKind, opSupports).filter((g) => (opp.account_id ? g.accountId === opp.account_id : g.identity === wantIdentity));
+  const out: WorkOrderDraft[] = [];
+  const seen = new Set<string>();
+  for (const g of candidates) {
+    const key = spec.onePerChannel === false ? `${g.accountId}:${g.operation}` : g.channel;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const w = WRITE_OPS[g.operation]!;
+    // Instagram and TikTok captions carry no clickable link: those placements are link-free by platform rule.
+    const linkFree = !!spec.linkFree || g.channel === "instagram" || g.channel === "tiktok";
+    const dest = linkFree ? null : opp.destination_url;
+    out.push({
+      channel: g.channel,
+      accountId: g.accountId,
+      operation: g.operation,
+      form: w.form,
+      actionKind: spec.actionKind,
+      audience: { intents: opp.audience_intents ?? [], descriptors: [], sellerOnly: !!spec.sellerOnly, segment: spec.segment ?? null },
+      destinationUrl: dest,
+      mentionTarget: opp.mention_target,
+      measurement: { metrics: spec.metrics, dependsOn: spec.dependsOn ?? [] },
+      role: w.role,
+      variant: linkFree ? { link: false } : undefined,
+      meta: { ...spec.meta, ...opp.meta?.planMeta },
+    });
+  }
+  return out;
+}
+
+/** Network validators shared by families (provider text limits are checked by the engine from the operation). */
+export function networkDefects(content: AssetDraftContent, wo: WorkOrderDraft): Defect[] {
+  const d: Defect[] = [];
+  const text = content.text;
+  if (wo.channel === "instagram" && /\bhttps?:\/\//.test(text)) d.push({ code: "link_in_caption", detail: "Instagram captions carry no clickable link; move the destination to the profile or remove it" });
+  if (["newsletter", "return_campaign"].includes(wo.actionKind) && !content.title) d.push({ code: "no_subject", detail: "an email issue needs a subject line" });
+  if (wo.actionKind === "cold_outreach" && /\b(act now|limited time|only \d+ left|last chance)\b/i.test(text)) d.push({ code: "false_urgency", detail: "no false scarcity or urgency" });
+  if (wo.destinationUrl && wo.variant?.link !== false && !content.links.some((l) => l.startsWith(wo.destinationUrl!.split("?")[0]!))) d.push({ code: "destination_missing", detail: "the planned destination is not linked" });
+  if (/\b(testimonial|"[^"]{10,}"\s*[-–—]\s*[A-Z][a-z]+)/.test(text) && !/source:/i.test(text)) d.push({ code: "unsourced_quote", detail: "quotes and testimonials need a verified source" });
+  return d;
+}
+
+/** Hours from now until a finding stops being fresh, or null. */
+export function hoursLeft(ctx: FamilyContext, f: FindingRow): number | null {
+  return f.fresh_until ? (new Date(f.fresh_until).getTime() - ctx.now.getTime()) / HOUR : null;
+}

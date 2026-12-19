@@ -1,0 +1,240 @@
+/**
+ * Selection (plan section 10). Scores every detected opportunity in code, applies Chris's priorities as a
+ * weighting, fills capacity only with qualifying work (capacity is a ceiling, never a target), records declines
+ * with reasons, turns expired viable opportunities into missed-window records, and creates work orders through
+ * the work-order seller gate. "Nothing qualifies" is a recorded outcome, never a reason to post filler.
+ */
+import type pg from "pg";
+import type { Handler } from "../runner";
+import { envClass } from "../deps";
+import { all, one } from "../../db/pool";
+import { loadChoices, num, numOrNull } from "../choices";
+import { enqueue } from "../jobs";
+import { score, type ScoreComponents, type ScoringModel } from "../../core/scoring";
+import { priorityClass, type Candidate, type PriorityRecord } from "../../core/priority";
+import { evaluateSellerRule, type RenderedDestination } from "../../core/policy/seller-rule";
+import { familyById } from "../../families/registry";
+import type { FamilyContext, OpportunityRow, WorkOrderDraft } from "../../families/types";
+import { familyContext } from "./context";
+import type { Product } from "../../core/types";
+
+const HOUR = 3600_000;
+
+export const selectHandler: Handler = async (ctx) => {
+  const { deps } = ctx;
+  const now = deps.clock.now();
+  const env = envClass(deps);
+  return ctx.tx("ov_app", async (c) => {
+    const choices = await loadChoices(c);
+    const priorities = (await one(c, `select record from ov.priorities order by version desc limit 1`))!.record as PriorityRecord;
+    const model = (await one(c, `select model from ov.scoring_models order by version desc limit 1`))!.model as ScoringModel;
+    const fctx = await familyContext(c, now);
+    // Recheck held opportunities at the calendar roll; the pulse interval is the floor when no roll cadence exists.
+    const recheck = numOrNull(choices, "schedule.cadence_seconds", ["schedule:calendar_roll"], now, env) ?? num(choices, "scheduler.pulse_interval_seconds", [], now, env);
+
+    await expireOpportunities(c, now);
+
+    // Locked for this run: a concurrent selection skips them, so no opportunity is planned twice.
+    const opps = await all<OpportunityRow & { state: string; components: Record<string, number>; finding_ids: string[] }>(c, `select * from ov.opportunities where state in ('detected', 'scored') and (state = 'detected' or next_check_at <= $1) order by created_at limit 500 for update skip locked`, [now]);
+    if (!opps.length) return { kind: "done" as const, result: { candidates: 0 } };
+
+    const candidates: Candidate[] = [];
+    const plans = new Map<string, WorkOrderDraft[]>();
+    const comps = new Map<string, ScoreComponents & { trial: boolean }>();
+    for (const o of opps) {
+      const fam = familyById(o.family);
+      const drafts = fam ? fam.plan(fctx, o) : [];
+      plans.set(o.id, drafts);
+      const minSample = numOrNull(choices, "learning.min_sample", [`family:${o.family}`, "global"], now, env);
+      const sc = await components(c, o, drafts, fctx, now, minSample);
+      comps.set(o.id, sc);
+      const r = score(model, sc);
+      const first = drafts[0];
+      const pool = first ? poolOf(first, o) : `unplanned:${o.id}`;
+      candidates.push({ id: o.id, products: o.products as Product[], qualifies: r.qualifies, score: r.score, evidence: sc.evidenceStrength, relevance: sc.audienceRelevance, hoursToClose: sc.timeLeft, delayCost: delayCostOf(o, now), capacityPool: pool, expectedVolume: null });
+      await c.query(`update ov.opportunities set state = 'scored', score = $2, score_value = $3, qualifies = $4, trial_candidate = $5, updated_at = $6 where id = $1`, [o.id, { components: sc, reasons: r.reasons, modelVersion: model.version }, r.score, r.qualifies, r.trialCandidate, now]);
+    }
+
+    // Capacity per pool: a ceiling from recorded operating choices, minus work already committed in the window.
+    const capacity: Record<string, number> = {};
+    const capacityReason: Record<string, string> = {};
+    for (const cand of candidates) {
+      if (cand.capacityPool in capacity) continue;
+      const cap = await capacityOf(c, cand.capacityPool, choices, now, env);
+      capacity[cand.capacityPool] = cap.slots;
+      if (cap.reason) capacityReason[cand.capacityPool] = cap.reason;
+    }
+    // Exploration share: where proven options exist in a pool, trials take at most the recorded share.
+    const share = numOrNull(choices, "experiment.share", ["global"], now, env);
+    const decision = deps.strategies.select(priorities, candidates, capacity);
+    const selected = limitTrials(decision.selected, candidates, comps, share);
+
+    let created = 0;
+    for (const id of selected) {
+      const o = opps.find((x) => x.id === id)!;
+      const n = await createWorkOrders(c, o, plans.get(id)!, comps.get(id)!.trial, now);
+      created += n;
+      await c.query(`update ov.opportunities set state = $2, decision = $3, updated_at = $4 where id = $1`, [id, n ? "selected" : "scored", { selected: !!n, at: now.toISOString(), overrides: decision.overrides.filter((x) => x.lower === id) }, now]);
+    }
+    for (const d of decision.declined) {
+      const cand = candidates.find((x) => x.id === d.id)!;
+      const sc = comps.get(d.id)!;
+      // Not ready (no granted channel, no verified destination) is not a decline: it is rechecked later.
+      if (sc.placementReadiness < 1 && sc.evidenceStrength >= model.qualify.minEvidence && sc.audienceRelevance >= model.qualify.minRelevance) {
+        await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [d.id, new Date(now.getTime() + recheck * 1000), { reason: "not ready: no granted channel or verified destination", priorityClass: priorityClass(priorities, cand.products) }]);
+      } else {
+        await c.query(`update ov.opportunities set state = 'declined', decision = $2, updated_at = $3 where id = $1`, [d.id, { reason: d.reason, components: sc }, now]);
+      }
+    }
+    // Qualifying but not selected (capacity full, or outranked): rechecked at the next cycle, never forced in.
+    for (const cand of candidates) {
+      if (selected.includes(cand.id) || decision.declined.some((d) => d.id === cand.id)) continue;
+      await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [cand.id, new Date(now.getTime() + Math.min(recheck, hoursLeft(cand) * 3600 / 2 || recheck) * 1000), { reason: capacityReason[cand.capacityPool] ?? "capacity used by higher-ranked qualifying work", pool: cand.capacityPool }]);
+    }
+    return { kind: "done" as const, result: { candidates: candidates.length, selected: selected.length, workOrders: created, declined: decision.declined.length, overrides: decision.overrides.length } };
+  });
+};
+
+/**
+ * Opportunities past their deadline expire. A viable one that expired while capacity and permission existed is a
+ * missed window with the stage where it stalled, a defect and a regression case. One that expired while waiting
+ * for a person is recorded as expired in review, not as a defect (handled where review items expire).
+ */
+export async function expireOpportunities(c: pg.PoolClient, now: Date): Promise<number> {
+  const expired = await all(c, `update ov.opportunities set state = 'expired', updated_at = $1 where state in ('detected', 'scored') and deadline is not null and deadline < $1 returning id, qualifies, decision`, [now]);
+  for (const e of expired) {
+    if (!e.qualifies) continue;
+    // Capacity was full with higher-ranked qualifying work: not a missed window (no slot existed); learning reads
+    // these as capacity-limited days when it reviews the posting ceiling.
+    if (e.decision?.pool) continue;
+    const notReady = String(e.decision?.reason ?? "").startsWith("not ready");
+    const stage = notReady ? "readiness" : "selection";
+    await c.query(`insert into ov.missed_windows (opportunity_id, stage, reason) values ($1, $2, $3)`, [e.id, stage, e.decision?.reason ?? "qualified but not selected before its deadline"]);
+    await c.query(`insert into ov.defects (kind, subject, detail, regression_case) values ('missed_window', $1, $2, $3)`, [e.id, { stage }, `missed-window:${e.id}`]);
+  }
+  return expired.length;
+}
+
+function hoursLeft(c: Candidate): number {
+  return c.hoursToClose ?? 0;
+}
+
+function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
+  if (d.actionKind === "newsletter" || d.actionKind === "return_campaign") return `newsletter:${d.accountId}:${d.audience.segment ?? "all"}`;
+  if (d.actionKind === "cold_outreach") return `outreach:${d.accountId}`;
+  if (d.actionKind === "internal" || o.work_kind === "ticket") return `internal:${o.family}`;
+  return `post:${d.accountId}:${d.channel}`;
+}
+
+async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<{ slots: number; reason?: string }> {
+  const [kind, account, rest] = pool.split(":");
+  if (kind === "internal") return { slots: 1000 };
+  if (kind === "unplanned") return { slots: 0, reason: "no granted channel for this work" };
+  if (kind === "post") {
+    const ceiling = numOrNull(choices, "posting.max_per_day", [`account:${account}`, `channel:${rest}`], now, env);
+    if (ceiling === null) return { slots: 0, reason: `no recorded posting ceiling for ${account}` };
+    const used = Number((await one(c, `select count(*)::int n from ov.actions where account_id = $1 and kind in ('original') and created_at > $2 and state not in ('voided', 'retired', 'declined', 'skipped', 'expired')`, [account, new Date(now.getTime() - 24 * HOUR)]))!.n);
+    const wo = Number((await one(c, `select count(*)::int n from ov.work_orders where account_id = $1 and channel = $2 and state in ('queued', 'producing', 'checking', 'repairing') and created_at > $3`, [account, rest, new Date(now.getTime() - 24 * HOUR)]))!.n);
+    return { slots: Math.max(0, ceiling - used - wo) };
+  }
+  if (kind === "outreach") {
+    const ceiling = numOrNull(choices, "outreach.max_new_per_day", [`account:${account}`], now, env);
+    if (ceiling === null) return { slots: 0, reason: `no recorded outreach volume for ${account}` };
+    const used = Number((await one(c, `select count(*)::int n from ov.sequences where account_id = $1 and created_at > $2`, [account, new Date(now.getTime() - 24 * HOUR)]))!.n);
+    return { slots: Math.max(0, ceiling - used) };
+  }
+  if (kind === "newsletter") {
+    const days = numOrNull(choices, "newsletter.min_days_between_issues", [`segment:${rest}`, `account:${account}`], now, env);
+    if (days === null) return { slots: 0, reason: `no recorded newsletter frequency for ${rest}` };
+    const last = await one(c, `select max(created_at) at from ov.actions where account_id = $1 and kind in ('newsletter', 'return_campaign') and payload->>'segment' = $2 and state not in ('voided', 'retired', 'declined', 'skipped')`, [account, rest]);
+    const ok = !last?.at || now.getTime() - new Date(last.at).getTime() >= days * 24 * HOUR;
+    return ok ? { slots: 1 } : { slots: 0, reason: `segment ${rest} had an issue within ${days} days` };
+  }
+  return { slots: 0, reason: `unknown pool ${pool}` };
+}
+
+function delayCostOf(o: OpportunityRow, now: Date): number {
+  if (!o.deadline) return 0.05;
+  const h = (new Date(o.deadline).getTime() - now.getTime()) / HOUR;
+  return h <= 24 ? 0.5 : h <= 72 ? 0.2 : 0.05;
+}
+
+async function components(c: pg.PoolClient, o: OpportunityRow & { components: Record<string, number>; finding_ids: string[] }, drafts: WorkOrderDraft[], fctx: FamilyContext, now: Date, minSample: number | null): Promise<ScoreComponents & { trial: boolean }> {
+  const f = o.finding_ids.length ? await one(c, `select avg(evidence_strength)::float as e, max(observed_at) as last from ov.findings where id = any($1)`, [o.finding_ids]) : null;
+  const ageH = f?.last ? (now.getTime() - new Date(f.last).getTime()) / HOUR : 0;
+  const evidence = Math.max(0, Math.min(1, (o.components.evidenceStrength ?? f?.e ?? 0.5) * (ageH > 24 * 14 ? 0.7 : 1)));
+  const destOk = !o.destination_url || fctx.destinations.some((d) => d.url === o.destination_url);
+  const readiness = drafts.length > 0 && destOk && drafts.every((d) => !d.destinationUrl || fctx.destinations.some((x) => x.url === d.destinationUrl)) ? 1 : 0;
+  const first = drafts[0];
+  // Expected qualified results only from verified results of comparable past work (same family and channel).
+  const stats = first ? await one(c,
+    `with per as (
+       select a.id, count(v.*) filter (where v.qualified) as q
+         from ov.actions a join ov.work_orders w on w.id = a.work_order_id
+         left join ov.visits v on v.action_id = a.id
+        where a.state = 'verified' and w.family = $1 and a.channel = $2 and a.evidence_class = $3
+        group by a.id)
+     select count(*)::int n, avg(q)::float mean, coalesce(stddev_samp(q), 0)::float sd from per`, [o.family, first.channel, o.evidence_class]) : null;
+  // Below the recorded minimum sample an estimate is not formed: the item is a limited, labelled trial.
+  const expected = stats && minSample !== null && stats.n >= minSample ? { mean: stats.mean, sd: stats.sd } : null;
+  return {
+    evidenceStrength: evidence,
+    audienceRelevance: o.components.audienceRelevance ?? 0.5,
+    placementReadiness: readiness,
+    timeLeft: o.deadline ? Math.max(0, (new Date(o.deadline).getTime() - now.getTime()) / HOUR) : null,
+    expectedQualified: expected,
+    learningValue: o.components.learningValue ?? (expected ? 0.3 : 0.8),
+    risk: o.components.risk ?? 0.1,
+    cost: 0.2,
+    opportunityCost: 0,
+    trial: expected === null,
+  };
+}
+
+function limitTrials(selected: string[], cands: Candidate[], comps: Map<string, { trial: boolean }>, share: number | null): string[] {
+  const byPool = new Map<string, string[]>();
+  for (const id of selected) {
+    const p = cands.find((c) => c.id === id)!.capacityPool;
+    byPool.set(p, [...(byPool.get(p) ?? []), id]);
+  }
+  const out: string[] = [];
+  for (const [, ids] of byPool) {
+    const proven = ids.filter((id) => !comps.get(id)!.trial);
+    const trials = ids.filter((id) => comps.get(id)!.trial);
+    if (!proven.length || share === null) {
+      out.push(...ids); // no proven option yet: every qualifying item is a limited, labelled trial
+      continue;
+    }
+    const maxTrials = Math.max(1, Math.floor(share * ids.length));
+    out.push(...proven, ...trials.slice(0, maxTrials));
+  }
+  return out;
+}
+
+/** Work orders through the work-order seller gate, before any content is generated. */
+export async function createWorkOrders(c: pg.PoolClient, o: OpportunityRow, drafts: WorkOrderDraft[], trial: boolean, now: Date): Promise<number> {
+  let n = 0;
+  for (const d of drafts) {
+    const dests = d.destinationUrl ? await all(c, `select * from ov.destinations where url = $1`, [d.destinationUrl]) : [];
+    const gate = evaluateSellerRule("work_order", {
+      objective: o.objective,
+      products: o.products as Product[],
+      creative: { text: o.angle, ctas: [], links: d.destinationUrl ? [d.destinationUrl] : [] },
+      targeting: { intents: d.audience.intents, descriptors: d.audience.descriptors, sellerOnly: d.audience.sellerOnly, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } },
+      destinations: dests.map((x): RenderedDestination => ({ requestedUrl: x.url, redirectChain: x.redirect_chain ?? [], finalUrl: x.final_url ?? x.url, title: x.title ?? "", mainOffer: x.main_offer ?? "", primaryCtas: x.primary_ctas ?? [], navLinks: [], directoryClass: x.destination_class })),
+    });
+    const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('work_order', 'opportunity', $1, $2, $3, $4, $5, $6) returning id`, [o.id, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);
+    const state = gate.outcome === "pass" ? "queued" : "retired";
+    const wo = await one(
+      c,
+      `insert into ov.work_orders (opportunity_id, family, channel, account_id, kind, audience, evidence, angle, destination_url, mention_target, measurement, role, next_decision_at, state, work_order_gate_id, is_trial, evidence_class, operation, form, action_kind, variant, meta, products, objective)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) returning id`,
+      [o.id, o.family, d.channel, d.accountId, o.work_kind, d.audience, { findingIds: o.finding_ids }, o.angle, d.destinationUrl, d.mentionTarget, d.measurement, d.role, now, state, g!.id, trial, o.evidence_class, d.operation, d.form, d.actionKind, d.variant ?? {}, { ...d.meta, recipients: d.recipients ?? [], conversationId: d.conversationId ?? null, liveTarget: d.liveTarget ?? null, locale: o.locale }, o.products, o.objective],
+    );
+    if (state === "queued") {
+      await enqueue(c, { key: `produce:${wo!.id}`, class: "produce", payload: { workOrderId: wo!.id, channel: d.channel, accountId: d.accountId, family: o.family }, dueAt: now, fairnessKey: `produce:${d.channel}` });
+      n++;
+    }
+  }
+  return n;
+}
