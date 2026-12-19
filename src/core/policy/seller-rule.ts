@@ -83,8 +83,15 @@ const RECRUITMENT_PATTERNS: ReadonlyArray<{ lang: string; re: RegExp }> = [
   { lang: "en", re: /\bbecome\s+(?:a|an)\s+(?:legiit\s+)?(?:seller|freelancer|vendor|provider)\b/ },
   { lang: "en", re: /\b(?:start|begin)\s+freelancing\b/ },
   { lang: "en", re: /\b(?:start|begin)\s+selling\s+(?:on\s+legiit|your\s+(?:skills?|gigs?|talents?))\b/ },
+  // A question or offer about starting to sell one's own services (an opportunity to answer it is recruitment).
+  { lang: "en", re: /\b(?:start|begin)\s+selling\s+(?:my|your|our|their|his|her)\s+(?:\w+\s+){0,2}(?:services?|skills?|gigs?|designs?|work)\b/ },
+  { lang: "en", re: /\bsell(?:ing)?\s+(?:my|your)\s+(?:\w+\s+)?services?\s+(?:as\s+(?:a|an)\s+freelancer|online)\b/ },
+  { lang: "en", re: /\bhow\s+(?:do|can|should|would)\s+i\s+(?:start\s+|begin\s+)?(?:freelancing|sell(?:ing)?\s+(?:my|on\s+legiit))\b/ },
   { lang: "en", re: /\bsell\s+(?:your|my)\s+(?:skills?|gigs?|talents?)\b/ },
-  { lang: "en", re: /\bsell\s+(?:your|my)\s+(?:\w+\s+)?services?\s+(?:on|at|through|via)\s+legiit\b/ },
+  { lang: "en", re: /\bsell(?:ing)?\s+(?:your|my|their|his|her)\s+(?:\w+\s+)?services?\s+(?:on|at|through|via)\s+legiit\b/ },
+  // Third-person instructions to grow the seller side ("get more freelancers to sell on Legiit").
+  { lang: "en", re: /\b(?:get|attract|bring\s+in|grow|acquire|win)\s+(?:more\s+|new\s+)?(?:sellers|freelancers|vendors|providers)\s+(?:to\s+(?:join|sell|list|sign|register|start)|(?:on|to|onto|for)\s+legiit)\b/ },
+  { lang: "en", re: /\b(?:grow|increase|expand)\s+(?:the\s+|our\s+|legiit'?s\s+)?(?:number\s+of\s+)?(?:sellers|seller\s+base|freelancer\s+base|supply\s+side)\b/ },
   { lang: "en", re: /\b(?:find|get|land|win)\s+(?:more\s+)?(?:freelance|remote|side)\s+(?:work|jobs?|gigs?|clients?|projects?)\b/ },
   { lang: "en", re: /\b(?:join|sign\s*up|register|apply)\s+(?:on\s+legiit\s+)?(?:as|to\s+be(?:come)?)\s+(?:a|an)\s+(?:seller|freelancer|vendor|provider)\b/ },
   { lang: "en", re: /\b(?:sign\s*up|register|apply)\s+to\s+sell\b/ },

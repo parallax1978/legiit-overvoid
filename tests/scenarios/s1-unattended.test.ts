@@ -25,6 +25,9 @@ describe("scenario 1: thirty days unattended", () => {
     expect(r.app.pendingCountedAsFailed).toBe(0);
     expect(r.app.outageIncidents).toBe(0);
     expect(r.app.reports).toBeGreaterThan(0);
+    // Seller and unclear registrations arrived and none was counted as a result (OD-11).
+    expect(r.app.excludedOutcomes).toBeGreaterThan(0);
+    expect(r.app.excludedCredited).toBe(0);
     // Work kept arriving across the month, including after the quiet stretch.
     const last = r.trace.at(-1)!;
     const mid = r.trace.find((d) => d.day === 16)!;

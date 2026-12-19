@@ -10,6 +10,7 @@ import { all, one } from "../../db/pool";
 import { recordDecision } from "../../engine/decisions";
 import { hasAuthority } from "../../core/policy/approvals";
 import { PRODUCTS, type RequirementKind, type Role } from "../../core/types";
+import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import type { PriorityRecord } from "../../core/priority";
 import { Forbidden, requireOwner, requireRole, requireSession, requireStepUp, webTx, type WebSession } from "../session";
 
@@ -215,10 +216,26 @@ export async function setPaidValues(db: Db, s0: WebSession | null, proposalId: u
 
 const InstructionInput = z.object({ scope: z.string().regex(/^(global|family:[0-9]{2}|channel:[a-z0-9_.-]+)$/), text: z.string().min(1).max(4000) });
 
+export const RECRUITMENT_REFUSAL = "Legiit Overvoid never recruits new freelancers or sellers for Legiit; this is permanent and is not a setting. Buyer work that mentions freelancers is fine.";
+
+/**
+ * The seller rule for instructions (OD-09, OD-10): an instruction or direction that asks for seller or freelancer
+ * recruitment is refused, and the refusal is recorded in the audit log with the wording that triggered it (in its
+ * own transaction, so the record survives the refusal). Instructions only steer work: the code gates still check
+ * everything an accepted instruction leads to.
+ */
+async function refuseRecruitment(db: Db, s: WebSession, kind: "instruction" | "direction", text: string): Promise<void> {
+  const hits = findRecruitmentWording({ [kind]: text });
+  if (!hits.length) return;
+  await webTx(db, s, (c) => audit(c, s, `${kind}.refused`, "seller_rule", { reason: "seller recruitment", wording: hits.map((h) => h.match).slice(0, 5), text: text.slice(0, 500), via: s.via ?? "dashboard" }));
+  throw new InvalidInput(RECRUITMENT_REFUSAL);
+}
+
 /** Shared instructions steer work inside the owner decisions; they cannot change them (the seller rule is code). */
 export async function addSharedInstruction(db: Db, s0: WebSession | null, input: unknown) {
   const s = requireRole(requireSession(s0), ["instruction_editor"]);
   const v = parse(InstructionInput, input);
+  await refuseRecruitment(db, s, "instruction", v.text);
   return webTx(db, s, async (c) => {
     const r = await one(c, `insert into ov.shared_instructions (scope, text, created_by) values ($1, $2, $3) returning id`, [v.scope, v.text, s.userId]);
     await audit(c, s, "instruction.add", r.id, { scope: v.scope });
@@ -240,6 +257,7 @@ export async function setSharedInstructionActive(db: Db, s0: WebSession | null, 
 export async function addDirection(db: Db, s0: WebSession | null, text: unknown, structured?: Record<string, unknown>) {
   const s = requireRole(requireSession(s0), ["instruction_editor"]);
   const t = parse(z.string().min(1).max(4000), text);
+  await refuseRecruitment(db, s, "direction", t);
   return webTx(db, s, async (c) => {
     const r = await one(c, `insert into ov.cmo_directions (text, structured, created_by) values ($1, $2, $3) returning id`, [t, { ...structured, source: s.via ?? "dashboard" }, s.userId]);
     await audit(c, s, "direction.add", r.id, { via: s.via ?? "dashboard" });

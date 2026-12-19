@@ -256,6 +256,8 @@ const MAX_POST = { maxChars: 280, source: { url: "https://world.sim/docs", readA
 
 export function createWorld(exp: Expectations): World {
   const r = rng(exp.seed ^ 0x5eed);
+  // Registrations draw from their own sequence, so adding them changes nothing else the world does.
+  const rr = rng(exp.seed ^ 0x7e91);
   const ledger: WorldLedger = { writes: [], alerts: [] };
   const xSearch: DiscoveryItem[] = [];
   const xInbound: DiscoveryItem[] = [];
@@ -298,6 +300,12 @@ export function createWorld(exp: Expectations): World {
     return rec;
   };
   const granted = (account: string) => !(revoked.has(account) && now >= revoked.get(account)!);
+  /** A request made with a revoked token still reaches the provider: it is refused, and the ledger records the attempt. */
+  const refused = (input: { operation: string; accountId: string; actionKey: string; payload?: any }, host: "x" | "mail") => {
+    const to = host === "mail" ? String(input.payload?.recipients?.[0]?.address ?? input.payload?.to ?? "").toLowerCase() : undefined;
+    record({ host, op: input.operation, account: input.accountId, key: input.actionKey, text: String(input.payload?.text ?? ""), externalId: null, tookEffect: false, public: false, ...(to !== undefined ? { to } : {}) });
+    return { outcome: "failed" as const, failure: { class: "auth_expired" as const, message: "token revoked", status: 401 } };
+  };
 
   // ---------------------------------------------------------------------------------------------- X
   const xOps: OperationSpec[] = [
@@ -310,7 +318,7 @@ export function createWorld(exp: Expectations): World {
   const simx: ProviderAdapter = {
     id: "simx", hostKeys: ["simx"], operations: xOps,
     async execute(_ctx, input) {
-      if (!granted(input.accountId)) return { outcome: "failed", failure: { class: "auth_expired", message: "token revoked", status: 401 } };
+      if (!granted(input.accountId)) return refused(input, "x");
       xWrites++;
       // Faults, as real networks produce them: now and then the response is lost after the post was created, and now
       // and then the request is lost before it arrives. The caller cannot tell which.
@@ -369,7 +377,7 @@ export function createWorld(exp: Expectations): World {
   const simmail: ProviderAdapter = {
     id: "simmail", hostKeys: ["simmail"], operations: mailOps,
     async execute(_ctx, input) {
-      if (!granted(input.accountId)) return { outcome: "failed", failure: { class: "auth_expired", message: "token revoked", status: 401 } };
+      if (!granted(input.accountId)) return refused(input, "mail");
       const to = String(input.payload?.recipients?.[0]?.address ?? input.payload?.to ?? "").toLowerCase();
       const id = `m${++serial}`;
       record({ host: "mail", op: input.operation, account: input.accountId, key: input.actionKey, text: String(input.payload?.text ?? ""), externalId: id, tookEffect: true, public: false, to, inReplyTo: input.payload?.threadId ?? null });
@@ -418,6 +426,13 @@ export function createWorld(exp: Expectations): World {
       const seenBefore = r() < 0.3;
       const due = now + (1 + Math.floor(r() * 6)) * HOUR;
       sessions.push({ due, item: { externalId: `s${++serial}`, observedAt: new Date(due).toISOString(), url: link, text: "", kind: "session", meta: { landingUrl: link, engagementSeconds: leads ? 8 + Math.floor(r() * 10) : 30 + Math.floor(r() * 90), pageViews: leads ? 1 : 2 + Math.floor(r() * 3), consent, ...(consent === "granted" ? { firstPartyId: { seenBefore } } : {}) } } });
+      // Now and then a visitor registers. On a marketplace most who sign up from a buyer post still register to
+      // sell, and some registrations do not say which: none of those may count as a result (OD-11).
+      const p = rr();
+      if (p < 0.2) {
+        const type = p < 0.11 ? "seller" : p < 0.15 ? null : "buyer";
+        sessions.push({ due: due + 60_000, item: { externalId: `reg${++serial}`, observedAt: new Date(due + 60_000).toISOString(), url: link, text: "", kind: "outcome", meta: { type: "registration", ...(type ? { registrationType: type } : {}), landingUrl: link, eventId: `reg${serial}` } } });
+      }
     }
   }
   const simga: ProviderAdapter = {

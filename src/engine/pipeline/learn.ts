@@ -27,7 +27,7 @@ const DAY = 24 * HOUR;
 const HORIZON_DAYS = 30;
 const GUARDRAILS = ["complaints", "unsubscribes", "hides", "negative_feedback", "unfollows"];
 /** Metrics that need a website-visit source. */
-const VISIT_METRICS = new Set(["qualified_visits", "visits"]);
+const VISIT_METRICS = new Set(["qualified_visits", "visits", "registrations"]);
 
 export interface ActionResult {
   actionId: string;
@@ -75,6 +75,10 @@ export async function loadResults(c: pg.PoolClient, now: Date, classes: string[]
       metrics.qualified_visits = v?.q ?? 0;
       metrics.visits = v?.n ?? 0;
       metrics.bot_share = v && v.n + v.bots > 0 ? v.bots / (v.n + v.bots) : null;
+      // Registrations the action brought, counting only outcomes that may count as results: seller registrations,
+      // recruitment leads, first listings and unclear registrations are recorded as excluded and earn nothing (OD-11).
+      const reg = await one(c, `select count(*)::int n from ov.outcomes where action_id = $1 and type = 'registration' and not excluded`, [r.id]);
+      metrics.registrations = reg?.n ?? 0;
     }
     out.push({ actionId: r.id, accountId: r.account_id, channel: r.channel, family: r.family, variant: r.variant ?? {}, metrics, declared: r.measurement?.metrics ?? [], verifiedAt, lessons: r.lessons ?? [] });
   }

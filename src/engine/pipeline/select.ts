@@ -16,6 +16,7 @@ import { evaluateSellerRule, type RenderedDestination } from "../../core/policy/
 import { familyById } from "../../families/registry";
 import type { FamilyContext, OpportunityRow, WorkOrderDraft } from "../../families/types";
 import { familyContext } from "./context";
+import { visitSourceAvailable } from "./learn";
 import type { Product } from "../../core/types";
 
 const HOUR = 3600_000;
@@ -29,6 +30,7 @@ export const selectHandler: Handler = async (ctx) => {
     const priorities = (await one(c, `select record from ov.priorities order by version desc limit 1`))!.record as PriorityRecord;
     const model = (await one(c, `select model from ov.scoring_models order by version desc limit 1`))!.model as ScoringModel;
     const fctx = await familyContext(c, now);
+    const visitsAvailable = await visitSourceAvailable(c);
     // Recheck held opportunities at the calendar roll; the pulse interval is the floor when no roll cadence exists.
     const recheck = numOrNull(choices, "schedule.cadence_seconds", ["schedule:calendar_roll"], now, env) ?? num(choices, "scheduler.pulse_interval_seconds", [], now, env);
 
@@ -46,7 +48,7 @@ export const selectHandler: Handler = async (ctx) => {
       const drafts = fam ? fam.plan(fctx, o) : [];
       plans.set(o.id, drafts);
       const minSample = numOrNull(choices, "learning.min_sample", [`family:${o.family}`, "global"], now, env);
-      const sc = await components(c, o, drafts, fctx, now, minSample);
+      const sc = await components(c, o, drafts, fctx, now, minSample, visitsAvailable);
       comps.set(o.id, sc);
       const r = score(model, sc);
       const first = drafts[0];
@@ -183,22 +185,27 @@ function delayCostOf(o: OpportunityRow, now: Date): number {
   return h <= 24 ? 0.5 : h <= 72 ? 0.2 : 0.05;
 }
 
-async function components(c: pg.PoolClient, o: OpportunityRow & { components: Record<string, number>; finding_ids: string[] }, drafts: WorkOrderDraft[], fctx: FamilyContext, now: Date, minSample: number | null): Promise<ScoreComponents & { trial: boolean }> {
+async function components(c: pg.PoolClient, o: OpportunityRow & { components: Record<string, number>; finding_ids: string[] }, drafts: WorkOrderDraft[], fctx: FamilyContext, now: Date, minSample: number | null, visitsAvailable: boolean): Promise<ScoreComponents & { trial: boolean }> {
   const f = o.finding_ids.length ? await one(c, `select avg(evidence_strength)::float as e, max(observed_at) as last from ov.findings where id = any($1)`, [o.finding_ids]) : null;
   const ageH = f?.last ? (now.getTime() - new Date(f.last).getTime()) / HOUR : 0;
   const evidence = Math.max(0, Math.min(1, (o.components.evidenceStrength ?? f?.e ?? 0.5) * (ageH > 24 * 14 ? 0.7 : 1)));
   const destOk = !o.destination_url || fctx.destinations.some((d) => d.url === o.destination_url);
   const readiness = drafts.length > 0 && destOk && drafts.every((d) => !d.destinationUrl || fctx.destinations.some((x) => x.url === d.destinationUrl)) ? 1 : 0;
   const first = drafts[0];
-  // Expected qualified results only from verified results of comparable past work (same family and channel).
-  const stats = first ? await one(c,
+  // Expected qualified results only from verified results of comparable past work: the same channel and the same
+  // product, so effort between the primaries and across channels follows what each actually delivered (OD-01).
+  // Work with no product evidence compares with the same family on the same channel. Without a usable visits
+  // source the estimate is unknown, never zero (missing data is not poor performance).
+  const products: string[] = o.products ?? [];
+  const stats = first && visitsAvailable ? await one(c,
     `with per as (
        select a.id, count(v.*) filter (where v.qualified) as q
          from ov.actions a join ov.work_orders w on w.id = a.work_order_id
          left join ov.visits v on v.action_id = a.id
-        where a.state = 'verified' and w.family = $1 and a.channel = $2 and a.evidence_class = $3
+        where a.state = 'verified' and a.channel = $2 and a.evidence_class = $3
+          and (case when cardinality($4::text[]) > 0 then w.products && $4::text[] else w.family = $1 end)
         group by a.id)
-     select count(*)::int n, avg(q)::float mean, coalesce(stddev_samp(q), 0)::float sd from per`, [o.family, first.channel, o.evidence_class]) : null;
+     select count(*)::int n, avg(q)::float mean, coalesce(stddev_samp(q), 0)::float sd from per`, [o.family, first.channel, o.evidence_class, products]) : null;
   // Below the recorded minimum sample an estimate is not formed: the item is a limited, labelled trial.
   const expected = stats && minSample !== null && stats.n >= minSample ? { mean: stats.mean, sd: stats.sd } : null;
   return {

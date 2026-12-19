@@ -17,7 +17,7 @@ import { untrusted } from "../../roles/specs";
 import { canonicalJson } from "../../core/canonical";
 import { evaluateSellerRule } from "../../core/policy/seller-rule";
 import { familyById, sourceKindById } from "../../families/registry";
-import type { FamilyContext, FindingDraft, FindingRow, OpportunityDraft } from "../../families/types";
+import type { FamilyContext, FamilyModule, FindingDraft, FindingRow, OpportunityDraft } from "../../families/types";
 import type { DiscoveryItem } from "../../providers/types";
 import { familyContext } from "./context";
 
@@ -120,37 +120,44 @@ export const discoverHandler: Handler = async (ctx) => {
     }
   }
 
-  const fctx = await ctx.tx("ov_app", (c) => familyContext(c, now));
-  let opportunities = 0;
-  let retired = 0;
-  await ctx.tx("ov_app", async (c) => {
-    const rows: FindingRow[] = [];
-    for (const d of drafts) {
-      const r = await one<FindingRow>(
-        c,
-        `insert into ov.findings (family, signal_ids, kind, summary, quote, url, observed_at, baseline, products, evidence_strength, fresh_until, meta, source_id, dedupe_key)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) on conflict (dedupe_key) do nothing returning *`,
-        [family.id, d.signalIds, d.kind, d.summary.slice(0, 500), d.quote.slice(0, 2000), d.url, d.observedAt, d.baseline ?? {}, d.products, d.evidenceStrength, d.freshUntil, d.meta ?? {}, source.id, d.dedupeKey],
-      );
-      if (r) {
-        rows.push(r);
-        findingIds.push(r.id);
-      }
-    }
-    if (!rows.length) return;
-    for (const t of family.tickets?.(fctx, rows) ?? []) {
-      await c.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key) values ($1,$2,$3,$4,$5) on conflict (dedupe_key) do nothing`, [family.id, t.url, t.kind, t.detail, t.dedupeKey]);
-    }
-    for (const o of family.fromFindings(fctx, rows)) {
-      const res = await insertOpportunity(c, o, evidenceClass);
-      if (res === "inserted") opportunities++;
-      if (res === "retired") retired++;
-    }
-  });
+  const ingested = await ctx.tx("ov_app", (c) => ingestFindings(c, family, drafts, source.id, evidenceClass, now));
+  findingIds.push(...ingested.findingIds);
+  const { opportunities, retired } = ingested;
 
   if (opportunities) await ctx.tx("ov_app", (c) => enqueue(c, { key: `select:${Math.floor(now.getTime() / 60_000)}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" }));
   return finishSource(ctx, source, now, { cursor, found: findingIds.length, opportunities, retired });
 };
+
+/**
+ * Findings in: stored once by their dedupe key, then the family's tickets, then its opportunities through the intake
+ * seller gate. The discovery handler and the family acceptance cases both enter here, so a case exercises exactly
+ * what discovery does with what it found.
+ */
+export async function ingestFindings(c: pg.PoolClient, family: FamilyModule, drafts: Array<FindingDraft & { signalIds: string[] }>, sourceId: string, evidenceClass: string, now: Date): Promise<{ findingIds: string[]; opportunities: number; retired: number }> {
+  const fctx = await familyContext(c, now);
+  const rows: FindingRow[] = [];
+  for (const d of drafts) {
+    const r = await one<FindingRow>(
+      c,
+      `insert into ov.findings (family, signal_ids, kind, summary, quote, url, observed_at, baseline, products, evidence_strength, fresh_until, meta, source_id, dedupe_key)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) on conflict (dedupe_key) do nothing returning *`,
+      [family.id, d.signalIds, d.kind, d.summary.slice(0, 500), d.quote.slice(0, 2000), d.url, d.observedAt, d.baseline ?? {}, d.products, d.evidenceStrength, d.freshUntil, d.meta ?? {}, sourceId, d.dedupeKey],
+    );
+    if (r) rows.push(r);
+  }
+  let opportunities = 0;
+  let retired = 0;
+  if (!rows.length) return { findingIds: [], opportunities, retired };
+  for (const t of family.tickets?.(fctx, rows) ?? []) {
+    await c.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key) values ($1,$2,$3,$4,$5) on conflict (dedupe_key) do nothing`, [family.id, t.url, t.kind, t.detail, t.dedupeKey]);
+  }
+  for (const o of family.fromFindings(fctx, rows)) {
+    const res = await insertOpportunity(c, o, evidenceClass);
+    if (res === "inserted") opportunities++;
+    if (res === "retired") retired++;
+  }
+  return { findingIds: rows.map((r) => r.id), opportunities, retired };
+}
 
 function evidenceStrengthOf(item: DiscoveryItem): number {
   // Direct first-party or primary-source evidence scores higher than second-hand mentions.

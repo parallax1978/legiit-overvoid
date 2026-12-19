@@ -76,7 +76,7 @@ function sentences(t: string): string[] {
     .filter((s) => s.length > 12);
 }
 
-const RESPONDERS: Record<string, (input: any) => unknown> = {
+export const RESPONDERS: Record<string, (input: any) => unknown> = {
   extractor(i) {
     const text: string = i.item.text;
     const findings = [];

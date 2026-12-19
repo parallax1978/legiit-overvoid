@@ -89,6 +89,12 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
  * directory. Legiit.com, Legiit Leads and other destinations stay separate groups. Null when none is verified:
  * the work is then link-free or waits.
  */
+/** The verified healthy buyer page for one named service or subcategory, and nothing else (no product fallback). */
+export function serviceDestination(ctx: FamilyContext, service: string): string | null {
+  const healthy = ctx.destinations.filter((d) => d.status === "healthy" && (d.destinationClass === "buyer" || d.destinationClass === "neutral"));
+  return healthy.find((d) => d.url.includes(service) || (d.title ?? "").toLowerCase().includes(service.toLowerCase()))?.url ?? null;
+}
+
 export function destinationFor(ctx: FamilyContext, products: Product[], service: string | null): string | null {
   const healthy = ctx.destinations.filter((d) => d.status === "healthy" && (d.destinationClass === "buyer" || d.destinationClass === "neutral"));
   if (service) {

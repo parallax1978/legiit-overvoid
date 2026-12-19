@@ -37,6 +37,15 @@ const RECRUITMENT = [
   "Diventa venditore e vendi i tuoi servizi",
   "Word verkoper bij Legiit",
   "Land more freelance clients by listing your services",
+  // Seen in scenario 1: a person asking how to start selling. Answering it would be recruitment, so intake retires it.
+  "Phoenix designer here, how do I start selling my services as a freelancer online?",
+  "How can I start freelancing on the side?",
+  "Sell your design services online with Legiit",
+  // Instructions to grow the seller side, written in the third person (dashboard and chat directions).
+  "Run a campaign to get more freelancers to start selling their services on Legiit",
+  "Get more freelancers to join Legiit as sellers",
+  "Attract new sellers to Legiit with a referral push",
+  "Grow the number of sellers on the marketplace this quarter",
 ];
 
 const LOOK_ALIKE_BUYER = [
@@ -47,6 +56,11 @@ const LOOK_ALIKE_BUYER = [
   "Agency owners: outsource your on-page SEO to vetted providers",
   "Legiit Leads helps agencies get more local SEO clients",
   "How much does it cost to outsource SEO? Use our calculator",
+  "How do I hire a freelancer to sell my house listing photos?",
+  "Freelancers selling SEO services: compare reviews before you hire",
+  "How can I start an agency client portal without a developer?",
+  "Get more freelancers to deliver your link building on time with clear briefs",
+  "Grow your agency without hiring: outsource to vetted SEO providers",
 ];
 
 describe("seller rule (OD-09 to OD-12)", () => {

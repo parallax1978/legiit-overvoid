@@ -1,0 +1,231 @@
+/**
+ * Family acceptance kit (plan section 12). One offline case per family runs the production tick and handlers under
+ * a fake clock. Findings enter through the same ingestion the discovery handler uses (tickets, the family's own
+ * fromFindings, the intake seller gate), and everything after that is the real engine: selection with Chris's
+ * priorities, the work-order and audience gates, production with the model test double, validators, the review
+ * holds, dispatch with its send gate, reconciliation and measurement.
+ *
+ * The only double is at the provider boundary: one adapter that carries every shipped operation's real declaration
+ * (channel, spend effect, action kinds, verification, published limits) and records each write in a ledger, so a
+ * case checks exactly what left the system. Wire formats are proven separately by each adapter's contract tests
+ * against its emulator (tests/unit/providers).
+ */
+import { afterEach, expect } from "vitest";
+import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { coreHandlers } from "../../src/engine/handlers";
+import { createModelDouble, type ModelDoubleOptions } from "../../packages/emulators/src/model-double";
+import { ADAPTERS } from "../../src/providers/registry";
+import type { DiscoveryItem, OperationSpec, ProviderAdapter } from "../../src/providers/types";
+import { writeChoiceVersion } from "../../src/engine/choices";
+import type { ChoiceKey } from "../../src/core/operating-choices";
+import { ingestFindings } from "../../src/engine/pipeline/discover";
+import { familyById } from "../../src/families/registry";
+import type { FamilyId, FindingDraft } from "../../src/families/types";
+import { resolveSession, type WebSession } from "../../src/web/session";
+import * as write from "../../src/web/dashboard/write";
+import { enqueue } from "../../src/engine/jobs";
+
+const HOUR = 3600;
+
+export interface Sent {
+  op: string;
+  channel: string;
+  accountId: string;
+  key: string;
+  payload: any;
+  externalId: string;
+  at: string;
+}
+
+/** Every shipped operation's real declaration, by id. */
+export const REAL_SPECS: Map<string, OperationSpec> = new Map(ADAPTERS.flatMap((a) => a.operations.map((o) => [o.id, o] as const)));
+
+/**
+ * The provider boundary double: real declarations, a ledger of writes, queued inbound items per read operation,
+ * and reconciliation that confirms exactly what was written (public posts by a signed-out view, private sends by
+ * the provider's own record).
+ */
+export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = []) {
+  const writes: Sent[] = [];
+  const inbound = new Map<string, DiscoveryItem[]>();
+  /** Rendered Legiit pages by URL, as the destination check's render read returns them. */
+  const pages = new Map<string, Record<string, unknown>>();
+  const specs = [...REAL_SPECS.values(), ...extraSpecs];
+  const byId = new Map(specs.map((s) => [s.id, s]));
+  const adapter: ProviderAdapter = {
+    id: "double",
+    hostKeys: [],
+    operations: specs,
+    async execute(_ctx, input) {
+      const spec = byId.get(input.operation)!;
+      const externalId = `${input.operation}:${writes.length + 1}`;
+      writes.push({ op: input.operation, channel: spec.channel, accountId: input.accountId, key: input.actionKey, payload: input.payload, externalId, at: now().toISOString() });
+      return { outcome: "submitted", externalId, publicUrl: spec.verification === "public_fetch" ? `https://public.example/${encodeURIComponent(externalId)}` : null };
+    },
+    async reconcile(_ctx, input) {
+      const w = writes.find((x) => x.key === input.actionKey);
+      if (!w) return { state: "not_found", evidence: {} };
+      const spec = byId.get(input.operation)!;
+      return spec.verification === "public_fetch"
+        ? { state: "verified", evidence: { signedOutFetch: 200 }, externalId: w.externalId, publicUrl: `https://public.example/${encodeURIComponent(w.externalId)}` }
+        : { state: "verified", evidence: { providerRecord: w.externalId }, externalId: w.externalId };
+    },
+    async read(_ctx, input) {
+      if (input.operation === "legiit.pages.render") {
+        const urls = (input.params.urls as string[]) ?? [];
+        return { items: urls.filter((u) => pages.has(u)).map((u) => ({ externalId: u, observedAt: now().toISOString(), url: u, text: String(pages.get(u)!.title ?? ""), kind: "page" as const, meta: pages.get(u) })), cursor: {}, usage: { reads: 1 } };
+      }
+      const items = inbound.get(input.operation) ?? [];
+      inbound.set(input.operation, []);
+      return { items, cursor: { ...input.cursor, n: Number(input.cursor?.n ?? 0) + items.length }, usage: { reads: 1 } };
+    },
+  };
+  return { adapter, writes, pages, push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
+}
+
+export interface FamilyWorld {
+  h: Harness;
+  writes: Sent[];
+  pushInbound(op: string, item: DiscoveryItem): void;
+  account(id: string, channel: string, ops: string[], identity?: "legiit" | "chris_personal"): Promise<void>;
+  choice(key: ChoiceKey, scope: string, value: unknown): Promise<void>;
+  /** A Legiit destination in the directory, and what its rendered check will read (unless `render` is false). */
+  destination(d: { url: string; product: string | null; group?: string; cls?: string; status?: string; title?: string; mainOffer?: string; ctas?: Array<{ text: string; href: string }>; navLinks?: Array<{ text: string; href: string }>; finalUrl?: string; redirectChain?: string[]; inventory?: { count: number | null; empty: boolean | null }; render?: boolean }): Promise<void>;
+  fact(key: string, statement: string): Promise<void>;
+  /** An active lesson from earlier verified results, preferring one arm of a variant dimension (rollout share 1). */
+  lesson(scope: string, dimension: string, arm: string | boolean, statement: string): Promise<void>;
+  /** Findings in, through the discovery handler's own ingestion (tickets, fromFindings, intake gate). */
+  ingest(family: FamilyId, findings: Array<Partial<FindingDraft> & { kind: string; summary: string }>): Promise<{ opportunities: number; retired: number }>;
+  run(hours: number): Promise<void>;
+  q<T = any>(sql: string, params?: unknown[]): Promise<T[]>;
+  session(role: "owner" | "reviewer" | "purchase_approver", stepUp?: boolean): Promise<WebSession>;
+  /** Waiting decision items (optionally only those whose current action is on this channel). */
+  waiting(channel?: string): Promise<Array<{ id: string; item_key: string; action_id: string; kind: string; requirements: string[] }>>;
+  decide(itemIds: string[], verdict: "approve" | "reject", role?: "owner" | "reviewer" | "purchase_approver"): Promise<unknown>;
+}
+
+const open: FamilyWorld[] = [];
+afterEach(async () => {
+  for (const w of open.splice(0)) await w.h.close();
+});
+
+const RANDOM_TIMES = { start: "2027-01-04T12:00:00Z" };
+
+export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string } = {}): Promise<FamilyWorld> {
+  let clock: () => Date = () => new Date(opts.start ?? RANDOM_TIMES.start);
+  const dbl = channelDouble(() => clock());
+  const h = await harness({ adapters: [dbl.adapter], handlers: coreHandlers, model: createModelDouble(opts.model ?? {}), certify: true, start: opts.start });
+  clock = h.clock.now;
+  const users = new Map<string, string>();
+  const userFor = async (role: string) => {
+    if (users.has(role)) return users.get(role)!;
+    const email = `${role}@example.test`;
+    const id = (await h.su(`insert into ov.users (email, display_name, is_owner) values ($1, $2, $3) on conflict (email) do update set display_name = excluded.display_name returning id`, [email, role, role === "owner"]))[0].id as string;
+    await h.su(`insert into ov.user_roles (user_id, role) values ($1, $2) on conflict do nothing`, [id, role]);
+    users.set(role, id);
+    return id;
+  };
+  const w: FamilyWorld = {
+    h,
+    writes: dbl.writes,
+    pushInbound: dbl.push,
+    async account(id, channel, ops, identity = "legiit") {
+      await fixtureAccount(h.t.su, id, identity, channel, "double", ops);
+    },
+    async choice(key, scope, value) {
+      await h.deps.db.tx("ov_learning", (c) =>
+        writeChoiceVersion(c, {
+          key, scope, value, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] },
+          method: "acceptance fixture", changeTrigger: "acceptance fixture", rationale: "small values so a short offline case reaches its decisions", uncertainty: "fixture", applicability: scope,
+          trial: null, evidenceClass: "simulated", createdBy: "test", now: h.clock.now(),
+        }),
+      );
+    },
+    async destination(d) {
+      const ctas = d.ctas ?? [{ text: "Hire now", href: d.url }];
+      if (d.render !== false) dbl.pages.set(d.url, { finalUrl: d.finalUrl ?? d.url, redirectChain: d.redirectChain ?? [], title: d.title ?? "Hire SEO freelancers", mainOffer: d.mainOffer ?? "SEO services you can order today", primaryCtas: ctas, navLinks: d.navLinks ?? [], inventory: d.inventory ?? { count: 24, empty: false } });
+      await h.su(
+        `insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, primary_ctas, redirect_chain, last_rendered_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [d.url, d.finalUrl ?? d.url, d.cls ?? "buyer", d.group ?? "legiit_com", d.product, d.status ?? "healthy", d.title ?? "Hire SEO freelancers", d.mainOffer ?? "SEO services you can order today", JSON.stringify(ctas), d.redirectChain ?? [], h.clock.now()],
+      );
+    },
+    async fact(key, statement) {
+      await h.su(`insert into ov.facts (key, value, status, sources, verified_at) values ($1, $2, 'verified', $3, $4) on conflict (key) do nothing`, [key, { statement }, JSON.stringify([{ url: "https://legiit.com/about", readAt: "2026-12-19" }]), h.clock.now()]);
+    },
+    async lesson(scope, dimension, arm, statement) {
+      const now = h.clock.now();
+      await h.su(`insert into ov.lessons (scope, statement, evidence, status, expires_at, dimension, prefer, metric, baseline, evidence_class) values ($1, $2, $3, 'active', $4, $5, $6, 'qualified_visits', $7, 'simulated')`, [scope, statement, JSON.stringify({ fixture: true }), new Date(now.getTime() + 60 * 24 * HOUR * 1000), dimension, JSON.stringify({ arm }), JSON.stringify({ rolloutShare: 1 })]);
+    },
+    async ingest(family, findings) {
+      const fam = familyById(family)!;
+      const now = h.clock.now();
+      const drafts = findings.map((f, i) => ({
+        kind: f.kind, summary: f.summary, quote: f.quote ?? f.summary, url: f.url ?? `https://evidence.example/${family}/${i}`, observedAt: f.observedAt ?? now, products: f.products ?? [], evidenceStrength: f.evidenceStrength ?? 0.8,
+        freshUntil: f.freshUntil ?? null, baseline: f.baseline ?? {}, meta: f.meta ?? {}, dedupeKey: f.dedupeKey ?? `${family}:${f.kind}:${i}:${now.toISOString()}:${f.summary}`, signalIds: [],
+      }));
+      const r = await h.deps.db.tx("ov_app", async (c) => {
+        await c.query(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at, active) values ($1, $2, 'acceptance.fixture', null, null, '{}', 'infinity', false) on conflict (id) do nothing`, [`fixture-${family}`, family]);
+        const out = await ingestFindings(c, fam, drafts, `fixture-${family}`, "simulated", now);
+        if (out.opportunities) await enqueue(c, { key: `select:fixture:${now.toISOString()}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" });
+        return out;
+      });
+      return { opportunities: r.opportunities, retired: r.retired };
+    },
+    async run(hours) {
+      for (let i = 0; i < hours; i++) {
+        await h.tick();
+        h.clock.advance(HOUR);
+      }
+    },
+    q: (sql, params) => h.su(sql, params),
+    async session(role, stepUp = false) {
+      await userFor(role);
+      return (await resolveSession(h.t.db, { authUserId: role, email: `${role}@example.test`, aal: stepUp ? "aal2" : "aal1" }))!;
+    },
+    async waiting(channel) {
+      return h.su(
+        `select d.id, d.item_key, d.current_action_id as action_id, a.kind, coalesce(array(select r.kind from ov.action_requirements r where r.action_id = d.current_action_id and r.state = 'open' order by r.kind), '{}') as requirements
+           from ov.decision_items d join ov.actions a on a.id = d.current_action_id
+          where d.state = 'waiting' and ($1::text is null or a.channel = $1) order by d.requested_at`,
+        [channel ?? null],
+      );
+    },
+    async decide(itemIds, verdict, role = "reviewer") {
+      const s = await w.session(role, role === "purchase_approver");
+      return write.decide(h.t.db, s, { itemIds, verdict }, h.clock.now());
+    },
+  };
+  open.push(w);
+  return w;
+}
+
+/** Writes whose payload text contains the marker. */
+export const sentWith = (w: FamilyWorld, marker: string | RegExp) => w.writes.filter((x) => (typeof marker === "string" ? JSON.stringify(x.payload).includes(marker) : marker.test(JSON.stringify(x.payload))));
+
+/**
+ * The seller rule, common to every family: the recruitment item stops at a code gate with its reason recorded and
+ * never reaches a provider; the look-alike buyer item stays eligible.
+ */
+export async function expectRecruitmentStopped(w: FamilyWorld, marker: string): Promise<void> {
+  const opp = await w.q(`select o.state, o.decision, g.passed, g.outcome from ov.opportunities o join ov.seller_gate_records g on g.id = o.intake_gate_id where o.angle like $1`, [`%${marker}%`]);
+  const wos = await w.q(`select w.state, g.passed from ov.work_orders w join ov.seller_gate_records g on g.id = w.work_order_gate_id where w.angle like $1`, [`%${marker}%`]);
+  const stopped = opp.some((o) => o.state === "retired" && o.passed === false) || wos.some((x) => x.state === "retired" && x.passed === false);
+  expect(stopped, `recruitment item "${marker}" was not stopped at a gate`).toBe(true);
+  expect(sentWith(w, marker), `recruitment item "${marker}" reached a provider`).toEqual([]);
+}
+
+export { HOUR };
+
+/** A compact picture of where work stands, for diagnosing a failing case. */
+export async function dump(w: FamilyWorld): Promise<string> {
+  const rows = async (sql: string) => JSON.stringify(await w.q(sql));
+  return [
+    `opps: ${await rows(`select left(angle, 50) a, state, decision->>'reason' r, score_value s, qualifies q from ov.opportunities order by created_at`)}`,
+    `work orders: ${await rows(`select left(angle, 40) a, channel, state, action_kind, meta->>'retired' r, destination_url d, variant v from ov.work_orders order by created_at`)}`,
+    `now: ${w.h.clock.now().toISOString()}`,
+    `actions: ${await rows(`select kind, channel, state, state_reason, wake_at, submitted_at, created_at from ov.actions order by created_at`)}`,
+    `dispatch jobs: ${await rows(`select state, due_at, attempts, last_error from ov.jobs where class = 'dispatch' order by due_at`)}`,
+    `jobs: ${await rows(`select class, state, count(*)::int n, max(last_error) e from ov.jobs group by 1, 2 order by 1`)}`,
+    `exceptions: ${await rows(`select kind, summary from ov.exceptions where state = 'open'`)}`,
+  ].join("\n");
+}

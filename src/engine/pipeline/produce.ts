@@ -96,6 +96,8 @@ export const produceHandler: Handler = async (ctx) => {
     let content: AssetDraftContent;
     let defects: Defect[];
     let repairs = 0;
+    // What the repair loop was asked to fix, kept with the version so a removed claim is visible in its record.
+    const repaired: Array<{ code: string; detail?: string }> = [];
     let variant: Record<string, unknown> = { ...wo.variant };
     let applied: typeof lessons = [];
     let destination: string | null = null;
@@ -158,6 +160,7 @@ export const produceHandler: Handler = async (ctx) => {
       defects = [...copy.defects, ...family.validate(content, chosenDraft), ...channelValidators(content, maxChars, adLimits)];
       while (defects.length && repairs < maxRepairs) {
         const before = defects.length;
+        for (const d of defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
         copy = await runRole(deps, "copywriter", { brief, repair: defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
         content = toContent(wo, copy.output, destination);
         defects = [...copy.defects, ...family.validate(content, chosenDraft), ...channelValidators(content, maxChars, adLimits)];
@@ -191,7 +194,7 @@ export const produceHandler: Handler = async (ctx) => {
       const av = await one(
         c,
         `insert into ov.asset_versions (asset_id, version, content, content_hash, inputs, quality, quality_passed, model_cert_hash, claims, rights) values ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), facts: copy.output.factIds ?? [], certs, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}) }, { defects, repairs, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
+        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), facts: copy.output.factIds ?? [], certs, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
       );
       for (const l of applied) {
         await c.query(`insert into ov.lesson_applications (lesson_id, work_order_id, applied_at) values ($1, $2, $3) on conflict do nothing`, [l.id, wo.id, now]);

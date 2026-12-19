@@ -21,7 +21,6 @@ import { AuthRequired, resolveSession, webTx } from "../web/session";
 import * as read from "../web/dashboard/read";
 import { addDirection, InvalidInput, setPause } from "../web/dashboard/write";
 import { humanTouch } from "../engine/pipeline/reports";
-import { findRecruitmentWording } from "../core/policy/seller-rule";
 import { visitSourceAvailable } from "../engine/pipeline/learn";
 
 const DAY = 86_400_000;
@@ -321,9 +320,7 @@ const DirectionInput = z.object({
  */
 export async function recordDirection(db: Db, s: WebSession, input: unknown) {
   const v = parse(DirectionInput, input);
-  if (findRecruitmentWording({ direction: v.text }).length > 0) {
-    throw new InvalidInput("Legiit Overvoid never recruits new freelancers or sellers for Legiit; this is permanent and is not a setting. Buyer work that mentions freelancers is fine.");
-  }
+  // The seller rule is checked, refused and recorded where every direction is written (addDirection).
   const structured = { products: v.products ?? null, channels: v.channels ?? null, horizonDays: v.horizonDays ?? null, paidTestsSeparately: v.paidTestsSeparately ?? null, approvesSpending: false };
   const id = await addDirection(db, s, v.text, structured);
   return { recorded: true, directionId: id, note: "Recorded as a direction. It steers future work and approves no spending or purchase." };

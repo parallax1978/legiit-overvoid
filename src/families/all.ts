@@ -5,7 +5,7 @@
  */
 import type { Product } from "../core/types";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyModule, FindingRow, OpportunityDraft, OpportunityRow, TicketDraft, WorkOrderDraft } from "./types";
-import { destinationFor, networkDefects, opportunityFromFinding, planOn, productsFrom, SOCIAL } from "./kit";
+import { destinationFor, networkDefects, opportunityFromFinding, planOn, productsFrom, serviceDestination, SOCIAL } from "./kit";
 import * as S from "./sources";
 import { firstPartyEligibility } from "../core/policy/contact-eligibility";
 
@@ -61,6 +61,9 @@ const F02 = fam({
 });
 
 // 03 ---------------------------------------------------------------------------------------------
+// A kit for one service or subcategory links to that page only, once it renders with services listed; the product's
+// general page is no stand-in for it. Without that page the item is reported as a ticket, not promoted.
+const kitDestination = (ctx: FamilyContext, f: FindingRow): string | null => (f.meta?.service ? serviceDestination(ctx, String(f.meta.service)) : destinationFor(ctx, productsFrom(f), null));
 const F03 = fam({
   id: "03-product-marketing", name: "Product marketing",
   sourceKinds: [S.LEGIIT_SITEMAP],
@@ -69,9 +72,13 @@ const F03 = fam({
   fromFindings: (ctx, fs) =>
     by(fs, "new_subcategory", "new_service", "single_service_demand")
       .filter((f) => f.meta?.thin !== true) // a thin new subcategory is flagged, not promoted
-      .filter((f) => !!destinationFor(ctx, productsFrom(f), f.meta?.service ?? null)) // promote only a verified destination
-      .map((f) => opportunityFromFinding(ctx, f, { family: "03-product-marketing", origin: "catalog", windowHours: 24 * 14, angle: (x) => (x.kind === "new_service" || x.meta?.service ? `A service buyers can hire now: ${x.summary}` : x.summary) })),
-  tickets: (_ctx, fs) => [...by(fs, "new_subcategory").filter((f) => f.meta?.thin === true).map((f) => ticket(f, "thin_subcategory")), ...by(fs, "demand_without_supply").map((f) => ticket(f, "demand_without_supply", { note: "reported to Legiit; never answered by recruiting sellers" }))],
+      .filter((f) => !!kitDestination(ctx, f)) // promote only a verified destination
+      .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "03-product-marketing", origin: "catalog", windowHours: 24 * 14, angle: (x) => (x.kind === "new_service" || x.meta?.service ? `A service buyers can hire now: ${x.summary}` : x.summary) }), destinationUrl: kitDestination(ctx, f) })),
+  tickets: (ctx, fs) => [
+    ...by(fs, "new_subcategory").filter((f) => f.meta?.thin === true).map((f) => ticket(f, "thin_subcategory")),
+    ...by(fs, "new_subcategory", "new_service", "single_service_demand").filter((f) => f.meta?.thin !== true && !!f.meta?.service && !kitDestination(ctx, f)).map((f) => ticket(f, "unverified_destination", { note: "not promoted until its own page renders with services listed" })),
+    ...by(fs, "demand_without_supply").map((f) => ticket(f, "demand_without_supply", { note: "reported to Legiit; never answered by recruiting sellers" })),
+  ],
   plan: (ctx, opp) => [...planOn(ctx, opp, { channels: SOCIAL, actionKind: "original", metrics: ENGAGE })],
 });
 

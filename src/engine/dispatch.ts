@@ -205,6 +205,20 @@ async function requestReview(c: pg.PoolClient, a: ActionRow, kinds: RequirementK
 
 /** Rate ceilings from operating choices (a ceiling, never a quota). */
 async function rateCheck(c: pg.PoolClient, a: ActionRow, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<{ ok: true } | { ok: false; until: Date; why: string }> {
+  // The minimum gap between original posts on one account is rechecked at send time against the current record, so
+  // drafts scheduled before the gap was recorded, or finished together, still go out no closer than it. Dispatches
+  // for one account check and mark one at a time; a post being sent right now counts as sent now.
+  if (a.kind === "original" && a.account_id) {
+    const gap = numOrNull(choices, "posting.min_gap_minutes", [`account:${a.account_id}`, `channel:${a.channel}`], now, env);
+    if (gap !== null && gap > 0) {
+      await c.query(`select pg_advisory_xact_lock(hashtext($1))`, [`send-time:${a.account_id}`]);
+      const last = await one(c, `select max(case when state = 'dispatching' then $3::timestamptz else submitted_at end) at from ov.actions where account_id = $1 and kind = 'original' and id <> $2 and (submitted_at is not null or state = 'dispatching')`, [a.account_id, a.id, now]);
+      if (last?.at) {
+        const until = new Date(new Date(last.at).getTime() + gap * 60_000);
+        if (until > now) return { ok: false, until, why: `posting.min_gap_minutes ${gap} since the account's last post` };
+      }
+    }
+  }
   const rl = a.payload?.rateLimit as { key: string; scopes: string[]; windowHours: number } | undefined;
   if (!rl || !a.account_id) return { ok: true };
   const ceiling = numOrNull(choices, rl.key as any, rl.scopes, now, env);

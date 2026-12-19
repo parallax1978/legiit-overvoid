@@ -27,6 +27,9 @@ export async function nextSendTime(c: pg.PoolClient, i: { accountId: string | nu
   const scopes = i.accountId ? [`account:${i.accountId}`, `channel:${i.channel}`, "global"] : [`channel:${i.channel}`, "global"];
   const gap = rawChoice(i.choices, "posting.min_gap_minutes", scopes, i.now);
   if (i.accountId && typeof gap === "number" && i.kind === "original") {
+    // Producers for one account take their send times one at a time (until their transaction commits), so two
+    // drafts finished together cannot both read the same last send and land closer than the recorded gap.
+    await c.query(`select pg_advisory_xact_lock(hashtext($1))`, [`send-time:${i.accountId}`]);
     const last = await one(c, `select max(coalesce(submitted_at, wake_at)) at from ov.actions where account_id = $1 and kind = 'original' and state not in ('voided', 'retired', 'declined', 'skipped', 'expired')`, [i.accountId]);
     if (last?.at) t = Math.max(t, new Date(last.at).getTime() + gap * 60_000);
   }

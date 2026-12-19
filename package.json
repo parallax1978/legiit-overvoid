@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
     "test:db": "vitest run --project db",
+    "test:scenarios": "vitest run --project scenarios",
     "test:browser": "playwright test --trace off",
     "verify": "tsx scripts/verify.ts",
     "sim:30d": "tsx scripts/sim.ts",

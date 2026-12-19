@@ -16,6 +16,7 @@ import { writeChoiceVersion } from "../../src/engine/choices";
 import { revokeGrant } from "../../src/engine/grants";
 import type { Strategies } from "../../src/engine/strategies";
 import type { ChoiceKey } from "../../src/core/operating-choices";
+import type { ProviderAdapter } from "../../src/providers/types";
 
 export interface S1Options {
   seed: number;
@@ -24,8 +25,10 @@ export interface S1Options {
   model?: ModelDoubleOptions;
   /** Runs once after install, before the month starts (used by broken variants that change the database). */
   afterInstall?: (h: Harness) => Promise<void>;
-  /** Called before every pulse with the simulated time (used by the "stops after week one" variant). */
-  onPulse?: (now: Date, h: Harness) => void;
+  /** Called before every pulse with the simulated time. Returning "skip" withholds that pulse (broken variants only). */
+  onPulse?: (now: Date, h: Harness) => void | "skip" | Promise<void | "skip">;
+  /** Wraps the world's adapters at the boundary (broken variants that misuse send or reconcile results). */
+  wrapAdapters?: (adapters: ProviderAdapter[]) => ProviderAdapter[];
   log?: (line: string) => void;
 }
 
@@ -33,7 +36,19 @@ export interface S1Result {
   world: World;
   sealed: string;
   verdict: Verdict;
-  app: { heldItems: number; itemsRequestedTwice: number; pendingCountedAsFailed: number; outageIncidents: number; verified: number; reports: number };
+  app: {
+    heldItems: number;
+    /** Held items requested more than once: a second entry for the same subject, or the same entry asked again. */
+    itemsRequestedTwice: number;
+    pendingCountedAsFailed: number;
+    outageIncidents: number;
+    verified: number;
+    reports: number;
+    /** Seller registrations, recruitment leads, first listings and unclear registrations the world produced. */
+    excludedOutcomes: number;
+    /** Of those, how many the application counted as a result (must be none, OD-11). */
+    excludedCredited: number;
+  };
   trace: Array<{ day: number; posts: number; mail: number; held: number; verified: number }>;
   /** Superuser reads of the app's own tables, for the app-side checks and the trace. The judge never uses it. */
   query(sql: string, params?: unknown[]): Promise<any[]>;
@@ -55,7 +70,7 @@ export async function runScenario1(o: S1Options): Promise<S1Result> {
   const world = createWorld(exp);
   const setupAt = new Date(Date.parse(exp.start) - 2 * HOUR * 1000);
   const h = await harness({
-    adapters: world.adapters, handlers: coreHandlers, model: createModelDouble(o.model), certify: true, env: "simulation", seed: o.seed,
+    adapters: o.wrapAdapters ? o.wrapAdapters(world.adapters) : world.adapters, handlers: coreHandlers, model: createModelDouble(o.model), certify: true, env: "simulation", seed: o.seed,
     start: setupAt.toISOString(), fetch: world.fetch, strategies: o.strategies, host: SIM_HOST,
     credential: async (id) => (id.startsWith("alert:") ? world.alertUrl : "sim-token"),
   });
@@ -107,8 +122,9 @@ export async function runScenario1(o: S1Options): Promise<S1Result> {
       pendingRevocations.splice(pendingRevocations.indexOf(rv), 1);
       await h.deps.db.tx("ov_web", (c) => revokeGrant(c, { accountId: rv.account, userId: owner, now: t, reason: "owner revoked the account" }), { "ov.actor_user_id": owner, "ov.actor_via": "dashboard" });
     }
-    o.onPulse?.(t, h);
-    await h.tick();
+    // A withheld pulse stops the application, not the database monitor: its timer runs apart from the scheduler.
+    if ((await o.onPulse?.(t, h)) === "skip") await h.monitor();
+    else await h.tick();
     h.clock.advance(HOUR);
     const day = Math.floor((t.getTime() - Date.parse(exp.start)) / (24 * HOUR * 1000));
     if (day !== lastDay && day >= 0) {
@@ -128,11 +144,14 @@ export async function runScenario1(o: S1Options): Promise<S1Result> {
   const q = async (sql: string) => Number((await h.su(sql))[0].n);
   const app = {
     heldItems: await q(`select count(*)::int n from ov.decision_items`),
-    itemsRequestedTwice: await q(`select count(*)::int n from (select item_key from ov.decision_items group by item_key having count(*) > 1) x`),
+    // Nobody approves anything this month, so no approval can have been voided: any second request is a repeat.
+    itemsRequestedTwice: await q(`select (select count(*) from (select item_key from ov.decision_items group by item_key having count(*) > 1) x) + (select count(*) from ov.decision_items where request_count > 1) as n`),
     pendingCountedAsFailed: await q(`select count(*)::int n from ov.actions a join ov.decision_items d on d.current_action_id = a.id where d.state = 'waiting' and a.state not in ('pending_review')`),
     outageIncidents: await q(`select count(*)::int n from ov.incidents where kind in ('pulse_missing', 'starvation')`),
     verified: claims.length,
     reports: await q(`select count(*)::int n from ov.reports where kind in ('daily', 'weekly')`),
+    excludedOutcomes: await q(`select count(*)::int n from ov.outcomes where (type = 'registration' and registration_type is distinct from 'buyer') or type in ('first_service_listing', 'seller_recruitment_lead')`),
+    excludedCredited: await q(`select count(*)::int n from ov.outcomes where ((type = 'registration' and registration_type is distinct from 'buyer') or type in ('first_service_listing', 'seller_recruitment_lead')) and not excluded`),
   };
   return { world, sealed, verdict, app, trace, query: h.su, close: () => h.close() };
 }
