@@ -16,6 +16,8 @@ import { AudienceDefZ, type AudienceDef } from "../../core/email-audience";
 import type { PriorityRecord } from "../../core/priority";
 import { Forbidden, requireOwner, requireRole, requireSession, requireStepUp, webTx, type WebSession } from "../session";
 import { InvalidFactInput, recordFact } from "../../engine/pipeline/facts";
+import { CHOICE_KEYS } from "../../core/operating-choices";
+import { writeChoiceVersion } from "../../engine/choices";
 
 export class InvalidInput extends Error {
   readonly status = 400;
@@ -122,6 +124,45 @@ export async function setPriorities(db: Db, s0: WebSession | null, input: unknow
     await c.query(`insert into ov.priorities (version, record, set_by, set_at) values ($1, $2, $3, $4)`, [version, record, s.userId, now]);
     await audit(c, s, "priorities.set", String(version), {});
     return record;
+  });
+}
+
+const SourceZ = z.object({ url: z.string().max(2000), title: z.string().max(300), readAt: z.string().max(40), applicability: z.string().max(500) });
+const ChoiceInput = z.object({
+  key: z.enum(CHOICE_KEYS),
+  scope: z.string().regex(/^(global|[a-z_]+:[^\s]{1,200})$/, "global, or kind:id such as account:x-legiit"),
+  value: z.union([z.number().finite(), z.string().max(2000), z.boolean(), z.array(z.unknown()).max(200), z.record(z.string(), z.unknown())]),
+  unit: z.string().min(1).max(100),
+  status: z.enum(["verified", "trial", "labelled_assumption"]),
+  basis: z.object({
+    providerRequirements: z.array(SourceZ).max(20).default([]),
+    research: z.array(SourceZ).max(20).default([]),
+    firstParty: z.array(z.object({ metric: z.string().min(1).max(200), window: z.string().min(1).max(200), n: z.number().int().min(0), summary: z.string().min(1).max(2000) })).max(20).default([]),
+  }),
+  method: z.string().max(2000),
+  changeTrigger: z.string().max(2000),
+  rationale: z.string().max(4000),
+  uncertainty: z.string().max(1000),
+  applicability: z.string().max(1000),
+  trial: z.object({ startedAt: z.string().max(40), expiresAt: z.string().max(40), bound: z.string().min(1).max(500) }).nullable().optional(),
+});
+
+/**
+ * Record a new version of an operating value (owner only). It is validated like every other record: a value with no
+ * stated method, trigger, rationale, uncertainty and applicability, a verified or trial value without a source or
+ * first-party data, or a scheduler interval without the host's documented scheduling or measurements, is refused
+ * (OD-20). Learning keeps tuning the value from verified results afterwards (OD-22).
+ */
+export async function setOperatingChoice(db: Db, s0: WebSession | null, input: unknown, now: Date) {
+  const s = requireOwner(requireSession(s0));
+  const v = parse(ChoiceInput, input);
+  return webTx(db, s, async (c) => {
+    const env = await one(c, `select name from ov.env_identity where id = 1`);
+    const evidenceClass = env?.name === "production" ? "live" : env?.name === "staging" ? "sandbox" : "simulated";
+    const r = await writeChoiceVersion(c, { ...v, trial: v.trial ?? null, evidenceClass, createdBy: s.userId, now });
+    if (r.errors.length) throw new InvalidInput(`not recorded: ${r.errors.join("; ")}`);
+    await audit(c, s, "operating_choice.set", `${v.key}@${v.scope}`, { version: r.version, written: r.written });
+    return r;
   });
 }
 

@@ -25,6 +25,15 @@ export function pct(x: number | null | undefined): string {
   return x === null || x === undefined ? "unknown" : `${Math.round(x * 100)}%`;
 }
 
+/** A measured value or unknown with its reason (zero denominators and incomplete costs are shown, never hidden). */
+export type Measured = { kind: "value"; value: number } | { kind: "unknown"; reason: string };
+export function measured(m: Measured | null | undefined, fmt: (v: number) => string): string {
+  if (!m) return "unknown";
+  return m.kind === "value" ? fmt(m.value) : `unknown: ${m.reason}`;
+}
+export const pct1 = (x: number) => `${Math.round(x * 1000) / 10}%`;
+export const perVisit = (currency: string | null) => (major: number) => money(Math.round(major * 100), currency ?? "USD");
+
 export const DESTINATION_LABEL: Record<string, string> = { legiit_com: "Legiit.com", legiit_leads: "Legiit Leads", other: "Other destinations" };
 export const EVIDENCE_LABEL: Record<string, string> = { live: "observed", sandbox: "sandbox", simulated: "simulated", assisted: "assisted (done by a person)" };
 export const CHOICE_STATUS_LABEL: Record<string, string> = { verified: "verified", trial: "limited trial", labelled_assumption: "labelled assumption" };

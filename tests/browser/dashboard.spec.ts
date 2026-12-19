@@ -157,3 +157,44 @@ test("the owner records an event; it is listed as unverified until a job reads i
   await expect(page.locator("#facts li.item", { hasText: "Agency Growth Live" })).toContainText("Status: unverified");
   await expect(page.locator("#facts").getByText("Record an event")).toHaveCount(0);
 });
+
+test("the owner records an operating value only with its basis; staff cannot", async ({ page }) => {
+  await signIn(page, "owner");
+  const learning = page.locator("#learning");
+  await learning.getByText(/Operating choices and their basis/).click();
+  const form = learning.locator("form", { has: page.getByRole("button", { name: "Record this version" }) });
+  await form.getByLabel("Choice", { exact: true }).selectOption("scheduler.pulse_interval_seconds");
+  await form.getByLabel("Value", { exact: true }).fill("300");
+  await form.getByLabel("Unit", { exact: true }).fill("seconds");
+  await form.getByLabel("Method", { exact: true }).fill("every five minutes");
+  await form.getByLabel("Changes when", { exact: true }).fill("observed latency");
+  await form.getByLabel("Rationale", { exact: true }).fill("a common default");
+  await form.getByLabel("Uncertainty", { exact: true }).fill("high");
+  await form.getByLabel("Applies to", { exact: true }).fill("this deployment");
+  await form.getByRole("button", { name: "Record this version" }).click();
+  await expect(page.locator("p.error[role=alert]")).toContainText("the scheduler interval needs the selected host's documented scheduling");
+
+  await learning.getByText(/Operating choices and their basis/).click();
+  await form.getByLabel("Choice", { exact: true }).selectOption("scheduler.pulse_interval_seconds");
+  await form.getByLabel("Value", { exact: true }).fill("120");
+  await form.getByLabel("Unit", { exact: true }).fill("seconds");
+  await form.getByLabel("Source page", { exact: true }).fill("https://vercel.com/docs/cron-jobs");
+  await form.getByLabel("Source title", { exact: true }).fill("Cron jobs");
+  await form.getByLabel("Read on", { exact: true }).fill("2027-01-04");
+  await form.getByLabel("Metric", { exact: true }).fill("dispatch pickup latency p95");
+  await form.getByLabel("Window", { exact: true }).fill("last 7 days");
+  await form.getByLabel("Observations", { exact: true }).fill("2016");
+  await form.getByLabel("What it showed", { exact: true }).fill("p95 412 seconds against a 300-second need");
+  await form.getByLabel("Method", { exact: true }).fill("tightest pickup need within the host minimum");
+  await form.getByLabel("Changes when", { exact: true }).fill("p95 pickup latency, missed windows, empty runs");
+  await form.getByLabel("Rationale", { exact: true }).fill("Dispatch pickups ran late at 300 seconds; the host supports one minute.");
+  await form.getByLabel("Uncertainty", { exact: true }).fill("medium: one week of runs");
+  await form.getByLabel("Applies to", { exact: true }).fill("this deployment");
+  await form.getByRole("button", { name: "Record this version" }).click();
+  await expect(page.getByRole("status")).toContainText(/Recorded version \d+\./);
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  // Staff see the values and their basis, and no form.
+  await signIn(page, "reviewer");
+  await expect(page.locator("#learning").getByRole("button", { name: "Record this version" })).toHaveCount(0);
+});

@@ -1,9 +1,10 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
-import { bindAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, reviewControlAction, storeKeyAction } from "../actions";
+import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, reviewControlAction, storeKeyAction } from "../actions";
 import type { ConnectOptions } from "../../web/dashboard/connect-options";
-import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, money, pct, plain, when } from "./format";
+import { CHOICE_KEYS } from "../../core/operating-choices";
+import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, measured, money, pct, pct1, perVisit, plain, when, type Measured } from "./format";
 
 type R<F extends (...a: never[]) => unknown> = Awaited<ReturnType<F>>;
 const can = (s: WebSession, role: string) => s.isOwner || s.roles.includes(role as never);
@@ -316,31 +317,91 @@ export function Activity({ a, now }: { a: R<typeof read.activity>; now: Date }) 
   );
 }
 
+type FunnelView = { eligible: number; measurable: number; qualified: number; coverage: Measured; qualifiedVisitRate: Measured };
+
 function Visits({ v }: { v: unknown }) {
-  const x = v as { status: string; reason?: string; byDestination?: Record<string, { new: number; returning: number; unknown: number; qualified: number; filtered: number }> };
+  const x = v as { status: string; reason?: string; byDestination?: Record<string, { new: number; returning: number; unknown: number; qualified: number; filtered: number }>; funnel?: { overall: FunnelView; byDestination: Record<string, FunnelView> } };
   if (x.status !== "measured" || !x.byDestination) return <p className="muted">Visits: unknown. {x.reason}</p>;
+  const f = x.funnel;
+  return (
+    <>
+      <table>
+        <caption>Visits by destination and visitor</caption>
+        <thead>
+          <tr>
+            <th scope="col">Destination</th>
+            <th scope="col">New</th>
+            <th scope="col">Returning</th>
+            <th scope="col">Unknown</th>
+            <th scope="col">Qualified</th>
+            <th scope="col">Filtered out</th>
+            <th scope="col">Qualified visit rate</th>
+            <th scope="col">Measurement coverage</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Object.entries(x.byDestination).map(([g, b]) => (
+            <tr key={g}>
+              <th scope="row">{DESTINATION_LABEL[g] ?? g}</th>
+              <td>{b.new}</td>
+              <td>{b.returning}</td>
+              <td>{b.unknown}</td>
+              <td>{b.qualified}</td>
+              <td>{b.filtered}</td>
+              <td>{measured(f?.byDestination[g]?.qualifiedVisitRate, pct1)}</td>
+              <td>{measured(f?.byDestination[g]?.coverage, pct1)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {f && (
+        <p>
+          All destinations: qualified visit rate {measured(f.overall.qualifiedVisitRate, pct1)} ({f.overall.qualified} of {f.overall.measurable} measurable sessions), measurement coverage {measured(f.overall.coverage, pct1)} ({f.overall.measurable} of {f.overall.eligible} eligible).
+        </p>
+      )}
+    </>
+  );
+}
+
+type PaidView = { managedCampaignId: string; platform: string; externalCampaignId: string; currency: string | null; spendMinor: number | null; sessions: { qualified: number }; costPerQualifiedVisit: Measured; fullyLoaded: { costPerQualifiedVisit: Measured; included: Array<{ category: string; amountMinor: number | null; basis: string; detail: string }> } };
+
+function Paid({ p }: { p: unknown }) {
+  const campaigns = ((p as { campaigns?: PaidView[] } | undefined)?.campaigns ?? []) as PaidView[];
+  if (!campaigns.length) return null;
   return (
     <table>
-      <caption>Visits by destination and visitor</caption>
+      <caption>Paid campaigns Overvoid launched, to date</caption>
       <thead>
         <tr>
-          <th scope="col">Destination</th>
-          <th scope="col">New</th>
-          <th scope="col">Returning</th>
-          <th scope="col">Unknown</th>
-          <th scope="col">Qualified</th>
-          <th scope="col">Filtered out</th>
+          <th scope="col">Campaign</th>
+          <th scope="col">Spend (platform report)</th>
+          <th scope="col">Paid qualified visits</th>
+          <th scope="col">Cost per qualified visit</th>
+          <th scope="col">Fully loaded</th>
         </tr>
       </thead>
       <tbody>
-        {Object.entries(x.byDestination).map(([g, b]) => (
-          <tr key={g}>
-            <th scope="row">{DESTINATION_LABEL[g] ?? g}</th>
-            <td>{b.new}</td>
-            <td>{b.returning}</td>
-            <td>{b.unknown}</td>
-            <td>{b.qualified}</td>
-            <td>{b.filtered}</td>
+        {campaigns.map((c) => (
+          <tr key={c.managedCampaignId}>
+            <th scope="row">
+              {c.platform} {c.externalCampaignId}
+            </th>
+            <td>{money(c.spendMinor, c.currency ?? "USD")}</td>
+            <td>{c.sessions.qualified}</td>
+            <td>{measured(c.costPerQualifiedVisit, perVisit(c.currency))}</td>
+            <td>
+              {measured(c.fullyLoaded.costPerQualifiedVisit, perVisit(c.currency))}
+              <details>
+                <summary>Included</summary>
+                <ul>
+                  {c.fullyLoaded.included.map((l) => (
+                    <li key={l.category}>
+                      {l.category}: {money(l.amountMinor, l.category === "media" ? (c.currency ?? "USD") : "USD")} ({l.basis.replace("_", " ")}; {l.detail})
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </td>
           </tr>
         ))}
       </tbody>
@@ -370,6 +431,7 @@ export function Results({ r }: { r: R<typeof read.results> }) {
               )}
             </p>
             <Visits v={b.visits} />
+            <Paid p={b.paid} />
             {b.excludedOutcomes.count > 0 && <p className="muted">{b.excludedOutcomes.count} seller registrations or unclear registrations were excluded and earn no credit.</p>}
           </div>
         );
@@ -378,7 +440,7 @@ export function Results({ r }: { r: R<typeof read.results> }) {
   );
 }
 
-export function Learning({ l, a, now }: { l: R<typeof read.learning>; a: R<typeof read.activity>; now: Date }) {
+export function Learning({ l, a, now, s }: { l: R<typeof read.learning>; a: R<typeof read.activity>; now: Date; s?: WebSession }) {
   return (
     <section id="learning" aria-labelledby="h-learning" className="card">
       <h2 id="h-learning">What it learned and what it will do next</h2>
@@ -462,6 +524,97 @@ export function Learning({ l, a, now }: { l: R<typeof read.learning>; a: R<typeo
             ))}
           </tbody>
         </table>
+        {s?.isOwner && (
+          <form action={choiceAction} className="stack" aria-label="Record an operating value">
+            <input type="hidden" name="returnTo" value="/" />
+            <p className="muted">
+              Record a new version of a value. Being editable does not justify a value: it needs its method, the trigger that would change it, a rationale, its uncertainty and where it applies, and a verified or trial value needs a dated source or your own data. Learning keeps tuning it from verified results.
+            </p>
+            <div>
+              <label htmlFor="oc-key">Choice</label>
+              <select id="oc-key" name="key" required>
+                {CHOICE_KEYS.map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <label>
+              Scope <input name="scope" defaultValue="global" required />
+            </label>
+            <label>
+              Value <input name="value" required />
+            </label>
+            <label>
+              Unit <input name="unit" required />
+            </label>
+            <div>
+              <label htmlFor="oc-status">Status</label>
+              <select id="oc-status" name="status" defaultValue="labelled_assumption">
+                <option value="labelled_assumption">labelled assumption</option>
+                <option value="trial">limited trial</option>
+                <option value="verified">verified</option>
+              </select>
+            </div>
+            <fieldset>
+              <legend>Source</legend>
+              <div>
+                <label htmlFor="oc-source-kind">Kind</label>
+                <select id="oc-source-kind" name="sourceKind" defaultValue="providerRequirements">
+                  <option value="providerRequirements">provider requirement</option>
+                  <option value="research">research</option>
+                </select>
+              </div>
+              <label>
+                Source page <input name="sourceUrl" placeholder="https://…" />
+              </label>
+              <label>
+                Source title <input name="sourceTitle" />
+              </label>
+              <label>
+                Read on <input name="sourceReadAt" placeholder="YYYY-MM-DD" />
+              </label>
+            </fieldset>
+            <fieldset>
+              <legend>Your own data</legend>
+              <label>
+                Metric <input name="fpMetric" />
+              </label>
+              <label>
+                Window <input name="fpWindow" />
+              </label>
+              <label>
+                Observations <input name="fpN" inputMode="numeric" />
+              </label>
+              <label>
+                What it showed <input name="fpSummary" />
+              </label>
+            </fieldset>
+            <label>
+              Method <input name="method" />
+            </label>
+            <label>
+              Changes when <input name="changeTrigger" />
+            </label>
+            <label>
+              Rationale <textarea name="rationale" />
+            </label>
+            <label>
+              Uncertainty <input name="uncertainty" />
+            </label>
+            <label>
+              Applies to <input name="applicability" />
+            </label>
+            <label>
+              Trial bound <input name="trialBound" placeholder="trial only" />
+            </label>
+            <label>
+              Trial expires <input name="trialExpiresAt" placeholder="YYYY-MM-DD" />
+            </label>
+            <button type="submit">Record this version</button>
+          </form>
+        )}
       </details>
     </section>
   );

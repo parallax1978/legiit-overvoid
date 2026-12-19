@@ -8,6 +8,7 @@
 import type pg from "pg";
 import type { Handler } from "../runner";
 import { all, one } from "../../db/pool";
+import { moneyText, paidCostPerQualifiedVisit, pctText, periodFunnel, show } from "../../measurement/funnel";
 
 const DAY = 86_400_000;
 
@@ -23,7 +24,16 @@ async function visitsBlock(c: pg.PoolClient, start: Date, end: Date): Promise<Re
     b.qualified += r.q;
     b.filtered += r.filtered;
   }
-  return { status: "measured", byDestination: out };
+  // Qualified visit rate with measurement coverage beside it, overall and per destination group (brief section 7).
+  const f = await periodFunnel(c, start, end);
+  const brief = (x: typeof f.overall) => ({ total: x.total, filtered: x.filtered, eligible: x.eligible, measurable: x.measurable, qualified: x.qualified, coverage: x.coverage, qualifiedVisitRate: x.qualifiedVisitRate });
+  return { status: "measured", byDestination: out, funnel: { overall: brief(f.overall), byDestination: Object.fromEntries(Object.entries(f.byDestination).map(([g, x]) => [g, brief(x)])) } };
+}
+
+/** Paid cost per qualified visit per campaign Overvoid launched, and the separate fully loaded figure (to date). */
+async function paidBlock(c: pg.PoolClient, start: Date, end: Date) {
+  const campaigns = await paidCostPerQualifiedVisit(c, start, end);
+  return { campaigns, note: "matched media spend / attributed paid qualified sessions, to date; the fully loaded figure adds AI, creative, placement and other costs and is unknown while any of them is" };
 }
 
 /** The period summary shared by the daily report, the weekly review and the dashboard. */
@@ -112,6 +122,7 @@ async function common(c: pg.PoolClient, start: Date, end: Date) {
     delivered: { count: delivered.length, items: delivered.map((d) => ({ channel: d.channel, kind: d.kind, family: d.family, url: d.url, verifiedAt: d.verified_at, products: d.products })) },
     notDelivered: Object.fromEntries(states.map((s) => [s.state, s.n])),
     visits: await visitsBlock(c, start, end),
+    paid: await paidBlock(c, start, end),
     awareness: { verifiedMentions: awareness, byKind: tally("kind"), byLocale: tally("locale"), note: "link-free awareness (our verified link-free posts and placements without a link) is never counted as visits" },
     excludedOutcomes: { count: excluded, note: "seller registrations, recruitment leads, first listings and unclear registrations earn no credit" },
     decisionsWaiting: { count: waiting.reduce((s, w) => s + w.n, 0), byKind: waiting },
@@ -125,10 +136,13 @@ async function common(c: pg.PoolClient, start: Date, end: Date) {
 export function summaryText(kind: string, b: Awaited<ReturnType<typeof common>>): string {
   const v = b.visits as any;
   const visits = v.status === "measured" ? Object.entries(v.byDestination as Record<string, any>).map(([g, x]) => `${g}: ${x.new} new / ${x.returning} returning / ${x.unknown} unknown (${x.qualified} qualified)`).join("; ") : "visits unknown (no analytics source)";
+  const rate = v.status === "measured" ? `Qualified visit rate ${show(v.funnel.overall.qualifiedVisitRate, pctText)}, measurement coverage ${show(v.funnel.overall.coverage, pctText)}.` : "";
+  const paid = b.paid.campaigns.map((p) => `Paid ${p.platform} ${p.externalCampaignId}: ${show(p.costPerQualifiedVisit, moneyText(p.currency))} per qualified visit (${p.sessions.qualified} qualified); fully loaded ${show(p.fullyLoaded.costPerQualifiedVisit, moneyText(p.currency))}.`).join("\n");
   return [
     `${kind === "daily" ? "Daily summary" : "Weekly strategy review"} ${b.period.start.slice(0, 10)} to ${b.period.end.slice(0, 10)}`,
     `Found ${b.discovery.findings} findings; delivered and verified ${b.delivered.count}.`,
-    `Visits: ${visits}. Link-free awareness (not visits): ${b.awareness.verifiedMentions}${b.awareness.verifiedMentions ? ` (by locale: ${Object.entries(b.awareness.byLocale).map(([l, n]) => `${l} ${n}`).join(", ")})` : ""}.`,
+    `Visits: ${visits}.${rate ? ` ${rate}` : ""} Link-free awareness (not visits): ${b.awareness.verifiedMentions}${b.awareness.verifiedMentions ? ` (by locale: ${Object.entries(b.awareness.byLocale).map(([l, n]) => `${l} ${n}`).join(", ")})` : ""}.`,
+    paid,
     `Decisions waiting: ${b.decisionsWaiting.count}.`,
     b.incidents.length ? `Incidents: ${b.incidents.map((i) => `${i.kind}${i.closed_at ? " (closed)" : ""}`).join(", ")}.` : "",
   ].filter(Boolean).join("\n");

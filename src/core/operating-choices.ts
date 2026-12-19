@@ -108,6 +108,10 @@ export function validateChoice(c: OperatingChoice): string[] {
   if (!c.uncertainty.trim()) e.push("uncertainty missing");
   if (!c.applicability.trim()) e.push("applicability missing");
   if (c.status === "trial" && !c.trial) e.push("trial needs start, expiry and bound");
+  // The scheduler interval rests on the selected host's documented scheduling (its supported cadence, limits and cost
+  // per run) or on measurements of the deployed system (pickup latency, missed windows, empty runs): never on a
+  // rationale alone, even as a labelled assumption (OD-20).
+  if (c.key === "scheduler.pulse_interval_seconds" && b.providerRequirements.length === 0 && b.firstParty.length === 0) e.push("the scheduler interval needs the selected host's documented scheduling or measurements of the deployed pulse");
   for (const s of [...b.providerRequirements, ...b.research]) {
     if (!/^https?:\/\//.test(s.url)) e.push(`source without url: ${s.title}`);
     if (!/^\d{4}-\d{2}-\d{2}/.test(s.readAt)) e.push(`source without read date: ${s.url}`);

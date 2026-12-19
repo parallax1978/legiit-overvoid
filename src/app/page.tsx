@@ -63,7 +63,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Exceptions list={d.exceptions} now={now} />
         <Activity a={d.activity} now={now} />
         <Results r={d.results} />
-        <Learning l={d.learning} a={d.activity} now={now} />
+        <Learning l={d.learning} a={d.activity} now={now} s={s} />
         <Costs c={d.costs} t={d.touches} p={d.purchases} now={now} />
         <Connections c={d.connections} s={s} now={now} connect={connect} />
         <Developers list={d.tickets} now={now} />

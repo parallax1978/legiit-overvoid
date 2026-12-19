@@ -158,6 +158,34 @@ export async function prioritiesAction(form: FormData) {
   });
 }
 
+export async function choiceAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const raw = str(form, "value");
+    let value: unknown = raw;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      value = raw;
+    }
+    const src = str(form, "sourceUrl") ? [{ url: str(form, "sourceUrl"), title: str(form, "sourceTitle") || str(form, "sourceUrl"), readAt: str(form, "sourceReadAt"), applicability: str(form, "applicability") || str(form, "scope") }] : [];
+    const kind = str(form, "sourceKind") === "research" ? "research" : "providerRequirements";
+    const fp = str(form, "fpMetric") ? [{ metric: str(form, "fpMetric"), window: str(form, "fpWindow"), n: Number(str(form, "fpN") || 0), summary: str(form, "fpSummary") }] : [];
+    const status = str(form, "status");
+    const r = await w.setOperatingChoice(
+      db,
+      s,
+      {
+        key: str(form, "key"), scope: str(form, "scope"), value, unit: str(form, "unit"), status,
+        basis: { providerRequirements: kind === "providerRequirements" ? src : [], research: kind === "research" ? src : [], firstParty: fp },
+        method: str(form, "method"), changeTrigger: str(form, "changeTrigger"), rationale: str(form, "rationale"), uncertainty: str(form, "uncertainty"), applicability: str(form, "applicability"),
+        trial: status === "trial" ? { startedAt: now.toISOString(), expiresAt: str(form, "trialExpiresAt"), bound: str(form, "trialBound") } : null,
+      },
+      now,
+    );
+    return { notice: r.written ? `Recorded version ${r.version}.` : "Unchanged: the value in force already says this.", anchor: "learning" };
+  });
+}
+
 export async function personAction(form: FormData) {
   return run(form, async ({ db, s }) => {
     const id = str(form, "userId");
