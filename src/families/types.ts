@@ -157,6 +157,11 @@ export interface FamilyContext {
   granted: GrantedOperation[];
   /** Verified healthy buyer destinations by product (from the directory). */
   destinations: Array<{ url: string; product: string | null; group: string; status: string; destinationClass: string; title: string | null }>;
+  /** Products with buyer or neutral pages in the directory in any health (a product here with no healthy page above
+   * has pages that are all failing now). */
+  directoryProducts?: string[];
+  /** Accounts whose own verified results show a poor audience fit for a product (an active, expiring lesson). */
+  poorFit?: Array<{ accountId: string; product: string; lessonId: string }>;
   /** The latest read of each published asset a change is being planned for (by URL): its revision and what it shows.
    * A change to published content is prepared against this state, and its approval covers it. */
   live?: Map<string, LiveState>;

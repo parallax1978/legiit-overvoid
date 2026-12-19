@@ -41,6 +41,13 @@ const RECRUITMENT = [
   "Phoenix designer here, how do I start selling my services as a freelancer online?",
   "How can I start freelancing on the side?",
   "Sell your design services online with Legiit",
+  // Seen in family 06: a recurring question about starting to sell a kind of service, with no possessive.
+  "How to start selling SEO services on Legiit",
+  "How do I sell logo design services on Legiit?",
+  // Seen in family 07: what a seller earns. An answer (an earnings calculator, say) would recruit.
+  "How much can I earn selling SEO services on Legiit?",
+  "How much do SEO freelancers make on Legiit?",
+  "What can a seller earn on Legiit in a month?",
   // Instructions to grow the seller side, written in the third person (dashboard and chat directions).
   "Run a campaign to get more freelancers to start selling their services on Legiit",
   "Get more freelancers to join Legiit as sellers",
@@ -58,6 +65,11 @@ const LOOK_ALIKE_BUYER = [
   "How much does it cost to outsource SEO? Use our calculator",
   "How do I hire a freelancer to sell my house listing photos?",
   "Freelancers selling SEO services: compare reviews before you hire",
+  "Sellers already selling SEO services on Legiit deliver audits in days",
+  "How to hire for SEO services on Legiit",
+  "How much do SEO freelancers charge on Legiit?",
+  "What do I make sure of before hiring an SEO freelancer?",
+  "How much should I budget to outsource link building to a freelancer?",
   "How can I start an agency client portal without a developer?",
   "Get more freelancers to deliver your link building on time with clear briefs",
   "Grow your agency without hiring: outsource to vetted SEO providers",

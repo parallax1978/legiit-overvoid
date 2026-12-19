@@ -5,7 +5,7 @@
  */
 import type { Product } from "../core/types";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyModule, FindingRow, OpportunityDraft, OpportunityRow, TicketDraft, WorkOrderDraft } from "./types";
-import { destinationFor, networkDefects, opportunityFromFinding, planChange, planOn, productsFrom, serviceDestination, SOCIAL } from "./kit";
+import { destinationFor, networkDefects, objectiveFor, opportunityFromFinding, planChange, planOn, productsFrom, serviceDestination, SOCIAL } from "./kit";
 import * as S from "./sources";
 import { firstPartyEligibility } from "../core/policy/contact-eligibility";
 import { CALCULATOR_ID, isLoginGatedToolsUrl, specFromFacts } from "../site/calculator";
@@ -237,8 +237,13 @@ const F08 = fam({
       if (moves && !to) return []; // no healthy destination with the same intent: ticketed, nothing changes
       const where = change === "redirect" ? String(f.meta?.path) : `/${f.meta?.slug}`;
       const angle = change === "cta" ? `Move the call to action on ${where} to a healthy destination` : change === "redirect" ? `Point ${where} at a healthy destination` : change === "variant" ? `A variant of ${where}: ${f.meta?.title ?? ""}` : `Withdraw the underperforming variant on ${where}`;
-      const o = opportunityFromFinding(ctx, f, { family: "08-landing-measurement", origin: "site", workKind: "modify_published", channel: "overvoid_site", accountId: f.meta?.accountId ?? null, linkFree: !moves, objective: moves ? "buyer_acquisition" : undefined, angle: () => angle });
-      return [{ ...o, destinationUrl: to, meta: { ...o.meta, siteChange: change, slug: f.meta?.slug ?? null, path: f.meta?.path ?? null, stateHash: f.meta?.stateHash, share: f.meta?.share ?? null, redirectStatus: f.meta?.status ?? null, before: moves ? { destination: f.meta?.oldUrl } : null } }];
+      // A variant or a revert changes a page, not where it leads: the work serves what the page's own call to action
+      // serves (its product and objective). A page with no call to action is awareness (OD-06).
+      const pageCta = moves ? null : (ctx.sitePages?.find((p) => p.slug === f.meta?.slug)?.ctaHref ?? null);
+      const ctaDest = pageCta ? ctx.destinations.find((d) => S.destinationBase(d.url) === S.destinationBase(pageCta)) : undefined;
+      const pageProducts: Product[] = ctaDest?.product ? [ctaDest.product as Product] : [];
+      const o = opportunityFromFinding(ctx, f, { family: "08-landing-measurement", origin: "site", workKind: "modify_published", channel: "overvoid_site", accountId: f.meta?.accountId ?? null, linkFree: !moves, objective: moves ? "buyer_acquisition" : pageCta ? objectiveFor(pageProducts, false) : undefined, angle: () => angle });
+      return [{ ...o, products: o.products.length ? o.products : pageProducts, destinationUrl: to, meta: { ...o.meta, siteChange: change, slug: f.meta?.slug ?? null, path: f.meta?.path ?? null, stateHash: f.meta?.stateHash, share: f.meta?.share ?? null, redirectStatus: f.meta?.status ?? null, before: moves ? { destination: f.meta?.oldUrl } : null } }];
     }),
   tickets: (ctx, fs) => [
     ...by(fs, "destination_failing", "tracking_loss").map((f) => ticket(f, f.kind)),
@@ -273,7 +278,14 @@ const F09 = fam({
   sourceKinds: [S.DERIVATIVES],
   triggers: ["derivative tasks", "a time-limited finding", "matured results", "an evidence-based gap since the last post"],
   successEvent: "post id and public permalink",
-  fromFindings: (ctx, fs) => by(fs, "new_long_form").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "09-organic-social", origin: "derivative", windowHours: 24 * 7, angle: (x) => x.summary }), destinationUrl: f.meta?.longFormUrl ?? destinationFor(ctx, productsFrom(f), null), meta: { derivedFrom: [f.meta?.actionId] } })),
+  // Derivative posts send people where the long form sends them: its own Legiit destination while that page is still
+  // healthy, else a healthy page of the same product (else they wait for one). The long form is the source.
+  fromFindings: (ctx, fs) =>
+    by(fs, "new_long_form").map((f) => {
+      const o = opportunityFromFinding(ctx, f, { family: "09-organic-social", origin: "derivative", windowHours: 24 * 7, angle: (x) => x.summary });
+      const own = typeof f.meta?.destinationUrl === "string" && ctx.destinations.some((d) => d.url === f.meta?.destinationUrl) ? (f.meta.destinationUrl as string) : null;
+      return { ...o, destinationUrl: own ?? o.destinationUrl, meta: { ...o.meta, derivedFrom: [f.meta?.actionId], longFormUrl: f.meta?.longFormUrl ?? null } };
+    }),
   plan: (ctx, opp) => planOn(ctx, opp, { channels: SOCIAL, actionKind: "original", metrics: ENGAGE }),
 });
 

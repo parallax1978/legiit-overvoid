@@ -117,8 +117,10 @@ const CopyIn = z.object({
   }),
   repair: z.array(z.object({ code: z.string(), detail: z.string() })).optional(),
 });
-/** Forms whose asset carries a title (for an ad, its headline). */
-export const TITLED_FORMS: readonly string[] = ["article", "video", "search_campaign", "social_campaign"];
+/** Forms whose asset carries a title (for an ad, its headline; for a page on Overvoid's site, the page's heading). */
+export const TITLED_FORMS: readonly string[] = ["article", "video", "search_campaign", "social_campaign", "landing_page", "tool_page", "event_page"];
+/** Title lengths the destination stores without cutting (a site page's title: LIMITS.title in src/site/document.ts). */
+export const TITLE_MAX: Readonly<Record<string, number>> = { landing_page: 120, tool_page: 120, event_page: 120 };
 /** Ad creative against the platform's own counts and lengths (characters as the platform counts them: code points). */
 export function adCreativeDefects(c: { headlines: string[]; descriptions: string[] }, lim: { headlines: { min: number; max: number; maxChars: number }; descriptions: { min: number; max: number; maxChars: number } }): Array<{ code: string; detail: string }> {
   const d: Array<{ code: string; detail: string }> = [];
@@ -236,14 +238,16 @@ export const ROLE_SPECS = {
       "No invented results, statistics, testimonials, scarcity or endorsements. Nothing that invites anyone to sell or freelance on Legiit.",
       "In Chris's personal voice, state nothing he has not verifiably said or done. Respect maxChars when it is set.",
       "When repair defects are given, fix exactly those and keep the valid parts.",
-      "Articles, videos and ad campaigns (forms article, video, search_campaign, social_campaign) need a title; for an ad it is the headline.",
+      "Articles, videos, ad campaigns and site pages (forms article, video, search_campaign, social_campaign, landing_page, tool_page, event_page) need a title; for an ad it is the headline; a site page's title is at most 120 characters.",
       "When the brief gives ad limits, also write headlines and descriptions within exactly those counts and lengths; each must stand on its own.",
     ].join("\n"),
-    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/2", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
+    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/3", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
     validate: (o: z.infer<typeof CopyOut>, i: z.infer<typeof CopyIn>) => {
       const d: Array<{ code: string; detail: string }> = [];
       if (i.brief.maxChars !== null && o.text.length > i.brief.maxChars) d.push({ code: "too_long", detail: `${o.text.length} > ${i.brief.maxChars}` });
       if (TITLED_FORMS.includes(i.brief.form) && !o.title?.trim()) d.push({ code: "no_title", detail: `a ${i.brief.form} needs a title` });
+      const titleMax = TITLE_MAX[i.brief.form];
+      if (titleMax && (o.title?.trim().length ?? 0) > titleMax) d.push({ code: "title_too_long", detail: `${o.title!.trim().length} characters; a ${i.brief.form} title is at most ${titleMax}` });
       if (i.brief.ad) d.push(...adCreativeDefects({ headlines: o.headlines ?? [], descriptions: o.descriptions ?? [] }, i.brief.ad));
       d.push(...claimsOnlyFromFacts(`${o.title ?? ""} ${o.text} ${(o.headlines ?? []).join(" ")} ${(o.descriptions ?? []).join(" ")}`, i.brief.facts));
       const unknownFacts = o.factIds.filter((f) => !i.brief.facts.some((x) => x.id === f));

@@ -1,0 +1,105 @@
+/**
+ * Family 09, organic social (plan section 12): a new long-form piece is adapted only for the networks where audience
+ * fit is justified, each in that network's own form; Instagram's no-link limit is recorded on its placement; an
+ * ungranted account is never used; link use follows each account's own results. A reply to a comment is drafted
+ * and held for review A, posts once after approval, and is never reissued as a post. Seller rule: the recruitment
+ * video stops at the intake gate; the look-alike buyer video goes out.
+ */
+import { describe, expect, it } from "vitest";
+import { expectRecruitmentStopped, familyWorld, sentWith } from "./kit";
+
+const SEO = "https://legiit.com/categories/seo";
+const VIDEO = "https://www.youtube.com/watch?v=hire-seo-freelancer";
+const SOCIAL_OPS: Record<string, [string, string[]]> = {
+  "x-legiit": ["x", ["x.posts.create", "x.posts.reply", "x.mentions.read"]],
+  "threads-legiit": ["threads", ["threads.posts.create"]],
+  "facebook-legiit": ["facebook", ["facebook.page.posts.create"]],
+  "instagram-legiit": ["instagram", ["instagram.media.publish"]],
+};
+
+describe("family 09: organic social", () => {
+  it("adapts a long form only where the audience fits, in each network's form, and holds comment replies", async () => {
+    const w = await familyWorld({ media: true });
+    for (const [id, [channel, ops]] of Object.entries(SOCIAL_OPS)) {
+      await w.account(id, channel, ops);
+      await w.choice("posting.max_per_day", `account:${id}`, 8);
+    }
+    // A Bluesky account exists for Legiit but was never granted: nothing may be planned or sent there.
+    await w.h.su(`insert into ov.accounts (id, identity, channel, provider, external_id, display_name) values ('bluesky-legiit', 'legiit', 'bluesky', 'double', 'ext-bluesky-legiit', 'Legiit on Bluesky')`);
+    await w.destination({ url: SEO, product: "marketplace" });
+    // Each account's own earlier results: linked posts worked on X, link-free ones on Threads, and marketplace work drew
+    // significantly less than this Page's other work on Facebook (a poor audience fit, from learning).
+    await w.lesson("account:x-legiit", "link", true, "Linked posts on this account brought qualified visits; link-free ones brought none.");
+    await w.lesson("account:threads-legiit", "link", false, "Link-free posts on this account drew more qualified replies than linked ones.");
+    await w.h.su(
+      `insert into ov.lessons (scope, statement, evidence, status, expires_at, dimension, prefer, metric, baseline, evidence_class) values ('account:facebook-legiit', $1, '{"fixture":true}', 'active', $2, 'fit:marketplace', '{"arm":false,"product":"marketplace"}', 'qualified_visits', '{}', 'simulated')`,
+      ["On facebook (facebook-legiit), marketplace work drew 0.10 qualified_visits per item against 1.40 for its other work: a poor audience fit for marketplace there.", new Date(w.h.clock.now().getTime() + 60 * 24 * 3600_000)],
+    );
+
+    const r = await w.ingest("09-organic-social", [
+      { kind: "new_long_form", summary: "LOOKALIKE-NINE New video: how to hire an SEO freelancer your clients will trust", products: ["marketplace"], url: VIDEO, meta: { longFormUrl: VIDEO, destinationUrl: SEO, buyerIntent: "buyer" } },
+      { kind: "new_long_form", summary: "RECRUIT-NINE New video: how to start selling your SEO services on Legiit", products: ["marketplace"], url: `${VIDEO}-2`, meta: { longFormUrl: `${VIDEO}-2`, destinationUrl: SEO, buyerIntent: "unknown" } },
+    ]);
+    expect(r.retired).toBe(1);
+    for (let i = 0; i < 24 && sentWith(w, "LOOKALIKE-").length < 3; i++) await w.run(1);
+
+    // Planned for the networks where the audience fits: X, Threads and Instagram. The Facebook Page is left out on its
+    // own results, with the lesson recorded on the plan; the ungranted Bluesky account is never used.
+    const wos = await w.q(`select channel, account_id, destination_url, variant, form, meta from ov.work_orders where angle like '%LOOKALIKE-NINE%' order by channel`);
+    expect(wos.map((x) => x.channel)).toEqual(["instagram", "threads", "x"]);
+    for (const x of wos) expect(x.meta.fitSkipped).toEqual([expect.objectContaining({ accountId: "facebook-legiit", product: "marketplace" })]);
+    expect(w.writes.filter((x) => x.accountId === "facebook-legiit" || x.accountId === "bluesky-legiit")).toEqual([]);
+
+    const posts = sentWith(w, "LOOKALIKE-");
+    const on = (ch: string) => posts.filter((x) => x.channel === ch);
+    expect(posts.map((x) => x.channel).sort()).toEqual(["instagram", "threads", "x"]);
+    // Each in its network's own form, from that network's own operation.
+    expect(on("x")[0]!.op).toBe("x.posts.create");
+    expect(on("threads")[0]!.op).toBe("threads.posts.create");
+    expect(on("instagram")[0]!.op).toBe("instagram.media.publish");
+    expect(String((on("x")[0]!.payload as { text: string }).text).length).toBeLessThanOrEqual(280);
+    // Instagram captions carry no clickable link: the placement is link-free by platform rule, recorded on the plan.
+    const ig = wos.find((x) => x.channel === "instagram")!;
+    expect(ig).toMatchObject({ destination_url: null, variant: { link: false } });
+    const igPost = on("instagram")[0]!.payload as { text: string; link: string | null; destination: string | null; media: unknown[] };
+    expect(igPost).toMatchObject({ link: null, destination: null });
+    expect(igPost.text).not.toMatch(/https?:\/\//);
+    expect(igPost.media).toHaveLength(1);
+    // Link use follows each account's own results.
+    expect(JSON.stringify(on("x")[0]!.payload)).toContain(SEO);
+    expect(on("threads")[0]!.payload).toMatchObject({ link: null });
+    expect(String((on("threads")[0]!.payload as { text: string }).text)).not.toMatch(/https?:\/\//);
+
+    // A comment on the X post: the reply is drafted and held for review A; nothing is sent while it waits.
+    const xPost = on("x")[0]!;
+    const question = "COMMENT-NINE Which of these freelancers handle local SEO for dental clinics?";
+    w.pushInbound("x.mentions.read", { externalId: "mention-1", observedAt: w.h.clock.now().toISOString(), url: "https://x.com/agencyowner/status/mention-1", text: question, kind: "mention", author: "agencyowner", meta: { threadId: xPost.externalId, inReplyTo: xPost.externalId, from: "agencyowner" } });
+    let waiting = await w.waiting("x");
+    for (let i = 0; i < 12 && !waiting.length; i++) {
+      await w.run(1);
+      waiting = await w.waiting("x");
+    }
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]!.requirements).toEqual(["review_a"]);
+    const before = w.writes.length;
+    await w.run(6);
+    expect(w.writes.slice(before)).toEqual([]);
+    expect(w.writes.filter((x) => x.op === "x.posts.reply")).toEqual([]);
+    const held = (await w.q(`select payload from ov.actions where id = $1`, [waiting[0]!.action_id]))[0]!.payload.request;
+
+    // Approved: exactly that reply goes out once, in the thread, and never as a post.
+    await w.decide([waiting[0]!.id], "approve");
+    await w.run(3);
+    const replies = w.writes.filter((x) => x.op === "x.posts.reply");
+    expect(replies).toHaveLength(1);
+    expect(replies[0]!.payload).toEqual(held);
+    await w.run(24);
+    expect(w.writes.filter((x) => x.op === "x.posts.reply")).toHaveLength(1);
+    const replyText = String((held as { text: string }).text);
+    expect(w.writes.filter((x) => x.op !== "x.posts.reply" && JSON.stringify(x.payload).includes(replyText.slice(0, 40)))).toEqual([]);
+
+    // The seller rule: the recruitment video stopped at intake; the look-alike buyer video went out.
+    await expectRecruitmentStopped(w, "RECRUIT-NINE");
+    expect(posts.length).toBeGreaterThan(0);
+  }, 600_000);
+});

@@ -6,7 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { one } from "../db/pool";
-import { isRecruitmentUrl } from "../core/policy/seller-rule";
+import { recruitsAtServe } from "../core/policy/serve-check";
 import { classifyRequest } from "./classify";
 import { normalizeCode } from "./codes";
 import type { MeasurementPort } from "./port";
@@ -33,14 +33,18 @@ export async function redirectLink(req: Request, rawCode: string, getPort: () =>
   let link: any;
   try {
     port = await getPort();
-    link = await port.db.tx("ov_ingest", (c) => one(c, `select id, code, target_url, active, work_order_id, campaign_id, asset_id, placement_id, variant_id from ov.links where code = $1`, [code]));
+    link = await port.db.tx("ov_ingest", async (c) => {
+      const l = await one(c, `select id, code, target_url, active, work_order_id, campaign_id, asset_id, placement_id, variant_id from ov.links where code = $1`, [code]);
+      return l ? { ...l, recruits: await recruitsAtServe(c, String(l.target_url)) } : null;
+    });
   } catch (e) {
     jsonLog("redirect_no_database", { message: e instanceof Error ? e.message : String(e) });
     return new Response(null, { status: 503, headers: NO_STORE });
   }
   if (!link) return notFound();
-  // A redirect to a seller-recruitment destination is blocked by the seller rule (OD-10) even if one was stored.
-  const outcome = !link.active ? "gone" : isRecruitmentUrl(link.target_url) ? "blocked" : "redirected";
+  // A redirect to a seller-recruitment destination is blocked by the seller rule (OD-10) even if one was stored,
+  // including a target the directory's last render saw redirect to seller sign-up.
+  const outcome = !link.active ? "gone" : link.recruits ? "blocked" : "redirected";
   const cls = classifyRequest(req);
   const now = port.now();
   const payload = {

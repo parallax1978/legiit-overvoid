@@ -6,14 +6,15 @@
  * - /<slug>: the page. While a variant runs, each view is shown the variant with the recorded share's probability
  *   (no cookie and no stored identifier). A tool page answers its calculator from the query string.
  * - /<slug>/go?v=<version hash>: the page's call to action, counted for that version, then 302 to its target.
- * - any path with a redirect: the redirect (a seller-recruitment target is never followed: 410, OD-10).
+ * - any path with a redirect: the redirect (a seller-recruitment target, or one the directory's last render saw
+ *   redirect to seller sign-up, is never followed: 410, OD-10; the same holds for a call to action).
  *
  * Counters (views, calls to action followed, calculator uses) are kept per version and day; requests the ingest
  * classification filters (crawlers, link scanners, prefetches, HEAD) are counted apart, never as views. A counter that
  * cannot be written never stops the page from being served.
  */
 import { one } from "../db/pool";
-import { isRecruitmentUrl } from "../core/policy/seller-rule";
+import { recruitsAtServe } from "../core/policy/serve-check";
 import { classifyRequest } from "../measurement/classify";
 import { requestHost } from "./config";
 import { contentHash, isRedirectPath, isSlug, type PageDocument } from "./document";
@@ -84,7 +85,7 @@ export async function handleSitePublic(req: Request, segments: string[], getPort
       const version = page && (page.control.hash === v ? page.control : page.variant?.hash === v ? page.variant : null);
       const href = version?.document.cta?.href;
       if (!page || !version || !href) return notFound(head);
-      if (isRecruitmentUrl(href)) return new Response(head ? null : "This link is not available.", { status: 410, headers: TEXT });
+      if (await port.db.tx("ov_ingest", (c) => recruitsAtServe(c, href))) return new Response(head ? null : "This link is not available.", { status: 410, headers: TEXT });
       await count(port, page.id, version.hash, cls.filter ? "filtered" : "cta_clicks");
       return new Response(null, { status: 302, headers: { location: href, "cache-control": "no-store", "referrer-policy": "strict-origin-when-cross-origin" } });
     }
@@ -92,7 +93,7 @@ export async function handleSitePublic(req: Request, segments: string[], getPort
     if (isRedirectPath(path)) {
       const r = await port.db.tx("ov_ingest", (c) => one<any>(c, `select v.target, v.status from ov.site_redirects r join ov.site_redirect_versions v on v.id = r.current_version_id where r.path = $1`, [path]));
       if (r?.target) {
-        if (isRecruitmentUrl(r.target)) return new Response(head ? null : "This link is not available.", { status: 410, headers: TEXT });
+        if (await port.db.tx("ov_ingest", (c) => recruitsAtServe(c, r.target))) return new Response(head ? null : "This link is not available.", { status: 410, headers: TEXT });
         return new Response(null, { status: Number(r.status), headers: { location: r.target, "cache-control": "no-store" } });
       }
     }

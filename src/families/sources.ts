@@ -5,6 +5,7 @@
  * source's own baseline (its median and spread, or a significance test on its own counts), never a preset number.
  */
 import { evaluateContact } from "../core/policy/contact-eligibility";
+import { findRecruitmentWording } from "../core/policy/seller-rule";
 import type pg from "pg";
 import type { DiscoveryItem } from "../providers/types";
 import type { FindingDraft, SourceKindDef } from "./types";
@@ -345,7 +346,7 @@ export const DERIVATIVES: SourceKindDef = {
   id: "derivatives", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, src, now) => {
     const rows = (await c.query(`select a.id, a.channel, a.public_url, a.payload->>'title' as title, a.payload->>'text' as text, w.products, w.destination_url from ov.actions a join ov.work_orders w on w.id = a.work_order_id where a.state = 'verified' and a.kind = 'original' and a.channel in ('legiit_blog', 'youtube', 'overvoid_site') and a.verified_at > $1`, [new Date(now.getTime() - 7 * DAY)])).rows;
-    return rows.map((r) => f({ kind: "new_long_form", summary: `New ${r.channel === "youtube" ? "video" : "article"}: ${r.title ?? String(r.text).slice(0, 80)}`, quote: String(r.title ?? r.text ?? "").slice(0, 300), url: r.public_url ?? "", observedAt: now, products: r.products ?? [], evidenceStrength: 0.8, freshHours: 24 * 7, meta: { actionId: r.id, longFormUrl: r.public_url, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.id}` }));
+    return rows.map((r) => f({ kind: "new_long_form", summary: `New ${r.channel === "youtube" ? "video" : "article"}: ${r.title ?? String(r.text).slice(0, 80)}`, quote: String(r.title ?? r.text ?? "").slice(0, 300), url: r.public_url ?? "", observedAt: now, products: r.products ?? [], evidenceStrength: 0.8, freshHours: 24 * 7, meta: { actionId: r.id, longFormUrl: r.public_url, destinationUrl: r.destination_url ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.id}` }));
   },
 };
 
@@ -417,17 +418,26 @@ export const EDITORIAL_GAPS: SourceKindDef = {
   compute: async (c: C, src, now) => {
     const rows = (await c.query(
       `select lower(regexp_replace(f.summary, '[^a-zA-Z0-9 ]', '', 'g')) as topic, count(distinct coalesce(f.source_id, f.url))::int sources,
-              coalesce(array_agg(distinct p) filter (where p is not null), '{}') prods, max(f.quote) quote, max(f.url) url
+              coalesce(array_agg(distinct p) filter (where p is not null), '{}') prods, max(f.quote) quote, max(f.url) url,
+              coalesce(array_agg(distinct f.meta->>'buyerIntent') filter (where f.meta->>'buyerIntent' in ('buyer', 'not_buyer')), '{}') intents
          from ov.findings f left join lateral unnest(f.products) p on true
         where f.kind in ('question', 'demand', 'complaint', 'comparison') and f.observed_at > $1
         group by 1 having count(distinct coalesce(f.source_id, f.url)) >= 2`,
       [new Date(now.getTime() - 30 * DAY)],
     )).rows;
+    // Until the published blog has been read once, a question an existing post already answers cannot be told from
+    // a gap: wait for that read rather than open a duplicate article.
+    const unread = (await c.query(`select 1 from ov.sources where kind = 'blog.inventory' and active and last_run_at is null limit 1`)).rows.length > 0;
+    if (unread && rows.length) return [];
     const existing = (await c.query(`select payload->>'text' as title, payload->>'url' as url from ov.signals s join ov.sources so on so.id = s.source_id where so.kind = 'blog.inventory'`)).rows;
     return rows.map((r) => {
       const words = String(r.topic).split(/\s+/).filter((w) => w.length > 3);
       const match = existing.find((e) => words.filter((w) => String(e.title ?? "").toLowerCase().includes(w)).length >= Math.max(2, Math.ceil(words.length * 0.6)));
-      return f({ kind: match ? "refresh_candidate" : "content_gap", summary: match ? `Recurring question already covered by ${match.url}: ${r.topic}` : `Recurring question with no article: ${r.topic}`, quote: String(r.quote).slice(0, 300), url: match?.url ?? r.url, observedAt: now, products: (r.prods ?? []) as string[], evidenceStrength: Math.min(0.9, 0.5 + r.sources * 0.1), freshHours: 24 * 30, meta: { topic: r.topic, sources: r.sources, existingUrl: match?.url ?? null, existingTitle: match?.title ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.topic.slice(0, 120)}` });
+      // Audience fit comes from the people asking, as their findings classed them: buyers, not buyers, or (mixed or
+      // unclassed) unknown, which stays unknown (OD-08).
+      const intents = (r.intents ?? []) as string[];
+      const buyerIntent = intents.length === 1 ? intents[0] : "unknown";
+      return f({ kind: match ? "refresh_candidate" : "content_gap", summary: match ? `Recurring question already covered by ${match.url}: ${r.topic}` : `Recurring question with no article: ${r.topic}`, quote: String(r.quote).slice(0, 300), url: match?.url ?? r.url, observedAt: now, products: (r.prods ?? []) as string[], evidenceStrength: Math.min(0.9, 0.5 + r.sources * 0.1), freshHours: 24 * 30, meta: { topic: r.topic, sources: r.sources, existingUrl: match?.url ?? null, existingTitle: match?.title ?? null, buyerIntent }, dedupeKey: `${src.id}:${r.topic.slice(0, 120)}` });
     });
   },
 };
@@ -435,10 +445,15 @@ export const EDITORIAL_GAPS: SourceKindDef = {
 export const COMPUTABLE_QUESTIONS: SourceKindDef = {
   id: "tools.computable", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, src, now) => {
-    const rows = (await c.query(`select id, summary, quote, url, products from ov.findings where kind in ('question', 'demand') and observed_at > $1 and (summary ~* '(how much|cost|price|pricing|budget|rate)' or quote ~* '(how much does|what does .* cost|what should i pay)')`, [new Date(now.getTime() - 30 * DAY)])).rows;
-    const seo = rows.filter((r) => /\b(seo|backlink|link building|content|outsourc)/i.test(`${r.summary} ${r.quote}`));
+    const rows = (await c.query(`select id, summary, quote, url, products, meta->>'buyerIntent' as intent from ov.findings where kind in ('question', 'demand') and observed_at > $1 and (summary ~* '(how much|cost|price|pricing|budget|rate)' or quote ~* '(how much does|what does .* cost|what should i pay)') order by observed_at, id`, [new Date(now.getTime() - 30 * DAY)])).rows;
+    // What buying SEO work costs, asked by people who are not known to be anything but buyers. A question about what
+    // a seller can earn on Legiit is never buyer demand for this tool, however often it is asked (OD-09, OD-11); the
+    // extractor's "not a buyer" stays out too.
+    const seo = rows.filter((r) => /\b(seo|backlink|link building|content|outsourc)/i.test(`${r.summary} ${r.quote}`) && r.intent !== "not_buyer" && findRecruitmentWording({ summary: r.summary, quote: r.quote }).length === 0);
     if (seo.length < 2) return [];
-    return [f({ kind: "computable_question", summary: "Buyers keep asking what outsourcing SEO work costs", quote: String(seo[0].quote).slice(0, 300), url: seo[0].url, observedAt: now, products: ["marketplace"], evidenceStrength: Math.min(0.9, 0.5 + seo.length * 0.05), freshHours: 24 * 30, meta: { tool: "seo_outsourcing_cost", findingIds: seo.map((r) => r.id), buyerIntent: "buyer" }, dedupeKey: `${src.id}:seo_outsourcing_cost` })];
+    // The audience is what the questions show: buyers only when every counted question was classed as a buyer's.
+    const buyerIntent = seo.every((r) => r.intent === "buyer") ? "buyer" : "unknown";
+    return [f({ kind: "computable_question", summary: "Buyers keep asking what outsourcing SEO work costs", quote: String(seo[0].quote).slice(0, 300), url: seo[0].url, observedAt: now, products: ["marketplace"], evidenceStrength: Math.min(0.9, 0.5 + seo.length * 0.05), freshHours: 24 * 30, meta: { tool: "seo_outsourcing_cost", findingIds: seo.map((r) => r.id), buyerIntent }, dedupeKey: `${src.id}:seo_outsourcing_cost` })];
   },
 };
 

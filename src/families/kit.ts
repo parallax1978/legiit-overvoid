@@ -59,12 +59,16 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
   const fresh = f.fresh_until ? new Date(f.fresh_until) : null;
   const deadline = fresh ?? (o.windowHours ? new Date(new Date(f.observed_at).getTime() + o.windowHours * HOUR) : null);
   const dest = o.linkFree ? null : destinationFor(ctx, products, f.meta?.service ?? null);
+  // The product has pages in the directory but none renders healthy now: the work waits for one (a failing page is
+  // ticketed and rechecked). It is not relabelled as link-free awareness, which is only what was meant to be link-free
+  // (OD-06).
+  const awaiting = !o.linkFree && !dest && products.some((p) => ctx.directoryProducts?.includes(p)) ? products.filter((p) => ctx.directoryProducts?.includes(p)) : null;
   return {
     family: o.family,
     origin: o.origin,
     findingIds: [f.id],
     products,
-    objective: o.objective ?? objectiveFor(products, !!o.linkFree || !dest),
+    objective: o.objective ?? objectiveFor(products, !!o.linkFree || (!dest && !awaiting)),
     // Targeting, not classification: the finding's buyer intent stays recorded (unknown stays unknown) while work
     // with no evidenced buyer intent is aimed at the account's own relevant audience.
     audienceIntents: o.intents ?? (f.meta?.buyerIntent === "buyer" ? ["buyers_of_services"] : ["general_relevant"]),
@@ -80,7 +84,7 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
     ownerRole: "strategist",
     dedupeKey: `${o.family}:${o.origin}:${f.id}`,
     components: { evidenceStrength: f.evidence_strength, audienceRelevance: relevanceFrom(f) },
-    meta: { findingKind: f.kind, sourceUrl: f.url, ...(o.meta ? o.meta(f) : {}) },
+    meta: { findingKind: f.kind, sourceUrl: f.url, ...(awaiting ? { awaitingDestination: awaiting } : {}), ...(o.meta ? o.meta(f) : {}) },
   };
 }
 
@@ -174,8 +178,21 @@ export interface PlanSpec {
  * and Chris's personal accounts only when the opportunity names that identity (separate grants, OD-07).
  */
 export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec): WorkOrderDraft[] {
+  // Linked work whose product had no healthy page when it was found takes one once a page heals, else it waits.
+  const awaiting = !spec.linkFree && !opp.destination_url && Array.isArray(opp.meta?.awaitingDestination) ? (opp.meta.awaitingDestination as Product[]) : null;
+  if (awaiting) {
+    const healed = destinationFor(ctx, awaiting, (opp.meta?.service as string | undefined) ?? null);
+    if (!healed) return [];
+    opp = { ...opp, destination_url: healed };
+  }
   const wantIdentity = opp.meta?.identity === "chris_personal" ? "chris_personal" : "legiit";
-  const candidates = grantedWrites(ctx, spec.channels, spec.actionKind, opSupports).filter((g) => (opp.account_id ? g.accountId === opp.account_id : g.identity === wantIdentity));
+  const granted = grantedWrites(ctx, spec.channels, spec.actionKind, opSupports).filter((g) => (opp.account_id ? g.accountId === opp.account_id : g.identity === wantIdentity));
+  // Original work goes only where the audience fits: an account whose own results show a poor fit for one of the
+  // work's products is left out (with the lesson recorded on the plan). No result yet is no evidence of poor fit.
+  const products: string[] = opp.products ?? [];
+  const unfit = spec.actionKind === "original" ? (ctx.poorFit ?? []).filter((x) => products.includes(x.product)) : [];
+  const candidates = granted.filter((g) => !unfit.some((x) => x.accountId === g.accountId));
+  const fitSkipped = unfit.filter((x) => granted.some((g) => g.accountId === x.accountId));
   const out: WorkOrderDraft[] = [];
   const seen = new Set<string>();
   for (const g of candidates) {
@@ -198,7 +215,7 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
       measurement: { metrics: spec.metrics, dependsOn: spec.dependsOn ?? [] },
       role: w.role,
       variant: linkFree ? { link: false } : undefined,
-      meta: { ...spec.meta, ...opp.meta?.planMeta },
+      meta: { ...spec.meta, ...opp.meta?.planMeta, ...(fitSkipped.length ? { fitSkipped } : {}) },
     });
   }
   return out;

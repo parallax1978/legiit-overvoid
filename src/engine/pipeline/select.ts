@@ -16,7 +16,7 @@ import { evaluateSellerRule, type RenderedDestination } from "../../core/policy/
 import { familyById } from "../../families/registry";
 import type { FamilyContext, OpportunityRow, WorkOrderDraft } from "../../families/types";
 import { familyContext } from "./context";
-import { visitSourceAvailable } from "./learn";
+import { learnableClasses, visitSourceAvailable } from "./learn";
 import type { Product } from "../../core/types";
 
 const HOUR = 3600_000;
@@ -39,11 +39,12 @@ export const selectHandler: Handler = async (ctx) => {
     const opps = await all<OpportunityRow & { state: string; components: Record<string, number>; finding_ids: string[] }>(c, `select * from ov.opportunities where state in ('detected', 'scored') and (state = 'detected' or next_check_at <= $1) order by created_at limit 500 for update skip locked`, [now]);
     if (!opps.length) return { kind: "done" as const, result: { candidates: 0 } };
     // Changes to published content are planned against the latest read of the page (its revision and content).
-    const fctx = await familyContext(c, now, opps.filter((o) => o.work_kind === "modify_published").map((o) => String(o.meta?.liveUrl ?? "")));
+    const fctx = await familyContext(c, now, opps.filter((o) => o.work_kind === "modify_published").map((o) => String(o.meta?.liveUrl ?? "")), learnableClasses(env, deps.env.name));
 
     const candidates: Candidate[] = [];
     const plans = new Map<string, WorkOrderDraft[]>();
     const comps = new Map<string, ScoreComponents & { trial: boolean }>();
+    const why = new Map<string, string[]>();
     for (const o of opps) {
       const fam = familyById(o.family);
       const drafts = fam ? fam.plan(fctx, o) : [];
@@ -52,6 +53,7 @@ export const selectHandler: Handler = async (ctx) => {
       const sc = await components(c, o, drafts, fctx, now, minSample, visitsAvailable);
       comps.set(o.id, sc);
       const r = score(model, sc);
+      why.set(o.id, r.reasons);
       const first = drafts[0];
       const pool = first ? poolOf(first, o) : `unplanned:${o.id}`;
       candidates.push({ id: o.id, products: o.products as Product[], qualifies: r.qualifies, score: r.score, evidence: sc.evidenceStrength, relevance: sc.audienceRelevance, hoursToClose: sc.timeLeft, delayCost: delayCostOf(o, now), capacityPool: pool, expectedVolume: null });
@@ -88,10 +90,15 @@ export const selectHandler: Handler = async (ctx) => {
         // A change to published content waits for a read of the page with its revision; that read brings it forward
         // (discover: liveStateRead), so the recheck below is only the fallback.
         const blind = o.work_kind === "modify_published" && !!o.meta?.liveUrl && !fctx.live?.has(String(o.meta.liveUrl)) && !o.meta?.stateHash;
-        const reason = blind ? "not ready: waiting for a read of the live page and its revision" : "not ready: no granted channel or verified destination";
-        await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [d.id, new Date(now.getTime() + recheck * 1000), { reason, priorityClass: priorityClass(priorities, cand.products) }]);
+        const awaiting = !o.destination_url && Array.isArray(o.meta?.awaitingDestination) ? (o.meta.awaitingDestination as string[]) : null;
+        const reason = blind ? "not ready: waiting for a read of the live page and its revision" : awaiting ? `not ready: waiting for a healthy destination for ${awaiting.join(", ")}` : "not ready: no granted channel or verified destination";
+        // The event that makes it ready brings it forward (a live read, a destination turning healthy); this fallback
+        // recheck never lands after the item's own window closes.
+        await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [d.id, new Date(now.getTime() + Math.min(recheck, hoursLeft(cand) * 3600 / 2 || recheck) * 1000), { reason, priorityClass: priorityClass(priorities, cand.products) }]);
       } else if (!cand.qualifies) {
-        await c.query(`update ov.opportunities set state = 'declined', decision = $2, updated_at = $3 where id = $1`, [d.id, { reason: d.reason, components: sc }, now]);
+        // The decline names the tests it failed (evidence, audience fit, risk), so the record says why, not only that.
+        const failed = (why.get(d.id) ?? []).filter((x) => !x.startsWith("expected results unknown"));
+        await c.query(`update ov.opportunities set state = 'declined', decision = $2, updated_at = $3 where id = $1`, [d.id, { reason: failed.length ? `${d.reason}: ${failed.join("; ")}` : d.reason, components: sc }, now]);
       }
       // A qualifying item left out for capacity (or displaced by a time-sensitive one) is not declined: it falls
       // through to the recheck below and stays eligible until its window closes.

@@ -34,6 +34,8 @@ export interface ActionResult {
   accountId: string;
   channel: string;
   family: string;
+  /** The products the work was for (audience fit is judged per account and product). */
+  products: string[];
   variant: Record<string, unknown>;
   metrics: Record<string, number | null>;
   declared: string[];
@@ -55,7 +57,7 @@ export async function visitSourceAvailable(c: pg.PoolClient): Promise<boolean> {
 export async function loadResults(c: pg.PoolClient, now: Date, classes: string[], evaluateFor: (accountId: string, channel: string) => number | null, visitsAvailable: boolean): Promise<ActionResult[]> {
   const rows = await all(
     c,
-    `select a.id, a.account_id, a.channel, a.verified_at, w.family, w.variant, w.measurement,
+    `select a.id, a.account_id, a.channel, a.verified_at, w.family, w.variant, w.measurement, w.products,
             coalesce((select array_agg(lesson_id::text) from ov.lesson_applications la where la.work_order_id = w.id), '{}') as lessons
        from ov.actions a join ov.work_orders w on w.id = a.work_order_id
       where a.state = 'verified' and a.evidence_class = any($1) and a.verified_at > $2 and a.kind in ('original', 'newsletter', 'return_campaign', 'cold_outreach', 'follow_up')`,
@@ -80,7 +82,7 @@ export async function loadResults(c: pg.PoolClient, now: Date, classes: string[]
       const reg = await one(c, `select count(*)::int n from ov.outcomes where action_id = $1 and type = 'registration' and not excluded`, [r.id]);
       metrics.registrations = reg?.n ?? 0;
     }
-    out.push({ actionId: r.id, accountId: r.account_id, channel: r.channel, family: r.family, variant: r.variant ?? {}, metrics, declared: r.measurement?.metrics ?? [], verifiedAt, lessons: r.lessons ?? [] });
+    out.push({ actionId: r.id, accountId: r.account_id, channel: r.channel, family: r.family, products: r.products ?? [], variant: r.variant ?? {}, metrics, declared: r.measurement?.metrics ?? [], verifiedAt, lessons: r.lessons ?? [] });
   }
   return out;
 }
@@ -203,8 +205,51 @@ export const learnHandler: Handler = async (ctx) => {
       }
     }
 
-    // 2. Rollout and automatic rollback of active lessons, judged on the work that applied them.
-    const active = await all(c, `select * from ov.lessons where status = 'active' and dimension is not null and evidence_class = any($1)`, [classes]);
+    // 1b. Audience fit per account and product: an account whose own work for one product drew significantly less of
+    //     its primary metric than its other work has a poor fit for that product, recorded as an expiring lesson that
+    //     planning reads (no new original work for that product there until it expires or the evidence changes).
+    //     Without enough results on both sides nothing is recorded: the account stays eligible, as a limited trial.
+    for (const [acct, group] of byAccount) {
+      const { metric } = primaryMetric(group, visitsAvailable);
+      if (!metric) continue;
+      const minSample = numOrNull(choices, "learning.min_sample", [`account:${acct}`, `family:${group[0]!.family}`], now, env);
+      if (minSample === null) continue;
+      const measured = group.filter((r) => typeof r.metrics[metric] === "number");
+      for (const product of new Set(measured.flatMap((r) => r.products))) {
+        const arms: Record<string, number[]> = { product: [], other: [] };
+        for (const r of measured) arms[r.products.includes(product) ? "product" : "other"]!.push(r.metrics[metric] as number);
+        const cmp = compareArms(arms, minSample, sign);
+        if (cmp.kind === "insufficient") continue;
+        const scope = `account:${acct}`;
+        const dim = `fit:${product}`;
+        const current = await one(c, `select id from ov.lessons where scope = $1 and dimension = $2 and status = 'active'`, [scope, dim]);
+        const poor = cmp.kind === "winner" && cmp.loser.arm === "product";
+        if (!poor) {
+          // The evidence no longer shows a poor fit: the lesson is superseded and the account is eligible again.
+          if (current) await c.query(`update ov.lessons set status = 'superseded', evidence = evidence || $2 where id = $1`, [current.id, { superseded: `${product} work no longer below other work on ${metric}`, at: now.toISOString() }]);
+          continue;
+        }
+        if (current) continue;
+        const p = cmp.arms.find((a) => a.arm === "product")!;
+        const o = cmp.arms.find((a) => a.arm === "other")!;
+        await c.query(
+          `insert into ov.lessons (scope, statement, evidence, status, expires_at, dimension, prefer, metric, baseline, evidence_class, rollback_trigger, created_at)
+           values ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [
+            scope,
+            `On ${group[0]!.channel} (${acct}), work for ${product} drew ${p.mean.toFixed(2)} ${metric} per item against ${o.mean.toFixed(2)} for its other work (n=${p.n}/${o.n}, z=${cmp.z.toFixed(2)}): a poor audience fit for ${product} there.`,
+            { arms: cmp.arms, z: cmp.z, actions: measured.length },
+            new Date(now.getTime() + HORIZON_DAYS * DAY), dim, { arm: false, product }, metric,
+            { product: p, other: o }, classes[0]!, { metric, reopenAfter: "expiry or results no longer below other work" }, now,
+          ],
+        );
+        summary.lessons++;
+      }
+    }
+
+    // 2. Rollout and automatic rollback of active lessons, judged on the work that applied them (audience-fit
+    //    lessons are judged afresh in 1b instead: no work applies them).
+    const active = await all(c, `select * from ov.lessons where status = 'active' and dimension is not null and dimension not like 'fit:%' and evidence_class = any($1)`, [classes]);
     for (const l of active) {
       const applied = results.filter((r) => r.lessons.includes(l.id)).map((r) => r.metrics[l.metric]).filter((v): v is number => typeof v === "number");
       const acct = String(l.scope).replace(/^account:/, "");

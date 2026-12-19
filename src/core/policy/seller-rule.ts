@@ -85,6 +85,10 @@ const RECRUITMENT_PATTERNS: ReadonlyArray<{ lang: string; re: RegExp }> = [
   { lang: "en", re: /\b(?:start|begin)\s+selling\s+(?:on\s+legiit|your\s+(?:skills?|gigs?|talents?))\b/ },
   // A question or offer about starting to sell one's own services (an opportunity to answer it is recruitment).
   { lang: "en", re: /\b(?:start|begin)\s+selling\s+(?:my|your|our|their|his|her)\s+(?:\w+\s+){0,2}(?:services?|skills?|gigs?|designs?|work)\b/ },
+  // Starting to sell a kind of service on Legiit, with or without a possessive ("how to start selling SEO services on
+  // Legiit"). A description of existing supply ("freelancers selling SEO services on Legiit") is not a start.
+  { lang: "en", re: /\b(?:start|begin)\s+selling\s+(?:\w+\s+){0,3}(?:services?|gigs?|skills?|work)\s+(?:on|at|through|via)\s+legiit\b/ },
+  { lang: "en", re: /\bhow\s+(?:to|do\s+i|can\s+i|do\s+you|should\s+i)\s+sell\s+(?:\w+\s+){0,3}(?:services?|gigs?|skills?)\s+(?:on|at|through|via)\s+legiit\b/ },
   { lang: "en", re: /\bsell(?:ing)?\s+(?:my|your)\s+(?:\w+\s+)?services?\s+(?:as\s+(?:a|an)\s+freelancer|online)\b/ },
   { lang: "en", re: /\bhow\s+(?:do|can|should|would)\s+i\s+(?:start\s+|begin\s+)?(?:freelancing|sell(?:ing)?\s+(?:my|on\s+legiit))\b/ },
   { lang: "en", re: /\bsell\s+(?:your|my)\s+(?:skills?|gigs?|talents?)\b/ },
@@ -99,6 +103,9 @@ const RECRUITMENT_PATTERNS: ReadonlyArray<{ lang: string; re: RegExp }> = [
   { lang: "en", re: /\b(?:create|list|post|publish)\s+your\s+first\s+(?:gig|service|offer)\b/ },
   { lang: "en", re: /\blist\s+your\s+services\b/ },
   { lang: "en", re: /\b(?:earn|make)\s+(?:money|income|cash|\$\d)[^.!?\n]{0,40}\b(?:freelanc\w*|selling|on\s+legiit|your\s+skills)\b/ },
+  // What a seller earns ("how much can I earn selling SEO services on Legiit?"): answering it recruits. What a buyer
+  // pays ("how much do SEO freelancers charge on Legiit?") is a buyer question and does not match.
+  { lang: "en", re: /\b(?:how\s+much|what)\s+(?:can|could|do|does|would|will|should)\s+(?:i|you|we|(?:an?\s+)?(?:\w+\s+)?(?:sellers?|freelancers?))\s+(?:earn|make(?!\s+sure))\b[^.!?\n]{0,40}\b(?:selling|on\s+legiit|freelanc\w*|as\s+(?:a|an)\s+(?:seller|freelancer|provider))/ },
   { lang: "en", re: /\b(?:turn|monetize)\s+your\s+(?:skills?|expertise|talent)\s+into\s+(?:income|money|cash|a\s+business)\b/ },
   { lang: "en", re: /\bget\s+paid\s+for\s+your\s+(?:skills?|expertise|talent)\b/ },
   { lang: "en", re: /\bopen\s+(?:your|a)\s+(?:legiit\s+)?(?:shop|store|seller\s+account)\b/ },

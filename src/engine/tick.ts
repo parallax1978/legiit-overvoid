@@ -4,6 +4,7 @@
 import type { Deps } from "./deps";
 import { envClass } from "./deps";
 import { claim, enqueue, reap } from "./jobs";
+import { advanceWorkOrders } from "./work-orders";
 import { all, one } from "../db/pool";
 import { loadChoices, num, numOrNull } from "./choices";
 
@@ -50,12 +51,17 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" = "pulse"): Pro
       const due = s.next_run_at ? new Date(s.next_run_at) : now;
       if (await enqueue(c, { key: `discover:${s.id}:${due.toISOString()}`, class: "discover", payload: { sourceId: s.id, family: s.family, channel: s.channel, accountId: s.account_id }, dueAt: due, fairnessKey: `discover:${s.channel ?? s.family}` })) res.discovery++;
     }
+    // An opportunity's recheck time is a wake time: when one falls due, one selection run is queued, keyed on that due
+    // time, so a row selection leaves unchanged cannot queue runs in a loop.
+    const recheck = await one(c, `select min(next_check_at) as at from ov.opportunities where state in ('detected', 'scored') and next_check_at <= $1`, [now]);
+    if (recheck?.at) await enqueue(c, { key: `select:recheck:${new Date(recheck.at).toISOString()}`, class: "select", payload: { via: "recheck" }, dueAt: now, fairnessKey: "select" });
     // Actions whose time has come get a dispatch job, unique per action and dispatch evaluation: overlapping
     // pulses produce one job, and an action held or deferred earlier gets a fresh job when it is due again.
     const ready = await all(c, `select id, channel, account_id, dispatch_seq from ov.actions where state in ('eligible', 'scheduled', 'deferred') and wake_at <= $1 order by wake_at limit 500`, [now]);
     for (const a of ready) {
       if (await enqueue(c, { key: `dispatch:${a.id}:${a.dispatch_seq}`, class: "dispatch", payload: { actionId: a.id, seq: a.dispatch_seq, channel: a.channel, accountId: a.account_id }, dueAt: now, fairnessKey: `dispatch:${a.channel}` })) res.dispatchSwept++;
     }
+    await advanceWorkOrders(c, now, choices, env);
     const batch = num(choices, "scheduler.claim_batch_size", [], now, env);
     const lease = num(choices, "jobs.lease_seconds", [], now, env);
     const monitorStaleAfter = numOrNull(choices, "monitor.incident_after_seconds", [], now, env);

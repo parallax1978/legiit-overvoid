@@ -12,6 +12,7 @@ import { destinationGroup } from "../../core/measurement";
 import { sha256 } from "../../core/policy/approvals";
 import { canonicalJson } from "../../core/canonical";
 import { openException, resolveException } from "../exceptions";
+import { enqueue } from "../jobs";
 import { backoffSeconds } from "../../core/recovery";
 
 const HOUR = 3_600_000;
@@ -61,6 +62,7 @@ export const destinationCheckHandler: Handler = async (ctx) => {
   const byUrl = new Map(res.items.map((i: any) => [String(i.url), i]));
   let changed = 0;
   let failing = 0;
+  const healed = new Set<string>();
   await ctx.tx("ov_app", async (c) => {
     for (const d of rows) {
       const it: any = byUrl.get(d.url);
@@ -88,11 +90,18 @@ export const destinationCheckHandler: Handler = async (ctx) => {
       const hash = sha256(canonicalJson({ finalUrl: page.finalUrl, title: page.title, mainOffer: page.mainOffer, primaryCtas: page.primaryCtas, inventory: page.inventory }));
       if (hash !== d.render_hash || health.status !== d.status) changed++;
       if (health.status === "failing") failing++;
+      if (health.status === "healthy" && d.status !== "healthy" && !recruits && d.product && (d.destination_class === "buyer" || d.destination_class === "neutral")) healed.add(d.product);
       await c.query(
         `update ov.destinations set final_url = $2, redirect_chain = $3, title = $4, main_offer = $5, primary_ctas = $6, inventory = $7, status = $8, failure = $9, last_rendered_at = $10, render_hash = $11,
            destination_class = case when $12 then 'seller_recruitment' else destination_class end where id = $1`,
         [d.id, page.finalUrl, page.redirectChain, page.title, page.mainOffer, JSON.stringify(page.primaryCtas), page.inventory, health.status, health.failure, now, hash, recruits],
       );
+    }
+    // Work that waits for a healthy page of a product is brought forward when one turns healthy (the time logic sits
+    // in SET, so a concurrent update of the same row cannot skip it).
+    if (healed.size) {
+      const r = await c.query(`update ov.opportunities set next_check_at = least(coalesce(next_check_at, $2), $2) where state in ('detected', 'scored') and meta->'awaitingDestination' ?| $1::text[]`, [[...healed], now]);
+      if (r.rowCount) await enqueue(c, { key: `select:healed:${now.toISOString()}`, class: "select", payload: { via: "destination_healthy" }, dueAt: now, fairnessKey: "select" });
     }
     if (failing) {
       await openException(c, { kind: "destinations_failing", scope: "destinations", summary: `${failing} linked destination(s) failed their rendered check; new work routes to healthy pages with the same intent and URL-level tickets are open.`, tried: ["rendered every destination"], ifNoAnswer: "Work keeps using healthy destinations; link-free work is unaffected.", smallestFix: "Legiit developers fix the pages listed in the tickets." });

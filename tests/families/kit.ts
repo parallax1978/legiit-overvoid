@@ -24,6 +24,39 @@ import type { FamilyId, FindingDraft } from "../../src/families/types";
 import { resolveSession, type WebSession } from "../../src/web/session";
 import * as write from "../../src/web/dashboard/write";
 import { enqueue } from "../../src/engine/jobs";
+import { randomBytes } from "node:crypto";
+import { siteAdapter } from "../../src/providers/site";
+import { provideSitePort } from "../../src/site/port";
+import { readSiteConfig } from "../../src/site/config";
+import { GET as siteApiGET, POST as siteApiPOST, PUT as siteApiPUT } from "../../src/app/api/site/v1/[...path]/route";
+import { GET as sitePubGET, HEAD as sitePubHEAD } from "../../src/app/site/[[...path]]/route";
+import { MemoryMediaStore } from "../../src/media/store";
+
+/** Overvoid's marketing host in a case that uses the real site (a Legiit-branded host, as DNS would set it). */
+export const SITE_ORIGIN = "https://tools.legiit.test";
+const SITE_API_HOST = "site.emulator.local";
+const BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/**
+ * The network as the site connector sees it in a case with `site: true`: the site API and the marketing host are this
+ * deployment's own route handlers (as in production, where they are the same app), called in-process.
+ */
+async function siteNetwork(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const req = new Request(input, init);
+  const u = new URL(req.url);
+  const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.text();
+  if (u.host === SITE_API_HOST) {
+    const r = new Request(req.url, { method: req.method, headers: req.headers, body });
+    const c = { params: Promise.resolve({ path: u.pathname.split("/").filter(Boolean).map(decodeURIComponent) }) };
+    return req.method === "GET" ? siteApiGET(r, c) : req.method === "POST" ? siteApiPOST(r, c) : siteApiPUT(r, c);
+  }
+  if (`${u.protocol}//${u.host}` !== SITE_ORIGIN) return new Response("no network in tests", { status: 599 });
+  const headers = new Headers(req.headers);
+  headers.set("host", u.host);
+  const r = new Request(req.url, { method: req.method, headers });
+  const c = { params: Promise.resolve({ path: u.pathname.split("/").filter(Boolean) }) };
+  return req.method === "HEAD" ? sitePubHEAD(r, c) : sitePubGET(r, c);
+}
 
 const HOUR = 3600;
 
@@ -104,10 +137,16 @@ export interface FamilyWorld {
   /** Changes the provider refused because the live asset had moved on. */
   refused: Array<{ op: string; key: string; reason: string; at: string }>;
   pushInbound(op: string, item: DiscoveryItem): void;
+  /** A visit to Overvoid's marketing host (cases with `site: true`), as a browser would make it. */
+  visit(path: string, userAgent?: string): Promise<Response>;
   account(id: string, channel: string, ops: string[], identity?: "legiit" | "chris_personal"): Promise<void>;
   choice(key: ChoiceKey, scope: string, value: unknown): Promise<void>;
   /** A Legiit destination in the directory, and what its rendered check will read (unless `render` is false). */
-  destination(d: { url: string; product: string | null; group?: string; cls?: string; status?: string; title?: string; mainOffer?: string; ctas?: Array<{ text: string; href: string }>; navLinks?: Array<{ text: string; href: string }>; finalUrl?: string; redirectChain?: string[]; inventory?: { count: number | null; empty: boolean | null }; render?: boolean }): Promise<void>;
+  destination(d: { url: string; product: string | null; group?: string; cls?: string; status?: string; title?: string; mainOffer?: string; ctas?: Array<{ text: string; href: string }>; navLinks?: Array<{ text: string; href: string }>; finalUrl?: string; redirectChain?: string[]; inventory?: { count: number | null; empty: boolean | null }; soft404?: boolean; loginGated?: boolean; appShellEmpty?: boolean; render?: boolean }): Promise<void>;
+  /** What the next rendered check of a destination will read from now on (the page changed on Legiit's side). */
+  rerender(url: string, patch: Record<string, unknown>): void;
+  /** Overvoid's site as earlier work left it (cases with `site: true`): a write through the real site connector. */
+  site(operation: "site.pages.publish" | "site.pages.update" | "site.redirects.set", accountId: string, payload: Record<string, unknown>, key: string): Promise<unknown>;
   fact(key: string, statement: string): Promise<void>;
   /** An active lesson from earlier verified results, preferring one arm of a variant dimension (rollout share 1). */
   lesson(scope: string, dimension: string, arm: string | boolean, statement: string): Promise<void>;
@@ -122,17 +161,46 @@ export interface FamilyWorld {
 }
 
 const open: FamilyWorld[] = [];
+const sitePorts: boolean[] = [];
 afterEach(async () => {
   for (const w of open.splice(0)) await w.h.close();
+  if (sitePorts.splice(0).length) provideSitePort(null);
 });
 
 const RANDOM_TIMES = { start: "2027-01-04T12:00:00Z" };
 
-export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string; specs?: OperationSpec[] } = {}): Promise<FamilyWorld> {
+/**
+ * `site: true` runs Overvoid's own marketing site for real (families 07 and 08): its operations go through the site
+ * connector to the site's own route handlers and database tables, so a page published here is live on the marketing
+ * host and later changes bind to its real state. Writes are still recorded in the ledger.
+ */
+export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string; specs?: OperationSpec[]; site?: boolean; media?: boolean } = {}): Promise<FamilyWorld> {
   let clock: () => Date = () => new Date(opts.start ?? RANDOM_TIMES.start);
   const dbl = channelDouble(() => clock(), opts.specs ?? []);
-  const h = await harness({ adapters: [dbl.adapter], handlers: coreHandlers, model: createModelDouble(opts.model ?? {}), certify: true, start: opts.start });
+  // Site account keys are made per run (never fixtures): the site API accepts exactly the key stored for the account.
+  const siteKeys = new Map<string, string>();
+  const recordedSite: ProviderAdapter = {
+    ...siteAdapter,
+    async execute(ctx, input) {
+      const r = await siteAdapter.execute(ctx, input);
+      if (r.outcome === "submitted") dbl.writes.push({ op: input.operation, channel: "overvoid_site", accountId: input.accountId, key: input.actionKey, payload: input.payload, externalId: r.externalId, at: clock().toISOString() });
+      return r;
+    },
+  };
+  const h = await harness({
+    adapters: opts.site ? [dbl.adapter, recordedSite] : [dbl.adapter], handlers: coreHandlers, model: createModelDouble(opts.model ?? {}), certify: true, start: opts.start,
+    // `media: true`: rendered images go to an in-memory media store (no video tooling), as a configured store would.
+    ...(opts.media ? { media: { store: new MemoryMediaStore(), ffmpeg: null } } : {}),
+    ...(opts.site ? { fetch: siteNetwork, credential: async (id: string) => siteKeys.get(id) ?? "test-token" } : {}),
+  });
   clock = h.clock.now;
+  if (opts.site) {
+    const config = readSiteConfig({ OV_SITE_ORIGIN: SITE_ORIGIN, OV_PUBLIC_URL: "https://ov.example.test" });
+    // Variant assignment: the first visit of each pair sees the control, the second the variant.
+    let flip = 0;
+    provideSitePort(async () => ({ db: h.deps.db, now: () => h.clock.now(), config, credential: (id) => h.deps.providerCtx.credential(id), random: () => (flip++ % 2 ? 0.01 : 0.99), log: () => undefined }));
+    sitePorts.push(true);
+  }
   const users = new Map<string, string>();
   const userFor = async (role: string) => {
     if (users.has(role)) return users.get(role)!;
@@ -148,8 +216,10 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     live: dbl.live,
     refused: dbl.refused,
     pushInbound: dbl.push,
+    visit: (path, userAgent = BROWSER) => siteNetwork(`${SITE_ORIGIN}${path}`, { headers: { "user-agent": userAgent, accept: "text/html" } }),
     async account(id, channel, ops, identity = "legiit") {
-      await fixtureAccount(h.t.su, id, identity, channel, "double", ops);
+      if (channel === "overvoid_site") siteKeys.set(id, randomBytes(24).toString("hex"));
+      await fixtureAccount(h.t.su, id, identity, channel, channel === "overvoid_site" && opts.site ? "site" : "double", ops);
     },
     async choice(key, scope, value) {
       await h.deps.db.tx("ov_learning", (c) =>
@@ -162,11 +232,20 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     },
     async destination(d) {
       const ctas = d.ctas ?? [{ text: "Hire now", href: d.url }];
-      if (d.render !== false) dbl.pages.set(d.url, { finalUrl: d.finalUrl ?? d.url, redirectChain: d.redirectChain ?? [], title: d.title ?? "Hire SEO freelancers", mainOffer: d.mainOffer ?? "SEO services you can order today", primaryCtas: ctas, navLinks: d.navLinks ?? [], inventory: d.inventory ?? { count: 24, empty: false } });
+      if (d.render !== false) dbl.pages.set(d.url, { finalUrl: d.finalUrl ?? d.url, redirectChain: d.redirectChain ?? [], title: d.title ?? "Hire SEO freelancers", mainOffer: d.mainOffer ?? "SEO services you can order today", primaryCtas: ctas, navLinks: d.navLinks ?? [], inventory: d.inventory ?? { count: 24, empty: false }, soft404: !!d.soft404, loginGated: !!d.loginGated, appShellEmpty: !!d.appShellEmpty });
       await h.su(
         `insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, primary_ctas, redirect_chain, last_rendered_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         [d.url, d.finalUrl ?? d.url, d.cls ?? "buyer", d.group ?? "legiit_com", d.product, d.status ?? "healthy", d.title ?? "Hire SEO freelancers", d.mainOffer ?? "SEO services you can order today", JSON.stringify(ctas), d.redirectChain ?? [], h.clock.now()],
       );
+    },
+    rerender(url, patch) {
+      dbl.pages.set(url, { ...dbl.pages.get(url), ...patch });
+    },
+    async site(operation, accountId, payload, key) {
+      if (!opts.site) throw new Error("w.site needs familyWorld({ site: true })");
+      const r = await siteAdapter.execute(h.deps.providerCtx, { operation, accountId, externalAccountId: `ext-${accountId}`, actionKey: key, payload });
+      if (r.outcome !== "submitted") throw new Error(`site setup ${operation} failed: ${JSON.stringify(r)}`);
+      return r;
     },
     async fact(key, statement) {
       await h.su(`insert into ov.facts (key, value, status, sources, verified_at) values ($1, $2, 'verified', $3, $4) on conflict (key) do nothing`, [key, { statement }, JSON.stringify([{ url: "https://legiit.com/about", readAt: "2026-12-19" }]), h.clock.now()]);
