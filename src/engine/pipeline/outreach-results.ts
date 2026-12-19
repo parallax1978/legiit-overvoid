@@ -4,7 +4,8 @@
  * - reply: a person answered this touch (the first reply after it and before the next touch to the same address).
  *   Auto-replies do not count; an opt-out or complaint is a reply that is counted as such, not as interest.
  * - complaints: that reply was a complaint.
- * - placement_found: the page the outreach was about (or a page on the same site the person pointed to in the thread)
+ * - placement_found: the page the outreach was about (or a page on the same site the person pointed to in the thread;
+ *   for a press request, which has no page of its own, any page the journalist pointed to)
  *   was fetched and links to Legiit, or shows the requested item: its title, or a sentence of it as sent (a quote
  *   published without a link is a placement, counted as awareness and never as a visit). A page that could not be
  *   read leaves the reading unknown, never zero.
@@ -39,9 +40,12 @@ const hostOf = (u: string): string | null => {
 const siteOf = (host: string) => host.replace(/^www\./, "");
 
 const norm = (s: string) => s.toLowerCase().replace(/[\u2018\u2019\u201c\u201d"']/g, "").replace(/\s+/g, " ").trim();
-/** Sentences of the item long enough (eight words or more) that finding one verbatim on a page is not a coincidence. */
+/**
+ * Sentences of the item long enough (eight words or more) that finding one verbatim on a page is not a coincidence;
+ * the closing punctuation is left off, since a publication often quotes a sentence mid-paragraph ("...buy," said).
+ */
 export function distinctiveSentences(body: string | null | undefined): string[] {
-  return String(body ?? "").split(/(?<=[.!?])\s+|\n+/).map(norm).filter((x) => x.split(" ").length >= 8);
+  return String(body ?? "").split(/(?<=[.!?])\s+|\n+/).map((x) => norm(x).replace(/[.!?,;:]+$/, "")).filter((x) => x.split(" ").length >= 8);
 }
 
 export function placementIn(items: DiscoveryItem[], urls: string[], item: { title?: string | null; body?: string | null } | null): boolean | null {
@@ -89,10 +93,18 @@ export async function outreachReadings(ctx: JobCtx, a: { id: string; kind: strin
   if (declared.has("complaints")) out.push({ metric: "complaints", value: human.some((r) => r.cls === "complaint") ? 1 : 0, source: "inbound.classified" });
 
   if (declared.has("placement_found")) {
-    const page = typeof a.wo_meta?.pageUrl === "string" ? a.wo_meta.pageUrl : null;
+    const page = typeof a.wo_meta?.pageUrl === "string" && /^https?:\/\//i.test(a.wo_meta.pageUrl) ? a.wo_meta.pageUrl : null;
     const site = page ? hostOf(page) : null;
-    // URLs the person sent in the thread, on the same site as the page the outreach was about (never another host).
-    const pointed = site ? facts.replies.flatMap((r) => String(r.body ?? "").match(URL_IN_TEXT) ?? []).map((u) => u.replace(/[.,;:!?]+$/, "")).filter((u) => { const h = hostOf(u); return !!h && (siteOf(h) === siteOf(site) || h.endsWith(`.${siteOf(site)}`)); }) : [];
+    // URLs the person sent in the thread: on the same site as the page the outreach was about; where it was about no
+    // web page (a press request answered by email), any page they pointed to. The read itself is a public fetch.
+    const pointed = facts.replies
+      .flatMap((r) => String(r.body ?? "").match(URL_IN_TEXT) ?? [])
+      .map((u) => u.replace(/[.,;:!?]+$/, ""))
+      .filter((u) => {
+        const h = hostOf(u);
+        if (!h) return false;
+        return site ? siteOf(h) === siteOf(site) || h.endsWith(`.${siteOf(site)}`) : true;
+      });
     const urls = [...new Set([...(page ? [page] : []), ...pointed])].slice(0, 5);
     const fetch = deps.providers.op("web.page.fetch");
     let value: number | null = null;

@@ -142,6 +142,9 @@ function hoursLeft(c: Candidate): number {
 function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
   if (d.actionKind === "newsletter" || d.actionKind === "return_campaign") return `newsletter:${d.accountId}:${d.audience.segment ?? "all"}`;
   if (d.actionKind === "cold_outreach") return `outreach:${d.accountId}`;
+  // An answer sent privately to a person's own request (a journalist's call for quotes) is neither a new post nor cold
+  // contact: it draws on no posting or outreach ceiling, and each one waits for review A, so people set the pace.
+  if (d.actionKind === "requested_item" && d.channel === "outreach") return `respond:${d.accountId}`;
   if (d.actionKind === "paid_launch") return `paid:${d.accountId}`;
   if (d.actionKind === "internal" || o.work_kind === "ticket") return `internal:${o.family}`;
   // A change to something already published is not a new post: it draws on no posting ceiling. Its only limit is
@@ -155,7 +158,7 @@ function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
 async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<{ slots: number; reason?: string }> {
   const [kind, account, ...restParts] = pool.split(":");
   const rest = restParts.join(":");
-  if (kind === "internal") return { slots: 1000 };
+  if (kind === "internal" || kind === "respond") return { slots: 1000 };
   if (kind === "modify" || kind === "modify_after") {
     const states = kind === "modify_after" ? ["queued", "producing", "checking", "repairing", "eligible", "scheduled", "measuring"] : ["queued", "producing", "checking", "repairing", "eligible", "scheduled"];
     const open = Number((await one(c,

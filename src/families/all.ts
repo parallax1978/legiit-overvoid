@@ -391,6 +391,8 @@ const F14 = fam({
 });
 
 // 15–17, 19: outreach families share the prospect source and plan cold outreach on the sending account.
+// A partner candidate's angle carries the programme the page invites us into, so the intake seller gate reads what
+// the partnership would be: a "partner" programme that recruits people to sell is retired before scoring.
 function outreachFamily(id: "15-outreach" | "16-digital-pr" | "17-partnerships" | "19-creators", name: string, kinds: string[], triggers: string[], successEvent: string, sourceKinds: FamilyModule["sourceKinds"]): FamilyModule {
   return fam({
     id, name, sourceKinds, triggers, successEvent,
@@ -399,17 +401,17 @@ function outreachFamily(id: "15-outreach" | "16-digital-pr" | "17-partnerships" 
       ...fs
         .filter((f) => kinds.includes(f.kind) && f.kind !== "press_request")
         .filter((f) => f.meta?.contact && f.meta?.eligibility?.status === "eligible")
-        .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: id, origin: "prospects", workKind: "cold_outreach", windowHours: 24 * 21, angle: (x) => x.summary, mentionTarget: f.url }), meta: { contact: f.meta.contact, contactName: f.meta?.title ?? null, pageUrl: f.url, eligibility: f.meta.eligibility, sequenceKind: id === "16-digital-pr" ? "pr" : id === "17-partnerships" ? "partner" : id === "19-creators" ? "creator" : "cold_outreach" } })),
+        .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: id, origin: "prospects", workKind: "cold_outreach", windowHours: 24 * 21, angle: (x) => (x.kind === "partner_candidate" && x.meta?.partnerExcerpt ? `${x.summary}. Their programme: ${x.meta.partnerExcerpt}` : x.summary), mentionTarget: f.url }), meta: { contact: f.meta.contact, contactName: f.meta?.title ?? null, pageUrl: f.url, eligibility: f.meta.eligibility, sequenceKind: id === "16-digital-pr" ? "pr" : id === "17-partnerships" ? "partner" : id === "19-creators" ? "creator" : "cold_outreach" } })),
       // A journalist's request is answered as a requested item (held for review A): drafted from verified material,
       // sent only to the platform's allowlisted reply address, and only where the platform's AI-pitch rule is recorded
       // as allowing it (PRESS_REQUESTS).
       ...(kinds.includes("press_request") ? fs : [])
         .filter((f) => f.kind === "press_request" && f.meta?.contact && f.meta?.contactBasis === "requested" && f.meta?.aiPitches === "allowed")
-        .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: id, origin: "press", workKind: "requested_item", windowHours: 48, angle: (x) => x.summary }), meta: { contact: f.meta.contact, pageUrl: f.url, requestedItem: "quote", requestedTopic: f.summary, conversationId: `press:${f.id}`, platform: f.meta?.platform ?? null } })),
+        .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: id, origin: "press", workKind: "requested_item", windowHours: 48, angle: (x) => x.summary }), meta: { contact: f.meta.contact, pageUrl: f.url, requestedItem: "quote", requestedTopic: f.summary, decisionItemKey: `press:${f.id}`, threadId: f.meta?.threadId ?? null, subject: f.meta?.subject ? `Re: ${String(f.meta.subject).replace(/^re:\s*/i, "")}` : null, platform: f.meta?.platform ?? null } })),
     ],
     plan: (ctx, opp) =>
       opp.work_kind === "requested_item"
-        ? planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "requested_item", metrics: ["reply", "placement_found"] }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact) }], conversationId: String(opp.meta?.conversationId), meta: { ...w.meta, requestedItem: opp.meta?.requestedItem, requestedTopic: opp.meta?.requestedTopic, conversationId: opp.meta?.conversationId, pageUrl: opp.meta?.pageUrl } }))
+        ? planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "requested_item", metrics: ["reply", "placement_found"] }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact) }], meta: { ...w.meta, requestedItem: opp.meta?.requestedItem, requestedTopic: opp.meta?.requestedTopic, decisionItemKey: opp.meta?.decisionItemKey, threadId: opp.meta?.threadId ?? null, subject: opp.meta?.subject ?? null, pageUrl: opp.meta?.pageUrl } }))
         : planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["reply", "placement_found", "bounces", "complaints"] }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact) }], meta: { ...w.meta, sequenceKind: opp.meta?.sequenceKind, pageUrl: opp.meta?.pageUrl, eligibility: opp.meta?.eligibility ?? null } })),
   });
 }

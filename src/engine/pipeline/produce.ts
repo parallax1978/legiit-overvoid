@@ -141,16 +141,41 @@ export const produceHandler: Handler = async (ctx) => {
       // A reply or requested item: drafted from the typed classification (never the raw reply), held at dispatch.
       const cls = wo.meta?.classification ?? {};
       let item: { kind: string; title: string; body: string } | null = null;
+      let idef: Array<{ code: string; detail: string }> = [];
       if (wo.meta?.requestedItem) {
         const itemBrief = { angle: wo.meta?.requestedTopic ?? wo.angle, channel: wo.channel, form: String(wo.meta.requestedItem), language: (cls.language ?? "en").slice(0, 2), locale: null, facts, destinationUrl: null, cta: "none" as const, maxChars: null, voice, recipientName: wo.meta?.counterpartName ?? null, requestedItem: String(wo.meta.requestedItem), hook: null };
-        const itemRun = await runRole(deps, "copywriter", { brief: itemBrief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        let itemRun = await runRole(deps, "copywriter", { brief: itemBrief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        // The requested item is checked like any original work (numbers and claims only from verified facts, no
+        // expired offer) and repaired from its defects while repairs make progress; what remains blocks the reply.
+        const itemDefects = (o: typeof itemRun.output, own: typeof itemRun.defects) => {
+          const fields = creativeFields({ title: o.title ?? undefined, text: o.text });
+          return [...own, ...claimDefects(fields, factValues), ...offerDefects(fields, factValues, now)];
+        };
+        idef = itemDefects(itemRun.output, itemRun.defects);
+        for (let n = 0; idef.length && n < maxRepairs; n++) {
+          const before = idef.length;
+          for (const d of idef) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: `item: ${d.detail}` });
+          itemRun = await runRole(deps, "copywriter", { brief: itemBrief, repair: idef }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+          idef = itemDefects(itemRun.output, itemRun.defects);
+          if (idef.length >= before) break;
+        }
         item = { kind: String(wo.meta.requestedItem), title: itemRun.output.title ?? String(wo.meta.requestedTopic ?? wo.meta.requestedItem), body: itemRun.output.text };
         // The item's text is kept with the version, so a later read can recognise it where the recipient publishes it.
         attachments = [{ id: `item:${wo.id}`, hash: contentHashOf({ title: item.title, body: item.body }), kind: item.kind, title: item.title, body: item.body }];
       }
       // A reply links a buyer destination only when its work order planned one (a community that bans promotion has none).
       destination = wo.variant?.link === false ? null : wo.destination_url ? trackedUrl(wo.destination_url, wo) : null;
-      const resp = await runRole(deps, "responder", { classification: cls, conversation: { channel: wo.channel, counterpartName: wo.meta?.counterpartName ?? null, ourPitchSummary: String(wo.meta?.ourPitchSummary ?? "").slice(0, 600) }, facts, item, destinationUrl: destination }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      const respIn = { classification: cls, conversation: { channel: wo.channel, counterpartName: wo.meta?.counterpartName ?? null, ourPitchSummary: String(wo.meta?.ourPitchSummary ?? "").slice(0, 600) }, facts, item, destinationUrl: destination };
+      let resp = await runRole(deps, "responder", respIn, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      // Targeted repair of the reply's own defects (an invented number, for example) while repairs make progress.
+      // A drafted fee acceptance is not repaired away: it stays a defect and the reply is blocked.
+      for (let n = 0; resp.defects.length && n < maxRepairs && !resp.output.acceptsFee; n++) {
+        const before = resp.defects.length;
+        for (const d of resp.defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
+        resp = await runRole(deps, "responder", { ...respIn, repair: resp.defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        if (resp.defects.length >= before) break;
+      }
+      if (item && idef.length) resp = { ...resp, defects: [...resp.defects, ...idef.map((d) => ({ code: d.code, detail: `item: ${d.detail}` }))] };
       copy = resp;
       responderFlags = { proposesChris: resp.output.proposesChris, acceptsFee: resp.output.acceptsFee };
       strat = { output: { angle: wo.angle, objective: wo.objective ?? "awareness", cta: destination ? "learn_more" : "reply" }, runId: null, certHash: null };
@@ -216,6 +241,12 @@ export const produceHandler: Handler = async (ctx) => {
         content = { ...content, text: `${content.text}\n\n${wo.meta.pitch.split("\n").map((l: string) => `> ${l}`).join("\n")}` };
       }
       if (footer.length) content = { ...content, text: `${content.text}\n\n${footer.join("\n")}` };
+      // An item a person asked for and that is written whole here (a journalist's quote) is recorded as the item, so
+      // its approval covers it and a later read can recognise it where it is published.
+      if (wo.action_kind === "requested_item" && wo.meta?.requestedItem) {
+        const title = content.title ?? String(wo.meta.requestedTopic ?? wo.meta.requestedItem);
+        attachments = [{ id: `item:${wo.id}`, hash: contentHashOf({ title, body: content.text }), kind: String(wo.meta.requestedItem), title, body: content.text }];
+      }
       // Rendered media (src/media), attached before the quality passes so they read the text on it.
       const onImage = (fields: Record<string, string>) => claimDefects(fields, factValues);
       const layoutArm = typeof variant.layout === "string" ? (variant.layout as "list" | "checklist" | "title" | "stat") : undefined;

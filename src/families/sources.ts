@@ -96,7 +96,8 @@ export const PRESS_REQUESTS: SourceKindDef = {
       ...d,
       kind: "press_request",
       freshUntil,
-      meta: { ...d.meta, contact, contactBasis: contact ? "requested" : null, aiPitches, platform: src.config.platform?.name ?? null, platformRule: src.config.platform ? { source: src.config.platform.source ?? null, readAt: src.config.platform.readAt ?? null } : null, deadlineText },
+      // The answer goes back in the request's own thread, to the one allowlisted reply address.
+      meta: { ...d.meta, contact, contactBasis: contact ? "requested" : null, aiPitches, platform: src.config.platform?.name ?? null, platformRule: src.config.platform ? { source: src.config.platform.source ?? null, readAt: src.config.platform.readAt ?? null } : null, deadlineText, threadId: item.meta?.threadId ?? null, subject: item.meta?.subject ?? null },
     };
   },
 };
@@ -288,6 +289,34 @@ export const PODCAST_SHOWS: SourceKindDef = {
     }),
 };
 
+/**
+ * The buyer audiences a partner page says it serves, from its own words: agencies, small businesses, marketers,
+ * e-commerce stores, startups and the services Legiit's buyers hire for. Each term is quoted from the page.
+ */
+const AUDIENCE_TERMS: Array<[string, RegExp]> = [
+  ["agencies", /\b(?:marketing |digital |seo |creative )?agenc(?:y|ies)\b/i],
+  ["small businesses", /\bsmall (?:and medium[- ]sized )?business(?:es)?\b|\bsmbs?\b/i],
+  ["marketers", /\bmarketers?\b|\bmarketing teams?\b/i],
+  ["e-commerce stores", /\be-?commerce\b|\bonline stores?\b|\bshopify\b/i],
+  ["startups", /\bstart-?ups?\b|\bfounders?\b/i],
+  ["SEO", /\bseo\b|\bsearch engine optimi[sz]ation\b/i],
+];
+export function audienceOverlap(text: string): { terms: string[]; quote: string } {
+  const terms: string[] = [];
+  let quote = "";
+  for (const [name, re] of AUDIENCE_TERMS) {
+    const m = re.exec(text);
+    if (!m) continue;
+    terms.push(name);
+    if (!quote) {
+      const start = Math.max(text.lastIndexOf(".", m.index) + 1, 0);
+      const end = text.indexOf(".", m.index);
+      quote = text.slice(start, end < 0 ? text.length : end + 1).trim().slice(0, 240);
+    }
+  }
+  return { terms, quote };
+}
+
 export const WEB_PROSPECTS: SourceKindDef = {
   id: "web.prospects", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }),
   toFindings: (items, src) =>
@@ -302,6 +331,12 @@ export const WEB_PROSPECTS: SourceKindDef = {
       const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: it.text, relevantToRecipientsWork: true }) : null;
       const base = { url: it.url, observedAt: it.observedAt, products: [] as string[], meta: { contact, contactBasis: eligibility?.status ?? null, eligibility, title: it.meta?.title ?? null, country: eligibility?.country ?? null } };
       if (oldHost) return [f({ ...base, kind: "dead_link_old_host", summary: `${it.meta?.title ?? it.url} links to an old Legiit address`, quote: oldHost, evidenceStrength: 0.85, freshHours: null, dedupeKey: `${src.id}:dead:${it.url}` })];
+      // A partner programme (the page's purpose, ahead of any mention of Legiit on it): a candidate only where the page
+      // itself shows the audience it serves overlaps Legiit's buyers (quoted), never on the programme alone.
+      if (it.meta?.acceptsPartners) {
+        const overlap = audienceOverlap(it.text);
+        if (overlap.terms.length) return [f({ ...base, kind: "partner_candidate", summary: `${it.meta?.title ?? it.url} invites partners and serves ${overlap.terms.join(", ")}`, quote: `${String(it.meta?.partnerExcerpt ?? "").slice(0, 200)} ${overlap.quote}`.trim().slice(0, 400), evidenceStrength: Math.min(0.85, 0.55 + 0.1 * overlap.terms.length), freshHours: null, meta: { ...base.meta, overlapTerms: overlap.terms, partnerExcerpt: it.meta?.partnerExcerpt ?? null }, dedupeKey: `${src.id}:partner:${it.url}` })];
+      }
       if (/\blegiit\b/.test(text) && !legiitLink) return [f({ ...base, kind: "unlinked_mention", summary: `${it.meta?.title ?? it.url} mentions Legiit without a link`, quote: (/[^.]*\blegiit\b[^.]*\./i.exec(it.text)?.[0] ?? "Legiit").slice(0, 300), evidenceStrength: 0.8, freshHours: null, dedupeKey: `${src.id}:mention:${it.url}` })];
       if (it.meta?.isResourceList && !legiitLink) return [f({ ...base, kind: "resource_page_omits_legiit", summary: `${it.meta?.title ?? it.url} lists resources in Legiit's categories without Legiit`, quote: String(it.meta?.listExcerpt ?? it.text.slice(0, 300)), evidenceStrength: 0.7, freshHours: null, dedupeKey: `${src.id}:resource:${it.url}` })];
       if (it.meta?.acceptsContributions) return [f({ ...base, kind: "contribution_invitation", summary: `${it.meta?.title ?? it.url} invites contributions`, quote: String(it.meta?.invitationExcerpt ?? "").slice(0, 300), evidenceStrength: 0.65, freshHours: null, dedupeKey: `${src.id}:contrib:${it.url}` })];

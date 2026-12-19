@@ -176,15 +176,21 @@ const ResponderIn = z.object({
   item: z.object({ kind: z.string(), title: z.string(), body: z.string() }).nullable(),
   /** The tracked buyer destination the answer may link, or null when the community bans promotion or none fits. */
   destinationUrl: z.string().url().nullable().optional(),
+  /** Defects of the previous draft to fix exactly, keeping the valid parts. */
+  repair: z.array(z.object({ code: z.string(), detail: z.string() })).optional(),
 });
 const ResponderOut = z.object({ text: z.string().min(1).max(5000), attachesItem: z.boolean(), proposesChris: z.boolean(), acceptsFee: z.boolean() });
 
 const urlRe = /\bhttps?:\/\/[^\s)]+/gi;
 
-function claimsOnlyFromFacts(text: string, facts: Array<{ statement: string }>): Array<{ code: string; detail: string }> {
-  // Numbers in the copy must appear in a verified fact (no invented counts, prices or results).
+/**
+ * Numbers in the copy must appear in a verified fact (no invented counts, prices or results). `alsoFrom` names other
+ * texts whose numbers may be restated: for a reply, the item already checked against the facts, and the figures the
+ * person wrote themselves (a quoted fee is theirs to state, not a claim of ours).
+ */
+function claimsOnlyFromFacts(text: string, facts: Array<{ statement: string }>, alsoFrom: string[] = []): Array<{ code: string; detail: string }> {
   const norm = (n: string) => n.replace(/[,+]/g, "").replace(/\.+$/, "");
-  const allowed = new Set(facts.flatMap((f) => f.statement.match(/\d[\d,.]*/g) ?? []).map(norm));
+  const allowed = new Set([...facts.map((f) => f.statement), ...alsoFrom].flatMap((t) => t.match(/\d[\d,.]*/g) ?? []).map(norm));
   const out: Array<{ code: string; detail: string }> = [];
   // URLs are checked separately; their digits are not claims.
   for (const n of text.replace(urlRe, " ").match(/\d[\d,.]*\+?/g) ?? []) {
@@ -297,9 +303,16 @@ export const ROLE_SPECS = {
       "Never accept a fee, commit money, promise a date, or propose Chris as a guest unless the brief explicitly carries an approved pitch. A neutral acknowledgement of a fee says the request is being considered.",
       "Never invite anyone to sell or freelance on Legiit.",
       "When a destination URL is given, link it once, exactly as given, where it helps the person; when none is given, include no link.",
+      "State no number, result, statistic or endorsement that is not in the verified facts, the requested item or the person's own message.",
+      "When repair defects are given, fix exactly those and keep the valid parts.",
     ].join("\n"),
     input: ResponderIn, output: ResponderOut, validatorsVersion: "responder/2", timeLimitSeconds: 60, qualityBar: {},
-    validate: (o: z.infer<typeof ResponderOut>) => (o.acceptsFee ? [{ code: "accepts_fee", detail: "a drafted reply may not accept a fee" }] : []),
+    validate: (o: z.infer<typeof ResponderOut>, i: z.infer<typeof ResponderIn>) => {
+      const d: Array<{ code: string; detail: string }> = o.acceptsFee ? [{ code: "accepts_fee", detail: "a drafted reply may not accept a fee" }] : [];
+      const theirs = [i.classification.summary, i.classification.fee ? String(i.classification.fee.amountMinor / 100) : ""];
+      d.push(...claimsOnlyFromFacts(o.text, i.facts, [i.item?.title ?? "", i.item?.body ?? "", i.conversation.ourPitchSummary, ...theirs]));
+      return d;
+    },
   },
 } as const satisfies Record<string, RoleSpec>;
 

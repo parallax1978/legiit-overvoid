@@ -13,7 +13,7 @@ describe("placement of an outreach item (plan section 3, outreach)", () => {
   });
   it("is found by a sentence of the item as sent, without a link (a quote published link-free)", () => {
     const text = `Experts agree. \u201cAgencies that outsource audits should ask for a sample report before they buy anything,\u201d says the Legiit team.`;
-    expect(placementIn([page(URL, text.replace(",\u201d", ".\u201d"))], [URL], QUOTE)).toBe(true);
+    expect(placementIn([page(URL, text)], [URL], QUOTE)).toBe(true);
   });
   it("is found by the item's title", () => {
     expect(placementIn([page(URL, "Read our guide: Quote on outsourcing SEO audits, updated.")], [URL], QUOTE)).toBe(true);
@@ -26,6 +26,6 @@ describe("placement of an outreach item (plan section 3, outreach)", () => {
     expect(placementIn([page("https://other.example/", "x")], [URL], QUOTE)).toBeNull();
   });
   it("uses only sentences long enough not to match by coincidence", () => {
-    expect(distinctiveSentences(QUOTE.body)).toEqual(["agencies that outsource audits should ask for a sample report before they buy anything."]);
+    expect(distinctiveSentences(QUOTE.body)).toEqual(["agencies that outsource audits should ask for a sample report before they buy anything"]);
   });
 });

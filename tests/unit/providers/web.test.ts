@@ -36,6 +36,11 @@ const BLOG_PAGE = `<!doctype html><html><head><title>Growth Blog: Write for us</
 <p>We have hired through Legiit before and liked it.</p>
 </body></html>`;
 
+const PARTNER = "reportingtool.example.com";
+const PARTNER_PAGE = `<!doctype html><html><head><title>Partner with Reportly</title></head><body>
+<h1>Become a partner</h1><p>Reportly helps marketing agencies send client SEO reports. Join our partner program for co-marketing and referrals.</p>
+<p>Partnership inquiries: <a href="mailto:partners@reportingtool.example.com">partners@reportingtool.example.com</a></p>
+</body></html>`;
 const SHOW = "agencyshow.example.com";
 const SHOW_PAGE = `<!doctype html><html><head><title>The Agency Operators Podcast: be a guest</title></head><body>
 <h1>Be a guest on the show</h1><p>The Agency Operators Podcast is now booking guests for next season. Episodes cover hiring, pricing and fulfilment.</p>
@@ -57,6 +62,9 @@ beforeEach(() => {
   web.site(SHOW);
   router.register(SHOW, web.handle);
   web.page(`https://${SHOW}/guests`, SHOW_PAGE);
+  web.site(PARTNER);
+  router.register(PARTNER, web.handle);
+  web.page(`https://${PARTNER}/partners`, PARTNER_PAGE);
   web.site(SHORT);
   web.page(`https://${SHORT}/x`, { redirect: "http://169.254.169.254/latest/meta-data/", status: 302 });
   web.page(`https://${SHORT}/loop`, { redirect: "/loop2" });
@@ -105,6 +113,13 @@ describe("web.page.fetch", () => {
     expect(r.items[0]!.meta).toMatchObject({ acceptsGuests: true, contact: "bookings@agencyshow.example.com", contactType: "email" });
     expect(String(r.items[0]!.meta!.guestInvitationExcerpt)).toMatch(/now booking guests/);
     expect(r.items[1]!.meta).toMatchObject({ acceptsGuests: false, acceptsContributions: true });
+  });
+
+  it("finds a page that invites partners, apart from pages that do not", async () => {
+    const r = await read({ urls: [`https://${PARTNER}/partners`, `https://${BLOG}/write-for-us`] });
+    expect(r.items[0]!.meta).toMatchObject({ acceptsPartners: true, contact: "partners@reportingtool.example.com", contactType: "email" });
+    expect(String(r.items[0]!.meta!.partnerExcerpt)).toMatch(/Become a partner|partner program/);
+    expect(r.items[1]!.meta).toMatchObject({ acceptsPartners: false, partnerExcerpt: null });
   });
 
   it("follows redirects by hand and checks every hop", async () => {

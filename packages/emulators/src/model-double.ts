@@ -258,6 +258,11 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     else if (c.class === "fee_quote") text = `Hi ${name},\n\nThanks for the details. We're reviewing the request and will come back to you.`;
     else if (c.class === "question") text = `Hi ${name},\n\nGood question. ${(i.facts[0]?.statement as string | undefined) ?? "Here is what we can share."}${i.destinationUrl ? ` You can compare providers here: ${i.destinationUrl}` : ""}`;
     else text = `Hi ${name},\n\nThanks for getting back to us.`;
+    // Targeted repair: the sentence stating a number no verified fact supports goes (never a URL).
+    for (const d of (i.repair ?? []) as Array<{ code: string; detail: string }>) {
+      const num = d.code === "unverified_number" ? /"([^"]+)"/.exec(d.detail)?.[1] : undefined;
+      if (num) text = text.split(/(?<=[.!?])\s+/).filter((x) => /\bhttps?:\/\//.test(x) || !x.includes(num)).join(" ");
+    }
     return { text, attachesItem: !!(c.class === "request_item" && i.item), proposesChris: false, acceptsFee: false };
   },
 };

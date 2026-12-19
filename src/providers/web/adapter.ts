@@ -53,6 +53,8 @@ const INVITATION = /\b(write for us|guest post(?:ing)? guidelines|submit (?:a |y
 /** A show that asks for guests (a podcast, video show or live stream page): a guest pitch can go there (rule C). */
 const GUEST_INVITATION = /\b(be (?:a|our) guest|guest (?:applications?|requests?|submissions?|inquir(?:y|ies)|form|pitches)|apply to (?:be|appear as|come on as) (?:a |our )?guest|(?:looking for|booking|accepting|seeking|now booking) (?:podcast |show )?guests|pitch (?:a guest|yourself as a guest)|want to (?:be|come) on (?:the|our) (?:show|podcast)|appear on (?:the|our) (?:show|podcast))\b/i;
 const SHOW_CONTEXT = /\b(podcast|episodes?|the show|our show|live stream|livestream|interview series)\b/i;
+/** A page that publicly invites partnerships: a partner, affiliate, integration or co-marketing programme. */
+const PARTNER_INVITATION = /\b(become an? (?:partner|affiliate|integration partner)|(?:join|apply to) (?:our|the) (?:partner|affiliate|referral|integration) (?:program(?:me)?|network)|partner(?:ship)? (?:program(?:me)?|inquir(?:y|ies)|enquir(?:y|ies)|requests?)|co-marketing|newsletter (?:sponsorships?|swaps?)|cross-promotion|integration partners? (?:program(?:me)?|wanted|welcome))\b/i;
 const CONTACT_LINK = /\b(contact(?: us)?|get in touch|write for us)\b/i;
 /** A list is a resource list when it has at least this many entries and most of them link to other sites. */
 const RESOURCE_LIST_MIN_ITEMS = 5;
@@ -131,6 +133,7 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
     const list = resourceListOf(page, r.finalUrl);
     const inv = INVITATION.exec(page.text);
     const guest = SHOW_CONTEXT.test(page.text) ? GUEST_INVITATION.exec(page.text) : null;
+    const partner = PARTNER_INVITATION.exec(page.text);
     items.push({
       externalId: `${url}#${createHash("sha256").update(r.text).digest("hex").slice(0, 16)}`,
       observedAt,
@@ -156,6 +159,8 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
         invitationExcerpt: inv ? sentenceAround(page.text, inv.index) : null,
         acceptsGuests: !!guest,
         guestInvitationExcerpt: guest ? sentenceAround(page.text, guest.index) : null,
+        acceptsPartners: !!partner,
+        partnerExcerpt: partner ? sentenceAround(page.text, partner.index) : null,
         truncated: r.truncated,
       },
     });

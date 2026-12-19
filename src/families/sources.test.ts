@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { YOUTUBE_OWN } from "./sources";
+import { audienceOverlap, WEB_PROSPECTS, YOUTUBE_OWN } from "./sources";
 import { retentionNoise, retentionPeaks } from "@/providers/youtube/adapter";
 import type { DiscoveryItem } from "@/providers/types";
 
@@ -46,5 +46,25 @@ describe("YouTube own-channel findings", () => {
     );
     const below = fs.find((f) => f.kind === "video_below_baseline");
     expect(below?.meta).toMatchObject({ stateHash: "abc123", tags: ["seo"], title: "Old title" });
+  });
+});
+
+describe("partner candidates from public pages (family 17)", () => {
+  const page = (text: string, extra: Record<string, unknown> = {}): DiscoveryItem => ({
+    externalId: "p1", observedAt: "2027-01-04T12:00:00Z", url: "https://tool.example/partners", text, kind: "page", author: null,
+    meta: { title: "Partner with Toolco", finalUrl: "https://tool.example/partners", links: [], acceptsPartners: true, partnerExcerpt: "Join our partner program.", contact: "partners@tool.example", contactType: "email", ...extra },
+  });
+  const findings = (pg: DiscoveryItem) => WEB_PROSPECTS.toFindings!([pg], { id: "web.prospects", config: {} }, new Date("2027-01-04T12:00:00Z"));
+  it("is a candidate only where the page shows its audience overlaps Legiit's buyers, quoted", () => {
+    const [f] = findings(page("Join our partner program. Toolco helps marketing agencies and small businesses report on SEO. 1200 Main Street, Austin, TX 78701"));
+    expect(f).toMatchObject({ kind: "partner_candidate", meta: { overlapTerms: ["agencies", "small businesses", "SEO"], contact: "partners@tool.example" } });
+    expect(f!.quote).toContain("Toolco helps marketing agencies and small businesses report on SEO.");
+    expect((f!.meta as any).eligibility.status).toBe("eligible");
+  });
+  it("is not a candidate on the programme alone", () => {
+    expect(findings(page("Join our partner program. We make garden furniture."))).toEqual([]);
+  });
+  it("names each audience term at most once and quotes the first sentence that shows one", () => {
+    expect(audienceOverlap("We build tools. Built for agencies. Agencies and founders love it.")).toEqual({ terms: ["agencies", "startups"], quote: "Built for agencies." });
   });
 });
