@@ -292,17 +292,33 @@ const F09 = fam({
 // 10 ---------------------------------------------------------------------------------------------
 const F10 = fam({
   id: "10-video-podcasts", name: "YouTube, podcasts and video",
-  sourceKinds: [S.YOUTUBE_OWN, S.PODCAST_FEED],
-  triggers: ["a new upload", "a video above or below its same-age baseline", "a new transcript"],
+  sourceKinds: [S.YOUTUBE_OWN, S.PODCAST_FEED, S.PODCAST_SHOWS],
+  triggers: ["a new upload", "a video above or below its same-age baseline", "a new transcript", "a show that books guests"],
   successEvent: "a new video is public and processed; an approved metadata change is read back",
   fromFindings: (ctx, fs) => [
     ...by(fs, "retention_peak", "video_above_baseline", "new_episode").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "10-video-podcasts", origin: "video", windowHours: 24 * 7, angle: (x) => `Clip: ${x.summary}` }), meta: { clip: { videoId: f.meta?.videoId ?? null, start: f.meta?.start ?? null, end: f.meta?.end ?? null, enclosure: f.meta?.enclosure ?? null } } })),
-    ...by(fs, "video_below_baseline").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "10-video-podcasts", origin: "video", workKind: "modify_published", linkFree: true, angle: (x) => `New packaging for ${x.url}` }), meta: { liveUrl: f.url, videoId: f.meta?.videoId, before: { title: f.meta?.title, thumbnail: f.meta?.thumbnail, description: f.meta?.description, tags: f.meta?.tags ?? null }, stateHash: f.meta?.stateHash ?? null } })),
+    // New packaging for a video trailing its same-age baseline: one concept per trailing packaging state. The next
+    // concept comes only from a reading under the new packaging, after the change itself was measured (selection),
+    // so how many concepts a video gets follows the channel's own results, not a fixed number.
+    ...by(fs, "video_below_baseline").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "10-video-podcasts", origin: "video", workKind: "modify_published", linkFree: true, angle: (x) => `New packaging for "${String(x.meta?.title ?? x.url).slice(0, 80)}"` }), meta: { liveUrl: f.url, videoId: f.meta?.videoId, before: { title: f.meta?.title, thumbnail: f.meta?.thumbnail, description: f.meta?.description, tags: f.meta?.tags ?? null }, stateHash: f.meta?.stateHash ?? null } })),
+    // Shows: a guest pitch proposes Chris (rule C: he approves the exact pitch and named recipients together); any
+    // other show page is a pitch for a mention under the outreach rules. Only contacts whose eligibility the verified
+    // rules establish are pitched.
+    // (In this family these kinds come only from the shows source.)
+    ...fs
+      .filter((f) => ["podcast_guest_invitation", "unlinked_mention", "resource_page_omits_legiit", "dead_link_old_host", "contribution_invitation"].includes(f.kind))
+      .filter((f) => f.meta?.contact && f.meta?.eligibility?.status === "eligible")
+      .map((f) => {
+        const guest = f.kind === "podcast_guest_invitation";
+        return { ...opportunityFromFinding(ctx, f, { family: "10-video-podcasts", origin: "shows", workKind: "cold_outreach", linkFree: guest, windowHours: 24 * 21, angle: (x) => (guest ? `Guest pitch for Chris M. Walker: ${x.meta?.title ?? x.url}` : x.summary), mentionTarget: f.url }), meta: { contact: f.meta.contact, contactName: f.meta?.title ?? null, pageUrl: f.url, eligibility: f.meta.eligibility, sequenceKind: "podcast_pitch", proposesChris: guest } };
+      }),
   ],
   plan: (ctx, opp) =>
     opp.work_kind === "modify_published"
-      ? planChange(ctx, opp, { channels: ["youtube"], metrics: ["views"], linkFree: true }, String(opp.meta?.videoId))
-      : planOn(ctx, opp, { channels: ["youtube", "tiktok", "instagram", "facebook"], actionKind: "original", metrics: ["views", "engagements"], meta: { clip: opp.meta?.clip ?? null, vertical: true } }),
+      ? planChange(ctx, opp, { channels: ["youtube"], metrics: ["views"], linkFree: true, meta: { newThumbnail: true, afterMeasured: true } }, String(opp.meta?.videoId))
+      : opp.work_kind === "cold_outreach"
+        ? planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["reply", "placement_found", "bounces", "complaints"] }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact) }], meta: { ...w.meta, sequenceKind: "podcast_pitch", proposesChris: opp.meta?.proposesChris === true, pageUrl: opp.meta?.pageUrl, eligibility: opp.meta?.eligibility ?? null } }))
+        : planOn(ctx, opp, { channels: ["youtube", "tiktok", "instagram", "facebook"], actionKind: "original", metrics: ["views", "engagements"], meta: { clip: opp.meta?.clip ?? null, vertical: true } }),
 });
 
 // 11 ---------------------------------------------------------------------------------------------

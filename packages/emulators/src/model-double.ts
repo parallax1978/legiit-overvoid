@@ -181,7 +181,7 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
       const ds = [...new Set([`${topicAd}.`, ...facts.map((x) => x.statement), "Find the service you need and hire with confidence on Legiit."].map((x) => fit(x, ad.descriptions.maxChars)).filter((x) => x.length > 0))].slice(0, ad.descriptions.max);
       return { headlines: hs, descriptions: ds };
     })() : {};
-    return { ...extra, title: ["article", "video", "landing_page", "tool_page", "event_page"].includes(b.form) ? b.angle.slice(0, 120) : b.form === "search_campaign" || b.form === "social_campaign" ? b.angle.replace(/^Paid test of a proven angle: /, "").slice(0, 30).replace(/\s+\S*$/, "") : null, text, altText: b.form === "image_post" ? b.angle.slice(0, 200) : null, factIds: facts.map((f) => f.id), hashtags: [] };
+    return { ...extra, title: ["article", "video", "video_metadata", "landing_page", "tool_page", "event_page"].includes(b.form) ? b.angle.slice(0, b.form === "video" || b.form === "video_metadata" ? 100 : 120) : b.form === "search_campaign" || b.form === "social_campaign" ? b.angle.replace(/^Paid test of a proven angle: /, "").slice(0, 30).replace(/\s+\S*$/, "") : null, text, altText: b.form === "image_post" ? b.angle.slice(0, 200) : null, factIds: facts.map((f) => f.id), hashtags: [] };
   },
   designer(i) {
     // Shortens at a word boundary; a repair's "about N fit" budget applies to the field it names.

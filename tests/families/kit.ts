@@ -31,6 +31,7 @@ import { readSiteConfig } from "../../src/site/config";
 import { GET as siteApiGET, POST as siteApiPOST, PUT as siteApiPUT } from "../../src/app/api/site/v1/[...path]/route";
 import { GET as sitePubGET, HEAD as sitePubHEAD } from "../../src/app/site/[[...path]]/route";
 import { MemoryMediaStore } from "../../src/media/store";
+import { ffmpegFromEnv } from "../../src/media/video";
 
 /** Overvoid's marketing host in a case that uses the real site (a Legiit-branded host, as DNS would set it). */
 export const SITE_ORIGIN = "https://tools.legiit.test";
@@ -131,6 +132,8 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
 
 export interface FamilyWorld {
   h: Harness;
+  /** The media store work renders into (cases with `media`); a recorded source file goes here too. */
+  media: MemoryMediaStore;
   writes: Sent[];
   /** Live revision of published assets by URL (the provider's view). */
   live: Map<string, string>;
@@ -174,8 +177,9 @@ const RANDOM_TIMES = { start: "2027-01-04T12:00:00Z" };
  * connector to the site's own route handlers and database tables, so a page published here is live on the marketing
  * host and later changes bind to its real state. Writes are still recorded in the ledger.
  */
-export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string; specs?: OperationSpec[]; site?: boolean; media?: boolean } = {}): Promise<FamilyWorld> {
+export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string; specs?: OperationSpec[]; site?: boolean; media?: boolean | "video" } = {}): Promise<FamilyWorld> {
   let clock: () => Date = () => new Date(opts.start ?? RANDOM_TIMES.start);
+  const mediaStore = new MemoryMediaStore();
   const dbl = channelDouble(() => clock(), opts.specs ?? []);
   // Site account keys are made per run (never fixtures): the site API accepts exactly the key stored for the account.
   const siteKeys = new Map<string, string>();
@@ -190,7 +194,8 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
   const h = await harness({
     adapters: opts.site ? [dbl.adapter, recordedSite] : [dbl.adapter], handlers: coreHandlers, model: createModelDouble(opts.model ?? {}), certify: true, start: opts.start,
     // `media: true`: rendered images go to an in-memory media store (no video tooling), as a configured store would.
-    ...(opts.media ? { media: { store: new MemoryMediaStore(), ffmpeg: null } } : {}),
+    // `media: "video"`: the same store with the container's ffmpeg, so clips and vertical video are really rendered.
+    ...(opts.media ? { media: { store: mediaStore, ffmpeg: opts.media === "video" ? ffmpegFromEnv() : null } } : {}),
     ...(opts.site ? { fetch: siteNetwork, credential: async (id: string) => siteKeys.get(id) ?? "test-token" } : {}),
   });
   clock = h.clock.now;
@@ -212,6 +217,7 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
   };
   const w: FamilyWorld = {
     h,
+    media: mediaStore,
     writes: dbl.writes,
     live: dbl.live,
     refused: dbl.refused,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectRequirements, evaluateRequirements, scopeFor, canChangeReviewControl, detectProposesChris, type ActionForPolicy, type Decision, type PolicyContext } from "./approvals";
+import { collectRequirements, evaluateRequirements, scopeFor, canChangeReviewControl, detectCommitsChris, detectProposesChris, type ActionForPolicy, type Decision, type PolicyContext } from "./approvals";
 import type { RequirementKind, Role } from "../types";
 
 const ctx: PolicyContext = { openConversationHandles: new Set(["@pub"]), heldReplyDraftIds: new Set(["draft-held"]) };
@@ -133,6 +133,26 @@ describe("rule C (OD-17)", () => {
   it("is detected from wording", () => {
     expect(detectProposesChris({ text: "We'd love to have Chris Walker as a speaker at your summit. Chris could walk through pricing." })).toBe(true);
     expect(detectProposesChris({ text: "Chris Walker founded Legiit in 2018." })).toBe(false);
+  });
+  it("nothing commits him to attend, whoever approved it", () => {
+    const commits = [
+      "Great news: Chris is confirmed for your show.",
+      "We're happy to accept your invitation on Chris's behalf.",
+      "Please book Chris for the 14th.",
+      "Chris will join your podcast on Tuesday at 3pm.",
+      "Count Chris in!",
+      "Chris has agreed to the panel.",
+      "Chris will be there.",
+    ];
+    for (const text of commits) {
+      expect(detectCommitsChris(text), text).toBe(true);
+      const a = act({ kind: "reply", channel: "email", operation: "outreach.reply", conversationId: "conv-9", text, recipients: [{ id: "h1", address: "h1@x" }] });
+      expect(collectRequirements(a, ctx, OFF).refusals.map((r) => r.code), text).toContain("commits_chris");
+    }
+    // Proposing him stays possible (rule C); so does saying what a talk would cover or passing on his own decision.
+    for (const text of [pitch, "Chris could walk your listeners through pricing a retainer.", "Chris will decide on appearances himself; we'll pass this on.", "Thanks for the invitation. I'll share it with Chris.", "Chris Walker founded Legiit in 2018."]) {
+      expect(detectCommitsChris(text), text).toBe(false);
+    }
   });
 });
 

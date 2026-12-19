@@ -50,6 +50,9 @@ const toError = (f: FailureInfo): Error => Object.assign(new Error(`web.page.fet
 
 /** Phrases a site uses to invite outside articles. */
 const INVITATION = /\b(write for us|guest post(?:ing)? guidelines|submit (?:a |your )?guest post|accept(?:ing|s)? guest posts|guest posts? (?:are )?welcome|contribute (?:an article|a post|to (?:our|the) blog)|contributor guidelines|submit (?:an|your) article|become a contributor)\b/i;
+/** A show that asks for guests (a podcast, video show or live stream page): a guest pitch can go there (rule C). */
+const GUEST_INVITATION = /\b(be (?:a|our) guest|guest (?:applications?|requests?|submissions?|inquir(?:y|ies)|form|pitches)|apply to (?:be|appear as|come on as) (?:a |our )?guest|(?:looking for|booking|accepting|seeking|now booking) (?:podcast |show )?guests|pitch (?:a guest|yourself as a guest)|want to (?:be|come) on (?:the|our) (?:show|podcast)|appear on (?:the|our) (?:show|podcast))\b/i;
+const SHOW_CONTEXT = /\b(podcast|episodes?|the show|our show|live stream|livestream|interview series)\b/i;
 const CONTACT_LINK = /\b(contact(?: us)?|get in touch|write for us)\b/i;
 /** A list is a resource list when it has at least this many entries and most of them link to other sites. */
 const RESOURCE_LIST_MIN_ITEMS = 5;
@@ -127,6 +130,7 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
     const contact = contactOf(page, r.finalUrl);
     const list = resourceListOf(page, r.finalUrl);
     const inv = INVITATION.exec(page.text);
+    const guest = SHOW_CONTEXT.test(page.text) ? GUEST_INVITATION.exec(page.text) : null;
     items.push({
       externalId: `${url}#${createHash("sha256").update(r.text).digest("hex").slice(0, 16)}`,
       observedAt,
@@ -150,6 +154,8 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
         listExcerpt: list.listExcerpt,
         acceptsContributions: !!inv,
         invitationExcerpt: inv ? sentenceAround(page.text, inv.index) : null,
+        acceptsGuests: !!guest,
+        guestInvitationExcerpt: guest ? sentenceAround(page.text, guest.index) : null,
         truncated: r.truncated,
       },
     });

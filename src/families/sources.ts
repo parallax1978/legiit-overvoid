@@ -131,7 +131,9 @@ export const YOUTUBE_OWN: SourceKindDef = {
         const m = median(curve);
         const spread = 1.4826 * mad(curve);
         if (views > m + 3 * spread) out.push(f({ kind: "video_above_baseline", summary: `"${it.text.slice(0, 100)}" is ahead of the channel's videos at the same age`, quote: it.text.slice(0, 200), url: it.url, observedAt: readAt, products: [], evidenceStrength: 0.8, freshHours: 96, baseline: { sameAgeMedian: m }, meta: { videoId: it.externalId, views, publishedAt: it.observedAt }, dedupeKey: `${src.id}:above:${it.externalId}` }));
-        if (views < m - 3 * spread && views >= 0) out.push(f({ kind: "video_below_baseline", summary: `"${it.text.slice(0, 100)}" trails the channel's videos at the same age`, quote: it.text.slice(0, 200), url: it.url, observedAt: readAt, products: [], evidenceStrength: 0.7, freshHours: 168, baseline: { sameAgeMedian: m }, meta: { videoId: it.externalId, views, publishedAt: it.observedAt, title: it.meta?.title, thumbnail: it.meta?.thumbnail, description: it.meta?.description, tags: it.meta?.tags ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:below:${it.externalId}` }));
+        // Trailing is judged per packaging state: once a change is live, a later reading that still trails is new
+        // evidence for another concept (selection waits until the change itself has been measured).
+        if (views < m - 3 * spread && views >= 0) out.push(f({ kind: "video_below_baseline", summary: `"${it.text.slice(0, 100)}" trails the channel's videos at the same age`, quote: it.text.slice(0, 200), url: it.url, observedAt: readAt, products: [], evidenceStrength: 0.7, freshHours: 168, baseline: { sameAgeMedian: m }, meta: { videoId: it.externalId, views, publishedAt: it.observedAt, title: it.meta?.title, thumbnail: it.meta?.thumbnail, description: it.meta?.description, tags: it.meta?.tags ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:below:${it.externalId}:${it.meta?.stateHash ?? ""}` }));
       }
       // A rise counts as a peak only when it is larger than three times the curve's own point-to-point variation
       // (a robust spread), so ordinary wobble in the retention curve is not read as a re-watch moment.
@@ -268,6 +270,22 @@ export const PODCAST_FEED: SourceKindDef = {
   id: "podcast.feed", operation: "rss.feed.read", needsAccount: false, extraction: "code",
   params: (s) => ({ url: s.config.url, urls: s.config.urls }),
   toFindings: (items, src) => items.map((it) => f({ kind: "new_episode", summary: `New episode: ${it.text.slice(0, 120)}`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: 24 * 14, meta: { enclosure: it.meta?.enclosure ?? null, transcript: it.meta?.transcriptUrl ?? null }, dedupeKey: `${src.id}:${it.externalId}` })),
+};
+
+/**
+ * Shows staff list for Chris (config urls), read as public pages. A show that asks for guests is a guest-pitch
+ * opening: the pitch proposes Chris and waits for his approval of the exact pitch and recipients (rule C). Any other
+ * show page gives the ordinary prospect readings (a pitch for a mention, under the outreach rules).
+ */
+export const PODCAST_SHOWS: SourceKindDef = {
+  id: "podcast.shows", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }),
+  toFindings: (items, src, now) =>
+    items.flatMap((it) => {
+      if (!it.meta?.acceptsGuests) return WEB_PROSPECTS.toFindings!([it], src, now);
+      const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
+      const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: it.text, relevantToRecipientsWork: true }) : null;
+      return [f({ kind: "podcast_guest_invitation", summary: `${it.meta?.title ?? it.url} is booking guests`, quote: `${String(it.meta?.guestInvitationExcerpt ?? "")} ${it.text.slice(0, 240)}`.trim().slice(0, 400), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: null, meta: { contact, contactBasis: eligibility?.status ?? null, eligibility, title: it.meta?.title ?? null, country: eligibility?.country ?? null }, dedupeKey: `${src.id}:guest:${it.url}` })];
+    }),
 };
 
 export const WEB_PROSPECTS: SourceKindDef = {

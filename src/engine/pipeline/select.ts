@@ -146,7 +146,9 @@ function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
   if (d.actionKind === "internal" || o.work_kind === "ticket") return `internal:${o.family}`;
   // A change to something already published is not a new post: it draws on no posting ceiling. Its only limit is
   // that one change per live target is in flight at a time (each waits for review B while it applies).
-  if (d.actionKind === "modify_published") return `modify:${d.accountId}:${d.liveTarget?.assetId ?? o.id}`;
+  // A change that is itself an experiment on the asset (new packaging for a video) also waits until the previous change
+  // has been measured, so the next one follows its result.
+  if (d.actionKind === "modify_published") return `${d.meta?.afterMeasured === true ? "modify_after" : "modify"}:${d.accountId}:${d.liveTarget?.assetId ?? o.id}`;
   return `post:${d.accountId}:${d.channel}`;
 }
 
@@ -154,11 +156,12 @@ async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<Retur
   const [kind, account, ...restParts] = pool.split(":");
   const rest = restParts.join(":");
   if (kind === "internal") return { slots: 1000 };
-  if (kind === "modify") {
+  if (kind === "modify" || kind === "modify_after") {
+    const states = kind === "modify_after" ? ["queued", "producing", "checking", "repairing", "eligible", "scheduled", "measuring"] : ["queued", "producing", "checking", "repairing", "eligible", "scheduled"];
     const open = Number((await one(c,
-      `select (select count(*) from ov.work_orders where account_id = $1 and action_kind = 'modify_published' and meta->'liveTarget'->>'assetId' = $2 and state in ('queued', 'producing', 'checking', 'repairing', 'eligible', 'scheduled'))
-            + (select count(*) from ov.actions where account_id = $1 and kind = 'modify_published' and live_target->>'assetId' = $2 and state in ('eligible', 'pending_review', 'scheduled', 'dispatching', 'submitted', 'uncertain')) as n`, [account, rest]))!.n);
-    return open ? { slots: 0, reason: `a change to ${rest} is already in progress` } : { slots: 1 };
+      `select (select count(*) from ov.work_orders where account_id = $1 and action_kind = 'modify_published' and meta->'liveTarget'->>'assetId' = $2 and state = any($3))
+            + (select count(*) from ov.actions where account_id = $1 and kind = 'modify_published' and live_target->>'assetId' = $2 and state in ('eligible', 'pending_review', 'scheduled', 'dispatching', 'submitted', 'uncertain')) as n`, [account, rest, states]))!.n);
+    return open ? { slots: 0, reason: kind === "modify_after" ? `a change to ${rest} is in progress or still being measured` : `a change to ${rest} is already in progress` } : { slots: 1 };
   }
   if (kind === "unplanned") return { slots: 0, reason: "no granted channel for this work" };
   if (kind === "post") {

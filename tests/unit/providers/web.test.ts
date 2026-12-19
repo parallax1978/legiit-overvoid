@@ -36,6 +36,12 @@ const BLOG_PAGE = `<!doctype html><html><head><title>Growth Blog: Write for us</
 <p>We have hired through Legiit before and liked it.</p>
 </body></html>`;
 
+const SHOW = "agencyshow.example.com";
+const SHOW_PAGE = `<!doctype html><html><head><title>The Agency Operators Podcast: be a guest</title></head><body>
+<h1>Be a guest on the show</h1><p>The Agency Operators Podcast is now booking guests for next season. Episodes cover hiring, pricing and fulfilment.</p>
+<p>Guest pitches go to <a href="mailto:bookings@agencyshow.example.com">our producer</a>.</p>
+</body></html>`;
+
 beforeEach(() => {
   const now = new Date("2026-12-19T12:00:00Z");
   router = createRouter();
@@ -48,6 +54,9 @@ beforeEach(() => {
   web.page(`https://${RES}/report.pdf`, { html: "%PDF-1.7", contentType: "application/pdf" });
   web.site(BLOG);
   web.page(`https://${BLOG}/write-for-us`, BLOG_PAGE);
+  web.site(SHOW);
+  router.register(SHOW, web.handle);
+  web.page(`https://${SHOW}/guests`, SHOW_PAGE);
   web.site(SHORT);
   web.page(`https://${SHORT}/x`, { redirect: "http://169.254.169.254/latest/meta-data/", status: 302 });
   web.page(`https://${SHORT}/loop`, { redirect: "/loop2" });
@@ -89,6 +98,13 @@ describe("web.page.fetch", () => {
     expect(r.items[0]!.meta).toMatchObject({ acceptsContributions: true, contact: "editor@growthblog.example.net", contactType: "email", contactBasis: "published on the page", isResourceList: false });
     expect(String(r.items[0]!.meta!.invitationExcerpt)).toMatch(/accept guest posts/);
     expect(r.items[0]!.text).toMatch(/hired through Legiit/);
+  });
+
+  it("finds a show that invites guests, apart from a blog that invites guest posts", async () => {
+    const r = await read({ urls: [`https://${SHOW}/guests`, `https://${BLOG}/write-for-us`] });
+    expect(r.items[0]!.meta).toMatchObject({ acceptsGuests: true, contact: "bookings@agencyshow.example.com", contactType: "email" });
+    expect(String(r.items[0]!.meta!.guestInvitationExcerpt)).toMatch(/now booking guests/);
+    expect(r.items[1]!.meta).toMatchObject({ acceptsGuests: false, acceptsContributions: true });
   });
 
   it("follows redirects by hand and checks every hop", async () => {

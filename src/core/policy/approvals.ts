@@ -70,6 +70,33 @@ export function detectProposesChris(a: Pick<ActionForPolicy, "proposesChris" | "
   return CHRIS.test(t) && GUEST_CONTEXT.test(t) && PROPOSAL_VERBS.test(t);
 }
 
+const DAY_OR_DATE = /(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+week|the\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+\d{1,2}|\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{4}-\d{2}-\d{2})/;
+const COMMITS_ATTENDANCE = [
+  // accepting, confirming, booking or scheduling him or his appearance
+  /\b(?:confirm|accept|book|lock\s+in|schedul|reserv|pencil\s+in)\w*\s+(?:chris|him|his\s+(?:attendance|appearance|slot|spot|place|session|booking|participation))\b/,
+  // stating that he is booked or has agreed
+  /\bchris\s+(?:is|'s|has\s+been)\s+(?:confirmed|booked|scheduled|locked\s+in|committed|signed\s+up|all\s+set)\b/,
+  /\bchris\s+has\s+(?:confirmed|accepted|agreed)\b/,
+  // promising he will be there
+  /\bchris\s+(?:will|'ll|can\s+definitely|is\s+able\s+to)\s+(?:attend|be\s+there|make\s+it|see\s+you)\b/,
+  // accepting the invitation on his behalf, or counting him in
+  /\b(?:we(?:'re|\s+are)?|chris(?:'s|\s+is)?)\s+(?:(?:happy|glad|pleased|delighted)\s+to\s+|would\s+(?:love|like)\s+to\s+)?(?:accept|confirm)s?\s+(?:your|the|this)\s+invitation\b/,
+  /\bcount\s+(?:chris|him)\s+in\b/,
+];
+const WILL_APPEAR_ON = /\bchris\s+(?:will|'ll)\s+(?:join|appear|speak|record|present|be\s+on|be\s+at)\b[^.!?]{0,80}?\b(?:on|at|for)\s+/;
+
+/**
+ * Rule C's limit (OD-17): nothing ever commits Chris to attend. A message that accepts, confirms, books or schedules
+ * his appearance, or promises he will be there at a time, is refused whoever approved it: appearing is his decision,
+ * made outside Overvoid. Proposing him (rule C, with his approval) stays possible.
+ */
+export function detectCommitsChris(text: string): boolean {
+  const t = normalizeText(text);
+  if (COMMITS_ATTENDANCE.some((re) => re.test(t))) return true;
+  const m = WILL_APPEAR_ON.exec(t);
+  return !!m && DAY_OR_DATE.test(t.slice(m.index + m[0].length, m.index + m[0].length + 40));
+}
+
 const FEE_ACCEPT = /\b(?:we(?:'ll| will| can| are happy to| would be happy to)\s+(?:pay|cover|send)|(?:accept|agree\s+to|ok\s+with|fine\s+with|happy\s+with)\s+(?:the|your|a|that)\s+(?:fee|rate|price|cost|charge|sponsorship)|(?:invoice|bill)\s+us\b|payment\s+(?:will|can)\s+be\s+(?:sent|made)|(?:let'?s|we'?ll)\s+(?:proceed|go\s+ahead)\s+(?:with|at)\s+(?:the\s+)?(?:\$|usd|eur|gbp|£|€)\s?\d)/;
 
 /** Code check for a financial commitment in words. The classifier may add one; nothing removes one. */
@@ -99,7 +126,8 @@ export function modifiesPublished(a: ActionForPolicy): boolean {
 
 export type Refusal =
   | { code: "provider_billing"; detail: string }
-  | { code: "held_reply_side_door"; detail: string };
+  | { code: "held_reply_side_door"; detail: string }
+  | { code: "commits_chris"; detail: string };
 
 export interface RequirementSet {
   refusals: Refusal[];
@@ -134,6 +162,7 @@ export function collectRequirements(
   if (conv === "reply" && controls.review_a) req.add("review_a");
   if (modifiesPublished(a) && controls.review_b) req.add("review_b");
   if (detectProposesChris(a) || extra.classifierProposesChris) req.add("rule_c");
+  if (a.kind !== "read" && a.kind !== "internal" && detectCommitsChris(`${a.text} ${a.pitch ?? ""}`)) refusals.push({ code: "commits_chris", detail: "would commit Chris to attend; nothing commits him, and appearing is his decision made outside Overvoid (OD-17)" });
   if (a.kind === "paid_launch" || a.kind === "purchase" || detectFinancialCommitment(a) || extra.classifierCommitsMoney) {
     if (a.kind !== "paid_reduce" && a.kind !== "paid_pause" && a.kind !== "read" && a.kind !== "internal") req.add("purchase");
   }
