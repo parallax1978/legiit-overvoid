@@ -4,6 +4,7 @@
  * Everything else (scoring with Chris's priorities, the seller gates, production, review holds, dispatch,
  * verification, measurement and learning) is the shared engine.
  */
+import type { ChoiceKey } from "../core/operating-choices";
 import type { ActionKind, ChannelId, Product } from "../core/types";
 import type { ScoreComponents } from "../core/scoring";
 import type { Objective } from "../core/policy/seller-rule";
@@ -174,7 +175,9 @@ export interface SourceKindDef {
   needsAccount: boolean;
   /** "model": raw external text goes to the tool-less extractor. "code": structured readings become findings by code. */
   extraction: "model" | "code";
-  params?: (source: { config: Record<string, any>; cursor: Record<string, any> }) => Record<string, unknown>;
+  /** Read parameters. `choice` resolves a numeric operating choice for this source and account (null when none is
+   * recorded, in which case the adapter refuses the read rather than assume a value). */
+  params?: (source: { config: Record<string, any>; cursor: Record<string, any>; choice: (key: ChoiceKey) => number | null }) => Record<string, unknown>;
   toFindings?: (items: import("../providers/types").DiscoveryItem[], source: { id: string; config: Record<string, any> }, now: Date) => FindingDraft[];
   /** For computed sources: read Overvoid's own tables (read-only) and return findings. */
   compute?: (c: import("pg").PoolClient, source: { id: string; config: Record<string, any> }, now: Date) => Promise<FindingDraft[]>;

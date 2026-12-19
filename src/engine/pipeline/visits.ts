@@ -41,8 +41,11 @@ export interface VisitRow {
 }
 
 /** Pure classification of one session record (exported for tests). */
-export function classifyVisit(item: DiscoveryItem, def: QualifiedVisitDefinition, intendedGroup: string | null): VisitRow {
+export function classifyVisit(item: DiscoveryItem, def: QualifiedVisitDefinition, intendedGroup: string | null, opts: { sourceConsentRecorded?: boolean } = {}): VisitRow {
   const m = (item.meta ?? {}) as Record<string, any>;
+  // An aggregate analytics source reports no per-visit consent. Its new-or-returning flag counts as permitted
+  // first-party evidence only where a person recorded the consent basis under which that source collects.
+  const consent = m.consent === "granted" || m.consent === "denied" ? m.consent : opts.sourceConsentRecorded && m.analyticsFlag ? "granted" : "unknown";
   const landing = typeof m.landingUrl === "string" ? m.landingUrl : item.url || null;
   const group = landing ? destinationGroup(landing) : "other";
   let campaignId: string | null = null;
@@ -55,7 +58,7 @@ export function classifyVisit(item: DiscoveryItem, def: QualifiedVisitDefinition
   }
   const filterReason = typeof m.filter === "string" && FILTERS.has(m.filter) ? m.filter : null;
   const evidence: VisitorEvidence = {
-    consent: m.consent === "granted" || m.consent === "denied" ? m.consent : "unknown",
+    consent,
     firstPartyId: m.firstPartyId && typeof m.firstPartyId.seenBefore === "boolean" ? { seenBefore: m.firstPartyId.seenBefore } : null,
     signedIn: m.signedIn && typeof m.signedIn.accountExistedBeforeVisit === "boolean" ? { accountExistedBeforeVisit: m.signedIn.accountExistedBeforeVisit, isSeller: typeof m.signedIn.isSeller === "boolean" ? m.signedIn.isSeller : null } : null,
     analyticsFlag: m.analyticsFlag === "new" || m.analyticsFlag === "returning" ? m.analyticsFlag : null,
@@ -90,7 +93,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
   const reads = await ctx.tx("ov_app", (c) =>
     all(
       c,
-      `select a.id as account_id, a.external_id, op as operation from ov.accounts a
+      `select a.id as account_id, a.external_id, a.meta, op as operation from ov.accounts a
          join ov.grants g on g.account_id = a.id and g.revoked_at is null and (g.expires_at is null or g.expires_at > $1)
          cross join lateral unnest(g.operations) op
          join ov.capability_status s on s.operation = op and s.account_id = a.id and s.status = any($2)`,
@@ -99,6 +102,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
   );
   const def = await ctx.tx("ov_app", (c) => loadDefinition(c));
   let inserted = 0;
+  let corrected = 0;
   let outcomes = 0;
   let sources = 0;
   for (const r of reads) {
@@ -118,12 +122,21 @@ export const visitsCollectHandler: Handler = async (ctx) => {
           o += await recordOutcome(c, item, r.operation, deps.env.name === "production" ? "live" : "simulated");
           continue;
         }
-        const pre = classifyVisit(item, def.definition, null);
+        const opts = { sourceConsentRecorded: typeof r.meta?.consentBasis === "string" && r.meta.consentBasis.trim().length > 0 };
+        const pre = classifyVisit(item, def.definition, null, opts);
         const action = pre.campaignId ? await one(c, `select a.id, a.evidence_class, a.asset_version_id, a.payload, w.destination_url from ov.actions a join ov.work_orders w on w.id = a.work_order_id where w.id::text = $1 and a.state in ('verified', 'delivered_not_public') order by a.verified_at desc limit 1`, [pre.campaignId]) : null;
         const intended = action?.destination_url ? destinationGroup(action.destination_url) : null;
-        const row = classifyVisit(item, def.definition, intended);
+        const row = classifyVisit(item, def.definition, intended, opts);
         const raw = await one(c, `insert into ov.events_raw (event_id, source, received_at, payload) values ($1, $2, $3, $4) on conflict (event_id) do nothing returning id`, [row.eventId, r.operation, now, item]);
-        if (!raw) continue; // replaying the same events changes nothing
+        if (!raw) {
+          // Replaying the same reading changes nothing; a corrected reading updates the classification only.
+          const u = await c.query(`update ov.events_raw set payload = $2, received_at = $3 where event_id = $1 and payload is distinct from $2::jsonb`, [row.eventId, item, now]);
+          if (u.rowCount) {
+            await c.query(`update ov.visits set measurable = $2, qualified = $3, filter_reason = $4, visitor_status = $5 where event_id = $1`, [row.eventId, row.measurable, row.qualified, row.filterReason, row.visitorStatus]);
+            corrected++;
+          }
+          continue;
+        }
         const asset = action?.asset_version_id ? await one(c, `select asset_id from ov.asset_versions where id = $1`, [action.asset_version_id]) : null;
         await c.query(
           `insert into ov.visits (event_id, occurred_at, session_key, filter_reason, measurable, qualified, destination_group, visitor_status, seller_status, campaign_id, asset_id, placement_id, variant_id, action_id, landing_url, metric_version, evidence_class)
@@ -138,7 +151,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
     outcomes += n.o;
     await ctx.tx("ov_app", (c) => c.query(`insert into ov.settings (key, value, updated_at) values ($1, $2, $3) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`, [key, res.cursor, now]));
   }
-  return { kind: "done", result: { sources, visits: inserted, outcomes } };
+  return { kind: "done", result: { sources, visits: inserted, corrected, outcomes } };
 };
 
 async function loadDefinition(c: pg.PoolClient): Promise<{ version: number; definition: QualifiedVisitDefinition } | null> {

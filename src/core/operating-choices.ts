@@ -45,6 +45,7 @@ export const CHOICE_KEYS = [
   "learning.rollout_share",
   "alerts.usage_outlier_factor",
   "listening.max_reads_per_cycle", // per source
+  "search.compare_period_days", // per search property: the window compared with the window before it
   "reconcile.probe_after_minutes",
   "catchup.max_items_after_outage",
   "review.draft_expiry_hours",

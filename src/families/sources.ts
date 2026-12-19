@@ -90,15 +90,20 @@ export const YOUTUBE_OWN: SourceKindDef = {
     }),
 };
 
+/** Values a search source may use for an unattributed region (Search Console's is undocumented; "zzz" is the ISO
+ * 3166-1 user-assigned code for an unknown country). */
+const UNKNOWN_COUNTRY = new Set(["unknown", "zzz", "ZZZ"]);
+
 export const GSC_PAGES: SourceKindDef = {
   id: "gsc.pages", operation: "gsc.searchanalytics.query", needsAccount: true, extraction: "code",
+  params: (s) => ({ periodDays: s.choice("search.compare_period_days") }),
   toFindings: (items, src) => {
     // The property's own dominant country (most impressions in this reading) is its home market; demand from any
     // other country is an international signal. No country is assumed to be home.
     const byCountry = new Map<string, number>();
     for (const it of items) {
       const c = it.meta?.country as string | undefined;
-      if (c && c !== "unknown") byCountry.set(c, (byCountry.get(c) ?? 0) + Number(it.metrics?.impressions ?? 0));
+      if (c && !UNKNOWN_COUNTRY.has(c)) byCountry.set(c, (byCountry.get(c) ?? 0) + Number(it.metrics?.impressions ?? 0));
     }
     const home = [...byCountry.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
     return items.flatMap((it) => {
@@ -111,11 +116,15 @@ export const GSC_PAGES: SourceKindDef = {
       const country = (it.meta?.country as string | undefined) ?? null;
       if (significantDrop(clicks, prev)) out.push(f({ kind: "page_losing_clicks", summary: `${it.url} lost search clicks (${prev} → ${clicks})`, quote: `clicks ${prev} → ${clicks}; impressions ${impr}`, url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.85, freshHours: 24 * 14, baseline: { prevClicks: prev }, meta: { query: it.meta?.query ?? null, country, page: it.url }, dedupeKey: `${src.id}:drop:${it.externalId}` }));
       if (Number.isFinite(expectedCtr) && significantlyBelow(clicks, impr, expectedCtr)) out.push(f({ kind: "low_ctr", summary: `${it.url} gets fewer clicks than the site's own rate at its position`, quote: `CTR ${(clicks / Math.max(1, impr) * 100).toFixed(1)}% vs ${(expectedCtr * 100).toFixed(1)}% expected; ${impr} impressions`, url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.8, freshHours: 24 * 14, baseline: { expectedCtr }, meta: { query: it.meta?.query ?? null, country, page: it.url }, dedupeKey: `${src.id}:ctr:${it.externalId}` }));
-      if (country && country !== "unknown" && home && country !== home && impr > 0 && clicks > 0) out.push(f({ kind: "country_signal", summary: `Search demand from ${country} for ${it.meta?.query ?? it.url}`, quote: `${impr} impressions, ${clicks} clicks from ${country}`, url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.6, freshHours: 24 * 30, meta: { country, home, query: it.meta?.query ?? null }, dedupeKey: `${src.id}:country:${country}:${it.meta?.query ?? it.url}` }));
+      if (country && !UNKNOWN_COUNTRY.has(country) && home && country !== home && impr > 0 && clicks > 0) out.push(f({ kind: "country_signal", summary: `Search demand from ${country} for ${it.meta?.query ?? it.url}`, quote: `${impr} impressions, ${clicks} clicks from ${country}`, url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.6, freshHours: 24 * 30, meta: { country, home, query: it.meta?.query ?? null }, dedupeKey: `${src.id}:country:${country}:${it.meta?.query ?? it.url}` }));
       return out;
     });
   },
 };
+
+/** Bing Webmaster query and page statistics: the same findings as Search Console where Bing reports the inputs
+ * (Bing reports no previous-period clicks or country, so only the click-through finding can arise). */
+export const BING_QUERIES: SourceKindDef = { ...GSC_PAGES, id: "bing.queries", operation: "bing.querystats.read", params: undefined };
 
 export const LEGIIT_SITEMAP: SourceKindDef = {
   id: "legiit.sitemap", operation: "legiit.sitemap.read", needsAccount: false, extraction: "code",

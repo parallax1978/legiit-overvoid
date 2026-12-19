@@ -77,7 +77,7 @@ const F03 = fam({
 // 04 ---------------------------------------------------------------------------------------------
 const F04 = fam({
   id: "04-seo", name: "SEO",
-  sourceKinds: [S.GSC_PAGES, S.LEGIIT_RENDER, S.BLOG_INVENTORY],
+  sourceKinds: [S.GSC_PAGES, S.BING_QUERIES, S.LEGIIT_RENDER, S.BLOG_INVENTORY],
   triggers: ["a crawl cursor", "a search-data change", "a sitemap difference", "a site release marker"],
   successEvent: "new supporting content is live, or an approved fix is confirmed by a recrawl; later the page beats its prior period and a control group",
   fromFindings: (ctx, fs) =>

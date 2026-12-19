@@ -61,7 +61,7 @@ export const discoverHandler: Handler = async (ctx) => {
     const maxReads = numOrNull(choices, "listening.max_reads_per_cycle", [`source:${source.id}`], now, env);
     ctx.usage.providerCalls++;
     try {
-      const res = await reg.adapter.read(deps.providerCtx, { operation: kind.operation, accountId: source.account_id, externalAccountId, cursor, params: { ...kind.params?.({ config: source.config, cursor }), maxItems: maxReads ?? undefined } });
+      const res = await reg.adapter.read(deps.providerCtx, { operation: kind.operation, accountId: source.account_id, externalAccountId, cursor, params: { ...kind.params?.({ config: source.config, cursor, choice: (key) => numOrNull(choices, key, [`source:${source.id}`, ...(source.account_id ? [`account:${source.account_id}`] : [])], now, env) }), maxItems: maxReads ?? undefined } });
       items = res.items as DiscoveryItem[];
       cursor = res.cursor;
     } catch (e) {
