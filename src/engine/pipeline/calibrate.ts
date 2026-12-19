@@ -243,13 +243,14 @@ export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
     }
     if (!reg?.adapter.probe) continue;
     ctx.usage.providerCalls++;
-    const p = await reg.adapter.probe(deps.providerCtx, { operation: r.op, accountId: r.account_id, externalAccountId: r.external_id }).catch((e) => ({ ok: false, detail: (e as Error).message }));
+    const p: { ok: boolean; detail: string; status?: "needs_connection" } = await reg.adapter.probe(deps.providerCtx, { operation: r.op, accountId: r.account_id, externalAccountId: r.external_id }).catch((e) => ({ ok: false, detail: (e as Error).message }));
     await ctx.tx("ov_app", async (c) => {
       if (p.ok) {
         await c.query(`update ov.capability_status set status = case when status in ('degraded', 'needs_connection') then 'implemented_unverified' else status end, last_check_at = $3, fix = null where operation = $1 and account_id = $2`, [r.op, r.account_id, now]);
         ok++;
       } else {
-        await c.query(`update ov.capability_status set status = 'degraded', last_check_at = $3, fix = $4 where operation = $1 and account_id = $2 and status <> 'blocked'`, [r.op, r.account_id, now, p.detail]);
+        // A probe that reports missing setup (a key or a configured host) leaves the operation needing a connection.
+        await c.query(`update ov.capability_status set status = $5, last_check_at = $3, fix = $4 where operation = $1 and account_id = $2 and status <> 'blocked'`, [r.op, r.account_id, now, p.detail, p.status === "needs_connection" ? "needs_connection" : "degraded"]);
         degraded++;
       }
     });

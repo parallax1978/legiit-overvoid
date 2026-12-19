@@ -7,6 +7,7 @@ import { all, one } from "../db/pool";
 import { evaluateRequirements, scopeFor, scopeHash, type ActionForPolicy, type ApprovalScope, type Decision } from "../core/policy/approvals";
 import type { RequirementKind, Role } from "../core/types";
 import { toPolicyAction, type ActionRow } from "./action-model";
+import { sitePreview } from "../site/preview";
 
 export function itemKeyFor(a: ActionRow): string {
   if (a.payload?.decisionItemKey) return String(a.payload.decisionItemKey);
@@ -19,7 +20,9 @@ export function itemKeyFor(a: ActionRow): string {
 export async function holdForReview(c: pg.PoolClient, a: ActionRow, kinds: RequirementKind[], now: Date, expiresAt: Date | null): Promise<{ itemId: string; newRequest: boolean }> {
   const key = itemKeyFor(a);
   const pa = toPolicyAction(a);
-  const preview = { text: a.payload?.text ?? "", title: a.payload?.title ?? null, before: a.payload?.before ?? null, after: a.payload?.after ?? null, recipients: a.recipients, attachments: a.attachments, channel: a.channel, account: a.account_id, requirements: kinds };
+  // A change to Overvoid's own site shows the live state the approval binds to and the exact state it produces.
+  const site = await sitePreview(c, a);
+  const preview = { text: a.payload?.text ?? "", title: a.payload?.title ?? null, before: a.payload?.before ?? null, after: a.payload?.after ?? null, recipients: a.recipients, attachments: a.attachments, channel: a.channel, account: a.account_id, requirements: kinds, ...(site ? { site } : {}) };
   const existing = await one(c, `select * from ov.decision_items where item_key = $1 and state = 'waiting' for update`, [key]);
   let itemId: string;
   let newRequest = false;

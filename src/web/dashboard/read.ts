@@ -9,6 +9,7 @@ import { hasAuthority, rolesWithAuthority } from "../../core/policy/approvals";
 import type { RequirementKind, Role } from "../../core/types";
 import { periodSummary, humanTouch } from "../../engine/pipeline/reports";
 import type { WebSession } from "../session";
+import type { SitePreview } from "../../site/preview";
 
 const DAY = 86_400_000;
 
@@ -39,7 +40,7 @@ export interface DecisionView {
   requestedAt: string;
   expiresAt: string | null;
   requestCount: number;
-  preview: { text: string; title: string | null; before: unknown; after: unknown; recipients: Array<{ id: string; name?: string; address?: string }>; attachments: Array<{ name?: string; hash: string }>; channel: string; account: string | null };
+  preview: { text: string; title: string | null; before: unknown; after: unknown; recipients: Array<{ id: string; name?: string; address?: string }>; attachments: Array<{ name?: string; hash: string }>; channel: string; account: string | null; site: SitePreview | null };
   action: { id: string; channel: string; operation: string; kind: string; accountId: string | null; accountName: string | null; identity: string | null } | null;
   requirements: RequirementView[];
 }
@@ -73,6 +74,7 @@ export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise
       attachments: Array.isArray(i.preview?.attachments) ? i.preview.attachments : [],
       channel: String(i.preview?.channel ?? i.a_channel ?? ""),
       account: i.preview?.account ?? i.a_account ?? null,
+      site: (i.preview?.site as SitePreview | undefined) ?? null,
     },
     action: i.a_id ? { id: i.a_id, channel: i.a_channel, operation: i.a_operation, kind: i.a_kind, accountId: i.a_account, accountName: i.a_account_name, identity: i.a_identity } : null,
     requirements: reqs

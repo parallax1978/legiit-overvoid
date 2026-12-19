@@ -52,6 +52,8 @@ status that no probe can lift, and the policy engine refuses or blocks the same 
 
 **Search and analytics**: Search Console property access; GA4 property read access; Bing Webmaster API key; Clicky site id and key. See the adapters' SOURCES.
 
+**Overvoid site** (`overvoid_site`, contract in docs/contracts/site-api.md): Overvoid's own marketing pages, served by this app. Point a DNS record for a Legiit-branded host of its own (not the dashboard's host) at the deployment, add it to the deployment's domains, set `OV_SITE_ORIGIN` to its https origin, and store a site account's key (at least 32 characters) through the key form; the account is then bound and granted like any other. Until the origin is set, publishing is refused with the fix and the capability reads `needs_connection`. `OV_HOST_SITE` overrides the API base, which defaults to `OV_PUBLIC_URL`.
+
 **AI answer panel**: an API key per answer engine the owner chooses (OpenAI, Anthropic, Perplexity) and a model per surface in `ai.panel.models`. Gemini grounding is excluded by its terms (no caching or learning from grounded results). Anthropic requests send `anthropic-version: 2026-10-21` as the docs' examples show.
 
 ## Engine follow-ups recorded by adapter builders

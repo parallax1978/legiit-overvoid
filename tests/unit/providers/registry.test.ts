@@ -32,7 +32,11 @@ describe("provider registry (plan section 9, items 9 and 16)", () => {
 
   it("resolves every host to a documented https base URL or names the setting it needs", () => {
     const missing = unconfiguredHosts({});
-    expect(missing.map((m) => m.hostKey).sort()).toEqual(["activecampaign", "blog"]);
+    expect(missing.map((m) => m.hostKey).sort()).toEqual(["activecampaign", "blog", "site"]);
+    // The site API is this deployment's own: its base follows from OV_PUBLIC_URL unless OV_HOST_SITE says otherwise.
+    expect(productionBaseUrl("site", { OV_PUBLIC_URL: "https://overvoid.example/" })).toBe("https://overvoid.example/api/site/v1");
+    expect(productionBaseUrl("site", { OV_PUBLIC_URL: "https://overvoid.example", OV_HOST_SITE: "https://api.example/site/v1" })).toBe("https://api.example/site/v1");
+    expect(() => productionBaseUrl("site", { OV_PUBLIC_URL: "http://overvoid.example" })).toThrow(HostNotConfigured);
     for (const key of allHostKeys().filter((h) => !missing.some((m) => m.hostKey === h))) expect(productionBaseUrl(key, {}), key).toMatch(/^https:\/\/[a-z0-9.-]+/);
     expect(() => productionBaseUrl("blog", {})).toThrow(HostNotConfigured);
     expect(productionBaseUrl("activecampaign", { OV_HOST_ACTIVECAMPAIGN: "https://example.api-us1.com/" })).toBe("https://example.api-us1.com");

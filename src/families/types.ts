@@ -157,6 +157,26 @@ export interface FamilyContext {
   granted: GrantedOperation[];
   /** Verified healthy buyer destinations by product (from the directory). */
   destinations: Array<{ url: string; product: string | null; group: string; status: string; destinationClass: string; title: string | null }>;
+  /** Verified Legiit catalogue prices (facts `price:seo:<service>` with their sources), for the cost calculator. */
+  prices?: Array<{ key: string; value: Record<string, unknown>; sources: Array<Record<string, unknown>> }>;
+  /** Pages live on Overvoid's own site, with the state hash a change to them binds to. */
+  sitePages?: SitePageSummary[];
+  /** Redirects set on Overvoid's own site (a removed redirect is absent). */
+  siteRedirects?: Array<{ path: string; accountId: string; target: string; status: number; stateHash: string }>;
+}
+
+export interface SitePageSummary {
+  slug: string;
+  kind: string;
+  /** The site account that owns the page (a change goes through that account only). */
+  accountId: string;
+  title: string;
+  stateHash: string;
+  /** The control's calculator spec and its content hash (null for a page without a tool). */
+  tool: Record<string, unknown> | null;
+  toolHash: string | null;
+  ctaHref: string | null;
+  variant: { share: number; ctaHref: string | null } | null;
 }
 
 /** A finding produced by code from structured readings (no model call), e.g. a video above its same-age baseline. */
