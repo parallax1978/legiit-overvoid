@@ -38,6 +38,8 @@ export interface Deps {
   log: (event: string, detail?: Record<string, unknown>) => void;
   /** Media store and ffmpeg for rendered media (src/media); absent means not configured. */
   media?: import("../media/pipeline").MediaDeps;
+  /** Short links (src/measurement/links.ts): the public base they are served from; absent or null means not configured. */
+  links?: { base: string | null };
 }
 
 export function envClass(d: Pick<Deps, "env">): "production" | "other" {

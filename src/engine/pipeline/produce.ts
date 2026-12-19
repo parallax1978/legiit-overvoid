@@ -24,11 +24,12 @@ import { openSequence } from "./sequences";
 import { draftPaidProposal, paidCapacity, preflightFrom } from "./paid";
 import { complianceFooter, type Requirement, type SenderIdentity } from "../../core/policy/contact-eligibility";
 import { attachMedia, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
-import { claimDefects, creativeFields, offerDefects, offerExpired } from "../../families/claims";
+import { claimDefects, creativeFields, eventSummary, factStatement, materialFact, offerDefects, offerExpired } from "../../families/claims";
 import { disclosureLine } from "../../families/kit";
 import { BULK_EMAIL_KINDS, chooseRecipients, type RecipientChoice } from "./contacts-sync";
 import { SELLER_ONLY_PRODUCTS } from "../../core/types";
 import { namedSellerStatus } from "../seller-status";
+import { attachQrToWorkOrder } from "../../measurement/links";
 
 /** The disclosure a creator pitch asks for, written in code (never left to the model). */
 export const CREATOR_DISCLOSURE_REQUEST = "If you mention Legiit, please say in the video and its description that it is a collaboration with Legiit.";
@@ -51,10 +52,13 @@ export const produceHandler: Handler = async (ctx) => {
   const loaded = await ctx.tx("ov_app", async (c) => {
     const opp = wo.opportunity_id ? await one(c, `select * from ov.opportunities where id = $1`, [wo.opportunity_id]) : null;
     const findings = opp?.finding_ids?.length ? await all(c, `select kind, quote, url from ov.findings where id = any($1)`, [opp.finding_ids]) : [];
-    const factRows = await all(c, `select key, value from ov.facts where status = 'verified' order by key`);
+    const factRows = (await all(c, `select key, value from ov.facts where status = 'verified' order by key`)).filter((f) => materialFact(f.key, wo.meta?.event));
     // A coupon whose offer has expired is never given to a writer; one stated anyway is removed by repair (offerDefects).
-    const facts = factRows.filter((f) => !offerExpired(f.value, now)).map((f) => ({ id: f.key as string, statement: String(f.value?.statement ?? f.value), source: f.value?.source ?? undefined }));
+    const facts = factRows.filter((f) => !offerExpired(f.value, now)).map((f) => ({ id: f.key as string, statement: factStatement(f.key, f.value), source: f.value?.source ?? undefined }));
     const factValues = new Map<string, unknown>(factRows.map((f) => [f.key as string, f.value]));
+    // Event work states its record as it stands now: a copy written again after the record changed says the new thing.
+    const eventNow = wo.meta?.event && wo.meta?.milestone ? factRows.find((f) => f.key === wo.meta.event) : null;
+    if (eventNow) wo.angle = eventSummary(String(wo.meta.milestone), String(eventNow.key), eventNow.value);
     const lessons = deps.strategies.applyLessons
       ? await all(c, `select id, statement, dimension, prefer, baseline from ov.lessons where status = 'active' and expires_at > $1 and evidence_class = $2 and scope = any($3) order by created_at desc`, [now, wo.evidence_class, [`account:${wo.account_id}`, `account:${wo.account_id}:family:${wo.family}`, `channel:${wo.channel}`, `family:${wo.family}`, "global"]])
       : [];
@@ -302,6 +306,12 @@ export const produceHandler: Handler = async (ctx) => {
         return { kind: "done" as const, result: { retired: gate.outcome } };
       }
       const sendAt = await nextSendTime(c, { accountId: wo.account_id, channel: wo.channel, kind: wo.action_kind, choices, now, env, random: deps.random });
+      // Work tied to a window (an event milestone) that has no sending time left inside it is not sent late.
+      const closes = typeof wo.meta?.closesAt === "string" ? new Date(wo.meta.closesAt) : null;
+      if (closes && !Number.isNaN(closes.getTime()) && sendAt >= closes) {
+        await c.query(`update ov.work_orders set state = 'retired', audience_gate_id = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, g!.id, { retired: `no sending time inside its window (closes ${closes.toISOString()}; next ${sendAt.toISOString()})` }, now]);
+        return { kind: "done" as const, result: { retired: "window closed" } };
+      }
       const actionKind: ActionKind = wo.action_kind;
       const proposesChris = wo.meta?.proposesChris === true || responderFlags.proposesChris;
       const pitch = proposesChris ? (typeof wo.meta?.pitch === "string" && wo.meta.pitch ? wo.meta.pitch : content.text) : undefined;
@@ -366,6 +376,9 @@ export const produceHandler: Handler = async (ctx) => {
         evidenceClass: wo.evidence_class,
       });
       if (seq) await c.query(`update ov.sequences set first_action_id = $2 where id = $1`, [seq.id, res.id]);
+      // A scannable code for linked work that carries one (event invitations): it encodes this work order's short
+      // link. Made once per work order; the send never waits for it (links.ts).
+      if (wo.meta?.qr === true && destination && !wo.meta?.qrCode?.code) await attachQrToWorkOrder(c, { workOrderId: wo.id, now }, { base: deps.links?.base ?? null, store: deps.media?.store ?? null });
       await c.query(`update ov.work_orders set state = 'scheduled', variant = $2, audience_gate_id = $3, next_decision_at = $4, updated_at = $5 where id = $1`, [wo.id, variant, g!.id, sendAt, now]);
       if (wo.opportunity_id) await c.query(`update ov.opportunities set state = 'acted', updated_at = $2 where id = $1 and state = 'selected'`, [wo.opportunity_id, now]);
       return { kind: "done" as const, result: { action: res.id, sendAt: sendAt.toISOString(), applied: applied.length } };

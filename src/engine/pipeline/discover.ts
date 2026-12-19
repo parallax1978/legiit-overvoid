@@ -9,7 +9,7 @@ import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
-import { loadChoices, numOrNull } from "../choices";
+import { loadChoices, numOrNull, valueOrNull } from "../choices";
 import { enqueue } from "../jobs";
 import { openException } from "../exceptions";
 import { runRole, RoleRefused } from "../../roles/harness";
@@ -42,7 +42,10 @@ export const discoverHandler: Handler = async (ctx) => {
   let computed: FindingDraft[] = [];
   let cursor = source.cursor ?? {};
   if (kind.compute) {
-    computed = await ctx.tx("ov_app", (c) => kind.compute!(c, { id: source.id, config: source.config }, now));
+    computed = await ctx.tx("ov_app", async (c) => {
+      const choices = await loadChoices(c);
+      return kind.compute!(c, { id: source.id, config: source.config }, now, (key) => valueOrNull(choices, key, [`source:${source.id}`, `source_kind:${source.kind}`, "global"], now, envClass(deps)));
+    });
   } else if (kind.operation) {
     const reg = deps.providers.op(kind.operation);
     if (!reg?.adapter.read) return finishSource(ctx, source, now, { error: `no read adapter for ${kind.operation}` });
@@ -84,7 +87,7 @@ export const discoverHandler: Handler = async (ctx) => {
 
   // A first-party record the source keeps current (the catalog feed's seller status) is updated from every new
   // reading before any finding is made from it, so the audience and send gates read the record as of this read.
-  if (kind.apply && fresh.length) await ctx.tx("ov_app", (c) => kind.apply!(c, fresh.map((x) => x.item), { id: source.id, config: source.config }, now));
+  if (kind.apply && kind.operation) await ctx.tx("ov_app", (c) => kind.apply!(c, fresh.map((x) => x.item), { id: source.id, config: source.config }, now, items));
 
   // A page read again that differs from the state a waiting change was prepared against voids that change, which is
   // prepared again against the current page (live-state.ts).

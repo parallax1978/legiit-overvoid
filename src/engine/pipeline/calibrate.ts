@@ -204,7 +204,13 @@ export const calibrateHandler: Handler = async (ctx) => {
     for (const s of sources) {
       const kind = sourceKindById(s.kind);
       const spec = kind?.operation ? deps.providers.op(kind.operation)?.spec : undefined;
-      const sharing = sources.filter((x) => x.kind === s.kind).length;
+      // Sources of every operation drawing on the same provider quota share it (YouTube's search.list bucket).
+      const bucketOf = (k: string) => {
+        const op = sourceKindById(k)?.operation;
+        const sp = op ? deps.providers.op(op)?.spec : undefined;
+        return sp?.limits?.bucket ?? (op ? `op:${op}` : `kind:${k}`);
+      };
+      const sharing = spec?.limits?.bucket ? sources.filter((x) => bucketOf(x.kind) === spec.limits!.bucket).length : sources.filter((x) => x.kind === s.kind).length;
       const size = discoverySizing(spec, sharing);
       const scope = `source:${s.id}`;
       for (const [key, value, unit] of [["schedule.cadence_seconds", size.cadenceSeconds, "seconds"], ["listening.max_reads_per_cycle", size.maxReads, "items"]] as const) {

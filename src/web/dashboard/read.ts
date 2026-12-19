@@ -233,6 +233,49 @@ export async function instructions(c: pg.PoolClient) {
   };
 }
 
+/**
+ * The facts ledger: every fact with what it says (a claim's statement, an event's title and start), its status, its
+ * source page, when that page last confirmed it and the verification note. Staff-recorded ones come first, newest
+ * first; the products are the choices an event can name.
+ */
+export async function facts(c: pg.PoolClient) {
+  const rows = await all(
+    c,
+    `select f.key, f.value, f.status, f.sources, f.verified_at, f.note, u.display_name as by
+       from ov.facts f left join ov.users u on u.id::text = f.sources->0->>'recordedBy'
+      order by coalesce(f.sources->0 ? 'recordedBy', false) desc, f.sources->0->>'recordedAt' desc nulls last, f.key limit 200`,
+  );
+  const products = await all(c, `select id, name from ov.products order by name`);
+  const audiences = await all(c, `select id, name from ov.audiences where cardinality(lists) > 0 order by name`);
+  const text = (k: string, v: any): string => {
+    const t = k.startsWith("event.") ? v?.title : (v?.statement ?? v?.title ?? v?.name);
+    return typeof t === "string" ? t : JSON.stringify(v ?? null).slice(0, 200);
+  };
+  const iso = (x: unknown) => (typeof x === "string" && !Number.isNaN(Date.parse(x)) ? new Date(x).toISOString() : null);
+  return {
+    list: rows.map((r) => {
+      const src = Array.isArray(r.sources) && r.sources[0] && typeof r.sources[0] === "object" ? r.sources[0] : {};
+      const url = [src.url, r.value?.url, r.value?.source].find((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u)) ?? null;
+      return {
+        key: String(r.key),
+        kind: r.key.startsWith("event.") ? ("event" as const) : r.key.startsWith("claim.") ? ("claim" as const) : ("other" as const),
+        text: text(r.key, r.value),
+        startsAt: r.key.startsWith("event.") && typeof r.value?.startsAt === "string" ? (r.value.startsAt as string) : null,
+        status: String(r.status),
+        sourceUrl: url,
+        finalUrl: typeof src.finalUrl === "string" && src.finalUrl !== url ? (src.finalUrl as string) : null,
+        lastVerified: r.verified_at ? new Date(r.verified_at).toISOString() : null,
+        lastRead: iso(src.readAt),
+        recordedBy: typeof src.recordedBy === "string" ? (r.by ?? "unknown") : null,
+        recordedAt: iso(src.recordedAt),
+        note: r.note as string | null,
+      };
+    }),
+    products: products.map((p) => ({ id: String(p.id), name: String(p.name) })),
+    audiences: audiences.map((a) => ({ id: String(a.id), name: String(a.name) })),
+  };
+}
+
 export async function priorities(c: pg.PoolClient) {
   const p = await one(c, `select version, record, set_at, (select display_name from ov.users u where u.id = p.set_by) as by from ov.priorities p order by version desc limit 1`);
   return p ? { version: p.version, record: p.record, setAt: new Date(p.set_at).toISOString(), by: p.by } : null;

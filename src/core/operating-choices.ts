@@ -51,6 +51,11 @@ export const CHOICE_KEYS = [
   "review.draft_expiry_hours",
   "connections.state_ttl_seconds", // how long a started sign-in may take to come back
   "connections.expiry_warning_hours", // lead time before an authorization can no longer be renewed
+  // Per event audience: when each milestone of a verified event is due, relative to its start, and how long it stays
+  // open. {announce|reminder|replay: {offsetHours, windowHours}}; a milestone before the start never stays open past it.
+  "events.milestones",
+  // Per source host or global: hours after its last read before a staff-recorded fact's source page is read again.
+  "facts.reverify_hours",
 ] as const;
 export type ChoiceKey = (typeof CHOICE_KEYS)[number];
 

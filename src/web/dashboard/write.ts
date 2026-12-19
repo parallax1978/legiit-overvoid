@@ -15,6 +15,7 @@ import { ExclusionZ } from "../../core/policy/exclusions";
 import { AudienceDefZ, type AudienceDef } from "../../core/email-audience";
 import type { PriorityRecord } from "../../core/priority";
 import { Forbidden, requireOwner, requireRole, requireSession, requireStepUp, webTx, type WebSession } from "../session";
+import { InvalidFactInput, recordFact } from "../../engine/pipeline/facts";
 
 export class InvalidInput extends Error {
   readonly status = 400;
@@ -281,6 +282,25 @@ export async function setDirectionStatus(db: Db, s0: WebSession | null, id: unkn
   return webTx(db, s, async (c) => {
     await c.query(`update ov.cmo_directions set status = $2 where id = $1`, [i, st]);
     await audit(c, s, `direction.${st}`, i, {});
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Facts and events: recorded with their public source page; verified only by the job that reads that page
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Record a claim or an event with the page it comes from and the excerpt copied from that page. It stays unverified,
+ * and nothing uses it, until the verification job finds the excerpt (and an event's title) on the page.
+ */
+export async function recordFactEntry(db: Db, s0: WebSession | null, input: unknown, now: Date) {
+  const s = requireRole(requireSession(s0), ["instruction_editor"]);
+  return webTx(db, s, async (c) => {
+    const r = await recordFact(c, input, { recordedBy: s.userId, now }).catch((e) => {
+      throw e instanceof InvalidFactInput ? new InvalidInput(e.message) : e;
+    });
+    await audit(c, s, "fact.record", r.key, { replaced: r.replaced, status: r.status });
+    return r;
   });
 }
 

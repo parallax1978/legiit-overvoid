@@ -70,6 +70,7 @@ export const SCOPES: Record<string, string[]> = {
   "youtube.channel.videos": ["https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/yt-analytics.readonly"],
   "youtube.channel.history": ["https://www.googleapis.com/auth/youtube.readonly"],
   "youtube.comments.read": ["https://www.googleapis.com/auth/youtube.force-ssl"],
+  "youtube.live.upcoming": ["https://www.googleapis.com/auth/youtube.readonly"],
   "youtube.videos.insert": ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"],
   "youtube.videos.update": ["https://www.googleapis.com/auth/youtube.force-ssl"],
   "youtube.comments.reply": ["https://www.googleapis.com/auth/youtube.force-ssl"],
@@ -120,6 +121,16 @@ const R_COMMENTS_READ: Restriction = {
   conditions: ["youtube.force-ssl scope for authorized requests.", "Stored comment text must be refreshed or deleted after 30 days (Developer Policies III.E.4)."],
   sources: [src(SOURCES.commentThreadsList), src(SOURCES.commentsList), src(SOURCES.developerPolicies)],
 };
+const R_LIVE_READ: Restriction = {
+  summary: "Listing the authorized channel's own scheduled live streams through search.list (channelId, type=video, eventType=upcoming) and videos.list is allowed within quota.",
+  automated: "allowed_with_conditions",
+  conditions: [
+    "search.list is charged to its own bucket (shared with youtube.search.list): 100 calls a day by default, reset at midnight Pacific Time; every further page is another call.",
+    "eventType requires type=video; forMine cannot be combined with channelId or video filters, so the channel is named by channelId.",
+    "Stored video data must be refreshed or deleted after 30 days (Developer Policies III.E.4).",
+  ],
+  sources: [src(SOURCES.searchList), src(SOURCES.revisionHistory), src(SOURCES.errors), src(SOURCES.videosList), src(SOURCES.videoResource), src(SOURCES.quotaCost), src(SOURCES.developerPolicies)],
+};
 const R_UPLOAD: Restriction = {
   summary: "Uploading original videos through videos.insert is allowed with the channel owner's prior express consent, within the upload quota; privacy, audience and disclosures are set explicitly.",
   automated: "allowed_with_conditions",
@@ -162,7 +173,7 @@ export const YOUTUBE_OPERATIONS: OperationSpec[] = [
     id: "youtube.search.list", provider: "youtube", channel: "youtube", title: "Listen: video search with channel baselines (outliers)", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "discovery",
     restriction: R_SEARCH,
     endpoint: { method: "GET", url: "https://youtube.googleapis.com/youtube/v3/search", docs: SOURCES.searchList },
-    limits: { perDay: 100, note: `search.list: 1 unit per call in its own bucket, 100 calls a day by default. Enrichment per read: videos.list 1 unit per 50 ids, channels.list 1 unit per 50 channels, playlistItems.list 1 unit per channel. ${SHARED_BUCKET_NOTE}`, source: src(SOURCES.quotaCost) },
+    limits: { perDay: 100, bucket: "youtube.search.list", note: `search.list: 1 unit per call in its own bucket, 100 calls a day by default. Enrichment per read: videos.list 1 unit per 50 ids, channels.list 1 unit per 50 channels, playlistItems.list 1 unit per channel. ${SHARED_BUCKET_NOTE}`, source: src(SOURCES.quotaCost) },
   },
   {
     id: "youtube.channel.videos", provider: "youtube", channel: "youtube", title: "Own uploads with same-age baselines and retention peaks", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "discovery",
@@ -181,6 +192,12 @@ export const YOUTUBE_OPERATIONS: OperationSpec[] = [
     restriction: R_COMMENTS_READ,
     endpoint: { method: "GET", url: "https://youtube.googleapis.com/youtube/v3/commentThreads", docs: SOURCES.commentThreadsList },
     limits: { note: `commentThreads.list 1 unit per page (1–100 threads; a thread carries at most 5 replies); comments.list 1 unit per page of replies. ${SHARED_BUCKET_NOTE}`, source: src(SOURCES.quotaCost) },
+  },
+  {
+    id: "youtube.live.upcoming", provider: "youtube", channel: "youtube", title: "Own channel's scheduled live streams (verified event records)", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "discovery",
+    restriction: R_LIVE_READ,
+    endpoint: { method: "GET", url: "https://youtube.googleapis.com/youtube/v3/search", docs: SOURCES.searchList },
+    limits: { perDay: 100, bucket: "youtube.search.list", note: `search.list: 1 call per page in its own bucket, 100 calls a day by default, the same bucket youtube.search.list draws on. Then videos.list (snippet, liveStreamingDetails) 1 unit per 50 ids, and channels.list mine=true 1 unit when the account has no stored channel id. ${SHARED_BUCKET_NOTE}`, source: src(SOURCES.quotaCost) },
   },
   {
     id: "youtube.videos.insert", provider: "youtube", channel: "youtube", title: "Upload an original video (resumable upload)", spendEffect: "none", actionKinds: ["original"], verification: "provider_read", isRead: false,
@@ -1069,6 +1086,78 @@ async function commentsRead(ctx: ProviderContext, token: string, input: { extern
   return { items: since === null ? items.slice(0, maxItems) : items, cursor: { since: newest === null ? sinceIso ?? null : new Date(newest).toISOString() }, usage: { reads: calls } };
 }
 
+const validTime = (t: unknown): t is string => typeof t === "string" && t !== "" && Number.isFinite(Date.parse(t));
+
+/**
+ * The authorized channel's scheduled live streams, each a first-party event record. search.list names the channel by
+ * channelId with type=video and eventType=upcoming (eventType needs type=video, and forMine cannot be combined with
+ * channelId or video filters); videos.list (snippet, liveStreamingDetails) then gives each video's current state. Only
+ * a video that is still upcoming (snippet.liveBroadcastContent, which a video resource reports as live, none or
+ * upcoming) with a valid liveStreamingDetails.scheduledStartTime is returned: one that went live or ended since the
+ * search, or has no scheduled start, is skipped. An empty or absent scheduledEndTime means the broadcast is scheduled
+ * to continue indefinitely (null here).
+ */
+async function upcomingLiveRead(ctx: ProviderContext, token: string, input: { externalAccountId: string | null; cursor: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult> {
+  let channelId = input.externalAccountId ?? "";
+  let calls = 0;
+  if (!channelId) {
+    calls++;
+    const ch = await myChannel(ctx, token, "id");
+    if (ch.error) throw readFailure(ctx, ch.error);
+    channelId = ch.channel?.id ?? "";
+    if (!channelId) return { items: [], cursor: input.cursor, usage: { reads: calls } };
+  }
+  const maxItems = clamp(Number(input.params.maxItems ?? 50), 1, 500);
+  const ids = new Set<string>();
+  let pageToken: string | undefined;
+  for (;;) {
+    calls++;
+    // unconfirmed: the current search.list page gives no range for maxResults; other list methods document 50 as the
+    // per-page maximum, which is used here.
+    const r = await v3(ctx, token, "search", { part: "snippet", channelId, type: "video", eventType: "upcoming", maxResults: Math.min(50, maxItems - ids.size), pageToken });
+    const ok = okResponse(r);
+    if (!ok) {
+      if (!ids.size) throw readFailure(ctx, r);
+      break;
+    }
+    for (const it of ok.body?.items ?? []) if (it?.id?.videoId && ids.size < maxItems) ids.add(String(it.id.videoId));
+    pageToken = ok.body?.nextPageToken;
+    if (!pageToken || ids.size >= maxItems) break;
+  }
+  const vids = await videosByIds(ctx, token, [...ids], "snippet,liveStreamingDetails");
+  calls += vids.calls;
+  if (vids.error && !vids.videos.size) throw readFailure(ctx, vids.error);
+
+  const observedAt = ctx.now().toISOString();
+  const found: Array<{ at: number; item: DiscoveryItem }> = [];
+  for (const id of ids) {
+    const v = vids.videos.get(id);
+    const sn = v?.snippet ?? {};
+    const start = v?.liveStreamingDetails?.scheduledStartTime;
+    // unconfirmed: the docs do not say whether a scheduled Premiere is returned by eventType=upcoming; one that is
+    // upcoming with a scheduled start is listed like any scheduled stream.
+    if (!v || sn.liveBroadcastContent !== "upcoming" || !validTime(start)) continue;
+    if (sn.channelId && sn.channelId !== channelId) continue;
+    const end = v.liveStreamingDetails?.scheduledEndTime;
+    const title = String(sn.title ?? "");
+    found.push({
+      at: Date.parse(start),
+      // One reading per stream and scheduled time: a rescheduled stream is a new reading, so the record kept from it
+      // is brought up to date (the source's signals are unique per external id).
+      item: {
+        externalId: `${id}@${start}`,
+        observedAt,
+        url: watchUrl(id),
+        text: title,
+        kind: "scheduled_live",
+        meta: { videoId: id, title, description: String(sn.description ?? "").slice(0, 2000), channelId: String(sn.channelId ?? channelId), channelTitle: sn.channelTitle ?? null, scheduledStartTime: start, scheduledEndTime: validTime(end) ? end : null, liveBroadcastContent: sn.liveBroadcastContent },
+      },
+    });
+  }
+  const items = found.sort((a, b) => a.at - b.at).map((x) => x.item);
+  return { items, cursor: { readAt: observedAt }, usage: { reads: calls } };
+}
+
 // ------------------------------------------------------------------------------------------------
 
 const VIDEO_METRICS = ["views", "likes", "comments", "shares", "engagements", "watch_time_minutes", "average_view_seconds", "impressions", "ctr"] as const;
@@ -1116,6 +1205,8 @@ export const youtubeAdapter: ProviderAdapter = {
         return historyRead(ctx, token, input);
       case "youtube.comments.read":
         return commentsRead(ctx, token, input);
+      case "youtube.live.upcoming":
+        return upcomingLiveRead(ctx, token, input);
       default:
         throw new Error(`youtube: unknown read operation ${input.operation}`);
     }

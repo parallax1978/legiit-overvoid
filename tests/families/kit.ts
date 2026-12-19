@@ -211,6 +211,7 @@ afterEach(async () => {
 });
 
 const RANDOM_TIMES = { start: "2027-01-04T12:00:00Z" };
+export const SHORT_LINK_BASE = "https://go.overvoid.test";
 
 /**
  * `site: true` runs Overvoid's own marketing site for real (families 07 and 08): its operations go through the site
@@ -233,6 +234,8 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
   };
   const h = await harness({
     adapters: opts.site ? [dbl.adapter, recordedSite] : [dbl.adapter], handlers: coreHandlers, model: createModelDouble(opts.model ?? {}), certify: true, start: opts.start,
+    // Short links are served from a test host (a configured OV_SHORT_LINK_BASE in production).
+    links: { base: SHORT_LINK_BASE },
     // `media: true`: rendered images go to an in-memory media store (no video tooling), as a configured store would.
     // `media: "video"`: the same store with the container's ffmpeg, so clips and vertical video are really rendered.
     ...(opts.media ? { media: { store: mediaStore, ffmpeg: opts.media === "video" ? ffmpegFromEnv() : null } } : {}),

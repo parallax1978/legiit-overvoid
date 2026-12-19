@@ -41,6 +41,11 @@ const PARTNER_PAGE = `<!doctype html><html><head><title>Partner with Reportly</t
 <h1>Become a partner</h1><p>Reportly helps marketing agencies send client SEO reports. Join our partner program for co-marketing and referrals.</p>
 <p>Partnership inquiries: <a href="mailto:partners@reportingtool.example.com">partners@reportingtool.example.com</a></p>
 </body></html>`;
+const SUMMIT = "growthsummit.example.org";
+const SUMMIT_PAGE = `<!doctype html><html><head><title>Agency Growth Summit 2027: call for speakers</title></head><body>
+<h1>Agency Growth Summit 2027</h1><p>Our call for speakers is open until March 1. We want talks from people who hire and manage marketing freelancers.</p>
+<p>Send your talk idea to <a href="mailto:speakers@growthsummit.example.org">speakers@growthsummit.example.org</a>.</p>
+</body></html>`;
 const SHOW = "agencyshow.example.com";
 const SHOW_PAGE = `<!doctype html><html><head><title>The Agency Operators Podcast: be a guest</title></head><body>
 <h1>Be a guest on the show</h1><p>The Agency Operators Podcast is now booking guests for next season. Episodes cover hiring, pricing and fulfilment.</p>
@@ -65,6 +70,9 @@ beforeEach(() => {
   web.site(PARTNER);
   router.register(PARTNER, web.handle);
   web.page(`https://${PARTNER}/partners`, PARTNER_PAGE);
+  web.site(SUMMIT);
+  router.register(SUMMIT, web.handle);
+  web.page(`https://${SUMMIT}/speak`, SUMMIT_PAGE);
   web.site(SHORT);
   web.page(`https://${SHORT}/x`, { redirect: "http://169.254.169.254/latest/meta-data/", status: 302 });
   web.page(`https://${SHORT}/loop`, { redirect: "/loop2" });
@@ -120,6 +128,13 @@ describe("web.page.fetch", () => {
     expect(r.items[0]!.meta).toMatchObject({ acceptsPartners: true, contact: "partners@reportingtool.example.com", contactType: "email" });
     expect(String(r.items[0]!.meta!.partnerExcerpt)).toMatch(/Become a partner|partner program/);
     expect(r.items[1]!.meta).toMatchObject({ acceptsPartners: false, partnerExcerpt: null });
+  });
+
+  it("finds an event that invites speakers, apart from a show that invites guests and a blog that invites posts", async () => {
+    const r = await read({ urls: [`https://${SUMMIT}/speak`, `https://${SHOW}/guests`, `https://${BLOG}/write-for-us`] });
+    expect(r.items[0]!.meta).toMatchObject({ acceptsSpeakers: true, contact: "speakers@growthsummit.example.org", contactType: "email" });
+    expect(String(r.items[0]!.meta!.speakerInvitationExcerpt)).toMatch(/call for speakers is open/);
+    expect(r.items.slice(1).map((x) => x.meta!.acceptsSpeakers)).toEqual([false, false]);
   });
 
   it("follows redirects by hand and checks every hop", async () => {

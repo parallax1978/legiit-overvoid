@@ -5,7 +5,7 @@ import { webTx } from "../web/session";
 import * as read from "../web/dashboard/read";
 import { connectOptions } from "../web/dashboard/connect-options";
 import { CmoChat } from "./_ui/chat";
-import { Activity, Connections, Controls, Costs, Decisions, Developers, Exceptions, Instructions, Learning, People, Results, Status } from "./_ui/sections";
+import { Activity, Connections, Controls, Costs, Decisions, Developers, Exceptions, Facts, Instructions, Learning, People, Results, Status } from "./_ui/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +35,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     touches: await read.touches(c, now),
     connections: await read.connections(c),
     instructions: await read.instructions(c),
+    facts: await read.facts(c),
     priorities: await read.priorities(c),
     people: s.isOwner ? await read.people(c) : null,
   }));
@@ -51,7 +52,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </form>
         <nav aria-label="Sections">
           <a href="#decisions">Decisions ({d.decisions.length})</a> <a href="#activity">Activity</a> <a href="#results">Results</a> <a href="#learning">Learning</a> <a href="#costs">Costs</a>{" "}
-          <a href="#connections">Accounts</a> <a href="#controls">Controls</a> <a href="#instructions">Direction</a> <a href="#chat">Ask</a>
+          <a href="#connections">Accounts</a> <a href="#controls">Controls</a> <a href="#instructions">Direction</a> <a href="#facts">Facts</a> <a href="#chat">Ask</a>
         </nav>
       </header>
       <main>
@@ -68,6 +69,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Developers list={d.tickets} now={now} />
         <Controls st={d.status} p={d.priorities} s={s} />
         <Instructions ins={d.instructions} s={s} now={now} />
+        <Facts f={d.facts} s={s} now={now} />
         <section id="chat" aria-labelledby="h-chat" className="card">
           <h2 id="h-chat">Ask the CMO (optional)</h2>
           <p className="muted">

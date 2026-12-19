@@ -309,7 +309,7 @@ describe("families 07 and 08: computed findings and the planning context", () =>
   });
 
   it("raises a price update when a verified catalogue price changes under the live calculator", async () => {
-    const run = () => h.deps.db.tx("ov_app", (c) => TOOL_PRICES.compute!(c, { id: "07-free-tools:tools.prices", config: {} }, h.clock.now()));
+    const run = () => h.deps.db.tx("ov_app", (c) => TOOL_PRICES.compute!(c, { id: "07-free-tools:tools.prices", config: {} }, h.clock.now(), () => null));
     expect(await run()).toEqual([]);
     await h.su(`update ov.facts set value = jsonb_set(value, '{amount}', '30') where key = 'price:seo:link_building'`);
     const found = await run();
@@ -320,7 +320,7 @@ describe("families 07 and 08: computed findings and the planning context", () =>
   });
 
   it("finds a live variant that underperforms its control once both arms reach the recorded sample", async () => {
-    const run = () => h.deps.db.tx("ov_app", (c) => SITE_PAGES.compute!(c, { id: "08-landing-measurement:site.pages", config: {} }, h.clock.now()));
+    const run = () => h.deps.db.tx("ov_app", (c) => SITE_PAGES.compute!(c, { id: "08-landing-measurement:site.pages", config: {} }, h.clock.now(), () => null));
     const page = (await h.su(`select p.id, p.state_hash, lv.content_hash c, vv.content_hash v from ov.site_pages p join ov.site_page_versions lv on lv.id = p.live_version_id join ov.site_page_versions vv on vv.id = p.variant_version_id where p.slug = $1`, [SLUG]))[0];
     // No measurement window recorded: nothing is judged.
     expect((await run()).filter((f) => f.kind.startsWith("site_variant"))).toEqual([]);
@@ -335,7 +335,7 @@ describe("families 07 and 08: computed findings and the planning context", () =>
   });
 
   it("opens a variant only where the page's own traffic supports the recorded sample, and flags an unhealthy destination", async () => {
-    const run = () => h.deps.db.tx("ov_app", (c) => SITE_PAGES.compute!(c, { id: "08-landing-measurement:site.pages", config: {} }, h.clock.now()));
+    const run = () => h.deps.db.tx("ov_app", (c) => SITE_PAGES.compute!(c, { id: "08-landing-measurement:site.pages", config: {} }, h.clock.now(), () => null));
     // "other" has no variant; give its control a measurement window of traffic.
     const other = (await h.su(`select p.id, p.state_hash, lv.content_hash c from ov.site_pages p join ov.site_page_versions lv on lv.id = p.live_version_id where p.slug = 'other'`))[0];
     const day = h.clock.now().toISOString().slice(0, 10);

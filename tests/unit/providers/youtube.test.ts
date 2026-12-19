@@ -53,7 +53,7 @@ const daysFrom = (start: string, views: number[]) => views.map((v, i) => ({ day:
 
 describe("YouTube adapter: operation declarations", () => {
   it("declares exactly the operations the system references, each fully tagged", () => {
-    expect(YOUTUBE_OPERATIONS.map((o) => o.id).sort()).toEqual(["youtube.channel.history", "youtube.channel.videos", "youtube.comments.read", "youtube.comments.reply", "youtube.search.list", "youtube.videos.insert", "youtube.videos.update"]);
+    expect(YOUTUBE_OPERATIONS.map((o) => o.id).sort()).toEqual(["youtube.channel.history", "youtube.channel.videos", "youtube.comments.read", "youtube.comments.reply", "youtube.live.upcoming", "youtube.search.list", "youtube.videos.insert", "youtube.videos.update"]);
     for (const op of YOUTUBE_OPERATIONS) {
       expect(op.channel).toBe("youtube");
       expect(op.spendEffect).toBe("none");
@@ -75,11 +75,14 @@ describe("YouTube adapter: operation declarations", () => {
     expect(by["youtube.channel.videos"]!.readKind).toBe("discovery");
     expect(by["youtube.channel.history"]!.readKind).toBe("history");
     expect(by["youtube.comments.read"]!.readKind).toBe("inbound");
+    expect(by["youtube.live.upcoming"]!.readKind).toBe("discovery");
     expect(by["youtube.videos.insert"]!.actionKinds).toEqual(["original"]);
     expect(by["youtube.videos.update"]!.actionKinds).toEqual(["modify_published"]);
     expect(by["youtube.comments.reply"]!.actionKinds).toEqual(["reply", "requested_item"]);
     expect(by["youtube.search.list"]!.limits?.perDay).toBe(100);
     expect(by["youtube.videos.insert"]!.limits?.perDay).toBe(100);
+    expect(by["youtube.live.upcoming"]!.limits?.perDay).toBe(100); // the search.list bucket, shared with youtube.search.list
+    expect(by["youtube.live.upcoming"]!.restriction.automated).toBe("allowed_with_conditions");
     expect(by["youtube.search.list"]!.restriction.conditions.join(" ")).toMatch(/derived/);
     expect(HOSTS).toEqual({ youtube: "https://youtube.googleapis.com", youtubeAnalytics: "https://youtubeanalytics.googleapis.com" });
     expect(youtubeAdapter.hostKeys).toEqual(["youtube", "youtubeAnalytics"]);
@@ -462,6 +465,105 @@ describe("YouTube adapter: reads", () => {
   it("retention peaks are the rises of audienceWatchRatio from a trough to the next local maximum", () => {
     const peaks = retentionPeaks([{ ratio: 0.25, watch: 0.5, relative: 0.4 }, { ratio: 0.5, watch: 0.75, relative: 0.7 }, { ratio: 0.75, watch: 0.6, relative: 0.5 }, { ratio: 1, watch: 0.3, relative: 0.5 }], 100);
     expect(peaks).toEqual([{ startSeconds: 25, endSeconds: 50, relative: 1.5, audienceWatchRatio: 0.75, relativeRetentionPerformance: 0.7 }]);
+  });
+});
+
+describe("YouTube adapter: scheduled live streams (youtube.live.upcoming)", () => {
+  const scheduled = (title: string, scheduledStartTime: string | null, extra: Partial<YoutubeVideoRecord> = {}) => yt.seedVideo({ channelId: ME, title, liveBroadcastContent: "upcoming", liveStreamingDetails: { scheduledStartTime }, ...extra });
+
+  it("lists the channel's upcoming live streams with their scheduled times; live, completed and unscheduled ones are not returned", async () => {
+    const long = "Bring your questions about hiring SEO help. ".repeat(60);
+    const later = scheduled("Live Q&A: hiring an SEO freelancer", "2027-01-12T17:00:00Z", { description: long, liveStreamingDetails: { scheduledStartTime: "2027-01-12T17:00:00Z", scheduledEndTime: "2027-01-12T18:00:00Z" } });
+    const sooner = scheduled("Office hours", "2027-01-06T16:00:00Z");
+    yt.seedVideo({ channelId: ME, title: "Live now", liveBroadcastContent: "live", liveStreamingDetails: { scheduledStartTime: "2027-01-04T11:00:00Z", actualStartTime: "2027-01-04T11:02:00Z" } });
+    yt.seedVideo({ channelId: ME, title: "Last week's stream", liveStreamingDetails: { scheduledStartTime: "2026-12-28T17:00:00Z", actualStartTime: "2026-12-28T17:01:00Z", actualEndTime: "2026-12-28T18:00:00Z" } });
+    scheduled("Upcoming without a time", null);
+    yt.seedVideo({ channelId: ME, title: "An ordinary upload" });
+    scheduled("Another channel's stream", "2027-01-07T16:00:00Z", { channelId: AGENCY });
+
+    const r = await read("youtube.live.upcoming");
+    const base = { observedAt: now.toISOString(), kind: "scheduled_live" };
+    expect(r.items).toEqual([
+      { ...base, externalId: `${sooner.id}@2027-01-06T16:00:00Z`, url: watchUrl(sooner.id), text: "Office hours", meta: { videoId: sooner.id, title: "Office hours", description: "", channelId: ME, channelTitle: "Legiit", scheduledStartTime: "2027-01-06T16:00:00Z", scheduledEndTime: null, liveBroadcastContent: "upcoming" } },
+      { ...base, externalId: `${later.id}@2027-01-12T17:00:00Z`, url: watchUrl(later.id), text: "Live Q&A: hiring an SEO freelancer", meta: { videoId: later.id, title: "Live Q&A: hiring an SEO freelancer", description: long.slice(0, 2000), channelId: ME, channelTitle: "Legiit", scheduledStartTime: "2027-01-12T17:00:00Z", scheduledEndTime: "2027-01-12T18:00:00Z", liveBroadcastContent: "upcoming" } },
+    ]);
+    expect(r.cursor).toEqual({ readAt: now.toISOString() });
+    expect(r.usage).toEqual({ reads: 2 });
+
+    const search = router.ledger.filter((e) => e.path === "/youtube/v3/search");
+    expect(search).toHaveLength(1);
+    expect(search[0]!.query).toEqual({ part: "snippet", channelId: ME, type: "video", eventType: "upcoming", maxResults: "50" });
+    const lookups = router.ledger.filter((e) => e.path === "/youtube/v3/videos");
+    expect(lookups).toHaveLength(1);
+    expect(lookups[0]!.query.part).toBe("snippet,liveStreamingDetails");
+    expect(lookups[0]!.query.id!.split(",")).toHaveLength(3); // the two scheduled streams and the one without a time
+    expect(router.ledger.some((e) => e.path === "/youtube/v3/channels")).toBe(false);
+    expect(router.ledger.every((e) => e.method === "GET")).toBe(true);
+  });
+
+  it("judges each video by its current state, so a stream that went live or ended after the search is skipped", async () => {
+    const starting = scheduled("Starting now", "2027-01-04T12:00:00Z");
+    const cancelled = scheduled("Ended early", "2027-01-05T12:00:00Z");
+    const kept = scheduled("Next week", "2027-01-11T15:00:00Z");
+    router.register(HOST, (req) => {
+      if (req.url.pathname === "/youtube/v3/videos") {
+        Object.assign(yt.videos.get(starting.id)!, { liveBroadcastContent: "live", liveStreamingDetails: { scheduledStartTime: "2027-01-04T12:00:00Z", actualStartTime: "2027-01-04T12:00:05Z" } });
+        Object.assign(yt.videos.get(cancelled.id)!, { liveBroadcastContent: "none", liveStreamingDetails: { scheduledStartTime: "2027-01-05T12:00:00Z", actualStartTime: "2027-01-04T12:00:05Z", actualEndTime: "2027-01-04T12:01:00Z" } });
+      }
+      return yt.handle(req);
+    });
+    const r = await read("youtube.live.upcoming");
+    expect(r.items.map((i: any) => i.meta.videoId)).toEqual([kept.id]);
+    expect(router.ledger.find((e) => e.path === "/youtube/v3/videos")!.query.id!.split(",").sort()).toEqual([starting.id, cancelled.id, kept.id].sort());
+  });
+
+  it("pages search results up to maxItems, looks the videos up 50 at a time, and returns them in scheduled order", async () => {
+    for (let i = 0; i < 60; i++) scheduled(`Weekly live ${i}`, new Date(Date.parse("2027-03-01T17:00:00Z") - i * 86_400_000).toISOString());
+    const r = await read("youtube.live.upcoming", { maxItems: 55 });
+    expect(r.items).toHaveLength(55);
+    const search = router.ledger.filter((e) => e.path === "/youtube/v3/search");
+    expect(search.map((e) => [e.query.maxResults, typeof e.query.pageToken])).toEqual([["50", "undefined"], ["5", "string"]]);
+    expect(router.ledger.filter((e) => e.path === "/youtube/v3/videos").map((e) => e.query.id!.split(",").length)).toEqual([50, 5]);
+    expect(r.usage).toEqual({ reads: 4 });
+    const starts = r.items.map((i: any) => Date.parse(String(i.meta.scheduledStartTime)));
+    expect(starts).toEqual([...starts].sort((a, b) => a - b));
+  });
+
+  it("without a stored channel id, finds the account's own channel with channels.list mine=true", async () => {
+    const s = scheduled("Office hours", "2027-01-06T16:00:00Z");
+    const r = await youtubeAdapter.read!(ctx, { operation: "youtube.live.upcoming", accountId: "acct-yt", externalAccountId: null, cursor: {}, params: {} });
+    expect(r.items.map((i: any) => i.meta.videoId)).toEqual([s.id]);
+    expect(router.ledger[0]!).toMatchObject({ path: "/youtube/v3/channels", query: { mine: "true" } });
+    expect(router.ledger[1]!).toMatchObject({ path: "/youtube/v3/search", query: { channelId: ME, type: "video", eventType: "upcoming" } });
+    expect(r.usage).toEqual({ reads: 3 });
+  });
+
+  it("maps a rejected token to auth_expired and a used-up search quota to rate_limited; a missing credential makes no call", async () => {
+    scheduled("Office hours", "2027-01-06T16:00:00Z");
+    creds["acct-yt"] = "revoked-token";
+    await expect(read("youtube.live.upcoming")).rejects.toMatchObject({ failure: { class: "auth_expired" } });
+    creds["acct-yt"] = "yt-user-token";
+    yt.quota.searchCallsPerDay = 0;
+    await expect(read("youtube.live.upcoming")).rejects.toMatchObject({ failure: { class: "rate_limited", retryAfterSeconds: 20 * 3600 } });
+    creds["acct-yt"] = null;
+    const before = router.ledger.length;
+    await expect(read("youtube.live.upcoming")).rejects.toMatchObject({ failure: { class: "missing_credential" } });
+    expect(router.ledger).toHaveLength(before);
+  });
+
+  it("the emulator answers search filter combinations as the errors page documents", async () => {
+    const own = scheduled("Private rehearsal", "2027-01-06T16:00:00Z", { privacyStatus: "private" });
+    const search = async (query: Record<string, string>, token: string | null = "yt-user-token") => {
+      const res = await router.fetch(`https://${HOST}/youtube/v3/search?${new URLSearchParams({ part: "snippet", ...query })}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+      const body = (await res.json()) as any;
+      return { status: res.status, reason: body?.error?.errors?.[0]?.reason ?? null, ids: ((body?.items ?? []) as any[]).map((i) => i.id.videoId) };
+    };
+    expect(await search({ channelId: ME, eventType: "upcoming" })).toMatchObject({ status: 400, reason: "badRequest" }); // eventType needs type=video
+    expect(await search({ forMine: "true", type: "video", eventType: "upcoming" })).toMatchObject({ status: 400, reason: "badRequest" }); // forMine with a video filter
+    expect(await search({ forMine: "true", type: "video", channelId: ME })).toMatchObject({ status: 400, reason: "badRequest" });
+    expect(await search({ forMine: "true", type: "video", key: "yt-api-key" }, null)).toMatchObject({ status: 403, reason: "forbidden" });
+    expect(await search({ forMine: "true", type: "video" })).toEqual({ status: 200, reason: null, ids: [own.id] });
+    expect(await search({ channelId: ME, type: "video", eventType: "upcoming" })).toEqual({ status: 200, reason: null, ids: [] }); // private: not in a channel search
   });
 });
 

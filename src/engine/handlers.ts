@@ -19,6 +19,7 @@ import { tagVisitsHandler } from "./pipeline/tag-visits";
 import { contactsImportHandler, contactsSyncHandler } from "./pipeline/contacts-sync";
 import { mediaRenderHandler } from "../media/pipeline";
 import { connectionWatch } from "../connections/watch";
+import { factVerifyHandler } from "./pipeline/facts";
 
 /** Job class → handler. Every job class the engine or a schedule creates has exactly one handler here. */
 export const coreHandlers: Record<string, Handler> = {
@@ -49,6 +50,7 @@ export const coreHandlers: Record<string, Handler> = {
   contacts_import: contactsImportHandler,
   media_render: mediaRenderHandler,
   connection_watch: connectionWatch,
+  fact_verify: factVerifyHandler,
 };
 
 /** Every schedule installed by bootstrap has a handler (checked by tests). */

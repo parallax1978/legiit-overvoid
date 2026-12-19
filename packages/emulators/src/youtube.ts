@@ -7,11 +7,17 @@
  *   with the video resource; an empty PUT whose Content-Range asks for the status ("bytes", asterisk, "/N") reports
  *   progress (308 Resume Incomplete, Range header) or repeats the finished response; an unknown session is 404. Omitted privacyStatus
  *   defaults to public, as documented.
- * - videos.list (id up to 50; processingDetails owner-only), videos.update (part=snippet: title and categoryId
- *   required, omitted description and tags cleared), thumbnails.set (image/jpeg, image/png, application/octet-stream;
- *   4 bytes to 50 MiB).
- * - search.list (type=video), channels.list (mine or id up to 50; hidden subscriber counts only for the owner),
- *   playlistItems.list for uploads playlists (maxResults 0–50, default 5).
+ * - videos.list (id up to 50; processingDetails owner-only; liveStreamingDetails only for a video that is an upcoming,
+ *   live or completed broadcast; snippet.liveBroadcastContent live, none or upcoming), videos.update (part=snippet:
+ *   title and categoryId required, omitted description and tags cleared), thumbnails.set (image/jpeg, image/png,
+ *   application/octet-stream; 4 bytes to 50 MiB).
+ * - search.list (type=video; channelId; forMine for the authorized user's own videos; eventType completed | live |
+ *   upcoming). As the errors page documents, video filters (the parameters that need type=video, eventType among
+ *   them) without type=video are 400 badRequest, as is forMine=true with channelId, regionCode, publishedAfter,
+ *   publishedBefore, topicId or a video filter; forMine without a user's authorization is 403 forbidden, and for a
+ *   user without a channel 400 failedPrecondition.
+ * - channels.list (mine or id up to 50; hidden subscriber counts only for the owner), playlistItems.list for uploads
+ *   playlists (maxResults 0–50, default 5).
  * - commentThreads.list (allThreadsRelatedToChannelId | videoId | id; at most 5 replies per thread; API key allowed
  *   for published threads), comments.list (id | parentId), comments.insert (replies to top-level comments only).
  * - YouTube Analytics GET /v2/reports: ids=channel==MINE, no dimension (totals), dimension day, or
@@ -67,6 +73,18 @@ export interface YoutubeVideoRecord {
   daily: YoutubeDailyRow[];
   /** Audience retention, 100 points (elapsedVideoTimeRatio 0.01–1.0), or null when Analytics has none. */
   retention: Array<{ ratio: number; audienceWatchRatio: number; relativeRetentionPerformance: number }> | null;
+  /** snippet.liveBroadcastContent: a video resource reports live, none or upcoming (default none). */
+  liveBroadcastContent?: "none" | "upcoming" | "live";
+  /** liveStreamingDetails, present only for an upcoming, live or completed broadcast (null otherwise). */
+  liveStreamingDetails?: YoutubeLiveStreamingDetails | null;
+}
+
+/** ISO 8601 times; a field that is null or absent is omitted from the response. */
+export interface YoutubeLiveStreamingDetails {
+  scheduledStartTime?: string | null;
+  scheduledEndTime?: string | null;
+  actualStartTime?: string | null;
+  actualEndTime?: string | null;
 }
 
 export interface YoutubeChannelRecord {
@@ -145,6 +163,10 @@ export const pacificDay = (d: Date) => PT.format(d); // en-CA formats as YYYY-MM
 const CATEGORIES = new Set(["1", "2", "10", "15", "17", "19", "20", "22", "23", "24", "25", "26", "27", "28", "29"]);
 const RETENTION_METRICS = new Set(["audienceWatchRatio", "relativeRetentionPerformance", "startedWatching", "stoppedWatching", "totalSegmentImpressions"]);
 const BASIC_METRICS = new Set(["views", "likes", "comments", "shares", "estimatedMinutesWatched", "averageViewDuration"]);
+/** search.list parameters that need type=video (revision history, 2013-12-05); the errors page calls them video filters. */
+const VIDEO_FILTERS = ["eventType", "videoCaption", "videoCategoryId", "videoDefinition", "videoDimension", "videoDuration", "videoEmbeddable", "videoLicense", "videoSyndicated", "videoType"];
+/** Parameters the errors page lists as not combinable with forMine=true (besides the video filters). */
+const NOT_WITH_FOR_MINE = ["channelId", "regionCode", "publishedAfter", "publishedBefore", "topicId"];
 
 const DOMAIN: Record<string, string> = { quotaExceeded: "youtube.quota", rateLimitExceeded: "youtube.quota", authError: "global", insufficientPermissions: "global" };
 /** Google error body; the adapter reads error.errors[0].reason. Domains other than "global" are not documented. */
@@ -203,6 +225,7 @@ export function createYoutubeEmulator(opts: { now: () => Date; host?: string; an
         processingStatus: v.processingStatus ?? "succeeded", durationSeconds: v.durationSeconds ?? 300, views: v.views ?? 0, likes: v.likes ?? 0, comments: v.comments ?? 0,
         hasPaidProductPlacement: v.hasPaidProductPlacement ?? null, selfDeclaredMadeForKids: v.selfDeclaredMadeForKids ?? false, containsSyntheticMedia: v.containsSyntheticMedia ?? null, commentsDisabled: v.commentsDisabled ?? false,
         thumbnailVersion: v.thumbnailVersion ?? 0, daily: v.daily ?? [], retention: v.retention ?? null,
+        liveBroadcastContent: v.liveBroadcastContent ?? "none", liveStreamingDetails: v.liveStreamingDetails ?? null,
       };
       videos.set(rec.id, rec);
       return rec;
@@ -257,7 +280,7 @@ export function createYoutubeEmulator(opts: { now: () => Date; host?: string; an
 
   function renderVideo(v: YoutubeVideoRecord, parts: Set<string>, who: Who): Record<string, unknown> {
     const out: Record<string, unknown> = { kind: "youtube#video", etag: `e${v.id}${v.thumbnailVersion}`, id: v.id };
-    if (parts.has("snippet")) out.snippet = { publishedAt: v.publishedAt, channelId: v.channelId, title: v.title, description: v.description, thumbnails: thumbs(v), channelTitle: channels.get(v.channelId)?.title ?? "", ...(v.tags.length ? { tags: v.tags } : {}), categoryId: v.categoryId, liveBroadcastContent: "none", ...(v.defaultLanguage ? { defaultLanguage: v.defaultLanguage } : {}) };
+    if (parts.has("snippet")) out.snippet = { publishedAt: v.publishedAt, channelId: v.channelId, title: v.title, description: v.description, thumbnails: thumbs(v), channelTitle: channels.get(v.channelId)?.title ?? "", ...(v.tags.length ? { tags: v.tags } : {}), categoryId: v.categoryId, liveBroadcastContent: v.liveBroadcastContent ?? "none", ...(v.defaultLanguage ? { defaultLanguage: v.defaultLanguage } : {}) };
     if (parts.has("statistics")) out.statistics = { viewCount: String(v.views), likeCount: String(v.likes), favoriteCount: "0", commentCount: String(v.comments) };
     if (parts.has("status")) {
       out.status = {
@@ -270,6 +293,7 @@ export function createYoutubeEmulator(opts: { now: () => Date; host?: string; an
     if (parts.has("contentDetails")) out.contentDetails = { duration: iso8601(v.durationSeconds), dimension: "2d", definition: "hd", caption: "false", licensedContent: false, projection: "rectangular" };
     if (parts.has("processingDetails")) out.processingDetails = { processingStatus: v.processingStatus };
     if (parts.has("paidProductPlacementDetails")) out.paidProductPlacementDetails = v.hasPaidProductPlacement === null ? {} : { hasPaidProductPlacement: v.hasPaidProductPlacement };
+    if (parts.has("liveStreamingDetails") && v.liveStreamingDetails) out.liveStreamingDetails = Object.fromEntries(Object.entries(v.liveStreamingDetails).filter(([, t]) => typeof t === "string" && t));
     return out;
   }
 
@@ -428,18 +452,34 @@ export function createYoutubeEmulator(opts: { now: () => Date; host?: string; an
       const q = charge("search", 1);
       if (q) return q;
       if (!parts.has("snippet")) return gerr(400, "badRequest", "Set part to snippet.");
+      const invalid = () => gerr(400, "badRequest", "The request contains an invalid parameter value or filter combination.");
       const max = sp.has("maxResults") ? Number(sp.get("maxResults")) : 5;
-      if (!Number.isInteger(max) || max < 0 || max > 50) return gerr(400, "badRequest", "The request contains an invalid parameter value or filter combination.");
+      if (!Number.isInteger(max) || max < 0 || max > 50) return invalid();
       const type = sp.get("type");
+      const videoFilters = VIDEO_FILTERS.filter((f) => sp.has(f));
+      if (videoFilters.length && type !== "video") return invalid();
+      const forMine = sp.get("forMine") === "true";
+      if (forMine) {
+        if (!user) return gerr(403, "forbidden", "The request isn't properly authorized for forMine=true.");
+        if (videoFilters.length || NOT_WITH_FOR_MINE.some((f) => sp.has(f))) return invalid();
+        if (!channels.has(user.channelId)) return gerr(400, "failedPrecondition", "The authenticated user doesn't have an associated YouTube channel for forMine=true.");
+      }
+      const mine = forMine && user ? user.channelId : null;
+      const eventType = sp.get("eventType");
+      if (eventType !== null && !["completed", "live", "upcoming"].includes(eventType)) return gerr(400, "badRequest", "This emulator implements eventType completed, live and upcoming only.");
+      // A completed broadcast keeps its liveStreamingDetails and reports liveBroadcastContent none.
+      const broadcast = (v: YoutubeVideoRecord) => eventType === null || (eventType === "completed" ? !!v.liveStreamingDetails && (v.liveBroadcastContent ?? "none") === "none" : v.liveBroadcastContent === eventType);
+      const channelId = sp.get("channelId");
+      const visible = (v: YoutubeVideoRecord) => (mine !== null ? v.channelId === mine && v.uploadStatus !== "deleted" : v.privacyStatus === "public" && v.uploadStatus === "processed");
       const words = (sp.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
       const after = sp.get("publishedAfter") ? Date.parse(sp.get("publishedAfter")!) : null;
-      let rows = type && !type.split(",").includes("video") ? [] : [...videos.values()].filter((v) => v.privacyStatus === "public" && v.uploadStatus === "processed" && words.every((w) => `${v.title} ${v.description}`.toLowerCase().includes(w)) && (after === null || Date.parse(v.publishedAt) > after));
+      let rows = type && !type.split(",").includes("video") ? [] : [...videos.values()].filter((v) => visible(v) && (channelId === null || v.channelId === channelId) && broadcast(v) && words.every((w) => `${v.title} ${v.description}`.toLowerCase().includes(w)) && (after === null || Date.parse(v.publishedAt) > after));
       const order = sp.get("order") ?? "relevance";
       rows = rows.sort((a, b) => (order === "date" ? Date.parse(b.publishedAt) - Date.parse(a.publishedAt) : b.views - a.views || a.id.localeCompare(b.id)));
       const pg = page(rows, sp.get("pageToken"), max);
       return json(200, {
         kind: "youtube#searchListResponse", etag: "e", ...(pg.next ? { nextPageToken: pg.next } : {}), regionCode: sp.get("regionCode") ?? "US", pageInfo: { totalResults: rows.length, resultsPerPage: max },
-        items: pg.rows.map((v) => ({ kind: "youtube#searchResult", etag: `s${v.id}`, id: { kind: "youtube#video", videoId: v.id }, snippet: { publishedAt: v.publishedAt, channelId: v.channelId, title: v.title, description: v.description, thumbnails: thumbs(v), channelTitle: channels.get(v.channelId)?.title ?? "", liveBroadcastContent: "none", publishTime: v.publishedAt } })),
+        items: pg.rows.map((v) => ({ kind: "youtube#searchResult", etag: `s${v.id}`, id: { kind: "youtube#video", videoId: v.id }, snippet: { publishedAt: v.publishedAt, channelId: v.channelId, title: v.title, description: v.description, thumbnails: thumbs(v), channelTitle: channels.get(v.channelId)?.title ?? "", liveBroadcastContent: v.liveBroadcastContent ?? "none", publishTime: v.publishedAt } })),
       });
     }
 

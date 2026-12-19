@@ -519,13 +519,66 @@ const F18 = fam({
 });
 
 // 20 ---------------------------------------------------------------------------------------------
+/**
+ * 20: events. Two kinds of work.
+ * - Invitations for a verified event record (sources.ts EVENTS_VERIFIED: a verified `event.*` fact, never a rumour or
+ *   a trend finding). Each milestone (announce, reminder, replay) is due when the `events.milestones` operating choice
+ *   says and stays open until its window closes; the send time inside it comes from the audience's own active hours
+ *   (timing.ts). The link is the event's own page and nothing else: it enters the directory unrendered and is used only
+ *   once its rendered check passes (a page that recruits sellers never does). Each invitation carries a QR code for
+ *   its short link (links.ts).
+ * - A speaking pitch for Chris to an event that publicly invites speakers (sources.ts EVENT_SPEAKING). It proposes him,
+ *   so he approves the exact pitch and its named recipients together (rule C), whatever reviews A and B are. Nothing
+ *   accepts, schedules or commits him: wording that would is refused by code (approvals.ts detectCommitsChris).
+ */
 const F20 = fam({
   id: "20-events", name: "Events",
-  sourceKinds: [S.EVENTS_VERIFIED],
-  triggers: ["a verified event record", "its milestones", "a replay"],
+  sourceKinds: [S.EVENTS_VERIFIED, S.EVENT_SPEAKING, S.YOUTUBE_LIVE],
+  triggers: ["a verified event record", "its milestones", "a replay", "an event that invites speakers"],
   successEvent: "invitations delivered, replay clips published",
-  fromFindings: (ctx, fs) => by(fs, "event_*").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "20-events", origin: "events", windowHours: 48, angle: (x) => x.summary }), destinationUrl: f.meta?.url ?? null, meta: { event: f.meta?.eventKey, milestone: f.meta?.milestone, qr: true } })),
-  plan: (ctx, opp) => [...planOn(ctx, opp, { channels: ["email"], actionKind: "newsletter", metrics: ["clicks", "registrations"], segment: "all" }), ...planOn(ctx, opp, { channels: SOCIAL, actionKind: "original", metrics: ENGAGE })],
+  fromFindings: (ctx, fs) => [
+    ...by(fs, "event_*")
+      .filter((f) => typeof f.meta?.eventKey === "string" && typeof f.meta?.url === "string" && /^https?:\/\//i.test(String(f.meta.url)))
+      .map((f) => {
+        const link = String(f.meta.url);
+        const ready = ctx.destinations.find((d) => d.url === link)?.url ?? null;
+        const products = productsFrom(f);
+        const base = opportunityFromFinding(ctx, f, { family: "20-events", origin: "events", angle: (x) => x.summary });
+        return {
+          ...base,
+          destinationUrl: ready,
+          registerDestinations: ready ? [] : [{ url: link, product: products[0] ?? null, destinationClass: "buyer" as const }],
+          meta: {
+            ...base.meta,
+            awaitingDestination: ready ? undefined : products,
+            exactDestination: link,
+            event: f.meta.eventKey,
+            milestone: f.meta.milestone,
+            startsAt: f.meta.startsAt,
+            dueAt: f.meta.dueAt,
+            closesAt: f.meta.closesAt,
+            segment: f.meta.segment ?? null,
+            planMeta: { qr: true, event: f.meta.eventKey, milestone: f.meta.milestone, startsAt: f.meta.startsAt, dueAt: f.meta.dueAt, closesAt: f.meta.closesAt },
+          },
+        };
+      }),
+    ...by(fs, "speaking_invitation")
+      .filter((f) => f.meta?.contact && f.meta?.eligibility?.status === "eligible")
+      .map((f) => ({
+        ...opportunityFromFinding(ctx, f, { family: "20-events", origin: "speaking", workKind: "cold_outreach", linkFree: true, windowHours: 24 * 21, angle: (x) => `Speaking pitch for Chris M. Walker: ${x.meta?.title ?? x.url}`, mentionTarget: f.url }),
+        meta: { contact: f.meta.contact, contactName: f.meta?.title ?? null, pageUrl: f.url, eligibility: f.meta.eligibility, sequenceKind: "event", proposesChris: true, overlapQuote: f.meta?.overlapQuote ?? null },
+      })),
+  ],
+  plan: (ctx, opp) =>
+    opp.work_kind === "cold_outreach"
+      ? planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["reply", "bounces", "complaints"] })
+          .filter((w) => w.operation === "gmail.messages.send")
+          .map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact) }], meta: { ...w.meta, sequenceKind: "event", proposesChris: true, pageUrl: opp.meta?.pageUrl, eligibility: opp.meta?.eligibility ?? null } }))
+      : [
+          // Email goes to the audience the event record names (its registrants or invitees); none named, none guessed.
+          ...(typeof opp.meta?.segment === "string" ? planOn(ctx, opp, { channels: ["email"], actionKind: "newsletter", metrics: ["clicks", "qualified_visits"], segment: opp.meta.segment, meta: { qr: true } }) : []),
+          ...planOn(ctx, opp, { channels: SOCIAL, actionKind: "original", metrics: ENGAGE, meta: { qr: true } }),
+        ],
 });
 
 // 21 ---------------------------------------------------------------------------------------------

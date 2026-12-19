@@ -21,6 +21,7 @@ import { createSafeFetch } from "./safe-fetch";
 import type { CredentialResolver } from "../connections/types";
 import { noCredentials } from "../connections/types";
 import { mediaStoreFromEnv } from "../media/store";
+import { shortLinkBase } from "../measurement/codes";
 import { ffmpegFromEnv } from "../media/video";
 
 export class RuntimeNotConfigured extends Error {}
@@ -93,6 +94,7 @@ export function productionDeps(ports: ProductionPorts, env: Record<string, strin
       providers: createRegistry(ADAPTERS), providerCtx, model: modelPortFor(cfg, env), executor: ports.executor,
       strategies: defaultStrategies, log: jsonLog,
       media: { store: (() => { const s = mediaStoreFromEnv(env); return s.ok ? s.store : null; })(), ffmpeg: ffmpegFromEnv(env) },
+      links: { base: shortLinkBase(env) },
     };
     return d;
   })();

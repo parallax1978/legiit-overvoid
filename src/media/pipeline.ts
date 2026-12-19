@@ -30,6 +30,7 @@ import { openException } from "../engine/exceptions";
 import { runRole } from "../roles/harness";
 import { findRecruitmentWording } from "../core/policy/seller-rule";
 import type { AssetDraftContent, Defect } from "../families/types";
+import { factStatement, materialFact } from "../families/claims";
 import { loadBrandKit, type BrandKit } from "./brand";
 import { FONT_LICENCE } from "./font";
 import type { Design } from "./layouts";
@@ -419,7 +420,7 @@ export const mediaRenderHandler: Handler = async (ctx) => {
     validation = { passed: true, spec: formId, probe: video.probe };
   } else {
     // A text-only vertical video from the layout (no footage, no audio).
-    const facts = await ctx.tx("ov_app", async (c) => (await all(c, `select key, value from ov.facts where status = 'verified' order by key`)).map((f) => ({ id: f.key as string, statement: String(f.value?.statement ?? f.value), source: f.value?.source ?? undefined })));
+    const facts = await ctx.tx("ov_app", async (c) => (await all(c, `select key, value from ov.facts where status = 'verified' order by key`)).filter((f) => materialFact(f.key, wo.meta?.event)).map((f) => ({ id: f.key as string, statement: factStatement(f.key, f.value), source: f.value?.source ?? undefined })));
     const acct = wo.account_id ? await ctx.tx("ov_app", (c) => one(c, `select identity from ov.accounts where id = $1`, [wo.account_id])) : null;
     const input: DesignerInput = { headline: String(wo.meta?.headline ?? wo.angle).slice(0, 200), facts, size: { w: spec.width, h: spec.height }, brand: acct?.identity === "chris_personal" ? "chris_personal" : "legiit_brand" };
     const d = await designWithRepairs(ctx, input, async (design) => {

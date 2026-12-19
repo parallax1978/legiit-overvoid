@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
-import { bindAction, decideAction, directionAction, disconnectAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, reviewControlAction, storeKeyAction } from "../actions";
+import { bindAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, reviewControlAction, storeKeyAction } from "../actions";
 import type { ConnectOptions } from "../../web/dashboard/connect-options";
 import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, money, pct, plain, when } from "./format";
 
@@ -849,6 +849,117 @@ export function Instructions({ ins, s, now }: { ins: R<typeof read.instructions>
           </label>
           <button type="submit">Add instruction</button>
         </form>
+      )}
+    </section>
+  );
+}
+
+export function Facts({ f, s, now }: { f: R<typeof read.facts>; s: WebSession; now: Date }) {
+  const edit = can(s, "instruction_editor");
+  return (
+    <section id="facts" aria-labelledby="h-facts" className="card">
+      <h2 id="h-facts">Facts and events</h2>
+      <p className="muted">Work states a claim or uses an event only while it is verified: its source page has been read and shows the excerpt (and an event&apos;s title). An unverified one is used by nothing.</p>
+      <ul className="items">
+        {f.list.map((x) => (
+          <li key={x.key} className="item">
+            <strong>{x.text}</strong> <span className="muted">({x.key})</span>
+            {x.startsAt && <> · starts {x.startsAt}</>}
+            <br />
+            Status: <strong>{x.status}</strong> · last verified {x.lastVerified ? when(x.lastVerified, now) : "never"}
+            {x.lastRead && <> · page last read {when(x.lastRead, now)}</>}
+            <br />
+            Source: {x.sourceUrl ? <a href={x.sourceUrl}>{x.sourceUrl}</a> : "none recorded"}
+            {x.finalUrl && <> (now at {x.finalUrl})</>}
+            {x.recordedBy && (
+              <span className="muted">
+                {" "}
+                · recorded by {x.recordedBy} {when(x.recordedAt, now)}
+              </span>
+            )}
+            {x.note && <p className="muted">{x.note}</p>}
+          </li>
+        ))}
+        {f.list.length === 0 && <li className="muted">None yet.</li>}
+      </ul>
+      {edit && (
+        <>
+          <details>
+            <summary>Record a claim</summary>
+            <form action={factAction} className="stack">
+              <input type="hidden" name="kind" value="claim" />
+              <label>
+                Statement <textarea name="statement" required maxLength={1000} />
+              </label>
+              <label>
+                Source page <input name="sourceUrl" type="url" required />
+              </label>
+              <label>
+                Excerpt copied from the page <textarea name="excerpt" required maxLength={2000} />
+              </label>
+              <label>
+                Key (optional) <input name="key" aria-describedby="fact-claim-key-help" />
+              </label>
+              <small id="fact-claim-key-help" className="muted">
+                claim.name in lower case with hyphens; made from the statement when left empty. Recording an existing key again replaces it and sends it back to unverified.
+              </small>
+              <button type="submit">Record claim</button>
+            </form>
+          </details>
+          <details>
+            <summary>Record an event</summary>
+            <form action={factAction} className="stack">
+              <input type="hidden" name="kind" value="event" />
+              <label>
+                Title, as the page shows it <input name="title" required maxLength={300} />
+              </label>
+              <label>
+                Starts at <input name="startsAt" required aria-describedby="fact-starts-help" />
+              </label>
+              <small id="fact-starts-help" className="muted">
+                ISO 8601 with its offset or Z, for example 2027-03-04T17:00:00Z or 2027-03-04T12:00:00-05:00.
+              </small>
+              <label>
+                Source page <input name="sourceUrl" type="url" required />
+              </label>
+              <label>
+                Excerpt copied from the page <textarea name="excerpt" required maxLength={2000} />
+              </label>
+              <fieldset>
+                <legend>Products it is about</legend>
+                {f.products.map((p) => (
+                  <label key={p.id} className="check">
+                    <input type="checkbox" name="product" value={p.id} /> {p.name}
+                  </label>
+                ))}
+              </fieldset>
+              <label className="check">
+                <input type="checkbox" name="speakerChris" value="true" /> The page names Chris as a speaker
+              </label>
+              <label>
+                Email audience for invitations{" "}
+                <select name="audience" defaultValue="" aria-describedby="fact-audience-help">
+                  <option value="">None: posts only</option>
+                  {f.audiences.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <small id="fact-audience-help" className="muted">
+                The lists named in an email account&apos;s grant. Without one, invitations and reminders are posted but not emailed.
+              </small>
+              <label>
+                Key (optional) <input name="key" aria-describedby="fact-event-key-help" />
+              </label>
+              <small id="fact-event-key-help" className="muted">
+                event.name in lower case with hyphens; made from the title and date when left empty.
+              </small>
+              <button type="submit">Record event</button>
+            </form>
+          </details>
+        </>
       )}
     </section>
   );

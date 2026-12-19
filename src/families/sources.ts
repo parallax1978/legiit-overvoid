@@ -9,6 +9,7 @@ import { findRecruitmentWording } from "../core/policy/seller-rule";
 import type pg from "pg";
 import type { DiscoveryItem } from "../providers/types";
 import type { FindingDraft, SourceKindDef } from "./types";
+import { eventSummary } from "./claims";
 import { loadChoices, numOrNull } from "../engine/choices";
 import { CALCULATOR_ID, specFromFacts, type PriceFact } from "../site/calculator";
 import { contentHash } from "../site/document";
@@ -381,6 +382,48 @@ export const PODCAST_SHOWS: SourceKindDef = {
 };
 
 /**
+ * Event pages staff list (config urls), read as public pages. A page with a public call for speakers is a speaking
+ * opening for Chris (family 20): the pitch proposes him, and he approves the exact pitch and its named recipients
+ * together before anything is sent (rule C). Audience fit is read from the page's own words (the buyer audiences it
+ * names, quoted); a page that names none is a weak fit. Nothing here accepts or schedules anything.
+ */
+export const EVENT_SPEAKING: SourceKindDef = {
+  id: "events.speaking", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }),
+  toFindings: (items, src) =>
+    items.flatMap((it) => {
+      if (!it.meta?.acceptsSpeakers) return [];
+      const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
+      const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: it.text, relevantToRecipientsWork: true }) : null;
+      const overlap = audienceOverlap(it.text);
+      const excerpt = String(it.meta?.speakerInvitationExcerpt ?? "").slice(0, 240);
+      return [
+        f({
+          kind: "speaking_invitation",
+          summary: `${it.meta?.title ?? it.url} invites speakers${overlap.terms.length ? ` and serves ${overlap.terms.join(", ")}` : ""}`,
+          quote: `${excerpt} ${overlap.quote}`.trim().slice(0, 400),
+          url: it.url,
+          observedAt: it.observedAt,
+          products: [],
+          evidenceStrength: 0.7,
+          freshHours: null,
+          meta: {
+            contact,
+            contactBasis: eligibility?.status ?? null,
+            eligibility,
+            title: it.meta?.title ?? null,
+            country: eligibility?.country ?? null,
+            overlapTerms: overlap.terms,
+            overlapQuote: overlap.quote,
+            invitationExcerpt: excerpt,
+            components: { audienceRelevance: overlap.terms.length ? Math.min(0.9, 0.6 + 0.1 * overlap.terms.length) : 0.2 },
+          },
+          dedupeKey: `${src.id}:speak:${it.url}`,
+        }),
+      ];
+    }),
+};
+
+/**
  * The buyer audiences a partner page says it serves, from its own words: agencies, small businesses, marketers,
  * e-commerce stores, startups and the services Legiit's buyers hire for. Each term is quoted from the page.
  */
@@ -627,22 +670,124 @@ export const RETURN_DUE: SourceKindDef = {
   },
 };
 
+/**
+ * Milestones of verified events (family 20). An event exists only as a verified record: a fact `event.*` whose own
+ * page or first-party record confirmed it (the facts ledger, or a scheduled live stream read from a granted
+ * channel). A rumour, an unverified record or a listening finding about an event is never one, so it triggers nothing.
+ * When each milestone falls due and how long it stays open come from the recorded operating choice
+ * `events.milestones` (start + offsetHours, open for windowHours, never past the start for a milestone before it);
+ * with no record there are no milestones.
+ */
+export const EVENT_MILESTONES = ["announce", "reminder", "replay"] as const;
+type MilestoneTiming = { offsetHours: number; windowHours: number };
+export function eventMilestones(ev: { startsAt?: unknown }, timing: unknown, now: Date): Array<{ milestone: (typeof EVENT_MILESTONES)[number]; dueAt: Date; closesAt: Date }> {
+  const at = typeof ev.startsAt === "string" ? new Date(ev.startsAt) : null;
+  if (!at || Number.isNaN(at.getTime()) || !timing || typeof timing !== "object") return [];
+  const out: Array<{ milestone: (typeof EVENT_MILESTONES)[number]; dueAt: Date; closesAt: Date }> = [];
+  for (const m of EVENT_MILESTONES) {
+    const t = (timing as Record<string, MilestoneTiming | undefined>)[m];
+    if (!t || !Number.isFinite(t.offsetHours) || !Number.isFinite(t.windowHours) || t.windowHours <= 0) continue;
+    const dueAt = new Date(at.getTime() + t.offsetHours * HOUR);
+    let closesAt = new Date(dueAt.getTime() + t.windowHours * HOUR);
+    if (t.offsetHours < 0 && closesAt > at) closesAt = at;
+    if (now >= dueAt && now < closesAt) out.push({ milestone: m, dueAt, closesAt });
+  }
+  return out;
+}
+
 export const EVENTS_VERIFIED: SourceKindDef = {
   id: "events.verified", operation: null, needsAccount: false, extraction: "code",
-  compute: async (c: C, src, now) => {
-    const rows = (await c.query(`select key, value from ov.facts where status = 'verified' and key like 'event.%'`)).rows;
+  compute: async (c: C, src, now, choice) => {
+    const timing = choice("events.milestones");
+    if (!timing) return [];
+    const rows = (await c.query(`select key, value, sources from ov.facts where status = 'verified' and key like 'event.%' order by key`)).rows;
     const out: FindingDraft[] = [];
     for (const r of rows) {
       const ev = r.value ?? {};
-      const at = ev.startsAt ? new Date(ev.startsAt) : null;
-      if (!at) continue;
-      for (const [milestone, offsetDays] of [["announce", -14], ["reminder", -1], ["replay", 1]] as const) {
-        const due = new Date(at.getTime() + offsetDays * DAY);
-        if (due.getTime() - now.getTime() > 3 * DAY || now.getTime() - due.getTime() > DAY) continue;
-        out.push(f({ kind: `event_${milestone}`, summary: `${milestone} for ${ev.title ?? r.key}`, quote: String(ev.title ?? r.key), url: ev.url ?? "", observedAt: now, products: ev.products ?? [], evidenceStrength: 0.9, freshHours: 48, meta: { eventKey: r.key, milestone, startsAt: ev.startsAt, url: ev.url ?? null, speakerChris: ev.speakerChris === true, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.key}:${milestone}` }));
+      const url = typeof ev.url === "string" && /^https?:\/\//i.test(ev.url) ? ev.url : null;
+      const title = String(ev.title ?? r.key).slice(0, 200);
+      // The replay links to the recording's page when the record names one, else to the event's own page.
+      const replayUrl = typeof ev.replayUrl === "string" && /^https?:\/\//i.test(ev.replayUrl) ? ev.replayUrl : null;
+      const products = (Array.isArray(ev.products) ? ev.products : []).filter((p: unknown): p is string => typeof p === "string");
+      for (const m of eventMilestones(ev, timing, now)) {
+        out.push(
+          f({
+            kind: `event_${m.milestone}`,
+            summary: eventSummary(m.milestone, r.key, ev),
+            quote: String(ev.excerpt ?? title).slice(0, 300),
+            url: (m.milestone === "replay" && replayUrl) || url || "",
+            observedAt: now,
+            products,
+            evidenceStrength: 0.9,
+            freshHours: Math.max(1, (m.closesAt.getTime() - now.getTime()) / HOUR),
+            meta: { eventKey: r.key, milestone: m.milestone, title, startsAt: ev.startsAt, dueAt: m.dueAt.toISOString(), closesAt: m.closesAt.toISOString(), url: (m.milestone === "replay" && replayUrl) || url, speakerChris: ev.speakerChris === true, segment: typeof ev.audience === "string" && ev.audience ? ev.audience : null, record: (Array.isArray(r.sources) ? r.sources[0]?.url : null) ?? url, buyerIntent: "buyer" },
+            // A moved start or page is a new schedule of milestones; the old unsent work is retired at dispatch.
+            dedupeKey: `${src.id}:${r.key}:${String(ev.startsAt)}:${(m.milestone === "replay" && replayUrl) || url}:${m.milestone}`,
+          }),
+        );
       }
     }
     return out;
+  },
+};
+
+/**
+ * The granted channel's own scheduled live streams (youtube.live.upcoming): each is a first-party event record, kept
+ * as a verified `event.youtube:<videoId>` fact (the channel's own scheduling is the record, read from the API), which
+ * EVENTS_VERIFIED turns into milestones. A stream read again at a new time updates its record; one that is no longer
+ * listed before its start (cancelled, or made private) is withdrawn, so no reminder goes for it. One that has started
+ * keeps its record for the replay. YouTube's Developer Policies (III.E.4, read 2026-12-19) require stored API data to
+ * be refreshed or deleted within 30 days: every read refreshes what it lists, and a record not refreshed for 30 days
+ * keeps no YouTube data. The read makes no findings itself.
+ */
+const YOUTUBE_DATA_REFRESH_DAYS = 30; // YouTube Developer Policies III.E.4 (provider requirement, not an operating choice)
+export const YOUTUBE_LIVE: SourceKindDef = {
+  id: "youtube.live", operation: "youtube.live.upcoming", needsAccount: true, extraction: "code",
+  params: () => ({}),
+  toFindings: () => [],
+  apply: async (c, _fresh, src, now, reading) => {
+    const at = now.toISOString();
+    const listed: string[] = [];
+    for (const it of reading) {
+      const m = (it.meta ?? {}) as Record<string, any>;
+      const videoId = typeof m.videoId === "string" && m.videoId ? m.videoId : null;
+      const startsAt = typeof m.scheduledStartTime === "string" && !Number.isNaN(Date.parse(m.scheduledStartTime)) ? new Date(m.scheduledStartTime).toISOString() : null;
+      if (it.kind !== "scheduled_live" || !videoId || !startsAt) continue;
+      listed.push(videoId);
+      const value = {
+        title: String(m.title ?? it.text).slice(0, 200),
+        startsAt,
+        endsAt: typeof m.scheduledEndTime === "string" ? m.scheduledEndTime : null,
+        url: it.url,
+        excerpt: String(m.description ?? "").slice(0, 300),
+        videoId,
+        channelId: m.channelId ?? null,
+        record: "scheduled live stream on the granted YouTube channel",
+      };
+      // valueSince: when the current value was first read; kept while the stream's record reads the same, so copy
+      // written before a moved start is rewritten at dispatch (dispatch.ts factsChangedSince).
+      const sources = [{ url: it.url, readAt: at, via: "youtube.live.upcoming", sourceId: src.id, valueSince: at }];
+      await c.query(
+        `insert into ov.facts (key, value, status, sources, verified_at, note) values ($1, $2, 'verified', $3, $4, null)
+         on conflict (key) do update set value = excluded.value, status = 'verified', verified_at = excluded.verified_at, note = null,
+           sources = case when ov.facts.value = excluded.value and ov.facts.sources->0 ? 'valueSince'
+                          then jsonb_set(excluded.sources, '{0,valueSince}', ov.facts.sources->0->'valueSince') else excluded.sources end
+         where ov.facts.sources->0->>'sourceId' = $5`,
+        [`event.youtube:${videoId}`, value, JSON.stringify(sources), now, src.id],
+      );
+    }
+    // Listed no longer, before its start: cancelled or no longer public. Its record is withdrawn.
+    await c.query(
+      `update ov.facts set status = 'unverified', note = $3
+        where key like 'event.youtube:%' and status = 'verified' and sources->0->>'sourceId' = $1 and (value->>'startsAt')::timestamptz > $2 and not (value->>'videoId' = any($4::text[]))`,
+      [src.id, now, `no longer scheduled on the channel at ${at}`, listed],
+    );
+    // Not refreshed for 30 days: the YouTube data it held is removed (the key stays so its history is auditable).
+    await c.query(
+      `update ov.facts set status = 'unverified', value = jsonb_build_object('videoId', value->>'videoId', 'removed', $3::text), note = $3
+        where key like 'event.youtube:%' and sources->0->>'sourceId' = $1 and verified_at < $2 and not (value ? 'removed')`,
+      [src.id, new Date(now.getTime() - YOUTUBE_DATA_REFRESH_DAYS * DAY), "YouTube data not refreshed within 30 days is not kept (Developer Policies III.E.4)"],
+    );
   },
 };
 

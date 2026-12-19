@@ -83,3 +83,39 @@ export function offerDefects(fields: Record<string, string>, facts: ReadonlyMap<
 export function brandDefects(c: Partial<AssetDraftContent>, facts: ReadonlyMap<string, unknown>): Defect[] {
   return claimDefects(creativeFields(c), facts);
 }
+
+/** An event's start in words, always in UTC (audiences in other zones are not assumed): "Wednesday 6 January 2027 at 17:00 UTC". */
+export function eventWhen(startsAt: unknown): string | null {
+  const t = typeof startsAt === "string" ? Date.parse(startsAt) : NaN;
+  if (!Number.isFinite(t)) return null;
+  const d = new Date(t);
+  const day = d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).replace(",", "");
+  return `${day} at ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
+}
+
+/**
+ * The statement a fact contributes to copy and to the claims check. Most facts carry their own; an event record is
+ * stated by code from its verified fields (its title, when it starts and where to find it), so the copy can name the
+ * date and time it checks against and nothing else.
+ */
+export function factStatement(key: string, value: any): string {
+  if (typeof value?.statement === "string") return value.statement;
+  if (key.startsWith("event.") && value && typeof value === "object") {
+    const when = eventWhen(value.startsAt);
+    const title = String(value.title ?? key);
+    return `"${title}"${when ? ` starts ${when}` : ""}${typeof value.url === "string" ? ` (${value.url})` : ""}.`;
+  }
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** What a milestone of an event says, from the event record as it stands (the start in words, UTC). */
+export function eventSummary(milestone: string, key: string, value: any): string {
+  const title = String(value?.title ?? key).slice(0, 200);
+  const label = milestone === "announce" ? "Announcement" : milestone === "reminder" ? "Reminder" : "Replay";
+  return `${label} for "${title}", which ${milestone === "replay" ? "started" : "starts"} ${eventWhen(value?.startsAt) ?? String(value?.startsAt)}`;
+}
+
+/** Facts material to one piece of work: every fact except the records of other events (an invitation states its own). */
+export function materialFact(key: string, workEvent: unknown): boolean {
+  return !key.startsWith("event.") || key === workEvent;
+}

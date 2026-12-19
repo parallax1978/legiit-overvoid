@@ -60,6 +60,8 @@ export interface OperationLimits {
   perHour?: number;
   per15Min?: number;
   perMonth?: number;
+  /** Operations that draw on one provider quota name the same bucket: discovery is sized across all their sources. */
+  bucket?: string;
   note?: string;
   source: { url: string; readAt: string };
 }

@@ -127,6 +127,18 @@ export async function directionAction(form: FormData) {
   });
 }
 
+export async function factAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const common = { key: str(form, "key") || undefined, sourceUrl: str(form, "sourceUrl"), excerpt: str(form, "excerpt") };
+    const input =
+      str(form, "kind") === "event"
+        ? { kind: "event", ...common, title: str(form, "title"), startsAt: str(form, "startsAt"), products: list(form, "product"), speakerChris: str(form, "speakerChris") === "true", audience: str(form, "audience") || undefined }
+        : { kind: "claim", ...common, statement: str(form, "statement") };
+    const r = await w.recordFactEntry(db, s, input, now);
+    return { notice: `Recorded ${r.key} as unverified. Nothing uses it until its source page is read and shows the excerpt${input.kind === "event" ? " and the title" : ""}.`, anchor: "facts" };
+  });
+}
+
 export async function prioritiesAction(form: FormData) {
   return run(form, async ({ db, now, s }) => {
     const n = (k: string) => Number(str(form, k));

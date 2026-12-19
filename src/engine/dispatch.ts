@@ -51,6 +51,16 @@ export const dispatchHandler: Handler = async (ctx) => {
     // order written again (writers never receive an expired coupon, and the offer check repairs one stated anyway).
     const expired = await expiredOffersIn(c, a, now);
     if (expired.length) return rewrite(c, a, `coupon offer expired before sending: ${expired.join(", ")}`, now);
+    // A fact the copy rests on that took a new value after the copy was written (a moved start, a changed claim) is
+    // never sent as it stood: the action is voided and its work order written again from the current value.
+    const changed = await factsChangedSince(c, a);
+    if (changed.length) {
+      // An event that moved (start or page) has a new schedule of milestones made from its new record: the old
+      // invitation is retired, never sent late or twice. Any other change is written again from the current value.
+      const moved = await eventMoved(c, a, changed);
+      if (moved) return retireForMovedEvent(c, a, moved, now);
+      return rewrite(c, a, `fact changed after this copy was written: ${changed.join(", ")}`, now);
+    }
     const choices = await loadChoices(c);
     const controls = await loadControls(c);
     const { facts, gate } = await gatherFacts(c, ctx, a, choices);
@@ -285,6 +295,44 @@ async function expiredOffersIn(c: pg.PoolClient, a: ActionRow, now: Date): Promi
   return [...new Set(offerDefects(fields, new Map(rows.map((r) => [String(r.key), r.value])), now).map((d) => /"([^"]+)"/.exec(d.detail)?.[1] ?? d.detail))];
 }
 
+/**
+ * The facts an action's copy rests on: those its writer cited, and the event record its work order is about (an
+ * invitation states its own event whether or not the writer cited it).
+ */
+async function citedFacts(c: pg.PoolClient, a: ActionRow): Promise<{ keys: string[]; writtenAt: Date | null }> {
+  const av = a.asset_version_id ? await one(c, `select claims, created_at from ov.asset_versions where id = $1`, [a.asset_version_id]) : null;
+  const wo = a.work_order_id ? await one(c, `select meta->>'event' as event from ov.work_orders where id = $1`, [a.work_order_id]) : null;
+  const keys = [...new Set([...((av?.claims ?? []) as string[]), ...(typeof wo?.event === "string" && wo.event ? [wo.event] : [])])];
+  return { keys, writtenAt: av ? new Date(av.created_at) : null };
+}
+
+/** Cited facts whose current value was first recorded after the copy was written (sources[0].valueSince). */
+async function factsChangedSince(c: pg.PoolClient, a: ActionRow): Promise<string[]> {
+  const { keys, writtenAt } = await citedFacts(c, a);
+  if (!keys.length || !writtenAt) return [];
+  return (await all(c, `select key from ov.facts where key = any($1) and (sources->0->>'valueSince')::timestamptz > $2 order by key`, [keys, writtenAt])).map((r) => String(r.key));
+}
+
+/** The work's own event record, when it is among the changed facts and its start or page is no longer the work's. */
+async function eventMoved(c: pg.PoolClient, a: ActionRow, changed: string[]): Promise<string | null> {
+  if (!a.work_order_id) return null;
+  const wo = await one(c, `select meta->>'event' as event, meta->>'startsAt' as starts, coalesce(meta->>'exactDestination', destination_url) as url from ov.work_orders where id = $1`, [a.work_order_id]);
+  if (!wo?.event || !changed.includes(wo.event)) return null;
+  const f = await one(c, `select value->>'startsAt' as starts, value->>'url' as url, value->>'replayUrl' as replay from ov.facts where key = $1`, [wo.event]);
+  if (!f) return null;
+  const sameStart = !!wo.starts && !!f.starts && new Date(wo.starts).getTime() === new Date(f.starts).getTime();
+  const samePage = !wo.url || wo.url === f.url || wo.url === f.replay;
+  return sameStart && samePage ? null : `${wo.event}: ${sameStart ? "" : `start ${wo.starts} → ${f.starts}`}${!sameStart && !samePage ? "; " : ""}${samePage ? "" : `page ${wo.url} → ${f.url}`}`;
+}
+
+async function retireForMovedEvent(c: pg.PoolClient, a: ActionRow, moved: string, now: Date): Promise<{ stop: "rewrite" }> {
+  const reason = `event moved after this copy was written (${moved}); its new milestones replace this invitation`.slice(0, 1000);
+  await c.query(`update ov.actions set state = 'retired', state_reason = $2 where id = $1`, [a.id, reason]);
+  if (a.decision_item_id) await c.query(`update ov.decision_items set state = 'expired', resolved_at = $2 where id = $1 and state = 'waiting'`, [a.decision_item_id, now]);
+  if (a.work_order_id) await c.query(`update ov.work_orders set state = 'retired', meta = meta || $2, updated_at = $3 where id = $1 and state in ('scheduled', 'eligible')`, [a.work_order_id, { retired: reason }, now]);
+  return { stop: "rewrite" };
+}
+
 /** Void an unsent action whose copy is no longer usable and queue its work order to be written again (once). */
 async function rewrite(c: pg.PoolClient, a: ActionRow, reason: string, now: Date): Promise<{ stop: "rewrite" }> {
   await c.query(`update ov.actions set state = 'voided', state_reason = $2 where id = $1`, [a.id, reason.slice(0, 1000)]);
@@ -311,7 +359,9 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
     const cert = await one(c, `select valid from ov.model_certificates where cert_hash = $1`, [av.model_cert_hash]);
     certificate = { required: true, valid: !!cert?.valid, reason: cert ? (cert.valid ? undefined : "certificate revoked") : "no certificate" };
   }
-  const claims: string[] = av?.claims ?? [];
+  // Every fact the copy rests on must be verified now, the work's own event record included (a withdrawn or no longer
+  // confirmed event sends nothing).
+  const claims: string[] = (await citedFacts(c, a)).keys;
   const unverified = claims.length ? (await all(c, `select key from ov.facts where key = any($1) and status = 'verified'`, [claims])).map((r) => r.key) : [];
   const rights = ((av?.rights ?? []) as Array<{ id: string; licensed: boolean }>).filter((r) => !r.licensed).map((r) => r.id);
   const addrs = (a.recipients ?? []).map((r) => r.address.toLowerCase());

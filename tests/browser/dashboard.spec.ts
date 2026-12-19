@@ -131,3 +131,29 @@ test("the owner can bind his own account", async ({ page }) => {
   await expect(page.getByRole("status")).toContainText("Bound youtube:UC-chris.");
 });
 
+
+test("the owner records an event; it is listed as unverified until a job reads its page", async ({ page }) => {
+  await signIn(page, "owner");
+  const facts = page.locator("#facts");
+  await facts.getByText("Record an event").click();
+  const form = facts.locator("form", { has: page.getByRole("button", { name: "Record event" }) });
+  await form.getByLabel("Title, as the page shows it").fill("Agency Growth Live");
+  await form.getByLabel("Starts at").fill("2027-03-04T17:00:00Z");
+  await form.getByLabel("Source page").fill("https://events.example.org/agency-growth-live");
+  await form.getByLabel("Excerpt copied from the page").fill("Join us online on 4 March 2027");
+  await form.getByLabel("Legiit Command Center").check();
+  await form.getByRole("button", { name: "Record event" }).click();
+  await expect(page.getByRole("status")).toContainText("Recorded event.agency-growth-live-2027-03-04 as unverified.");
+  const item = page.locator("#facts li.item", { hasText: "Agency Growth Live" });
+  await expect(item).toContainText("starts 2027-03-04T17:00:00Z");
+  await expect(item).toContainText("Status: unverified · last verified never");
+  await expect(item.getByRole("link", { name: "https://events.example.org/agency-growth-live" })).toBeVisible();
+  await expect(item).toContainText("its source page has not been read yet");
+  expect(await noHorizontalScroll(page)).toBe(true);
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  // A viewer sees it and cannot record.
+  await signIn(page, "viewer");
+  await expect(page.locator("#facts li.item", { hasText: "Agency Growth Live" })).toContainText("Status: unverified");
+  await expect(page.locator("#facts").getByText("Record an event")).toHaveCount(0);
+});

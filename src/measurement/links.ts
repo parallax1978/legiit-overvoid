@@ -8,6 +8,7 @@ import type pg from "pg";
 import { one } from "../db/pool";
 import { trackedUrl } from "../engine/pipeline/produce";
 import { checkTarget, generateCode, LinkRefused, MAX_DRAWS, shortLinkUrl } from "./codes";
+import { qrForLink } from "./qr";
 
 export { LinkRefused };
 
@@ -54,4 +55,46 @@ export async function createLinkForWorkOrder(
     if (raced) return { id: raced.id, code: raced.code, url: shortLinkUrl(opts.base, raced.code), targetUrl: target, created: false };
   }
   throw new LinkRefused(`no free code after ${MAX_DRAWS} draws`);
+}
+
+/**
+ * A scannable QR code for work that carries one (event invitations, print: brief section 4 family 20). The code
+ * encodes the work order's short link, never the long tracked URL, so scans are counted by the redirect like any
+ * other click; the PNG goes to the media store and the work order records what was made. Without a short-link base
+ * or a media store nothing is made and the reason is recorded: the send itself never waits for a QR code.
+ * Runs inside the caller's transaction behind a savepoint, so a refused link leaves the rest of the work intact.
+ */
+export async function attachQrToWorkOrder(
+  c: pg.PoolClient,
+  input: { workOrderId: string; now: Date },
+  deps: { base: string | null; store: { put(body: Buffer, contentType: string): Promise<{ key: string; url: string; sha256: string }> } | null },
+): Promise<{ made: true; code: string; shortUrl: string; targetUrl: string } | { made: false; reason: string }> {
+  const record = async (qr: Record<string, unknown>) => {
+    await c.query(`update ov.work_orders set meta = meta || $2, updated_at = $3 where id = $1`, [input.workOrderId, { qrCode: qr }, input.now]);
+  };
+  if (!deps.base) {
+    const reason = "no short-link base is configured (OV_SHORT_LINK_BASE or OV_PUBLIC_URL)";
+    await record({ unavailable: reason });
+    return { made: false, reason };
+  }
+  if (!deps.store) {
+    const reason = "no media store is configured for the QR image";
+    await record({ unavailable: reason });
+    return { made: false, reason };
+  }
+  await c.query("savepoint ov_qr");
+  try {
+    const link = await createLinkForWorkOrder(c, { workOrderId: input.workOrderId }, { base: deps.base });
+    const qr = await qrForLink(link.code, { env: { OV_SHORT_LINK_BASE: deps.base } });
+    // The PNG is stored (the media store takes raster images); the SVG is made from the same code on demand.
+    const png = await deps.store.put(qr.png, "image/png");
+    await c.query("release savepoint ov_qr");
+    await record({ code: link.code, shortUrl: link.url, targetUrl: link.targetUrl, linkId: link.id, png: { key: png.key, url: png.url, sha256: png.sha256 }, madeAt: input.now.toISOString() });
+    return { made: true, code: link.code, shortUrl: link.url, targetUrl: link.targetUrl };
+  } catch (e) {
+    await c.query("rollback to savepoint ov_qr");
+    const reason = e instanceof Error ? e.message : String(e);
+    await record({ failed: reason.slice(0, 300) });
+    return { made: false, reason };
+  }
 }

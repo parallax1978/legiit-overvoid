@@ -75,8 +75,9 @@ export interface OpportunityDraft {
   components: Partial<Pick<ScoreComponents, "evidenceStrength" | "audienceRelevance" | "learningValue" | "risk" | "cost">>;
   meta?: Record<string, unknown>;
   /** Pages the work links to exactly (a seller's own service page with their parameter) that the directory does not
-   * hold yet: added unrendered, so the next destination check renders them before any work can link to them. */
-  registerDestinations?: Array<{ url: string; product: Product; destinationClass: "buyer" }>;
+   * hold yet: added unrendered, so the next destination check renders them before any work can link to them. The
+   * product is what the evidence names; null when it names none (unknown stays unknown). */
+  registerDestinations?: Array<{ url: string; product: Product | null; destinationClass: "buyer" }>;
 }
 
 export interface GrantedOperation {
@@ -228,10 +229,12 @@ export interface SourceKindDef {
    * source's recorded configuration (for example a reply address allowlisted by the owner). Returning null drops it. */
   refine?: (draft: FindingDraft, item: import("../providers/types").DiscoveryItem, source: { id: string; config: Record<string, any> }) => FindingDraft | null;
   /** For sources that are a first-party record Overvoid keeps current (the Legiit catalog feed's seller status):
-   * applied to every new reading, in its own transaction, before findings are made from it. */
-  apply?: (c: import("pg").PoolClient, items: import("../providers/types").DiscoveryItem[], source: { id: string; config: Record<string, any> }, now: Date) => Promise<void>;
-  /** For computed sources: read Overvoid's own tables (read-only) and return findings. */
-  compute?: (c: import("pg").PoolClient, source: { id: string; config: Record<string, any> }, now: Date) => Promise<FindingDraft[]>;
+   * applied to every new reading, in its own transaction, before findings are made from it. `reading` is everything
+   * the read returned this cycle (new or not), so a record can also notice what is no longer there. */
+  apply?: (c: import("pg").PoolClient, items: import("../providers/types").DiscoveryItem[], source: { id: string; config: Record<string, any> }, now: Date, reading: import("../providers/types").DiscoveryItem[]) => Promise<void>;
+  /** For computed sources: read Overvoid's own tables (read-only) and return findings. `choice` resolves an operating
+   * choice's recorded value for this source (null when none is recorded: the source then makes nothing that needs it). */
+  compute?: (c: import("pg").PoolClient, source: { id: string; config: Record<string, any> }, now: Date, choice: (key: ChoiceKey) => unknown) => Promise<FindingDraft[]>;
   /** For sources that ask the same thing again: what identifies a retest and what is compared. The source's interval
    * is then set from its own retest record (src/engine/pipeline/retest.ts). */
   retest?: import("../engine/pipeline/retest").RetestDecl;
