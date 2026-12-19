@@ -25,7 +25,8 @@
     "ledger": "tsx scripts/ledger.ts",
     "coverage:manifest": "tsx scripts/coverage-manifest.ts",
     "handoff:zip": "tsx scripts/handoff-zip.ts",
-    "db:migrate": "tsx scripts/migrate.ts"
+    "db:migrate": "tsx scripts/migrate.ts",
+    "tag:build": "tsx packages/tracking-tag/build.ts"
   },
   "dependencies": {
     "@ai-sdk/gateway": "4.0.176",
