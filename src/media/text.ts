@@ -91,7 +91,11 @@ export function fitBlock(spec: TextBlockSpec): FitResult {
   const missing = missingGlyphs(text + (spec.prefix ?? ""), spec.weight);
   if (missing.length) return { ok: false, defect: { code: "glyph_missing", detail: `${spec.field}: the bundled font has no glyph for ${missing.map((c) => JSON.stringify(c)).join(", ")}; remove or replace these characters` } };
   const step = Math.max(1, Math.round(spec.maxSize * STEP_FRACTION));
-  for (let size = spec.maxSize; size >= spec.minSize; size -= step) {
+  // The steps end on the minimum size itself, so text that fits only there is placed, never reported as overflow.
+  const sizes: number[] = [];
+  for (let s = spec.maxSize; s > spec.minSize; s -= step) sizes.push(s);
+  sizes.push(spec.minSize);
+  for (const size of sizes) {
     const prefix = spec.prefix ?? "";
     const indent = prefix ? textWidth(prefix, spec.weight, size) : 0;
     const lines = wrap(text, spec.weight, size, spec.box.w - indent);
@@ -111,14 +115,24 @@ export function fitBlock(spec: TextBlockSpec): FitResult {
   return { ok: false, defect: { code: "text_overflow", detail: overflowDetail(spec, text) } };
 }
 
-/** "headline: 132 characters do not fit in 3 lines at 48px; about 95 fit" (an estimate from the average advance). */
+/**
+ * "headline: 132 characters do not fit in 3 lines at 48px; about 95 fit". The budget is measured, not estimated: the
+ * longest run of whole words from the start that wraps into the box at the minimum size, after the bullet's indent.
+ * It is therefore always below the text's own length, and a text cut to it fits.
+ */
 function overflowDetail(spec: TextBlockSpec, text: string): string {
   const size = spec.minSize;
   const maxLines = Math.max(1, Math.floor(spec.box.h / (size * spec.lineHeight)));
-  const avg = textWidth(text, spec.weight, size) / Math.max(1, [...text].length);
-  const perLine = Math.max(1, Math.floor(spec.box.w / Math.max(1, avg)));
-  const fits = Math.max(1, Math.floor(perLine * maxLines * 0.9)); // whole words wrap short of the full line
-  return `${spec.field}: ${[...text].length} characters do not fit in ${maxLines} line(s) at the minimum ${size}px; about ${fits} fit`;
+  const indent = spec.prefix ? textWidth(spec.prefix, spec.weight, size) : 0;
+  const words = text.split(" ").filter(Boolean);
+  let fits = 0;
+  for (let k = 1; k <= words.length; k++) {
+    const t = words.slice(0, k).join(" ");
+    const lines = wrap(t, spec.weight, size, spec.box.w - indent);
+    if (!lines || lines.length * size * spec.lineHeight > spec.box.h) break;
+    fits = [...t].length;
+  }
+  return `${spec.field}: ${[...text].length} characters do not fit in ${maxLines} line(s) at the minimum ${size}px; about ${Math.max(1, fits)} fit`;
 }
 
 /** The character budget a repair should aim for, read back from an overflow defect. */

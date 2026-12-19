@@ -7,6 +7,7 @@ import type { Product } from "../core/types";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyModule, FindingRow, OpportunityDraft, OpportunityRow, TicketDraft, WorkOrderDraft } from "./types";
 import { destinationFor, networkDefects, objectiveFor, opportunityFromFinding, planChange, planOn, productsFrom, serviceDestination, SOCIAL } from "./kit";
 import * as S from "./sources";
+import { brandDefects } from "./claims";
 import { firstPartyEligibility } from "../core/policy/contact-eligibility";
 import { CALCULATOR_ID, isLoginGatedToolsUrl, specFromFacts } from "../site/calculator";
 import { assetIdForPage, assetIdForRedirect, contentHash } from "../site/document";
@@ -19,32 +20,6 @@ const isBlog = (url: string) => /\/blog\//.test(url);
 const ticket = (f: FindingRow, kind: string, detail: Record<string, unknown> = {}): TicketDraft => ({ url: f.url || "n/a", kind, detail: { summary: f.summary, quote: f.quote, ...detail }, dedupeKey: `${kind}:${f.url}:${f.kind}` });
 const forumClassification = (f: FindingRow) => ({ class: "question", requestedItem: null, requestedTopic: f.summary.slice(0, 200), fee: null, proposesChris: false, language: String(f.meta?.language ?? "en").slice(0, 2), summary: f.summary.slice(0, 400) });
 
-/** The value of a verified fact (its `value` field, or the fact itself when it is a plain value), or null. */
-function verifiedValue(facts: ReadonlyMap<string, unknown>, key: string): string | null {
-  const v = facts.get(key);
-  if (v === undefined || v === null) return null;
-  const inner = typeof v === "object" && "value" in (v as Record<string, unknown>) ? (v as Record<string, unknown>).value : v;
-  return inner === undefined || inner === null || typeof inner === "object" ? null : String(inner);
-}
-
-/**
- * Claims and brand checks from family 11 apply to every family's creative. A claim the sources disagree on stays
- * blocked until it is reconciled as a verified fact; once it is, only the verified value may be stated.
- */
-function brandDefects(c: AssetDraftContent, facts: ReadonlyMap<string, unknown>): Defect[] {
-  const d: Defect[] = [];
-  if (/\b100k\+?\s+businesses\b/i.test(c.text)) d.push({ code: "blocked_claim", detail: "'100K+ businesses' conflicts across sources and is blocked until reconciled" });
-  if (/\b55[- ]point vetting\b/i.test(c.text)) d.push({ code: "blocked_claim", detail: "'55-point vetting' has no verified source" });
-  if (/leads/i.test(c.text)) {
-    const verified = verifiedValue(facts, "legiit_leads.trial_days");
-    for (const m of c.text.matchAll(/\b(\d+)[- ]day (?:free )?trial\b/gi)) {
-      if (verified === null) d.push({ code: "blocked_claim", detail: "the Legiit Leads trial length conflicts across sources (7 vs 14 days) and is not stated until reconciled" });
-      else if (m[1] !== verified) d.push({ code: "wrong_fact", detail: `states a ${m[1]}-day Legiit Leads trial; the verified length is ${verified} days` });
-    }
-  }
-  if (/\b6,?000\+?\b/.test(c.text)) d.push({ code: "blocked_claim", detail: "no unverified category or service counts" });
-  return d;
-}
 const validate = (c: AssetDraftContent, wo: WorkOrderDraft, facts: ReadonlyMap<string, unknown>): Defect[] => [...networkDefects(c, wo), ...brandDefects(c, facts)];
 
 function fam(m: Omit<FamilyModule, "validate"> & { validate?: FamilyModule["validate"] }): FamilyModule {
@@ -322,6 +297,13 @@ const F10 = fam({
 });
 
 // 11 ---------------------------------------------------------------------------------------------
+/**
+ * Family 11 opens no opportunities of its own: it runs inside every family's production. A creative dependency is a
+ * work order whose operation needs an image or video (src/media/pipeline.ts, rendered at the size the platform
+ * requires); a brand-kit change is read at every render (src/media/brand.ts); template fatigue is the layout
+ * experiment (src/engine/pipeline/variants.ts, judged by learning); and the claims checks (./claims.ts) read every
+ * field of every creative, including the text drawn on an image, where a blocked claim goes back to the designer.
+ */
 const F11 = fam({
   id: "11-brand-creative", name: "Brand and creative",
   sourceKinds: [],
@@ -329,7 +311,6 @@ const F11 = fam({
   successEvent: "the asset passes validators and is used in a verified send",
   fromFindings: () => [],
   plan: () => [],
-  validate: (c, wo, facts) => [...validate(c, wo, facts), ...(c.imageText ?? []).filter((t) => t.length > 90).map((t) => ({ code: "overflow", detail: `on-image text too long: ${t.slice(0, 40)}…` }))],
 });
 
 // 12 ---------------------------------------------------------------------------------------------
@@ -348,7 +329,13 @@ const F12 = fam({
       })),
   tickets: (_ctx, fs) => fs.filter((f) => ["support", "refund", "dispute", "selling_question"].includes(f.kind)).map((f) => ticket(f, "support_routing", { note: "routed to staff; no marketing reply" })),
   plan: (ctx, opp) =>
-    planOn(ctx, opp, { channels: ["forum", "reddit"], actionKind: "reply", metrics: ["post_still_up", "replies"], linkFree: !!opp.meta?.noPromotion }).map((w) => ({ ...w, conversationId: null, meta: { ...w.meta, classification: opp.meta?.classification, inReplyTo: opp.meta?.topicId, threadId: opp.meta?.threadId, decisionItemKey: `forum:${opp.meta?.topicId}` } })),
+    planOn(ctx, opp, { channels: ["forum", "reddit"], actionKind: "reply", metrics: ["post_still_up", "replies"], linkFree: !!opp.meta?.noPromotion }).map((w) => ({ ...w, conversationId: null, meta: { ...w.meta, classification: opp.meta?.classification, inReplyTo: opp.meta?.topicId, threadId: opp.meta?.threadId, decisionItemKey: `forum:${opp.meta?.topicId}`, disclose: true, noPromotion: !!opp.meta?.noPromotion } })),
+  // Every community answer carries its affiliation disclosure; where the community bans promotion it carries no link.
+  validate: (c, wo, facts) => [
+    ...validate(c, wo, facts),
+    ...(wo.meta?.disclose === true && !/^Disclosure: /m.test(c.text) ? [{ code: "disclosure_missing", detail: "a community answer states its affiliation with Legiit" }] : []),
+    ...(wo.meta?.noPromotion === true && /\bhttps?:\/\/|\bwww\./i.test(c.text) ? [{ code: "link_in_no_promotion_community", detail: "this community bans promotion: the answer carries no link" }] : []),
+  ],
 });
 
 // 13 ---------------------------------------------------------------------------------------------

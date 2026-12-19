@@ -8,6 +8,13 @@ import type { ChannelId } from "../../core/types";
 export const DIMENSIONS: Record<string, { arms: Array<string | boolean>; applies: (channel: ChannelId, form: string) => boolean }> = {
   link: { arms: [true, false], applies: (ch, form) => ["x", "linkedin", "facebook", "threads", "bluesky"].includes(ch) && form !== "reply" },
   hook: { arms: ["question", "statement"], applies: (ch) => ["x", "linkedin", "facebook", "instagram", "threads", "bluesky", "tiktok", "youtube", "email"].includes(ch) },
+  // Creative experiments (family 11): the layout of a rendered image post. Template fatigue shows up as one layout
+  // falling behind another on the account's own results, and the lesson moves new work to the better one. The quote
+  // layout is not an arm: it presents its headline as a quotation, so it is used only for someone's actual words.
+  layout: { arms: ["list", "checklist", "title", "stat"], applies: (ch, form) => (ch === "instagram" && form === "image_post") || (ch === "pinterest" && form === "pin") },
+  // Whether a Facebook Page or Threads post carries a rendered image (both platforms take text-only posts too); the
+  // account's own results decide, as for links.
+  image: { arms: [true, false], applies: (ch, form) => (ch === "facebook" || ch === "threads") && form === "post" },
 };
 
 export interface LessonRef {

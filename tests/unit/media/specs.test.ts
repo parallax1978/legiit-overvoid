@@ -48,7 +48,7 @@ describe("media specs", () => {
 describe("media plan and request mapping", () => {
   const wo = (operation: string, channel: string, meta: Record<string, unknown> = {}, role = "copywriter") => ({ id: "w", role, operation, channel, angle: "a", account_id: null, meta });
 
-  it("maps operations to forms; Facebook and Threads only on request; replies never", () => {
+  it("maps operations to forms; Facebook and Threads when their image arm or the work order asks; replies never", () => {
     expect(mediaPlanFor(wo("instagram.media.publish", "instagram"))).toEqual({ formId: "instagram.feed_image", kind: "image" });
     expect(mediaPlanFor(wo("instagram.media.publish", "instagram", { vertical: true }))).toEqual({ formId: "instagram.reel", kind: "video" });
     expect(mediaPlanFor(wo("tiktok.video.publish", "tiktok"))).toEqual({ formId: "tiktok.video", kind: "video" });
@@ -58,6 +58,10 @@ describe("media plan and request mapping", () => {
     expect(mediaPlanFor(wo("youtube.videos.update", "youtube", { newThumbnail: true }))).toEqual({ formId: "youtube.thumbnail", kind: "image" });
     expect(mediaPlanFor(wo("facebook.page.posts.create", "facebook"))).toBeNull();
     expect(mediaPlanFor(wo("facebook.page.posts.create", "facebook", { mediaForm: "facebook.photo" }))).toEqual({ formId: "facebook.photo", kind: "image" });
+    expect(mediaPlanFor({ ...wo("facebook.page.posts.create", "facebook"), variant: { image: true } })).toEqual({ formId: "facebook.photo", kind: "image" });
+    expect(mediaPlanFor({ ...wo("facebook.page.posts.create", "facebook"), variant: { image: false } })).toBeNull();
+    expect(mediaPlanFor({ ...wo("threads.posts.create", "threads"), variant: { image: true } })).toEqual({ formId: "threads.image", kind: "image" });
+    expect(mediaPlanFor({ ...wo("threads.replies.create", "threads", {}, "responder"), variant: { image: true } })).toBeNull();
     expect(mediaPlanFor(wo("x.posts.create", "x", { mediaForm: "x.image" }))).toBeNull(); // no adapter publishes it
     expect(mediaPlanFor(wo("instagram.comments.reply", "instagram", {}, "responder"))).toBeNull();
   });

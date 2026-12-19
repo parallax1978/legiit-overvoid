@@ -248,6 +248,15 @@ export function networkDefects(content: AssetDraftContent, wo: WorkOrderDraft): 
   return d;
 }
 
+/**
+ * The affiliation disclosure a community reply carries (family 12: "affiliation disclosure … follow disclosure and
+ * link restrictions"). Written in code from the account's identity, never by a model, so it is always present and
+ * always true: a Legiit account says it is Legiit's; Chris's personal account says he founded Legiit.
+ */
+export function disclosureLine(identity: string | null | undefined): string {
+  return identity === "chris_personal" ? "Disclosure: I founded Legiit." : "Disclosure: I'm part of the Legiit team.";
+}
+
 /** Hours from now until a finding stops being fresh, or null. */
 export function hoursLeft(ctx: FamilyContext, f: FindingRow): number | null {
   return f.fresh_until ? (new Date(f.fresh_until).getTime() - ctx.now.getTime()) / HOUR : null;

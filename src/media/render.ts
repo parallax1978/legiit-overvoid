@@ -11,7 +11,7 @@ import type { BrandKit } from "./brand";
 import { FONT_FAMILY, FONT_FILES } from "./font";
 import { carouselLayout, layoutFor, type Design, type LayoutResult } from "./layouts";
 import { mediaSpec, type ImageContentType, type ImageSpec, type MediaFormId } from "./specs";
-import { validateImage } from "./validate";
+import { measureContrast, validateImage } from "./validate";
 
 export interface Raster {
   png: Buffer;
@@ -52,6 +52,8 @@ export interface RenderedImage {
   /** Every text drawn on the image, in reading order (checked by the seller rule). */
   imageText: string[];
   layout: LayoutResult;
+  /** Contrast measured from the rendered pixels for every text block (each at least the WCAG minimum, or no image). */
+  contrast: Array<{ field: string; ratio: number }>;
 }
 
 export type RenderResult = { ok: true; image: RenderedImage } | { ok: false; defects: Defect[] };
@@ -90,7 +92,10 @@ function renderLayout(spec: ImageSpec, layout: LayoutResult): RenderResult {
   if (defects.length) return { ok: false, defects };
   return {
     ok: true,
-    image: { formId: spec.id as MediaFormId, bytes: enc.bytes, contentType: enc.contentType, width: raster.width, height: raster.height, sha256: sha256(enc.bytes), quality: enc.quality, imageText: layout.imageText, layout },
+    image: {
+      formId: spec.id as MediaFormId, bytes: enc.bytes, contentType: enc.contentType, width: raster.width, height: raster.height, sha256: sha256(enc.bytes), quality: enc.quality, imageText: layout.imageText, layout,
+      contrast: layout.blocks.map((b) => ({ field: b.field, ratio: Math.round(measureContrast(raster, b.box).ratio * 100) / 100 })),
+    },
   };
 }
 

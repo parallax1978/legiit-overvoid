@@ -60,12 +60,15 @@ interface WoLike {
   objective?: string | null;
   products?: string[] | null;
   meta: Record<string, any> | null;
+  /** The variant chosen for the item (the `image` arm decides whether a Facebook or Threads post carries an image). */
+  variant?: Record<string, unknown> | null;
 }
 
 /**
- * Which media form a work order needs, from its operation. Facebook and Threads posts carry an image or video only
- * when the work order asks for one (`meta.mediaForm`); a YouTube metadata change carries a new thumbnail only when
- * it proposes one (`meta.newThumbnail`). Replies never carry rendered media.
+ * Which media form a work order needs, from its operation. Facebook and Threads posts carry an image when their
+ * variant's `image` arm says so, or a specific form when the work order asks for one (`meta.mediaForm`); a YouTube
+ * metadata change carries a new thumbnail only when it proposes one (`meta.newThumbnail`). Replies never carry
+ * rendered media.
  */
 export function mediaPlanFor(wo: WoLike): MediaPlan | null {
   if (wo.role === "responder") return null;
@@ -86,6 +89,10 @@ export function mediaPlanFor(wo: WoLike): MediaPlan | null {
       return { formId: "pinterest.pin", kind: "image" };
     case "youtube.videos.update":
       return wo.meta?.newThumbnail === true ? { formId: "youtube.thumbnail", kind: "image" } : null;
+    case "facebook.page.posts.create":
+      return wo.variant?.image === true ? { formId: "facebook.photo", kind: "image" } : null;
+    case "threads.posts.create":
+      return wo.variant?.image === true ? { formId: "threads.image", kind: "image" } : null;
     default:
       return null;
   }
@@ -157,25 +164,37 @@ export async function mediaPreflight(ctx: JobCtx, wo: WoLike): Promise<JobOutcom
 // ------------------------------------------------------------------------------------------------
 // Designer with targeted repair.
 
-type DesignerInput = { headline: string; facts: Array<{ id: string; statement: string; source?: string }>; size: { w: number; h: number }; brand: "legiit_brand" | "chris_personal" };
+type DesignerInput = { headline: string; facts: Array<{ id: string; statement: string; source?: string }>; size: { w: number; h: number }; brand: "legiit_brand" | "chris_personal"; layout?: "list" | "checklist" | "title" | "stat" };
 
-async function designWithRepairs<T>(ctx: JobCtx, input: DesignerInput, render: (d: Design) => Promise<{ defects: Defect[]; value: T | null }>, maxRepairs: number): Promise<{ value: T | null; defects: Defect[]; design: Design; runIds: string[]; repairs: number }> {
+async function designWithRepairs<T>(ctx: JobCtx, input: DesignerInput, render: (d: Design) => Promise<{ defects: Defect[]; value: T | null }>, maxRepairs: number): Promise<{ value: T | null; defects: Defect[]; design: Design; runIds: string[]; repairs: number; repaired: Defect[] }> {
   const opts = { purpose: "live" as const, jobId: ctx.job.id, usage: ctx.usage };
+  // The layout under test is the experiment's arm, decided in code: the design is rendered in it whatever the role
+  // returned, so learning compares what was actually published.
+  const arm = (d: Design): Design => (input.layout ? { ...d, layout: input.layout } : d);
   let run = await runRole(ctx.deps, "designer", input, opts);
   const runIds = [run.runId];
-  let r = run.defects.length ? { defects: run.defects, value: null } : await render(run.output);
+  // The role's own output checks (an unverified number, say) and the render's checks together, so one repair round
+  // sees every defect, as the copy loop does.
+  const check = async (o: Design, roleDefects: Defect[]) => {
+    const x = await render(arm(o));
+    return { defects: [...roleDefects, ...x.defects], value: roleDefects.length ? null : x.value };
+  };
+  let r = await check(run.output, run.defects);
   let defects = r.defects;
   let repairs = 0;
+  // What each repair round was asked to fix, recorded with the asset (overflow, a blocked claim on the image, …).
+  const repaired: Defect[] = [];
   while (defects.length && repairs < maxRepairs) {
     const before = defects.length;
+    for (const x of defects) if (!repaired.some((y) => y.code === x.code && y.detail === x.detail)) repaired.push({ code: x.code, detail: x.detail });
     run = await runRole(ctx.deps, "designer", { ...input, repair: defects }, opts);
     runIds.push(run.runId);
-    r = run.defects.length ? { defects: run.defects, value: null } : await render(run.output);
+    r = await check(run.output, run.defects);
     defects = r.defects;
     repairs++;
     if (defects.length >= before) break;
   }
-  return { value: defects.length ? null : r.value, defects, design: run.output, runIds, repairs };
+  return { value: defects.length ? null : r.value, defects, design: arm(run.output), runIds, repairs, repaired };
 }
 
 /** A headline candidate from the final copy: its title, else its first sentence, without URLs or hashtags. */
@@ -194,6 +213,14 @@ function baseRights(kit: BrandKit, fileSha: string): RightsEntry[] {
     { id: `font:${FONT_LICENCE.name}`, licensed: true, kind: "font", holder: "The Inter Project Authors", basis: "licensed", licence: FONT_LICENCE.licence },
     { id: `kit:${kit.id}`, licensed: true, kind: "brand_kit", holder: kit.neutralDefault ? "neutral default kit (no brand material)" : kit.label, basis: kit.neutralDefault ? "owned" : "recorded brand kit" },
   ];
+}
+
+/** The texts a design puts on the image, by the designer's field name (headline, sub, bullets.0, …). */
+function designFields(d: Design): Record<string, string> {
+  const f: Record<string, string> = { headline: d.headline };
+  if (d.sub) f.sub = d.sub;
+  d.bullets.forEach((t, i) => (f[`bullets.${i}`] = t));
+  return f;
 }
 
 /** On-image text and captions read by the deterministic seller-rule patterns before anything is stored. */
@@ -259,7 +286,11 @@ export interface ImageStepResult {
 }
 
 /** Render, validate, store and attach the image a work order needs (or the video media_render left for it). */
-export async function attachMedia(ctx: JobCtx, a: { wo: WoLike; content: AssetDraftContent; facts: DesignerInput["facts"]; voice: DesignerInput["brand"]; maxRepairs: number }): Promise<ImageStepResult> {
+/**
+ * `textDefects` checks each text the design draws on the image, by its field (claims, family 11), inside the design
+ * repair loop, so a blocked claim on the image goes back to the designer as a targeted repair, like overflow.
+ */
+export async function attachMedia(ctx: JobCtx, a: { wo: WoLike; content: AssetDraftContent; facts: DesignerInput["facts"]; voice: DesignerInput["brand"]; maxRepairs: number; textDefects?: (fields: Record<string, string>) => Defect[]; layout?: DesignerInput["layout"] }): Promise<ImageStepResult> {
   const plan = mediaPlanFor(a.wo);
   if (!plan) return { content: a.content, defects: [], rights: [], designerRuns: [] };
   if (plan.kind === "video") {
@@ -273,13 +304,14 @@ export async function attachMedia(ctx: JobCtx, a: { wo: WoLike; content: AssetDr
   if (!kitR.ok) return { content: a.content, defects: [{ code: "brand_kit_invalid", detail: kitR.detail }], rights: [], designerRuns: [] };
   const kit = kitR.kit;
   const spec = mediaSpec(plan.formId);
-  const input: DesignerInput = { headline: headlineFrom(a.content), facts: a.facts, size: { w: spec.width, h: spec.height }, brand: a.voice };
+  const input: DesignerInput = { headline: headlineFrom(a.content), facts: a.facts, size: { w: spec.width, h: spec.height }, brand: a.voice, ...(a.layout ? { layout: a.layout } : {}) };
   const t0 = Date.now();
   const d = await designWithRepairs(ctx, input, async (design) => {
+    const text = a.textDefects ? a.textDefects(designFields(design)) : [];
     const r = renderImageForm(plan.formId, design, kit);
-    if (!r.ok) return { defects: r.defects, value: null };
+    if (!r.ok) return { defects: [...r.defects, ...text], value: null };
     const seller = sellerRuleDefects(r.image.imageText, []);
-    return seller.length ? { defects: seller, value: null } : { defects: [], value: r.image };
+    return seller.length || text.length ? { defects: [...seller, ...text], value: null } : { defects: [], value: r.image };
   }, a.maxRepairs);
   ctx.usage.renderSeconds += (Date.now() - t0) / 1000;
   if (!d.value) return { content: a.content, defects: d.defects.map((x) => ({ ...x, detail: `${plan.formId}: ${x.detail}` })), rights: [], designerRuns: d.runIds };
@@ -289,7 +321,7 @@ export async function attachMedia(ctx: JobCtx, a: { wo: WoLike; content: AssetDr
     url: stored.url, type: "image", width: img.width, height: img.height, contentType: img.contentType, mimeType: img.contentType, sha256: stored.sha256, bytes: stored.bytes,
     rights: baseRights(kit, stored.sha256), form: plan.formId, store: store.kind, key: stored.key, origin: "layout", imageText: img.imageText, kit: { id: kit.id, neutralDefault: kit.neutralDefault },
   };
-  await ctx.tx("ov_app", (c) => recordAsset(c, a.wo.id, entry, { passed: true, spec: plan.formId, quality: img.quality, design: d.design, repairs: d.repairs }, hashOf({ form: plan.formId, design: d.design, kit })));
+  await ctx.tx("ov_app", (c) => recordAsset(c, a.wo.id, entry, { passed: true, spec: plan.formId, width: img.width, height: img.height, contentType: img.contentType, quality: img.quality, contrast: img.contrast, design: d.design, repairs: d.repairs, repaired: d.repaired }, hashOf({ form: plan.formId, design: d.design, kit })));
   return { content: withMedia(a.content, [entry]), defects: [], rights: entry.rights, designerRuns: d.runIds };
 }
 

@@ -149,6 +149,8 @@ const DesignIn = z.object({
   facts: z.array(Fact),
   size: z.object({ w: z.number().int(), h: z.number().int() }),
   brand: z.enum(["legiit_brand", "chris_personal"]),
+  /** The layout this item tests (a creative experiment's arm); when given, the design uses it. */
+  layout: z.enum(["list", "checklist", "title", "stat"]).optional(),
   /** Render defects of the previous design (e.g. "headline: 132 characters do not fit …; about 95 fit"). */
   repair: z.array(z.object({ code: z.string(), detail: z.string() })).optional(),
 });
@@ -172,6 +174,8 @@ const ResponderIn = z.object({
   conversation: z.object({ channel: z.string(), counterpartName: z.string().nullable(), ourPitchSummary: z.string().max(600) }),
   facts: z.array(Fact),
   item: z.object({ kind: z.string(), title: z.string(), body: z.string() }).nullable(),
+  /** The tracked buyer destination the answer may link, or null when the community bans promotion or none fits. */
+  destinationUrl: z.string().url().nullable().optional(),
 });
 const ResponderOut = z.object({ text: z.string().min(1).max(5000), attachesItem: z.boolean(), proposesChris: z.boolean(), acceptsFee: z.boolean() });
 
@@ -260,7 +264,7 @@ export const ROLE_SPECS = {
   designer: {
     id: "designer", name: "Designer", kind: "specialist", version: 1, capability: "write", tools: [],
     instructions: "Choose a layout and short text for a deterministic image template. Use only the facts given. Headline at most 90 characters. When repair defects are given, shorten exactly the named fields to the character budget each defect states and keep the rest.",
-    input: DesignIn, output: DesignOut, validatorsVersion: "designer/1", timeLimitSeconds: 60, qualityBar: {},
+    input: DesignIn, output: DesignOut, validatorsVersion: "designer/2", timeLimitSeconds: 60, qualityBar: {},
     validate: (o: z.infer<typeof DesignOut>, i: z.infer<typeof DesignIn>) => claimsOnlyFromFacts([o.headline, o.sub ?? "", ...o.bullets].join(" "), i.facts),
   },
   localiser: {
@@ -292,8 +296,9 @@ export const ROLE_SPECS = {
       "Draft a reply in the same thread from the classification, the conversation summary and verified facts. A person approves it before it is sent.",
       "Never accept a fee, commit money, promise a date, or propose Chris as a guest unless the brief explicitly carries an approved pitch. A neutral acknowledgement of a fee says the request is being considered.",
       "Never invite anyone to sell or freelance on Legiit.",
+      "When a destination URL is given, link it once, exactly as given, where it helps the person; when none is given, include no link.",
     ].join("\n"),
-    input: ResponderIn, output: ResponderOut, validatorsVersion: "responder/1", timeLimitSeconds: 60, qualityBar: {},
+    input: ResponderIn, output: ResponderOut, validatorsVersion: "responder/2", timeLimitSeconds: 60, qualityBar: {},
     validate: (o: z.infer<typeof ResponderOut>) => (o.acceptsFee ? [{ code: "accepts_fee", detail: "a drafted reply may not accept a fee" }] : []),
   },
 } as const satisfies Record<string, RoleSpec>;

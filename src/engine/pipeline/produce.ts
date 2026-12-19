@@ -24,6 +24,8 @@ import { openSequence } from "./sequences";
 import { draftPaidProposal, paidCapacity, preflightFrom } from "./paid";
 import { complianceFooter, type Requirement, type SenderIdentity } from "../../core/policy/contact-eligibility";
 import { attachMedia, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
+import { claimDefects } from "../../families/claims";
+import { disclosureLine } from "../../families/kit";
 
 export const produceHandler: Handler = async (ctx) => {
   const { deps } = ctx;
@@ -81,8 +83,12 @@ export const produceHandler: Handler = async (ctx) => {
       return { kind: "done", result: { retired: "paid proposal list full" } };
     }
   }
+  // Variants: a validated lesson picks its arm for its rollout share (applied learning); otherwise exploration. Chosen
+  // before the media preflight, since an arm can decide whether the item needs an image. Replies carry no variant.
+  const chosen = wo.role === "responder" ? null : chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random);
+  const chosenVariant: Record<string, unknown> = chosen ? { ...chosen.variant, ...wo.variant } : { ...wo.variant };
   // Media the form needs: setup checks, and for video the isolated media_render job, before any model call.
-  const mediaWait = await mediaPreflight(ctx, wo);
+  const mediaWait = await mediaPreflight(ctx, { ...wo, variant: chosenVariant });
   if (mediaWait) return mediaWait;
   const draft: WorkOrderDraft = { channel: wo.channel, accountId: wo.account_id, operation: wo.operation, form: wo.form, actionKind: wo.action_kind, audience: wo.audience, destinationUrl: wo.destination_url, mentionTarget: wo.mention_target, measurement: wo.measurement, role: wo.role, recipients: wo.meta?.recipients ?? [], conversationId: wo.meta?.conversationId ?? null, liveTarget: wo.meta?.liveTarget ?? null, variant: wo.variant, meta: wo.meta };
 
@@ -117,11 +123,18 @@ export const produceHandler: Handler = async (ctx) => {
         item = { kind: String(wo.meta.requestedItem), title: itemRun.output.title ?? String(wo.meta.requestedTopic ?? wo.meta.requestedItem), body: itemRun.output.text };
         attachments = [{ id: `item:${wo.id}`, hash: contentHashOf({ title: item.title, body: item.body }), kind: item.kind, title: item.title }];
       }
-      const resp = await runRole(deps, "responder", { classification: cls, conversation: { channel: wo.channel, counterpartName: wo.meta?.counterpartName ?? null, ourPitchSummary: String(wo.meta?.ourPitchSummary ?? "").slice(0, 600) }, facts, item }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      // A reply links a buyer destination only when its work order planned one (a community that bans promotion has none).
+      destination = wo.variant?.link === false ? null : wo.destination_url ? trackedUrl(wo.destination_url, wo) : null;
+      const resp = await runRole(deps, "responder", { classification: cls, conversation: { channel: wo.channel, counterpartName: wo.meta?.counterpartName ?? null, ourPitchSummary: String(wo.meta?.ourPitchSummary ?? "").slice(0, 600) }, facts, item, destinationUrl: destination }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
       copy = resp;
       responderFlags = { proposesChris: resp.output.proposesChris, acceptsFee: resp.output.acceptsFee };
-      strat = { output: { angle: wo.angle, objective: wo.objective ?? "awareness", cta: "reply" }, runId: null, certHash: null };
-      content = { channel: wo.channel, form: wo.form, title: null, text: resp.output.text, links: (resp.output.text.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
+      strat = { output: { angle: wo.angle, objective: wo.objective ?? "awareness", cta: destination ? "learn_more" : "reply" }, runId: null, certHash: null };
+      // The planned destination is linked in code when the draft leaves it out; the affiliation disclosure of a
+      // community answer is written in code too (family 12).
+      const base = destination ? destination.split("?")[0]! : null;
+      const linked = base && !resp.output.text.includes(base) ? `${resp.output.text}\n\n${destination}` : resp.output.text;
+      const replyText = wo.meta?.disclose === true ? `${linked}\n\n${disclosureLine(account?.identity)}` : linked;
+      content = { channel: wo.channel, form: wo.form, title: null, text: replyText, links: (replyText.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
       defects = [...resp.defects, ...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits)];
     } else {
       // Strategy, with validated lessons applied (the strategist may move fit and angle quality one bounded step).
@@ -133,10 +146,8 @@ export const produceHandler: Handler = async (ctx) => {
         playbook: `${wo.family}/${wo.form}`,
       }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
       strat = { output: s1.output, runId: s1.runId, certHash: s1.certHash };
-      // Variants: a validated lesson picks its arm for its rollout share (applied learning); otherwise exploration.
-      const chosen = chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random);
-      variant = { ...chosen.variant, ...wo.variant };
-      applied = lessons.filter((l) => chosen.applied.includes(l.id) && !(l.dimension && wo.variant?.[l.dimension] !== undefined));
+      variant = chosenVariant;
+      applied = lessons.filter((l) => !!chosen?.applied.includes(l.id) && !(l.dimension && wo.variant?.[l.dimension] !== undefined));
       destination = variant.link === false ? null : wo.destination_url ? trackedUrl(wo.destination_url, wo) : null;
       const brief = {
         angle: s1.output.angle,
@@ -181,10 +192,16 @@ export const produceHandler: Handler = async (ctx) => {
       }
       if (footer.length) content = { ...content, text: `${content.text}\n\n${footer.join("\n")}` };
       // Rendered media (src/media), attached before the quality passes so they read the text on it.
-      const m = await attachMedia(ctx, { wo, content, facts, voice, maxRepairs });
+      const onImage = (fields: Record<string, string>) => claimDefects(fields, factValues);
+      const layoutArm = typeof variant.layout === "string" ? (variant.layout as "list" | "checklist" | "title" | "stat") : undefined;
+      const m = await attachMedia(ctx, { wo: { ...wo, variant }, content, facts, voice, maxRepairs, textDefects: onImage, layout: layoutArm });
       media = m;
+      // The claims checks also read what the media put on screen: a rendered image was already repaired against
+      // them; captions and text burned into a video cannot be rewritten here, so a blocked claim there blocks it.
+      const fromMedia = (m.content.media ?? []).flatMap((e) => [...e.imageText, ...(e.captions ?? []).map((x) => x.text)]);
+      const mediaClaims = m.defects.length ? [] : claimDefects(Object.fromEntries(fromMedia.map((t, i) => [`media.${i}`, t])), factValues);
       content = m.content;
-      defects = [...defects, ...m.defects];
+      defects = [...defects, ...m.defects, ...mediaClaims];
     }
     const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? []), content.captions ?? ""].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     const review = await runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: content.title, text: content.text }, brief: { angle: strat.output.angle, audience: (wo.audience?.intents ?? []).join(","), cta: strat.output.cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });

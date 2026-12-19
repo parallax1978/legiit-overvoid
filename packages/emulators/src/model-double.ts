@@ -157,6 +157,26 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     if (b.requestedItem) lines.push(`As requested, the ${b.requestedItem} is below.`);
     if (b.destinationUrl) lines.push(b.destinationUrl);
     let text = lines.join(b.form.startsWith("email") ? "\n\n" : " ");
+    let altText: string | null = b.form === "image_post" ? b.angle.slice(0, 200) : null;
+    let title: string | null = ["article", "video", "video_metadata", "landing_page", "tool_page", "event_page"].includes(b.form) ? b.angle.slice(0, b.form === "video" || b.form === "video_metadata" ? 100 : 120) : b.form === "search_campaign" || b.form === "social_campaign" ? b.angle.replace(/^Paid test of a proven angle: /, "").slice(0, 30).replace(/\s+\S*$/, "") : null;
+    // Targeted repair of a blocked or wrong claim: the clause stating it goes; the verified facts already in the copy
+    // carry the claim instead (never inside a URL).
+    for (const d of (i.repair ?? []) as Array<{ code: string; detail: string }>) {
+      if (d.code !== "blocked_claim" && d.code !== "wrong_fact") continue;
+      const phrase = /"([^"]+)"/.exec(d.detail)?.[1];
+      if (!phrase) continue;
+      const esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      // The clause is the stretch between punctuation (a comma included) that states the claim.
+      const clause = new RegExp(`[^.,:;!?\\n]*${esc}[^.,:;!?\\n]*[.,:;!?]?\\s*`, "gi");
+      const tidy = (part: string) => part.replace(clause, "").replace(/,\s*([.?!]|$)/g, (_m, end: string) => (end ? end : ". "));
+      const strip = (s: string) => {
+        const t = s.split(/(\bhttps?:\/\/\S+)/).map((part) => (/^https?:\/\//.test(part) ? part : tidy(part))).join("").replace(/[ \t]+/g, " ").trim();
+        return /^https?:\/\//.test(t) ? t : t.replace(/^([a-z])/, (c) => c.toUpperCase());
+      };
+      text = strip(text);
+      if (title) title = strip(title) || null;
+      if (altText) altText = strip(altText) || null;
+    }
     // Targeted repair from machine-readable defects: drop numbers no verified fact supports (never inside a URL).
     for (const d of (i.repair ?? []) as Array<{ code: string; detail: string }>) {
       if (d.code !== "unverified_number") continue;
@@ -181,7 +201,7 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
       const ds = [...new Set([`${topicAd}.`, ...facts.map((x) => x.statement), "Find the service you need and hire with confidence on Legiit."].map((x) => fit(x, ad.descriptions.maxChars)).filter((x) => x.length > 0))].slice(0, ad.descriptions.max);
       return { headlines: hs, descriptions: ds };
     })() : {};
-    return { ...extra, title: ["article", "video", "video_metadata", "landing_page", "tool_page", "event_page"].includes(b.form) ? b.angle.slice(0, b.form === "video" || b.form === "video_metadata" ? 100 : 120) : b.form === "search_campaign" || b.form === "social_campaign" ? b.angle.replace(/^Paid test of a proven angle: /, "").slice(0, 30).replace(/\s+\S*$/, "") : null, text, altText: b.form === "image_post" ? b.angle.slice(0, 200) : null, factIds: facts.map((f) => f.id), hashtags: [] };
+    return { ...extra, title, text, altText, factIds: facts.map((f) => f.id), hashtags: [] };
   },
   designer(i) {
     // Shortens at a word boundary; a repair's "about N fit" budget applies to the field it names.
@@ -193,12 +213,18 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
       return (k > n / 2 ? w.slice(0, k) : t.slice(0, n)).trim();
     };
     const budget: Record<string, number> = {};
+    const blocked = new Set<string>();
     for (const d of (i.repair ?? []) as Array<{ code: string; detail: string }>) {
       const m = /^([\w.]+): .*about (\d+) fit/.exec(d.detail);
       if (d.code === "text_overflow" && m) budget[m[1]!] = Number(m[2]);
+      // A blocked or wrong claim on the image: that field is replaced by a verified fact (or left out).
+      const f = /^([\w.]+): /.exec(d.detail)?.[1];
+      if ((d.code === "blocked_claim" || d.code === "wrong_fact") && f) blocked.add(f);
     }
     const facts = (i.facts as Array<{ id: string; statement: string }>).slice(0, 3);
-    return { layout: "list", headline: cut(i.headline, Math.min(90, budget.headline ?? 90)), sub: null, bullets: facts.map((f, k) => cut(f.statement, Math.min(80, budget[`bullets.${k}`] ?? 80))), factIds: facts.map((f) => f.id) };
+    const headline = blocked.has("headline") && facts[0] ? facts[0].statement : i.headline;
+    const bullets = facts.map((f, k) => ({ f, k })).filter(({ f }) => !(blocked.has("headline") && f === facts[0]));
+    return { layout: i.layout ?? "list", headline: cut(headline, Math.min(90, budget.headline ?? 90)), sub: null, bullets: bullets.map(({ f, k }) => cut(f.statement, Math.min(80, budget[`bullets.${k}`] ?? 80))), factIds: facts.map((f) => f.id) };
   },
   localiser(i) {
     if (!/^en-(GB|AU|NZ|IE)$/i.test(i.locale)) return { text: i.text };
@@ -230,7 +256,7 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     let text: string;
     if (c.class === "request_item" && i.item) text = `Hi ${name},\n\nThanks for asking. Here is the ${i.item.kind}: "${i.item.title}".\n\n${i.item.body}`;
     else if (c.class === "fee_quote") text = `Hi ${name},\n\nThanks for the details. We're reviewing the request and will come back to you.`;
-    else if (c.class === "question") text = `Hi ${name},\n\nGood question. ${(i.facts[0]?.statement as string | undefined) ?? "Here is what we can share."}`;
+    else if (c.class === "question") text = `Hi ${name},\n\nGood question. ${(i.facts[0]?.statement as string | undefined) ?? "Here is what we can share."}${i.destinationUrl ? ` You can compare providers here: ${i.destinationUrl}` : ""}`;
     else text = `Hi ${name},\n\nThanks for getting back to us.`;
     return { text, attachesItem: !!(c.class === "request_item" && i.item), proposesChris: false, acceptsFee: false };
   },

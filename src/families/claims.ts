@@ -1,0 +1,60 @@
+/**
+ * Claims checks for every piece of creative (family 11, applied to all families): the post text, its title, the
+ * text drawn on an image, burned-in captions, ad headlines and descriptions, and alt text. A claim the sources
+ * disagree on stays blocked until it is reconciled as a verified fact; once it is, only the verified value may be
+ * stated. Each defect names the field and quotes the phrase, so a repair can replace exactly that claim.
+ */
+import type { AssetDraftContent, Defect } from "./types";
+
+/** The value of a verified fact (its `value` field, or the fact itself when it is a plain value), or null. */
+export function verifiedValue(facts: ReadonlyMap<string, unknown>, key: string): string | null {
+  const v = facts.get(key);
+  if (v === undefined || v === null) return null;
+  const inner = typeof v === "object" && "value" in (v as Record<string, unknown>) ? (v as Record<string, unknown>).value : v;
+  return inner === undefined || inner === null || typeof inner === "object" ? null : String(inner);
+}
+
+/** Every text field of a creative, keyed by the name a defect uses for it. */
+export function creativeFields(c: Partial<AssetDraftContent>): Record<string, string> {
+  const f: Record<string, string> = {};
+  if (c.title) f.title = c.title;
+  if (c.text) f.text = c.text;
+  (c.imageText ?? []).forEach((t, i) => t && (f[`imageText.${i}`] = t));
+  if (c.captions) f.captions = c.captions;
+  (c.headlines ?? []).forEach((t, i) => t && (f[`headlines.${i}`] = t));
+  (c.descriptions ?? []).forEach((t, i) => t && (f[`descriptions.${i}`] = t));
+  if (c.altText) f.altText = c.altText;
+  return f;
+}
+
+const BLOCKED: Array<{ re: RegExp; why: string }> = [
+  { re: /\b100k\+?\s+(?:businesses|customers|clients|companies)\b/gi, why: "conflicts across sources and is blocked until reconciled" },
+  { re: /\b55[- ]point vetting\b/gi, why: "has no verified source" },
+  { re: /\b6,?000\+?(?:\s+\w+)?/g, why: "is an unverified category or service count" },
+];
+
+/** Blocked and wrong claims in the named fields. */
+export function claimDefects(fields: Record<string, string>, facts: ReadonlyMap<string, unknown>): Defect[] {
+  const d: Defect[] = [];
+  for (const [field, raw] of Object.entries(fields)) {
+    const text = raw.replace(/\bhttps?:\/\/\S+/g, " "); // an address is not a claim
+    for (const b of BLOCKED) for (const m of text.matchAll(b.re)) d.push({ code: "blocked_claim", detail: `${field}: "${m[0]}" ${b.why}` });
+  }
+  // The Legiit Leads trial length: a creative that mentions Leads anywhere states no length until it is reconciled,
+  // and then only the verified one.
+  if (/leads/i.test(Object.values(fields).join(" "))) {
+    const verified = verifiedValue(facts, "legiit_leads.trial_days");
+    for (const [field, text] of Object.entries(fields)) {
+      for (const m of text.matchAll(/\b(\d+)[- ]day (?:free )?trial\b/gi)) {
+        if (verified === null) d.push({ code: "blocked_claim", detail: `${field}: "${m[0]}": the Legiit Leads trial length conflicts across sources (7 vs 14 days) and is not stated until reconciled` });
+        else if (m[1] !== verified) d.push({ code: "wrong_fact", detail: `${field}: "${m[0]}" states a ${m[1]}-day Legiit Leads trial; the verified length is ${verified} days` });
+      }
+    }
+  }
+  return d;
+}
+
+/** The claims checks over a whole creative. */
+export function brandDefects(c: Partial<AssetDraftContent>, facts: ReadonlyMap<string, unknown>): Defect[] {
+  return claimDefects(creativeFields(c), facts);
+}
