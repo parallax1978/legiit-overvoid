@@ -174,6 +174,34 @@ describe("policy engine", () => {
     expect(run({ automation: undefined }).verdict).toBe("block");
     expect(run({ automation: "allowed_with_conditions" }).verdict).toBe("allow");
   });
+  it("refuses an action an owner exclusion covers, holds work when the exclusions cannot be read, and never pauses on them", () => {
+    const hit = { kind: "country", value: "DE", detail: "targeting DE is excluded on this account" };
+    expect(run({ exclusions: { hits: [], invalid: 0 } }).verdict).toBe("allow");
+    const r = run({ exclusions: { hits: [hit], invalid: 0 } });
+    expect(r.verdict).toBe("refuse");
+    expect(r.refusals.map((x) => x.code)).toEqual(["owner_exclusion"]);
+    expect(run({ exclusions: { hits: [], invalid: 1 } }).verdict).toBe("block");
+    // A safe pause of a managed campaign is never stopped by a content restriction.
+    expect(run({ exclusions: { hits: [hit], invalid: 1 }, paid: { kind: "stop", managed: true, sharedBudget: false, portfolioBidding: false, targetMatches: true } }, { kind: "paid_pause", spendEffect: "reduce_or_stop", operation: "googleads.campaigns.pause" }).refusals.map((x) => x.code)).not.toContain("owner_exclusion");
+  });
+});
+
+describe("owner exclusions (OD-21)", () => {
+  it("matches each kind literally, and nothing is excluded by default", async () => {
+    const { exclusionHits, parseExclusionLines, parseExclusions } = await import("./policy/exclusions");
+    const subject = { texts: ["Hire a link building expert for your agency"], urls: ["https://legiit.com/categories/link-building?utm_source=overvoid", "https://LEGIIT.com/s/abc"], countries: ["de"], products: ["marketplace"] };
+    expect(exclusionHits([], subject)).toEqual([]);
+    const { list, errors } = parseExclusionLines("topic: link building\n\ndestination: https://legiit.com/categories/link-building\ncountry: DE\nproduct: legiit_leads\nTopic: casino");
+    expect(errors).toEqual([]);
+    expect(exclusionHits(list, subject).map((h) => h.kind)).toEqual(["topic", "destination", "country"]);
+    // Word boundaries: "link building" does not match "interlink buildings"; a path prefix does not match a longer slug.
+    expect(exclusionHits(list, { texts: ["interlink buildings"], urls: ["https://legiit.com/categories/link-building-tools"], countries: [], products: [] })).toEqual([]);
+    expect(exclusionHits(list, { texts: [], urls: ["https://legiit.com/categories/link-building/"], countries: [], products: ["legiit_leads"] }).map((h) => h.kind)).toEqual(["destination", "product"]);
+    expect(parseExclusionLines("country: Germany\nnonsense").errors).toHaveLength(2);
+    expect(parseExclusionLines("destination: legiit.com/x").errors).toHaveLength(1);
+    // A damaged stored entry is counted, never dropped silently.
+    expect(parseExclusions([{ kind: "topic", value: "casino" }, { kind: "weird", value: "x" }])).toMatchObject({ invalid: 1, list: [{ kind: "topic", value: "casino" }] });
+  });
 });
 
 describe("trial conclusion (OD-20, OD-22)", () => {

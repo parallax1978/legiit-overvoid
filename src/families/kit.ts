@@ -6,6 +6,7 @@
  */
 import type { ActionKind, ChannelId, Product } from "../core/types";
 import type { Objective } from "../core/policy/seller-rule";
+import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyId, FindingRow, GrantedOperation, OpportunityDraft, OpportunityRow, WorkKind, WorkOrderDraft } from "./types";
 
 const HOUR = 3600_000;
@@ -191,7 +192,16 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
   // work's products is left out (with the lesson recorded on the plan). No result yet is no evidence of poor fit.
   const products: string[] = opp.products ?? [];
   const unfit = spec.actionKind === "original" ? (ctx.poorFit ?? []).filter((x) => products.includes(x.product)) : [];
-  const candidates = granted.filter((g) => !unfit.some((x) => x.accountId === g.accountId));
+  // Restrictions Chris configured on a grant (OD-21): an account whose exclusions cover this work, or whose exclusions
+  // cannot be read, is left out; the send gate checks the finished content again.
+  const excluded = granted
+    .map((g) => {
+      const ex = parseExclusions(g.exclusions);
+      const hits = exclusionHits(ex.list, { texts: [opp.angle], urls: [opp.destination_url, opp.mention_target], countries: [opp.meta?.country as string | undefined], products });
+      return { accountId: g.accountId, detail: ex.invalid ? "exclusions cannot be read" : hits.map((x) => x.detail).join("; ") };
+    })
+    .filter((x) => x.detail);
+  const candidates = granted.filter((g) => !unfit.some((x) => x.accountId === g.accountId) && !excluded.some((x) => x.accountId === g.accountId));
   const fitSkipped = unfit.filter((x) => granted.some((g) => g.accountId === x.accountId));
   const out: WorkOrderDraft[] = [];
   const seen = new Set<string>();
@@ -215,7 +225,7 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
       measurement: { metrics: spec.metrics, dependsOn: spec.dependsOn ?? [] },
       role: w.role,
       variant: linkFree ? { link: false } : undefined,
-      meta: { ...spec.meta, ...opp.meta?.planMeta, ...(fitSkipped.length ? { fitSkipped } : {}) },
+      meta: { ...spec.meta, ...opp.meta?.planMeta, ...(fitSkipped.length ? { fitSkipped } : {}), ...(excluded.length ? { excludedOn: [...new Map(excluded.map((x) => [x.accountId, x])).values()] } : {}) },
     });
   }
   return out;

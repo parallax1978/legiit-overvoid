@@ -269,8 +269,8 @@ export async function newVersion(c: pg.PoolClient, proposalId: string, v: { draf
   const hash = sha({ spec, max: v.maxTotalMinor, reserve: v.reserveMinor, currency: v.currency, startsAt, endsAt });
   const ver = await one(
     c,
-    `insert into ov.paid_proposal_versions (proposal_id, version, spec, max_total_minor, reserve_minor, currency, starts_at, ends_at, evidence, hash, created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
-    [proposalId, n, spec, v.maxTotalMinor, v.reserveMinor, v.currency, startsAt, endsAt, d.evidence, hash, v.now],
+    `insert into ov.paid_proposal_versions (proposal_id, version, spec, max_total_minor, reserve_minor, currency, starts_at, ends_at, evidence, hash, created_at, built_from) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`,
+    [proposalId, n, spec, v.maxTotalMinor, v.reserveMinor, v.currency, startsAt, endsAt, d.evidence, hash, v.now, prop.requested ?? null],
   );
   // The earlier version's unsent launch is voided: its approval cannot launch the new terms or the old ones.
   await c.query(`update ov.actions set state = 'voided', state_reason = 'superseded by a newer proposal version' where kind = 'paid_launch' and payload->>'proposalId' = $1 and state in ('eligible', 'scheduled', 'deferred', 'pending_review')`, [proposalId]);

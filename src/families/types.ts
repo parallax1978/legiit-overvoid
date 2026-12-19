@@ -82,6 +82,8 @@ export interface GrantedOperation {
   channel: ChannelId;
   operation: string;
   status: string; // capability status
+  /** Restrictions recorded on the account's grant (OD-21), as stored; planning leaves a covered account out. */
+  exclusions?: unknown;
 }
 
 export interface OpportunityRow {

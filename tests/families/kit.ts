@@ -88,14 +88,23 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
   const live = new Map<string, string>();
   /** Attempts the provider refused, with the reason (nothing was written). */
   const refused: Array<{ op: string; key: string; reason: string; at: string }> = [];
+  /** What the provider's reporting read returns per external id (ads spend and clicks, post metrics). */
+  const metrics = new Map<string, Record<string, number | null>>();
   // A spec given here replaces the real declaration with the same id (an operation whose platform rules a case
   // assumes confirmed), and only inside this double.
   const specs = [...new Map([...REAL_SPECS.values(), ...extraSpecs].map((s) => [s.id, s] as const)).values()];
   const byId = new Map(specs.map((s) => [s.id, s]));
+  // A launch request is checked by the real adapter's own platform rules before it is offered for approval (pure:
+  // no provider call), as in production.
+  const realPreflight = new Map(ADAPTERS.filter((a) => a.preflight).flatMap((a) => a.operations.map((o) => [o.id, a] as const)));
   const adapter: ProviderAdapter = {
     id: "double",
     hostKeys: [],
     operations: specs,
+    async preflight(input) {
+      const real = realPreflight.get(input.operation);
+      return real?.preflight ? real.preflight(input) : null;
+    },
     async execute(_ctx, input) {
       const spec = byId.get(input.operation)!;
       const target = (input.payload as any)?.liveTarget as { url?: string; stateHash?: string } | null | undefined;
@@ -113,9 +122,15 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
       const w = writes.find((x) => x.key === input.actionKey);
       if (!w) return { state: "not_found", evidence: {} };
       const spec = byId.get(input.operation)!;
+      // A launched campaign is read back with the settings the request carried (a non-shared total, no portfolio).
+      const approved = (w.payload as any)?.approved;
+      const readBack = approved ? { readBack: { sharedBudget: approved.sharedBudget, portfolioBidding: approved.portfolioBidding, totalBudgetMinor: approved.totalBudgetMinor } } : {};
       return spec.verification === "public_fetch"
         ? { state: "verified", evidence: { signedOutFetch: 200 }, externalId: w.externalId, publicUrl: `https://public.example/${encodeURIComponent(w.externalId)}` }
-        : { state: "verified", evidence: { providerRecord: w.externalId }, externalId: w.externalId };
+        : { state: "verified", evidence: { providerRecord: w.externalId, ...readBack }, externalId: w.externalId };
+    },
+    async metrics(_ctx, input) {
+      return { items: input.externalIds.flatMap((id) => Object.entries(metrics.get(id) ?? {}).map(([metric, value]) => ({ externalId: id, metric, value, observedAt: now().toISOString() }))) };
     },
     async read(_ctx, input) {
       if (input.operation === "legiit.pages.render") {
@@ -127,7 +142,7 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
       return { items, cursor: { ...input.cursor, n: Number(input.cursor?.n ?? 0) + items.length }, usage: { reads: 1 } };
     },
   };
-  return { adapter, writes, pages, live, refused, push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
+  return { adapter, writes, pages, live, refused, metrics, push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
 }
 
 export interface FamilyWorld {
@@ -139,6 +154,8 @@ export interface FamilyWorld {
   live: Map<string, string>;
   /** Changes the provider refused because the live asset had moved on. */
   refused: Array<{ op: string; key: string; reason: string; at: string }>;
+  /** What the provider's reporting read returns per external id. */
+  metrics: Map<string, Record<string, number | null>>;
   pushInbound(op: string, item: DiscoveryItem): void;
   /** A visit to Overvoid's marketing host (cases with `site: true`), as a browser would make it. */
   visit(path: string, userAgent?: string): Promise<Response>;
@@ -221,6 +238,7 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     writes: dbl.writes,
     live: dbl.live,
     refused: dbl.refused,
+    metrics: dbl.metrics,
     pushInbound: dbl.push,
     visit: (path, userAgent = BROWSER) => siteNetwork(`${SITE_ORIGIN}${path}`, { headers: { "user-agent": userAgent, accept: "text/html" } }),
     async account(id, channel, ops, identity = "legiit") {

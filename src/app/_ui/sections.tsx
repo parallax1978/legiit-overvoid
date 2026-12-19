@@ -518,10 +518,13 @@ export function Connections({ c, s, now, connect }: { c: R<typeof read.connectio
           <li key={a.id} className="item">
             <strong>{a.name}</strong> · {a.channel} · {a.identity === "chris_personal" ? "Chris personal" : "Legiit"}
             <p>{a.grant ? `Granted: ${a.grant.operations.join(", ")} (by ${a.grant.by ?? "unknown"}, ${when(a.grant.grantedAt, now)})` : "Not granted: nothing runs on this account."}</p>
+            {a.grant && <p className="muted">{a.grant.exclusions.length ? `Excluded on this account: ${a.grant.exclusions.join("; ")}` : "Nothing excluded on this account beyond each platform's own rules."}</p>}
+            {a.grant && a.grant.exclusionsUnreadable > 0 && <p role="alert">{a.grant.exclusionsUnreadable} exclusion(s) cannot be read: this account's work waits until the grant is updated.</p>}
             {can(s, "operator") && (a.identity !== "chris_personal" || s.isOwner) && (
               <form action={grantAction} className="row">
                 <input type="hidden" name="accountId" value={a.id} />
                 <input name="operations" defaultValue={a.grant?.operations.join(" ") ?? ""} aria-label={`Operations granted for ${a.name}`} placeholder="operations, e.g. x.post" />
+                <textarea name="exclusions" rows={2} defaultValue={a.grant?.exclusions.join("\n") ?? ""} aria-label={`Exclusions for ${a.name}, one per line`} placeholder={"exclusions, one per line: topic: …, destination: https://…, country: DE, product: legiit_leads"} />
                 <button type="submit" name="op" value="grant">
                   {a.grant ? "Update grant" : "Grant"}
                 </button>

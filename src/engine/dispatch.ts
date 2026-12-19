@@ -19,6 +19,7 @@ import { enqueue } from "./jobs";
 import { nextStep } from "../core/recovery";
 import { requireChoice, NoOperatingChoice } from "../core/operating-choices";
 import { openException } from "./exceptions";
+import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up", "newsletter", "return_campaign"]);
 
@@ -243,7 +244,7 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
   const pauses = await all(c, `select scope_kind, scope_id from ov.pause_controls where paused`);
   const pausedHit = pauses.find((x) => x.scope_kind === "org" || (x.scope_kind === "channel" && x.scope_id === a.channel) || (x.scope_kind === "account" && x.scope_id === a.account_id) || (x.scope_kind === "campaign" && x.scope_id === p.campaignId) || (x.scope_kind === "family" && x.scope_id === p.family) || (x.scope_kind === "spend_category" && x.scope_id === p.spendCategory));
   const acct = a.account_id ? await one(c, `select identity from ov.accounts where id = $1`, [a.account_id]) : null;
-  const grant = a.account_id ? await one(c, `select operations, identity from ov.grants where account_id = $1 and revoked_at is null and (expires_at is null or expires_at > $2)`, [a.account_id, now]) : null;
+  const grant = a.account_id ? await one(c, `select operations, identity, exclusions from ov.grants where account_id = $1 and revoked_at is null and (expires_at is null or expires_at > $2)`, [a.account_id, now]) : null;
   const cap = await one(c, `select status from ov.capability_status where operation = $1 and account_id in ($2, '*') order by (account_id = '*') asc limit 1`, [a.operation, a.account_id ?? "*"]);
   const av = a.asset_version_id ? await one(c, `select * from ov.asset_versions where id = $1`, [a.asset_version_id]) : null;
   let certificate = { required: false, valid: true } as DispatchFacts["certificate"];
@@ -293,13 +294,28 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
   // managed campaign where it cannot move spend elsewhere (OD-27).
   let paid: DispatchFacts["paid"] = null;
   if (a.kind === "paid_launch") {
-    const v = p.proposalVersionId ? await one(c, `select p.state, p.current_version_id = v.id as current from ov.paid_proposal_versions v join ov.paid_proposals p on p.id = v.proposal_id where v.id = $1`, [p.proposalVersionId]) : null;
-    paid = { kind: "launch", currentVersion: !!v?.current, proposalOpen: !!v && ["draft", "waiting", "approved"].includes(v.state) };
+    // A version built before the values now on the proposal is stale: the edit voids its approval, and the launch waits
+    // for the new version (which voids this action) instead of going out on the old terms.
+    const v = p.proposalVersionId ? await one(c, `select p.state, p.current_version_id = v.id as current, p.requested is distinct from v.built_from as edited from ov.paid_proposal_versions v join ov.paid_proposals p on p.id = v.proposal_id where v.id = $1`, [p.proposalVersionId]) : null;
+    paid = { kind: "launch", currentVersion: !!v?.current, proposalOpen: !!v && ["draft", "waiting", "approved"].includes(v.state), editPending: !!v?.current && !!v?.edited };
   } else if (a.kind === "paid_pause" || a.kind === "paid_reduce") {
     const m = p.managedCampaignId ? await one(c, `select * from ov.managed_campaigns where id = $1`, [p.managedCampaignId]) : null;
     const target = p.request?.campaignId ?? null;
     paid = { kind: "stop", managed: !!m && m.account_id === a.account_id && m.platform === a.channel && ["active", "paused_created"].includes(m.state), sharedBudget: !!m?.shared_budget, portfolioBidding: !!m?.portfolio_bidding, targetMatches: !!m && target === m.external_campaign_id && Array.isArray(p.request?.managedCampaignIds) && p.request.managedCampaignIds.length === 1 && p.request.managedCampaignIds[0] === target };
   }
+  // Restrictions Chris configured on this account's grant, matched against the actual action: its text, every link and
+  // destination as rendered (redirects included), its targeted locations and its products (OD-21).
+  const ex = parseExclusions(grant?.exclusions);
+  const locations = [p.seller?.targeting?.locations, p.proposal?.spec?.targeting?.locations, p.request?.approved?.locations, p.request?.targeting?.locations].flatMap((x) => (Array.isArray(x) ? x : []));
+  const exclusions = {
+    invalid: ex.invalid,
+    hits: exclusionHits(ex.list, {
+      texts: [p.text, p.title, p.subject, p.html, ...(Array.isArray(p.imageText) ? p.imageText : []), ...(Array.isArray(p.captions) ? p.captions : []), p.request?.text, p.request?.title, ...(Array.isArray(p.ad?.headlines) ? p.ad.headlines : []), ...(Array.isArray(p.ad?.descriptions) ? p.ad.descriptions : []), ...(Array.isArray(p.request?.headlines) ? p.request.headlines : []), ...(Array.isArray(p.request?.descriptions) ? p.request.descriptions : [])],
+      urls: [...destUrls, ...(p.links ?? []), p.request?.link, p.request?.destination, ...dests.flatMap((d) => [d.final_url, ...(d.redirect_chain ?? [])])],
+      countries: [...locations, p.country, p.request?.country],
+      products: p.seller?.products ?? [],
+    }),
+  };
   const monAfter = numOrNull(choices, "monitor.incident_after_seconds", [], now, env);
   const mon = await one(c, `select at from ov.heartbeats where name = 'monitor'`);
   const monitorRunning = monAfter !== null && !!mon && now.getTime() - new Date(mon.at).getTime() <= monAfter * 1000;
@@ -324,6 +340,7 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
       monitorRunning,
       deliveryVerifiable: !!reg && (reg.spec.verification !== "none" || a.kind === "read" || a.kind === "internal"),
       automation: reg?.spec.restriction.automated,
+      exclusions,
       paid,
     },
   };

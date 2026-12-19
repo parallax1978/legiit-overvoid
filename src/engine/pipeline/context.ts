@@ -12,7 +12,7 @@ export const USABLE_CAPABILITY = ["implemented_unverified", "tested_in_sandbox",
 export async function familyContext(c: pg.PoolClient, now: Date, liveUrls: string[] = [], lessonClasses: string[] = []): Promise<FamilyContext> {
   const granted = await all<GrantedOperation & { op: string }>(
     c,
-    `select a.id as "accountId", a.identity, a.channel, op as operation, s.status
+    `select a.id as "accountId", a.identity, a.channel, op as operation, s.status, g.exclusions
        from ov.accounts a
        join ov.grants g on g.account_id = a.id and g.revoked_at is null and (g.expires_at is null or g.expires_at > $1)
        cross join lateral unnest(g.operations) op

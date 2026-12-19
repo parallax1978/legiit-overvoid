@@ -49,8 +49,10 @@ export interface DispatchFacts {
   deliveryVerifiable: boolean;
   /** What the platform permits for this operation's automation, from the adapter's verified restriction. */
   automation?: "allowed" | "allowed_with_conditions" | "not_allowed" | "unverified";
+  /** Restrictions Chris configured on the account's grant (OD-21), matched against this action's actual content. */
+  exclusions?: { hits: ReadonlyArray<{ kind: string; value: string; detail: string }>; invalid: number };
   /** Paid path facts (OD-27): a launch is the current version of an open proposal; a stop names one managed campaign. */
-  paid?: { kind: "launch"; currentVersion: boolean; proposalOpen: boolean } | { kind: "stop"; managed: boolean; sharedBudget: boolean; portfolioBidding: boolean; targetMatches: boolean } | null;
+  paid?: { kind: "launch"; currentVersion: boolean; proposalOpen: boolean; editPending?: boolean } | { kind: "stop"; managed: boolean; sharedBudget: boolean; portfolioBidding: boolean; targetMatches: boolean } | null;
 }
 
 export type Verdict = "allow" | "hold" | "reject" | "defer" | "block" | "skip" | "refuse";
@@ -104,7 +106,8 @@ export function evaluatePolicy(i: EvaluateInput): PolicyResult {
 
   if (a.kind === "paid_launch") {
     const pf = f.paid;
-    if (!pf || pf.kind !== "launch" || !pf.currentVersion || !pf.proposalOpen) refusals.push({ code: "proposal_version", detail: "a launch must carry the current version of an open proposal; an edited or closed proposal needs a new version and approval" });
+    if (pf?.kind === "launch" && pf.currentVersion && pf.proposalOpen && pf.editPending) deferrals.push({ code: "proposal_edited", detail: "the proposal was edited after this version was built; its new version needs its own approval" });
+    else if (!pf || pf.kind !== "launch" || !pf.currentVersion || !pf.proposalOpen) refusals.push({ code: "proposal_version", detail: "a launch must carry the current version of an open proposal; an edited or closed proposal needs a new version and approval" });
   }
   if (a.kind === "paid_pause" || a.kind === "paid_reduce") {
     const pf = f.paid;
@@ -123,6 +126,12 @@ export function evaluatePolicy(i: EvaluateInput): PolicyResult {
   else {
     if (f.grant.identity !== f.accountIdentity) refusals.push({ code: "identity_mismatch", detail: `grant for ${f.grant.identity} cannot act on a ${f.accountIdentity} account` });
     if (a.kind !== "read" && !f.grant.operations.includes(a.operation) && !f.grant.operations.includes("*")) blocks.push({ code: "operation_not_granted", detail: a.operation });
+  }
+  // Configured restrictions: a covered action is refused (never rerouted); a restriction that cannot be read holds the
+  // account's work until it is fixed, so a damaged entry never widens what the account may do.
+  if (a.kind !== "read" && a.kind !== "internal" && a.kind !== "paid_reduce" && a.kind !== "paid_pause" && f.exclusions) {
+    if (f.exclusions.hits.length) refusals.push({ code: "owner_exclusion", detail: f.exclusions.hits.map((h) => h.detail).join("; ") });
+    if (f.exclusions.invalid > 0) blocks.push({ code: "exclusions_unreadable", detail: `${f.exclusions.invalid} exclusion(s) on this account's grant cannot be read` });
   }
   if (!LIVE_CAPABILITY.has(f.capability)) blocks.push({ code: "capability", detail: f.capability });
   if (f.certificate.required && !f.certificate.valid) blocks.push({ code: "model_certificate", detail: f.certificate.reason ?? "no valid certificate" });

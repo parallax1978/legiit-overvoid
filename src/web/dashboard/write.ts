@@ -11,6 +11,7 @@ import { recordDecision, StaleDraft } from "../../engine/decisions";
 import { hasAuthority } from "../../core/policy/approvals";
 import { PRODUCTS, type RequirementKind, type Role } from "../../core/types";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
+import { ExclusionZ } from "../../core/policy/exclusions";
 import type { PriorityRecord } from "../../core/priority";
 import { Forbidden, requireOwner, requireRole, requireSession, requireStepUp, webTx, type WebSession } from "../session";
 
@@ -281,7 +282,7 @@ export async function setDirectionStatus(db: Db, s0: WebSession | null, id: unkn
 // Grants: standing permissions per account
 // ---------------------------------------------------------------------------------------------
 
-const GrantInput = z.object({ accountId: z.string().min(1).max(200), operations: z.array(z.string().regex(/^[a-z0-9_]+\.[a-z0-9_.]+$/)).min(1).max(200), expiresAt: z.string().datetime().optional() });
+const GrantInput = z.object({ accountId: z.string().min(1).max(200), operations: z.array(z.string().regex(/^[a-z0-9_]+\.[a-z0-9_.]+$/)).min(1).max(200), expiresAt: z.string().datetime().optional(), exclusions: z.array(ExclusionZ).max(200).optional() });
 
 /**
  * Grant standing permissions for one account. Legiit's accounts and each of Chris's personal accounts are granted
@@ -295,8 +296,10 @@ export async function grantAccount(db: Db, s0: WebSession | null, input: unknown
     if (!acct) throw new InvalidInput("no such account");
     if (acct.identity === "chris_personal") requireOwner(s);
     await c.query(`update ov.grants set revoked_at = $2 where account_id = $1 and revoked_at is null`, [v.accountId, now]);
-    const g = await one(c, `insert into ov.grants (account_id, identity, operations, granted_by, expires_at) values ($1, $2, $3, $4, $5) returning id`, [v.accountId, acct.identity, v.operations, s.userId, v.expiresAt ?? null]);
-    await audit(c, s, "grant.set", v.accountId, { operations: v.operations });
+    // Exclusions are the restrictions the person granting configures for this account (OD-21): planning and the send
+    // gate honour them. Nothing is excluded by default.
+    const g = await one(c, `insert into ov.grants (account_id, identity, operations, granted_by, expires_at, exclusions) values ($1, $2, $3, $4, $5, $6) returning id`, [v.accountId, acct.identity, v.operations, s.userId, v.expiresAt ?? null, JSON.stringify(v.exclusions ?? [])]);
+    await audit(c, s, "grant.set", v.accountId, { operations: v.operations, exclusions: v.exclusions ?? [] });
     return g.id as string;
   });
 }

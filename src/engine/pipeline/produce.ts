@@ -254,6 +254,7 @@ export const produceHandler: Handler = async (ctx) => {
         variant,
         segment: wo.audience?.segment ?? null,
         seller: { objective: wo.objective ?? strat.output.objective, products: wo.products ?? [], targeting, recipients: wo.audience?.sellerOnly ? recipients : undefined },
+        country: wo.meta?.country ?? null,
         requiredChoices: requiredChoicesFor(wo),
         request: providerRequest(wo, content, draft, { destination, ctaType: strat.output.cta }),
         before: wo.meta?.before ?? null,

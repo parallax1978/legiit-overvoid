@@ -13,6 +13,7 @@ import { connectContext } from "../connections/routes";
 import { ConnectNotConfigured } from "../connections/config";
 import { BindRefused, ConnectInputError, StateRejected, bindCandidate, disconnect, rediscover, storeApiKey, storeAppKey } from "../connections/service";
 import { API_KEY_PROVIDERS, APP_KEYS } from "../connections/catalog";
+import { parseExclusionLines } from "../core/policy/exclusions";
 
 type Done = { notice: string; anchor?: string };
 const label = (k: string) => ({ review_a: "review A", review_b: "review B", rule_c: "Chris (rule C)", purchase: "a purchase approval" })[k] ?? k;
@@ -165,7 +166,9 @@ export async function grantAction(form: FormData) {
       return { notice: "Grant revoked. Queued work for this account stops at once.", anchor: "connections" };
     }
     const operations = str(form, "operations").split(/[\s,]+/).filter(Boolean);
-    await w.grantAccount(db, s, { accountId, operations, expiresAt: str(form, "expiresAt") ? new Date(str(form, "expiresAt")).toISOString() : undefined }, now);
+    const ex = parseExclusionLines(str(form, "exclusions"));
+    if (ex.errors.length) throw new w.InvalidInput(`Exclusions not recorded: ${ex.errors.join("; ")}`);
+    await w.grantAccount(db, s, { accountId, operations, expiresAt: str(form, "expiresAt") ? new Date(str(form, "expiresAt")).toISOString() : undefined, exclusions: ex.list }, now);
     return { notice: "Grant recorded. Eligible work starts once each operation's checks pass.", anchor: "connections" };
   });
 }
