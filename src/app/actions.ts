@@ -9,6 +9,10 @@ import { currentSession } from "../web/current";
 import { runtime } from "../runtime/wiring";
 import { AuthRequired, Forbidden, StepUpRequired } from "../web/session";
 import * as w from "../web/dashboard/write";
+import { connectContext } from "../connections/routes";
+import { ConnectNotConfigured } from "../connections/config";
+import { BindRefused, ConnectInputError, StateRejected, bindCandidate, disconnect, rediscover, storeApiKey, storeAppKey } from "../connections/service";
+import { API_KEY_PROVIDERS, APP_KEYS } from "../connections/catalog";
 
 type Done = { notice: string; anchor?: string };
 const label = (k: string) => ({ review_a: "review A", review_b: "review B", rule_c: "Chris (rule C)", purchase: "a purchase approval" })[k] ?? k;
@@ -28,6 +32,7 @@ async function run(form: FormData, fn: (ctx: { db: Awaited<ReturnType<typeof run
     if (e instanceof AuthRequired) redirect("/sign-in");
     if (e instanceof StepUpRequired) redirect(`/auth/mfa?next=${encodeURIComponent(path)}`);
     if (e instanceof Forbidden || e instanceof w.InvalidInput) back(path, { error: e.message });
+    if (e instanceof ConnectInputError || e instanceof BindRefused || e instanceof StateRejected || e instanceof ConnectNotConfigured) back(path, { error: e.message }, "connections");
     throw e;
   }
   revalidatePath("/");
@@ -171,3 +176,39 @@ export async function releaseJobClassAction(form: FormData) {
     return { notice: "Released. The job class runs again and is isolated again if its usage runs far outside its range.", anchor: "status" };
   });
 }
+
+// Connections. The value of a key is never echoed back; binding records the account for an identity and grants nothing.
+
+export async function storeKeyAction(form: FormData) {
+  return run(form, async ({ s }) => {
+    const provider = str(form, "provider");
+    if (APP_KEYS[provider]) {
+      await storeAppKey(await connectContext(), s, { key: provider, secret: str(form, "secret") });
+      return { notice: `Stored ${APP_KEYS[provider]?.title ?? provider}.`, anchor: "connections" };
+    }
+    await storeApiKey(await connectContext(), s, { provider, identity: str(form, "identity"), externalId: str(form, "externalId"), displayName: str(form, "displayName") || undefined, secret: str(form, "secret"), meta: { x_domain: str(form, "x_domain") } });
+    return { notice: `Stored the ${API_KEY_PROVIDERS[provider]?.title ?? provider} key. Bind the account below to use it; binding grants nothing.`, anchor: "connections" };
+  });
+}
+
+export async function bindAction(form: FormData) {
+  return run(form, async ({ s }) => {
+    const r = await bindCandidate(await connectContext(), s, { candidateId: str(form, "candidateId"), identity: str(form, "identity") });
+    return { notice: `Bound ${r.accountId}. Nothing runs on it until it is granted.`, anchor: "connections" };
+  });
+}
+
+export async function rediscoverAction(form: FormData) {
+  return run(form, async ({ s }) => {
+    const r = await rediscover(await connectContext(), s, str(form, "connectionId"));
+    return { notice: `Looked again: ${r.candidates} account${r.candidates === 1 ? "" : "s"} found.${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`, anchor: "connections" };
+  });
+}
+
+export async function disconnectAction(form: FormData) {
+  return run(form, async ({ s }) => {
+    const r = await disconnect(await connectContext(), s, { connectionId: str(form, "connectionId") });
+    return { notice: `Disconnected. ${r.accounts} bound account${r.accounts === 1 ? "" : "s"} now need${r.accounts === 1 ? "s" : ""} a reconnection; nothing else changed.`, anchor: "connections" };
+  });
+}
+

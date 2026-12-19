@@ -3,6 +3,7 @@ import { currentSession } from "../web/current";
 import { runtime } from "../runtime/wiring";
 import { webTx } from "../web/session";
 import * as read from "../web/dashboard/read";
+import { connectOptions } from "../web/dashboard/connect-options";
 import { Activity, Connections, Controls, Costs, Decisions, Developers, Exceptions, Instructions, Learning, People, Results, Status } from "./_ui/sections";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +37,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     priorities: await read.priorities(c),
     people: s.isOwner ? await read.people(c) : null,
   }));
+  const connect = await connectOptions(deps, s, process.env);
   return (
     <>
       <header className="top">
@@ -61,7 +63,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Results r={d.results} />
         <Learning l={d.learning} a={d.activity} now={now} />
         <Costs c={d.costs} t={d.touches} p={d.purchases} now={now} />
-        <Connections c={d.connections} s={s} now={now} />
+        <Connections c={d.connections} s={s} now={now} connect={connect} />
         <Developers list={d.tickets} now={now} />
         <Controls st={d.status} p={d.priorities} s={s} />
         <Instructions ins={d.instructions} s={s} now={now} />

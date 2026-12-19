@@ -9,6 +9,7 @@
 import type pg from "pg";
 import type { Db, DbRole } from "../db/pool";
 import type { SecretStore } from "./types";
+import { ConnectNotConfigured } from "./config";
 
 const REF = /^ov\/[a-z]+\/[0-9a-f-]{36}(\/[a-z_]+)?$/;
 
@@ -37,7 +38,13 @@ function onClient(c: pg.PoolClient): Omit<SecretStore, "within" | "kind"> {
   return {
     async put(ref, value, description = "") {
       assertRef(ref);
-      await c.query(`select ov.secret_put($1, $2, $3)`, [ref, value, description]);
+      try {
+        await c.query(`select ov.secret_put($1, $2, $3)`, [ref, value, description]);
+      } catch (e) {
+        // 42883: the vault functions are not installed (no Vault on this database); say so instead of failing obscurely.
+        if ((e as { code?: string }).code === "42883") throw new ConnectNotConfigured("This database has no vault, so nothing was stored. Enable Supabase Vault, then run select ov.install_vault_access().");
+        throw e;
+      }
     },
     async get(ref) {
       assertReadable(ref);

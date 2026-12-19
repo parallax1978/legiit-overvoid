@@ -186,7 +186,8 @@ ol {
   border-radius: 8px;
   padding: 0.75rem;
 }
-form.row {
+form.row,
+div.row {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
@@ -286,4 +287,9 @@ details summary {
 }
 code {
   word-break: break-all;
+}
+select,
+input,
+textarea {
+  max-width: 100%;
 }

@@ -52,13 +52,19 @@ export async function startApp(): Promise<App & { items: Record<string, string> 
   } finally {
     c.release();
   }
-  const people: Array<[string, string[], boolean]> = [["owner", ["owner"], true], ["reviewer", ["reviewer"], false], ["approver", ["purchase_approver"], false], ["viewer", ["viewer"], false]];
+  const people: Array<[string, string[], boolean]> = [["owner", ["owner"], true], ["reviewer", ["reviewer"], false], ["approver", ["purchase_approver"], false], ["viewer", ["viewer"], false], ["operator", ["operator"], false]];
   for (const [k, roles, owner] of people) {
     const id = (await t.su.query(`insert into ov.users (email, display_name, is_owner) values ($1, $2, $3) returning id`, [`${k}@example.test`, k[0]!.toUpperCase() + k.slice(1), owner])).rows[0].id;
     for (const r of roles) await t.su.query(`insert into ov.user_roles (user_id, role) values ($1, $2)`, [id, r]);
   }
   await t.su.query(`insert into ov.accounts (id, identity, channel, provider, external_id, display_name) values
     ('acct-legiit', 'legiit', 'email', 'getresponse', 'L1', 'Legiit newsletter'), ('acct-blog', 'legiit', 'blog', 'legiit_blog', 'B1', 'Legiit blog'), ('acct-chris', 'chris_personal', 'x', 'x', 'C1', 'Chris on X')`);
+  // Two sign-ins already made (Legiit and Chris personal), each with one account found and not yet bound. No tokens:
+  // the dashboard only lists and binds; nothing here reaches a provider.
+  for (const [identity, ext, name] of [["legiit", "UC-legiit", "Legiit on YouTube"], ["chris_personal", "UC-chris", "Chris on YouTube"]] as const) {
+    const conn = (await t.su.query(`insert into ov.connections (provider, identity, status, auth_kind, products, external_user, display_name) values ('google', $1, 'connected', 'oauth2', '{youtube}', $2, $3) returning id`, [identity, `g-${identity}`, name])).rows[0].id;
+    await t.su.query(`insert into ov.connection_candidates (connection_id, provider, channel, external_id, display_name) values ($1, 'youtube', 'youtube', $2, $3)`, [conn, ext, name]);
+  }
   const items = {
     guest: await hold(t, "guest-reply", ["review_a", "rule_c"], { text: "Thanks for asking. Chris would be glad to join the show as a guest to talk about hiring SEO help." }, { recipients: [{ id: "c1", name: "Pat Host", address: "pat@example.test" }] }),
     refresh: await hold(t, "blog-refresh", ["review_b"], { title: "Legiit vs Fiverr for agencies", before: { title: "Legiit vs Fiverr (2024)", text: "Old intro." }, after: { title: "Legiit vs Fiverr for agencies", text: "Updated intro with verified facts." } }, { live: { assetId: "blog:legiit-vs-fiverr", stateHash: "s1", url: "https://legiit.com/blog/legiit-vs-fiverr" }, account: "acct-blog" }),
@@ -75,6 +81,9 @@ export async function startApp(): Promise<App & { items: Record<string, string> 
     OV_AUTH: "local",
     OV_LOCAL_AUTH_SECRET: randomBytes(32).toString("hex"),
     OV_DB_POOL_MAX: "4",
+    // A placeholder client so the dashboard offers the X sign-in; the tests never follow the link to X.
+    OV_OAUTH_X_CLIENT_ID: "test-client-id",
+    OV_OAUTH_X_CLIENT_SECRET: "test-client-not-a-secret",
   };
   const proc: ChildProcess = spawn("pnpm", ["exec", "next", "start", "-p", String(port), "-H", "127.0.0.1"], { env, stdio: ["ignore", "pipe", "pipe"] });
   let log = "";

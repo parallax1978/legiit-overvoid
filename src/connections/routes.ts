@@ -43,3 +43,23 @@ export function errorResponse(e: unknown, route: string): Response {
   jsonLog("connect.error", { route, error: (e as Error)?.name ?? "Error" });
   return Response.json({ ok: false, error: "the connection could not be completed" }, { status: 500 });
 }
+
+/** Back to the dashboard's Accounts section with a notice or an error, for the browser legs of a sign-in. */
+export function toDashboard(req: Request, q: { notice?: string; error?: string }): Response {
+  const u = new URL("/", publicOrigin(process.env) ?? req.url);
+  for (const [k, v] of Object.entries(q)) if (v) u.searchParams.set(k, v.slice(0, 400));
+  u.hash = "connections";
+  return new Response(null, { status: 303, headers: { location: u.toString(), "cache-control": "no-store" } });
+}
+
+/** The same mapping as errorResponse, as a redirect a person can read on the dashboard. */
+export function errorToDashboard(req: Request, e: unknown, route: string): Response {
+  if (e instanceof AuthRequired) {
+    const u = new URL("/sign-in", publicOrigin(process.env) ?? req.url);
+    return new Response(null, { status: 303, headers: { location: u.toString(), "cache-control": "no-store" } });
+  }
+  if (e instanceof Forbidden || e instanceof ConnectInputError || e instanceof StateRejected || e instanceof BindRefused || e instanceof ConnectNotConfigured) return toDashboard(req, { error: e.message });
+  jsonLog("connect.error", { route, error: (e as Error)?.name ?? "Error" });
+  return toDashboard(req, { error: "The connection could not be completed. Nothing was connected." });
+}
+

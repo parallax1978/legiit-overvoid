@@ -96,3 +96,37 @@ test("a viewer sees everything but can change nothing", async ({ page }) => {
   await expect(page.getByRole("heading", { name: /People and roles/ })).toHaveCount(0);
   await expect(page.getByText("Visits: unknown.").first()).toBeVisible();
 });
+
+test("an operator binds an account a sign-in found; Chris's personal accounts and keys are his alone", async ({ page }) => {
+  await signIn(page, "operator");
+  const acc = page.locator("#connections");
+  const legiit = acc.locator("li.item", { hasText: "Legiit on YouTube" });
+  const chris = acc.locator("li.item", { hasText: "Chris on YouTube" });
+  await expect(chris).toBeVisible();
+  await expect(chris.getByRole("button", { name: /^Bind/ })).toHaveCount(0);
+  await acc.getByText("Connect an account").click();
+  await expect(acc.getByRole("link", { name: "Connect for Legiit" })).toHaveAttribute("href", "/api/connect/x/start?identity=legiit");
+  await expect(acc.getByRole("link", { name: "Connect for Chris personal" })).toHaveCount(0);
+  await expect(acc.getByText(/needs OV_OAUTH_GOOGLE_CLIENT_ID/)).toBeVisible();
+  await expect(acc.getByRole("combobox", { name: "For" }).locator("option")).toHaveText(["Legiit"]);
+  // Without a vault nothing can be stored, and the page says so instead of failing.
+  await acc.getByLabel("Provider").selectOption("bluesky");
+  await acc.getByLabel(/^Account/).fill("legiit.example.test");
+  await acc.getByLabel("Key, token or app password").fill("not-a-real-app-password");
+  await acc.getByRole("button", { name: "Store in the vault" }).click();
+  await expect(page.locator("p.error")).toContainText("no vault");
+  await legiit.getByRole("button", { name: "Bind for Legiit" }).click();
+  await expect(page.getByRole("status")).toContainText("Bound youtube:UC-legiit. Nothing runs on it until it is granted.");
+  await expect(acc.locator("li.item", { hasText: "Legiit on YouTube" }).getByText("Not granted: nothing runs on this account.")).toBeVisible();
+  expect(await noHorizontalScroll(page)).toBe(true);
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+});
+
+test("the owner can bind his own account", async ({ page }) => {
+  await signIn(page, "owner");
+  const chris = page.locator("#connections li.item", { hasText: "Chris on YouTube" }).first();
+  await chris.getByRole("button", { name: "Bind for Chris personal" }).click();
+  await expect(page.getByRole("status")).toContainText("Bound youtube:UC-chris.");
+});
+

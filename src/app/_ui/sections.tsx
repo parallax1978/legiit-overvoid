@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
-import { decideAction, directionAction, grantAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, releaseJobClassAction, reviewControlAction } from "../actions";
+import { bindAction, decideAction, directionAction, disconnectAction, grantAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, reviewControlAction, storeKeyAction } from "../actions";
+import type { ConnectOptions } from "../../web/dashboard/connect-options";
 import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, money, pct, plain, when } from "./format";
 
 type R<F extends (...a: never[]) => unknown> = Awaited<ReturnType<F>>;
@@ -505,7 +506,9 @@ export function Costs({ c, t, p, now }: { c: R<typeof read.costs>; t: R<typeof r
   );
 }
 
-export function Connections({ c, s, now }: { c: R<typeof read.connections>; s: WebSession; now: Date }) {
+export function Connections({ c, s, now, connect }: { c: R<typeof read.connections>; s: WebSession; now: Date; connect: ConnectOptions }) {
+  const mayChange = (identity: string) => can(s, "operator") && (identity !== "chris_personal" || s.isOwner);
+  const who = (identity: string) => (identity === "chris_personal" ? "Chris personal" : "Legiit");
   return (
     <section id="connections" aria-labelledby="h-connections" className="card">
       <h2 id="h-connections">Accounts, permissions and connections</h2>
@@ -532,17 +535,143 @@ export function Connections({ c, s, now }: { c: R<typeof read.connections>; s: W
           </li>
         ))}
       </ul>
+      {connect.unbound.length > 0 && (
+        <>
+          <h3>Found, not yet bound ({connect.unbound.length})</h3>
+          <p className="muted">Binding records an account for the identity whose sign-in found it. It grants nothing.</p>
+          <ul className="items">
+            {connect.unbound.map((k) => (
+              <li key={k.id} className="item">
+                <strong>{k.displayName}</strong> · {k.provider} · {who(k.identity)} <span className="muted">({k.externalId})</span>
+                {mayChange(k.identity) && (
+                  <form action={bindAction} className="row">
+                    <input type="hidden" name="candidateId" value={k.id} />
+                    <input type="hidden" name="identity" value={k.identity} />
+                    <button type="submit">Bind for {who(k.identity)}</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <h3>Connections</h3>
-      <ul>
+      <ul className="items">
         {c.connections.map((x) => (
-          <li key={x.id} className={x.status === "connected" ? "" : "bad"}>
-            {x.provider} ({x.identity === "chris_personal" ? "Chris personal" : "Legiit"}) · {x.status}
+          <li key={x.id} className={x.status === "connected" ? "item" : "item bad"}>
+            {x.provider} ({who(x.identity)}) · {x.status}
+            {x.products.length ? ` · ${x.products.join(", ")}` : ""}
             {x.expiresAt ? ` · expires ${when(x.expiresAt, now)}` : ""}
             {x.lastError ? ` · ${x.lastError}` : ""}
+            {mayChange(x.identity) && x.status !== "revoked" && (
+              <div className="row">
+                {x.authKind === "oauth2" && x.status === "connected" && (
+                  <form action={rediscoverAction}>
+                    <input type="hidden" name="connectionId" value={x.id} />
+                    <button type="submit" className="secondary">Look for accounts again</button>
+                  </form>
+                )}
+                {x.authKind === "oauth2" && x.status !== "connected" && (
+                  <a href={`/api/connect/${x.provider}/start?identity=${x.identity}`}>Reconnect</a>
+                )}
+                <form action={disconnectAction}>
+                  <input type="hidden" name="connectionId" value={x.id} />
+                  <button type="submit" className="secondary">Disconnect</button>
+                </form>
+              </div>
+            )}
           </li>
         ))}
         {c.connections.length === 0 && <li className="muted">None yet.</li>}
       </ul>
+      {can(s, "operator") && (
+        <details>
+          <summary>Connect an account</summary>
+          <p className="muted">Sign in at the provider with the account that holds the assets. Legiit and Chris&apos;s personal accounts are separate sign-ins and separate grants; only Chris connects his own.</p>
+          <ul>
+            {connect.signIns.map((g) => (
+              <li key={g.id}>
+                <strong>{g.title}</strong> <span className="muted">({g.products.join(", ")})</span>{" "}
+                {g.configured ? (
+                  <>
+                    <a href={`/api/connect/${g.id}/start?identity=legiit`}>Connect for Legiit</a>
+                    {s.isOwner && (
+                      <>
+                        {" · "}
+                        <a href={`/api/connect/${g.id}/start?identity=chris_personal`}>Connect for Chris personal</a>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <span className="muted">needs OV_OAUTH_{g.envKey}_CLIENT_ID and OV_OAUTH_{g.envKey}_CLIENT_SECRET in the host&apos;s settings</span>
+                )}
+              </li>
+            ))}
+          </ul>
+          <h4>Paste a key</h4>
+          <form action={storeKeyAction} className="stack" autoComplete="off">
+            <label>
+              Provider
+              <select name="provider" required>
+                {connect.keyProviders.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+                {connect.appKeys.map((k) => (
+                  <option key={k.key} value={k.key}>
+                    {k.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              For
+              <select name="identity" defaultValue="legiit">
+                <option value="legiit">Legiit</option>
+                {s.isOwner && <option value="chris_personal">Chris personal</option>}
+              </select>
+            </label>
+            <label>
+              Account (handle, site, domain or id; not needed for application keys)
+              <input name="externalId" />
+            </label>
+            <label>
+              Display name (optional)
+              <input name="displayName" />
+            </label>
+            {connect.keyProviders.flatMap((p) => p.extra.map((e) => ({ ...e, title: p.title }))).map((e) => (
+              <label key={e.name}>
+                {e.title}: {e.label} (only if it applies)
+                <input name={e.name} />
+              </label>
+            ))}
+            <label>
+              Key, token or app password
+              <input name="secret" type="password" required autoComplete="new-password" />
+            </label>
+            <button type="submit">Store in the vault</button>
+          </form>
+          <details>
+            <summary>What each provider needs</summary>
+            <ul>
+              {connect.keyProviders.map((p) => (
+                <li key={p.id}>
+                  {p.title}: {p.secret}; the account is the {p.externalId}.
+                </li>
+              ))}
+              {connect.appKeys.map((k) => (
+                <li key={k.key}>
+                  {k.title}: used by {k.usedBy}.
+                </li>
+              ))}
+            </ul>
+          </details>
+          {connect.unverified.length > 0 && (
+            <p className="muted">Not offered: {connect.unverified.map((u) => u.id).join(", ")}. Their current sign-in documentation could not be verified during the build.</p>
+          )}
+        </details>
+      )}
       <details>
         <summary>Per-operation status ({c.capabilities.length})</summary>
         <ul>

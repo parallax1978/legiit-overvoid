@@ -3,7 +3,7 @@
  * For a signed-in person with the operator role (or the owner). Redirects to the provider's consent screen.
  */
 import { currentSession } from "../../../../../web/current";
-import { connectContext, errorResponse } from "../../../../../connections/routes";
+import { connectContext, errorToDashboard } from "../../../../../connections/routes";
 import { startConnect } from "../../../../../connections/service";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +16,6 @@ export async function GET(req: Request, ctx: { params: Promise<{ provider: strin
     const r = await startConnect(await connectContext(), await currentSession(), { signIn: provider, identity: q.get("identity"), products });
     return new Response(null, { status: 302, headers: { location: r.url, "cache-control": "no-store" } });
   } catch (e) {
-    return errorResponse(e, "connect.start");
+    return errorToDashboard(req, e, "connect.start");
   }
 }
