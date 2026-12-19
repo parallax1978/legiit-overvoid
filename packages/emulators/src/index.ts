@@ -19,3 +19,6 @@ export * from "./bluesky";
 export * from "./tiktok";
 export * from "./pinterest";
 export * from "./reddit";
+export * from "./getresponse";
+export * from "./activecampaign";
+export * from "./gmail";
