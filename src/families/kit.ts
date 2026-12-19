@@ -129,7 +129,7 @@ export const WRITE_OPS: Record<string, { kinds: ActionKind[]; form: string; role
   "pinterest.pins.create": { kinds: ["original"], form: "pin", role: "copywriter" },
   "youtube.videos.insert": { kinds: ["original"], form: "video", role: "copywriter" },
   "youtube.videos.update": { kinds: ["modify_published"], form: "video_metadata", role: "copywriter" },
-  "youtube.comments.reply": { kinds: ["reply"], form: "reply", role: "responder" },
+  "youtube.comments.reply": { kinds: ["reply", "requested_item"], form: "reply", role: "responder" },
   "discourse.topics.create": { kinds: ["original"], form: "topic", role: "copywriter" },
   "discourse.posts.reply": { kinds: ["reply"], form: "reply", role: "responder" },
   "blog.posts.create": { kinds: ["original"], form: "article", role: "copywriter" },

@@ -173,11 +173,11 @@ const F10 = fam({
   successEvent: "a new video is public and processed; an approved metadata change is read back",
   fromFindings: (ctx, fs) => [
     ...by(fs, "retention_peak", "video_above_baseline", "new_episode").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "10-video-podcasts", origin: "video", windowHours: 24 * 7, angle: (x) => `Clip: ${x.summary}` }), meta: { clip: { videoId: f.meta?.videoId ?? null, start: f.meta?.start ?? null, end: f.meta?.end ?? null, enclosure: f.meta?.enclosure ?? null } } })),
-    ...by(fs, "video_below_baseline").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "10-video-podcasts", origin: "video", workKind: "modify_published", linkFree: true, angle: (x) => `New packaging for ${x.url}` }), meta: { liveUrl: f.url, videoId: f.meta?.videoId, before: { title: f.meta?.title, thumbnail: f.meta?.thumbnail, description: f.meta?.description }, stateHash: f.meta?.stateHash ?? null } })),
+    ...by(fs, "video_below_baseline").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "10-video-podcasts", origin: "video", workKind: "modify_published", linkFree: true, angle: (x) => `New packaging for ${x.url}` }), meta: { liveUrl: f.url, videoId: f.meta?.videoId, before: { title: f.meta?.title, thumbnail: f.meta?.thumbnail, description: f.meta?.description, tags: f.meta?.tags ?? null }, stateHash: f.meta?.stateHash ?? null } })),
   ],
   plan: (ctx, opp) =>
     opp.work_kind === "modify_published"
-      ? planOn(ctx, opp, { channels: ["youtube"], actionKind: "modify_published", metrics: ["views", "ctr"], linkFree: true }).map((w) => ({ ...w, liveTarget: { assetId: String(opp.meta?.videoId), url: String(opp.meta?.liveUrl), stateHash: String(opp.meta?.stateHash ?? "") }, meta: { ...w.meta, before: opp.meta?.before ?? null } }))
+      ? planOn(ctx, opp, { channels: ["youtube"], actionKind: "modify_published", metrics: ["views"], linkFree: true }).map((w) => ({ ...w, liveTarget: { assetId: String(opp.meta?.videoId), url: String(opp.meta?.liveUrl), stateHash: String(opp.meta?.stateHash ?? "") }, meta: { ...w.meta, before: opp.meta?.before ?? null } }))
       : planOn(ctx, opp, { channels: ["youtube", "tiktok", "instagram", "facebook"], actionKind: "original", metrics: ["views", "engagements"], meta: { clip: opp.meta?.clip ?? null, vertical: true } }),
 });
 

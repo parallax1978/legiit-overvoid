@@ -10,3 +10,7 @@ export * from "./ga4";
 export * from "./bing";
 export * from "./clicky";
 export * from "./ai-answers";
+export * from "./facebook";
+export * from "./instagram";
+export * from "./threads";
+export * from "./youtube";
