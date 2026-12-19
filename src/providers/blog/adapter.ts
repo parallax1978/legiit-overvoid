@@ -103,7 +103,7 @@ function refine(status: number, body: any): Partial<FailureInfo> | null {
   const code = body?.error?.code;
   if (status === 403 && code === "insufficient_scope") return { class: "setup_required", message: "the blog token lacks the scope for this call" };
   if (status === 409 && code === "slug_taken") return { class: "content_defect", message: "the slug is used by another post" };
-  if (status === 412) return { class: "policy_denial", message: `the post changed since the approved revision (now ${body?.error?.currentRevision ?? "unknown"}); nothing was written` };
+  if (status === 412) return { class: "policy_denial", message: `the post changed since the approved revision (now ${body?.error?.currentRevision ?? "unknown"}); nothing was written`, ...(body?.error?.currentRevision ? { liveStateHash: String(body.error.currentRevision) } : {}) };
   if (status === 422 && code === "idempotency_key_reused") return { class: "hard_refusal", message: "idempotency key reused with a different request" };
   if (status === 428) return { class: "hard_refusal", message: "the server requires If-Match" };
   return null;
@@ -238,7 +238,7 @@ async function updatePost(ctx: ProviderContext, input: { accountId: string; acti
   const cur = await getPost(ctx, tok, id);
   const live = okResponse(cur)?.body?.post as ApiPost | undefined;
   if (!live) return { outcome: "failed", failure: failureOf(ctx, cur, { refine }) };
-  if (live.revision !== expected) return failed("policy_denial", `the live post changed since approval (approved revision ${expected}, live revision ${live.revision}); nothing was written`);
+  if (live.revision !== expected) return { outcome: "failed", failure: { class: "policy_denial", message: `the live post changed since approval (approved revision ${expected}, live revision ${live.revision}); nothing was written`, liveStateHash: live.revision } };
   const ref = await externalRefFor(input.actionKey);
   const put = await request(ctx, { hostKey: API, path: `/posts/${enc(id)}`, method: "PUT", token: tok, headers: { "if-match": `"${expected}"`, "idempotency-key": `${ref}:update` }, json: change });
   return executeOutcome(ctx, put, (b) => (b?.post?.id ? { externalId: String(b.post.id), publicUrl: b.post.url ?? null } : null), { refine });
@@ -368,9 +368,17 @@ async function readFeed(ctx: ProviderContext, input: { accountId: string | null;
       }
     }
   }
+  // Defects in the feed itself (RSS 2.0 shape, dates, nesting) are reported once per change as a feed_issue item,
+  // which family 04 tickets for Legiit's developers. Our own size cut is not a feed defect.
+  const feedDefects = feed.issues.slice(0, 20);
+  const prevDefects = Array.isArray(prevCursor.feedDefects) ? (prevCursor.feedDefects as string[]) : null;
+  const defectItems: DiscoveryItem[] =
+    feedDefects.length && JSON.stringify(feedDefects) !== JSON.stringify(prevDefects)
+      ? [{ externalId: `${feedUrl}#defects#${createHash("sha256").update(feedDefects.join("\n")).digest("hex").slice(0, 12)}`, observedAt, url: feedUrl, text: `Feed defects in ${feedUrl}`, kind: "feed_issue", meta: { feedUrl, issues: feedDefects } }]
+      : [];
   return {
-    items: fresh,
-    cursor: { seen: seen.encode(), readAt: observedAt, pending, issues: issues.slice(0, 20), lookupErrors: lookupErrors.slice(0, 20), etag: r.headers.get("etag"), lastModified: r.headers.get("last-modified"), feedTitle: feed.title },
+    items: [...fresh, ...defectItems],
+    cursor: { seen: seen.encode(), readAt: observedAt, pending, issues: issues.slice(0, 20), feedDefects, lookupErrors: lookupErrors.slice(0, 20), etag: r.headers.get("etag"), lastModified: r.headers.get("last-modified"), feedTitle: feed.title },
     usage: { reads: crawler.requests + apiReads },
   };
 }

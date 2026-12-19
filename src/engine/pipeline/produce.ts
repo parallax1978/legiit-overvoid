@@ -43,7 +43,9 @@ export const produceHandler: Handler = async (ctx) => {
   const loaded = await ctx.tx("ov_app", async (c) => {
     const opp = wo.opportunity_id ? await one(c, `select * from ov.opportunities where id = $1`, [wo.opportunity_id]) : null;
     const findings = opp?.finding_ids?.length ? await all(c, `select kind, quote, url from ov.findings where id = any($1)`, [opp.finding_ids]) : [];
-    const facts = (await all(c, `select key, value from ov.facts where status = 'verified' order by key`)).map((f) => ({ id: f.key as string, statement: String(f.value?.statement ?? f.value), source: f.value?.source ?? undefined }));
+    const factRows = await all(c, `select key, value from ov.facts where status = 'verified' order by key`);
+    const facts = factRows.map((f) => ({ id: f.key as string, statement: String(f.value?.statement ?? f.value), source: f.value?.source ?? undefined }));
+    const factValues = new Map<string, unknown>(factRows.map((f) => [f.key as string, f.value]));
     const lessons = deps.strategies.applyLessons
       ? await all(c, `select id, statement, dimension, prefer, baseline from ov.lessons where status = 'active' and expires_at > $1 and evidence_class = $2 and scope = any($3) order by created_at desc`, [now, wo.evidence_class, [`account:${wo.account_id}`, `account:${wo.account_id}:family:${wo.family}`, `channel:${wo.channel}`, `family:${wo.family}`, "global"]])
       : [];
@@ -51,9 +53,9 @@ export const produceHandler: Handler = async (ctx) => {
     const audienceRow = wo.audience?.segment ? await one(c, `select * from ov.audiences where id = $1`, [wo.audience.segment]) : null;
     const choices = await loadChoices(c);
     const senderRow = OUTREACH_KINDS.has(wo.action_kind) ? await one(c, `select value from ov.settings where key = 'outreach.sender'`) : null;
-    return { opp, findings, facts, lessons, account, audienceRow, choices, sender: (senderRow?.value ?? null) as Partial<SenderIdentity> | null };
+    return { opp, findings, facts, factValues, lessons, account, audienceRow, choices, sender: (senderRow?.value ?? null) as Partial<SenderIdentity> | null };
   });
-  const { opp, findings, facts, lessons, account, audienceRow, choices } = loaded;
+  const { opp, findings, facts, factValues, lessons, account, audienceRow, choices } = loaded;
   // Cold outreach carries the lines the recipient's verified rule requires (sender identity, postal address,
   // opt-out), written in code. When the recorded sender identity cannot meet them, nothing is drafted and one
   // exception names the missing item; other work continues.
@@ -120,7 +122,7 @@ export const produceHandler: Handler = async (ctx) => {
       responderFlags = { proposesChris: resp.output.proposesChris, acceptsFee: resp.output.acceptsFee };
       strat = { output: { angle: wo.angle, objective: wo.objective ?? "awareness", cta: "reply" }, runId: null, certHash: null };
       content = { channel: wo.channel, form: wo.form, title: null, text: resp.output.text, links: (resp.output.text.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
-      defects = [...resp.defects, ...family.validate(content, draft), ...channelValidators(content, maxChars, adLimits)];
+      defects = [...resp.defects, ...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits)];
     } else {
       // Strategy, with validated lessons applied (the strategist may move fit and angle quality one bounded step).
       const s1 = await runRole(deps, "strategist", {
@@ -157,13 +159,13 @@ export const produceHandler: Handler = async (ctx) => {
       content = toContent(wo, copy.output, destination);
       // Validated against the variant actually chosen (a link-free arm carries no destination by design).
       const chosenDraft: WorkOrderDraft = { ...draft, variant: variant as WorkOrderDraft["variant"] };
-      defects = [...copy.defects, ...family.validate(content, chosenDraft), ...channelValidators(content, maxChars, adLimits)];
+      defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits)];
       while (defects.length && repairs < maxRepairs) {
         const before = defects.length;
         for (const d of defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
         copy = await runRole(deps, "copywriter", { brief, repair: defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
         content = toContent(wo, copy.output, destination);
-        defects = [...copy.defects, ...family.validate(content, chosenDraft), ...channelValidators(content, maxChars, adLimits)];
+        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits)];
         repairs++;
         if (defects.length >= before) break; // no progress: stop repairing
       }
@@ -258,7 +260,8 @@ export const produceHandler: Handler = async (ctx) => {
         return { kind: "done" as const, result: { paid: r } };
       }
       const res = await createAction(c, {
-        actionKey: `wo:${wo.id}:1`,
+        // A change prepared again (its live page changed) is a new revision of the same work order.
+        actionKey: `wo:${wo.id}:${Number(wo.meta?.revision ?? 1)}`,
         workOrderId: wo.id,
         assetVersionId: av!.id,
         channel: wo.channel,

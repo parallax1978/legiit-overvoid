@@ -21,6 +21,9 @@ export interface FailureInfo {
   message: string;
   retryAfterSeconds?: number | null; // provider-reported reset
   status?: number;
+  /** A change to a published asset refused because the live asset moved on: its current state, as the provider read
+   * it. The change is prepared again against that state and returns for review (OD-15, OD-18). */
+  liveStateHash?: string;
 }
 
 export type RecoveryStep =

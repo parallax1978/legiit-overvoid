@@ -5,7 +5,7 @@
  */
 import type { Product } from "../core/types";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyModule, FindingRow, OpportunityDraft, OpportunityRow, TicketDraft, WorkOrderDraft } from "./types";
-import { destinationFor, networkDefects, opportunityFromFinding, planOn, productsFrom, serviceDestination, SOCIAL } from "./kit";
+import { destinationFor, networkDefects, opportunityFromFinding, planChange, planOn, productsFrom, serviceDestination, SOCIAL } from "./kit";
 import * as S from "./sources";
 import { firstPartyEligibility } from "../core/policy/contact-eligibility";
 
@@ -17,16 +17,33 @@ const isBlog = (url: string) => /\/blog\//.test(url);
 const ticket = (f: FindingRow, kind: string, detail: Record<string, unknown> = {}): TicketDraft => ({ url: f.url || "n/a", kind, detail: { summary: f.summary, quote: f.quote, ...detail }, dedupeKey: `${kind}:${f.url}:${f.kind}` });
 const forumClassification = (f: FindingRow) => ({ class: "question", requestedItem: null, requestedTopic: f.summary.slice(0, 200), fee: null, proposesChris: false, language: String(f.meta?.language ?? "en").slice(0, 2), summary: f.summary.slice(0, 400) });
 
-/** Claims and brand checks from family 11 apply to every family's creative. */
-function brandDefects(c: AssetDraftContent): Defect[] {
+/** The value of a verified fact (its `value` field, or the fact itself when it is a plain value), or null. */
+function verifiedValue(facts: ReadonlyMap<string, unknown>, key: string): string | null {
+  const v = facts.get(key);
+  if (v === undefined || v === null) return null;
+  const inner = typeof v === "object" && "value" in (v as Record<string, unknown>) ? (v as Record<string, unknown>).value : v;
+  return inner === undefined || inner === null || typeof inner === "object" ? null : String(inner);
+}
+
+/**
+ * Claims and brand checks from family 11 apply to every family's creative. A claim the sources disagree on stays
+ * blocked until it is reconciled as a verified fact; once it is, only the verified value may be stated.
+ */
+function brandDefects(c: AssetDraftContent, facts: ReadonlyMap<string, unknown>): Defect[] {
   const d: Defect[] = [];
   if (/\b100k\+?\s+businesses\b/i.test(c.text)) d.push({ code: "blocked_claim", detail: "'100K+ businesses' conflicts across sources and is blocked until reconciled" });
   if (/\b55[- ]point vetting\b/i.test(c.text)) d.push({ code: "blocked_claim", detail: "'55-point vetting' has no verified source" });
-  if (/\b\d+[- ]day (free )?trial\b/i.test(c.text) && /leads/i.test(c.text)) d.push({ code: "blocked_claim", detail: "the Legiit Leads trial length conflicts (7 vs 14 days) and is not stated" });
+  if (/leads/i.test(c.text)) {
+    const verified = verifiedValue(facts, "legiit_leads.trial_days");
+    for (const m of c.text.matchAll(/\b(\d+)[- ]day (?:free )?trial\b/gi)) {
+      if (verified === null) d.push({ code: "blocked_claim", detail: "the Legiit Leads trial length conflicts across sources (7 vs 14 days) and is not stated until reconciled" });
+      else if (m[1] !== verified) d.push({ code: "wrong_fact", detail: `states a ${m[1]}-day Legiit Leads trial; the verified length is ${verified} days` });
+    }
+  }
   if (/\b6,?000\+?\b/.test(c.text)) d.push({ code: "blocked_claim", detail: "no unverified category or service counts" });
   return d;
 }
-const validate = (c: AssetDraftContent, wo: WorkOrderDraft): Defect[] => [...networkDefects(c, wo), ...brandDefects(c)];
+const validate = (c: AssetDraftContent, wo: WorkOrderDraft, facts: ReadonlyMap<string, unknown>): Defect[] => [...networkDefects(c, wo), ...brandDefects(c, facts)];
 
 function fam(m: Omit<FamilyModule, "validate"> & { validate?: FamilyModule["validate"] }): FamilyModule {
   return { validate, ...m };
@@ -97,7 +114,7 @@ const F04 = fam({
       })),
   tickets: (_ctx, fs) => [...by(fs, "site_issue:*").map((f) => ticket(f, f.kind.replace("site_issue:", ""))), ...by(fs, "page_losing_clicks", "low_ctr").filter((f) => !isBlog(f.url)).map((f) => ticket(f, `seo_${f.kind}`))],
   plan: (ctx, opp) =>
-    planOn(ctx, opp, { channels: ["legiit_blog"], actionKind: "modify_published", metrics: ["clicks", "impressions"], linkFree: true }).map((w) => ({ ...w, liveTarget: { assetId: String(opp.meta?.liveUrl), url: String(opp.meta?.liveUrl), stateHash: String(opp.meta?.stateHash ?? "") }, meta: { ...w.meta, before: opp.meta?.before ?? null } })),
+    planChange(ctx, opp, { channels: ["legiit_blog"], metrics: ["clicks", "impressions"], linkFree: true }),
 });
 
 // 05 ---------------------------------------------------------------------------------------------
@@ -113,7 +130,7 @@ const F05 = fam({
   tickets: (_ctx, fs) => [...by(fs, "ai_wrong_fact").filter((f) => !f.meta?.correctionUrl || !isBlog(String(f.meta.correctionUrl))).map((f) => ticket(f, "ai_wrong_fact", { key: f.meta?.key, stated: f.meta?.stated, verified: f.meta?.verified })), ...by(fs, "llms_txt_drift").map((f) => ticket(f, "llms_txt"))],
   plan: (ctx, opp) =>
     opp.work_kind === "modify_published"
-      ? planOn(ctx, opp, { channels: ["legiit_blog"], actionKind: "modify_published", metrics: ["ai_citations"], linkFree: true }).map((w) => ({ ...w, liveTarget: { assetId: String(opp.meta?.liveUrl), url: String(opp.meta?.liveUrl), stateHash: String(opp.meta?.stateHash ?? "") }, meta: { ...w.meta, before: opp.meta?.before ?? null } }))
+      ? planChange(ctx, opp, { channels: ["legiit_blog"], metrics: ["ai_citations"], linkFree: true })
       : planOn(ctx, opp, { channels: ["legiit_blog", "overvoid_site"], actionKind: "original", metrics: ["ai_citations", "qualified_visits"] }).slice(0, 1),
 });
 
@@ -130,7 +147,7 @@ const F06 = fam({
   ],
   plan: (ctx, opp) =>
     opp.work_kind === "modify_published"
-      ? planOn(ctx, opp, { channels: ["legiit_blog"], actionKind: "modify_published", metrics: ["clicks"], linkFree: true }).map((w) => ({ ...w, liveTarget: { assetId: String(opp.meta?.liveUrl), url: String(opp.meta?.liveUrl), stateHash: String(opp.meta?.stateHash ?? "") }, meta: { ...w.meta, before: opp.meta?.before ?? null } }))
+      ? planChange(ctx, opp, { channels: ["legiit_blog"], metrics: ["clicks"], linkFree: true })
       : planOn(ctx, opp, { channels: ["legiit_blog", "overvoid_site"], actionKind: "original", metrics: ["qualified_visits", "clicks"] }).slice(0, 1),
 });
 
@@ -142,8 +159,8 @@ const F07 = fam({
   successEvent: "the tool is live and its first verified use events arrive",
   fromFindings: (ctx, fs) => by(fs, "computable_question").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "07-free-tools", origin: "questions", windowHours: 24 * 30, angle: () => "SEO outsourcing cost calculator for buyers" }), meta: { tool: f.meta?.tool } })),
   plan: (ctx, opp) => planOn(ctx, opp, { channels: ["overvoid_site"], actionKind: "original", metrics: ["tool_uses", "qualified_visits"], meta: { tool: opp.meta?.tool } }),
-  validate: (c, wo) => {
-    const d = validate(c, wo);
+  validate: (c, wo, facts) => {
+    const d = validate(c, wo, facts);
     if (/legiit\.com\/tools\b/.test(c.text)) d.push({ code: "login_gated_link", detail: "no link to the login-gated /tools" });
     return d;
   },
@@ -159,7 +176,7 @@ const F08 = fam({
   tickets: (_ctx, fs) => by(fs, "destination_failing", "tracking_loss").map((f) => ticket(f, f.kind)),
   plan: (ctx, opp) =>
     opp.work_kind === "modify_published"
-      ? planOn(ctx, opp, { channels: ["overvoid_site"], actionKind: "modify_published", metrics: ["qualified_visits"] }).map((w) => ({ ...w, liveTarget: { assetId: String(opp.meta?.liveUrl), url: String(opp.meta?.liveUrl), stateHash: String(opp.meta?.stateHash ?? "") } }))
+      ? planChange(ctx, opp, { channels: ["overvoid_site"], metrics: ["qualified_visits"] })
       : planOn(ctx, opp, { channels: ["overvoid_site"], actionKind: "original", metrics: ["qualified_visits"] }),
 });
 
@@ -185,7 +202,7 @@ const F10 = fam({
   ],
   plan: (ctx, opp) =>
     opp.work_kind === "modify_published"
-      ? planOn(ctx, opp, { channels: ["youtube"], actionKind: "modify_published", metrics: ["views"], linkFree: true }).map((w) => ({ ...w, liveTarget: { assetId: String(opp.meta?.videoId), url: String(opp.meta?.liveUrl), stateHash: String(opp.meta?.stateHash ?? "") }, meta: { ...w.meta, before: opp.meta?.before ?? null } }))
+      ? planChange(ctx, opp, { channels: ["youtube"], metrics: ["views"], linkFree: true }, String(opp.meta?.videoId))
       : planOn(ctx, opp, { channels: ["youtube", "tiktok", "instagram", "facebook"], actionKind: "original", metrics: ["views", "engagements"], meta: { clip: opp.meta?.clip ?? null, vertical: true } }),
 });
 
@@ -197,7 +214,7 @@ const F11 = fam({
   successEvent: "the asset passes validators and is used in a verified send",
   fromFindings: () => [],
   plan: () => [],
-  validate: (c, wo) => [...validate(c, wo), ...(c.imageText ?? []).filter((t) => t.length > 90).map((t) => ({ code: "overflow", detail: `on-image text too long: ${t.slice(0, 40)}…` }))],
+  validate: (c, wo, facts) => [...validate(c, wo, facts), ...(c.imageText ?? []).filter((t) => t.length > 90).map((t) => ({ code: "overflow", detail: `on-image text too long: ${t.slice(0, 40)}…` }))],
 });
 
 // 12 ---------------------------------------------------------------------------------------------
@@ -240,8 +257,8 @@ const F13 = fam({
     const channels = (["google_ads", "meta_ads"] as const).filter((ch) => ch !== "google_ads" || (Array.isArray(opp.meta?.keywords) && opp.meta.keywords.length > 0));
     return planOn(ctx, opp, { channels, actionKind: "paid_launch", metrics: ["qualified_visits", "clicks", "spend_minor"], meta: { basedOn: opp.meta?.basedOn, organic: opp.meta?.organic, keywords: opp.meta?.keywords ?? [], country: opp.meta?.country ?? null } });
   },
-  validate: (c, wo) => {
-    const d = validate(c, wo);
+  validate: (c, wo, facts) => {
+    const d = validate(c, wo, facts);
     if (!c.title) d.push({ code: "no_headline", detail: "an ad needs a headline" });
     if (!wo.destinationUrl) d.push({ code: "no_destination", detail: "a paid test needs a verified buyer destination" });
     return d;
@@ -259,8 +276,8 @@ const F14 = fam({
     ...by(fs, "return_due").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "14-email", origin: "return", workKind: "return_campaign", windowHours: 24 * 7, objective: "buyer_return", intents: ["existing_customers"], angle: (x) => x.summary }), meta: { segment: f.meta?.segment } })),
   ],
   plan: (ctx, opp) => planOn(ctx, opp, { channels: ["email"], actionKind: opp.work_kind === "return_campaign" ? "return_campaign" : "newsletter", metrics: ["clicks", "qualified_visits", "complaints", "unsubscribes"], segment: String(opp.meta?.segment ?? "all"), meta: { items: opp.meta?.items ?? [] } }),
-  validate: (c, wo) => {
-    const d = validate(c, wo);
+  validate: (c, wo, facts) => {
+    const d = validate(c, wo, facts);
     if (/\b(coupon|code)\b[^.]*\b(expired|expires (yesterday|last))/i.test(c.text)) d.push({ code: "expired_offer", detail: "an expired coupon is removed before sending" });
     return d;
   },
@@ -304,8 +321,8 @@ const F18 = fam({
     by(fs, "verified_seller_audience").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "18-affiliate-existing-sellers", origin: "sellers", workKind: "cold_outreach", objective: "buyer_distribution_by_existing_sellers", intents: ["existing_sellers"], angle: (x) => `Share pack for ${x.meta?.service ?? "your existing service"}: send buyers to it` }), destinationUrl: f.meta?.serviceUrl ?? null, meta: { contact: f.meta?.contact, sellerStatus: "verified_existing_seller", segment: f.meta?.segment ?? null, eligibility: firstPartyEligibility(f.meta?.subscribed === true, String(f.meta?.segment ?? "seller record")) } })),
   plan: (ctx, opp) =>
     planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["placement_found", "qualified_visits"], sellerOnly: true, segment: (opp.meta?.segment as string) ?? null }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact), sellerStatus: String(opp.meta?.sellerStatus ?? "unknown") }], meta: { ...w.meta, eligibility: opp.meta?.eligibility ?? null } })),
-  validate: (c, wo) => {
-    const d = validate(c, wo);
+  validate: (c, wo, facts) => {
+    const d = validate(c, wo, facts);
     if (/\b(custom|special|higher) (commission|rate)\b/i.test(c.text)) d.push({ code: "custom_rate", detail: "no custom rate is offered" });
     return d;
   },

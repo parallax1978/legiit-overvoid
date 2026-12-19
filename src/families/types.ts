@@ -157,6 +157,15 @@ export interface FamilyContext {
   granted: GrantedOperation[];
   /** Verified healthy buyer destinations by product (from the directory). */
   destinations: Array<{ url: string; product: string | null; group: string; status: string; destinationClass: string; title: string | null }>;
+  /** The latest read of each published asset a change is being planned for (by URL): its revision and what it shows.
+   * A change to published content is prepared against this state, and its approval covers it. */
+  live?: Map<string, LiveState>;
+}
+
+export interface LiveState {
+  stateHash: string;
+  before: Record<string, unknown>;
+  observedAt: string;
 }
 
 /** A finding produced by code from structured readings (no model call), e.g. a video above its same-age baseline. */
@@ -190,6 +199,9 @@ export interface SourceKindDef {
   refine?: (draft: FindingDraft, item: import("../providers/types").DiscoveryItem, source: { id: string; config: Record<string, any> }) => FindingDraft | null;
   /** For computed sources: read Overvoid's own tables (read-only) and return findings. */
   compute?: (c: import("pg").PoolClient, source: { id: string; config: Record<string, any> }, now: Date) => Promise<FindingDraft[]>;
+  /** For sources that ask the same thing again: what identifies a retest and what is compared. The source's interval
+   * is then set from its own retest record (src/engine/pipeline/retest.ts). */
+  retest?: import("../engine/pipeline/retest").RetestDecl;
 }
 
 export interface FamilyModule {
@@ -204,5 +216,6 @@ export interface FamilyModule {
   /** URL-level tickets for Legiit developers (SEO defects, tracking loss, llms.txt drift). */
   tickets?(ctx: FamilyContext, findings: FindingRow[]): TicketDraft[];
   plan(ctx: FamilyContext, opp: OpportunityRow): WorkOrderDraft[];
-  validate(content: AssetDraftContent, wo: WorkOrderDraft): Defect[];
+  /** Network and claims checks; `facts` holds the verified facts by key (a reconciled claim may be stated as verified). */
+  validate(content: AssetDraftContent, wo: WorkOrderDraft, facts: ReadonlyMap<string, unknown>): Defect[];
 }

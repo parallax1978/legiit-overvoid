@@ -8,6 +8,11 @@ import { evaluateRequirements, scopeFor, scopeHash, type ActionForPolicy, type A
 import type { RequirementKind, Role } from "../core/types";
 import { toPolicyAction, type ActionRow } from "./action-model";
 
+/** A decision was made on a draft that has since been replaced in the same entry. */
+export class StaleDraft extends Error {
+  readonly code = "stale_draft";
+}
+
 export function itemKeyFor(a: ActionRow): string {
   if (a.payload?.decisionItemKey) return String(a.payload.decisionItemKey);
   if (a.conversation_id) return `conversation:${a.conversation_id}`;
@@ -93,6 +98,9 @@ export async function recordDecision(c: pg.PoolClient, input: { itemId: string; 
   if (!item) throw new Error("no waiting decision for this item");
   const a = await one<ActionRow>(c, `select * from ov.actions where id = $1`, [item.current_action_id]);
   if (!a) throw new Error("item has no current action");
+  // Only the draft on screen can be decided: one voided meanwhile (a newer draft, a live page that changed) is being
+  // replaced in this same entry, and a decision on it would release nothing.
+  if (a.state !== "pending_review") throw new StaleDraft("the draft in this entry is being prepared again; decide on the current version");
   const pa = toPolicyAction(a);
   const covers = input.kinds.map((k) => scopeFor(k, pa));
   await c.query(`insert into ov.approval_decisions (decision_item_id, decider_user_id, verdict, covers, step_up, decided_at, note) values ($1, $2, $3, $4, $5, $6, $7)`, [input.itemId, input.userId, input.verdict, JSON.stringify(covers), input.stepUp, input.now, input.note ?? null]);
@@ -107,12 +115,13 @@ export async function applyDecisions(c: pg.PoolClient, a: ActionRow, pa: ActionF
   for (const s of st) await c.query(`update ov.action_requirements set state = $3, decision_id = $4, updated_at = $5 where action_id = $1 and kind = $2`, [a.id, s.kind, s.state === "void" ? "open" : s.state, s.decisionId ?? null, now]);
   const rejected = st.some((s) => s.state === "rejected");
   if (rejected) {
-    await c.query(`update ov.actions set state = 'declined', state_reason = 'rejected by reviewer' where id = $1`, [a.id]);
-    await c.query(`update ov.decision_items set state = 'rejected', resolved_at = $2 where id = $1`, [a.decision_item_id, now]);
+    const r = await c.query(`update ov.actions set state = 'declined', state_reason = 'rejected by reviewer' where id = $1 and state = 'pending_review'`, [a.id]);
+    if (r.rowCount) await c.query(`update ov.decision_items set state = 'rejected', resolved_at = $2 where id = $1`, [a.decision_item_id, now]);
   } else if (st.every((s) => s.state === "satisfied")) {
     const at = a.payload?.sendAt ? new Date(Math.max(now.getTime(), new Date(a.payload.sendAt).getTime())) : now;
-    await c.query(`update ov.actions set state = 'scheduled', wake_at = $2 where id = $1`, [a.id, at]);
-    await c.query(`update ov.decision_items set state = 'approved', resolved_at = $2 where id = $1`, [a.decision_item_id, now]);
+    // Released only from the held state: a voided or superseded draft is never revived by a decision.
+    const r = await c.query(`update ov.actions set state = 'scheduled', wake_at = $2 where id = $1 and state = 'pending_review'`, [a.id, at]);
+    if (r.rowCount) await c.query(`update ov.decision_items set state = 'approved', resolved_at = $2 where id = $1`, [a.decision_item_id, now]);
   }
   return { satisfied: st.filter((s) => s.state === "satisfied").map((s) => s.kind), open: st.filter((s) => s.state !== "satisfied" && s.state !== "rejected").map((s) => s.kind), rejected };
 }

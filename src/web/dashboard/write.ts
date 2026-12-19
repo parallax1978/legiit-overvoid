@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../../db/pool";
 import { all, one } from "../../db/pool";
-import { recordDecision } from "../../engine/decisions";
+import { recordDecision, StaleDraft } from "../../engine/decisions";
 import { hasAuthority } from "../../core/policy/approvals";
 import { PRODUCTS, type RequirementKind, type Role } from "../../core/types";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
@@ -68,7 +68,9 @@ export async function decide(db: Db, s0: WebSession | null, input: unknown, now:
       const mine = asked.filter((k) => hasAuthority(roles, k));
       if (!mine.length) throw new Forbidden(asked.length ? "you have no authority for these requirements" : "nothing open for you to decide on this entry");
       if (mine.includes("purchase") && v.verdict === "approve") requireStepUp(s);
-      const r = await recordDecision(c, { itemId, userId: s.userId, verdict: v.verdict, kinds: mine, stepUp: s.stepUp, note: v.note, now });
+      const r = await recordDecision(c, { itemId, userId: s.userId, verdict: v.verdict, kinds: mine, stepUp: s.stepUp, note: v.note, now }).catch((e) => {
+        throw e instanceof StaleDraft ? new InvalidInput(e.message) : e;
+      });
       out.push({ itemId, decided: mine, stillOpen: r.open, rejected: r.rejected });
     }
     return out;

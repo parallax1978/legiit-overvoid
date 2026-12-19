@@ -199,12 +199,20 @@ export const BLOG_INVENTORY: SourceKindDef = {
   toFindings: (items, src, now) =>
     items.flatMap((it) => {
       const out: FindingDraft[] = [];
+      // A malformed feed is a site issue for Legiit's developers (family 04 tickets it), not an editorial finding.
+      if (it.kind === "feed_issue") {
+        const issues = (it.meta?.issues as string[] | undefined) ?? [];
+        return [f({ kind: "site_issue:malformed_feed", summary: `malformed feed at ${it.url}`, quote: issues.join("; ").slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.9, freshHours: null, meta: { issue: "malformed_feed", issues }, dedupeKey: `${src.id}:feed:${it.externalId}` })];
+      }
       if (it.meta?.internalLinks === 0) out.push(f({ kind: "no_internal_links", summary: `"${it.text.slice(0, 100)}" has no internal links`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: null, meta: { title: it.text, body: it.meta?.body ?? null, postId: it.meta?.postId ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:links:${it.externalId}` }));
       const year = Number(/\b(20\d\d)\b/.exec(it.text)?.[1] ?? NaN);
       if (Number.isFinite(year) && year < now.getUTCFullYear()) out.push(f({ kind: "dated_title", summary: `"${it.text.slice(0, 100)}" carries ${year} in its title`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.75, freshHours: null, meta: { title: it.text, year, body: it.meta?.body ?? null, postId: it.meta?.postId ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:dated:${it.externalId}:${now.getUTCFullYear()}` }));
       return out;
     }),
 };
+
+/** How long an AI-panel finding stays fresh (a gap or a wrong fact), and so the longest the panel may wait to retest. */
+const AI_FRESH_HOURS = 24 * 30;
 
 export const AI_PANEL: SourceKindDef = {
   // One source per answer surface (an account per provider key). The versioned panel, the model per surface and
@@ -216,13 +224,28 @@ export const AI_PANEL: SourceKindDef = {
       const out: FindingDraft[] = [];
       const facts = (src.config.facts ?? {}) as Record<string, string>;
       for (const claim of (it.meta?.statedFacts as Array<{ key: string; value: string }> | undefined) ?? []) {
-        if (facts[claim.key] !== undefined && String(facts[claim.key]) !== String(claim.value)) out.push(f({ kind: "ai_wrong_fact", summary: `An answer engine states ${claim.key} = ${claim.value}; the verified value is ${facts[claim.key]}`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.85, freshHours: 24 * 30, meta: { key: claim.key, stated: claim.value, verified: facts[claim.key], surface: it.meta?.surface, question: it.meta?.question, correctionUrl: ((it.meta?.citedUrls as string[] | undefined) ?? []).find((u) => /^https?:\/\/([^/]+\.)?legiit(leads)?\.com\//i.test(u)) ?? null }, dedupeKey: `${src.id}:fact:${claim.key}:${it.meta?.surface}:${claim.value}` }));
+        // The cited Legiit page is where the wrong value is corrected (or ticketed), so it is part of what is the same.
+        const correctionUrl = ((it.meta?.citedUrls as string[] | undefined) ?? []).find((u) => /^https?:\/\/([^/]+\.)?legiit(leads)?\.com\//i.test(u)) ?? null;
+        if (facts[claim.key] !== undefined && String(facts[claim.key]) !== String(claim.value)) out.push(f({ kind: "ai_wrong_fact", summary: `An answer engine states ${claim.key} = ${claim.value}; the verified value is ${facts[claim.key]}`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.85, freshHours: AI_FRESH_HOURS, meta: { key: claim.key, stated: claim.value, verified: facts[claim.key], surface: it.meta?.surface, question: it.meta?.question, correctionUrl }, dedupeKey: `${src.id}:fact:${claim.key}:${it.meta?.surface}:${claim.value}:${correctionUrl ?? "uncited"}` }));
       }
       const cited = (it.meta?.citedDomains as string[] | undefined) ?? [];
-      if (!it.meta?.mentionsLegiit && cited.length) out.push(f({ kind: "ai_competitor_only", summary: `For "${it.meta?.question}", ${it.meta?.surface} (API observation) cites ${cited.slice(0, 3).join(", ")} and not Legiit`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: 24 * 30, meta: { question: it.meta?.question, surface: it.meta?.surface, cited }, dedupeKey: `${src.id}:gap:${it.meta?.surface}:${it.meta?.question}` }));
+      if (!it.meta?.mentionsLegiit && cited.length) out.push(f({ kind: "ai_competitor_only", summary: `For "${it.meta?.question}", ${it.meta?.surface} (API observation) cites ${cited.slice(0, 3).join(", ")} and not Legiit`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: AI_FRESH_HOURS, meta: { question: it.meta?.question, surface: it.meta?.surface, cited }, dedupeKey: `${src.id}:gap:${it.meta?.surface}:${it.meta?.question}` }));
       // Uncited praise is not a ranking: nothing is recorded for it.
       return out;
     }),
+  // The same question on the same surface in the same panel version is a retest; what is compared is whether Legiit
+  // is cited or mentioned, which other domains are cited, and which facts the answer states.
+  retest: {
+    key: (it) => (it.meta?.panelVersion && it.meta?.surface && it.meta?.questionId ? `${it.meta.panelVersion}:${it.meta.surface}:${it.meta.questionId}` : null),
+    state: (it) => ({
+      legiitCited: !!it.meta?.legiitCited,
+      mentionsLegiit: !!it.meta?.mentionsLegiit,
+      cited: [...((it.meta?.citedDomains as string[] | undefined) ?? [])].sort(),
+      facts: [...((it.meta?.statedFacts as Array<{ key: string; value: string }> | undefined) ?? [])].map((x) => `${x.key}=${x.value}`).sort(),
+    }),
+    findingFreshHours: AI_FRESH_HOURS,
+    compares: "Legiit cited or mentioned, other cited domains, stated facts",
+  },
 };
 
 export const PODCAST_FEED: SourceKindDef = {

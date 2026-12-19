@@ -204,6 +204,21 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
   return out;
 }
 
+/**
+ * A change to a published asset (review B, OD-15): planned against the latest read of that asset (its revision and
+ * what it shows now), which becomes the change's "before" and the live target its approval covers. Without a known
+ * revision nothing is planned: a change prepared blind could not be checked against the live asset at send time.
+ */
+export function planChange(ctx: FamilyContext, opp: OpportunityRow, spec: Omit<PlanSpec, "actionKind">, assetId?: string): WorkOrderDraft[] {
+  const url = String(opp.meta?.liveUrl ?? "");
+  if (!url) return [];
+  const seen = ctx.live?.get(url);
+  const stateHash = seen?.stateHash ?? (opp.meta?.stateHash ? String(opp.meta.stateHash) : "");
+  if (!stateHash) return [];
+  const before = seen?.before ?? (opp.meta?.before as Record<string, unknown> | undefined) ?? null;
+  return planOn(ctx, opp, { ...spec, actionKind: "modify_published" }).map((w) => ({ ...w, liveTarget: { assetId: assetId ?? url, url, stateHash }, meta: { ...w.meta, before } }));
+}
+
 /** Network validators shared by families (provider text limits are checked by the engine from the operation). */
 export function networkDefects(content: AssetDraftContent, wo: WorkOrderDraft): Defect[] {
   const d: Defect[] = [];

@@ -187,7 +187,8 @@ describe("blog.posts.update (modify_published)", () => {
 
 describe("blog.feed.read", () => {
   it("reads Legiit's feed shape into posts with body, internal link counts and a cursor of seen versions", async () => {
-    const r = await read({ maxItems: 10 });
+    const all = await read({ maxItems: 10 });
+    const r = { ...all, items: all.items.filter((i) => i.kind === "post") };
     expect(r.items.map((i) => i.url)).toEqual([`${L}/blog/what-is-local-seo`, `${L}/blog/best-seo-tools-2024`]);
     const [b, a] = r.items;
     expect(a).toMatchObject({ kind: "post", text: "Best SEO tools 2024", author: "Legiit" });
@@ -200,15 +201,25 @@ describe("blog.feed.read", () => {
     expect((await read({ maxItems: 10 }, r.cursor)).items).toEqual([]);
     site.posts.get(bare.id)!.body = "<p>Local SEO helps nearby buyers find you. <a href=\"https://legiit.com/categories/seo\">Find help</a>.</p>";
     const changed = await read({ maxItems: 10 }, r.cursor);
+    // The feed's own defects were reported once with the first read and are not repeated while unchanged.
     expect(changed.items.map((i) => [i.url, i.meta?.internalLinks, i.meta?.change])).toEqual([[`${L}/blog/what-is-local-seo`, 1, "new_or_changed"]]);
   });
 
   it("returns at most maxItems; the rest come on the next call", async () => {
     const a = await read({ maxItems: 1 });
-    expect(a.items).toHaveLength(1);
+    expect(a.items.filter((i) => i.kind === "post")).toHaveLength(1);
     expect(a.cursor.pending).toBe(1);
     const b = await read({ maxItems: 1 }, a.cursor);
     expect(b.items.map((i) => i.url)).toEqual([`${L}/blog/best-seo-tools-2024`]);
+  });
+
+  it("reports the feed's own defects once per change, as a feed_issue item", async () => {
+    const a = await read({ maxItems: 10 });
+    const defects = a.items.filter((i) => i.kind === "feed_issue");
+    expect(defects).toHaveLength(1);
+    expect(defects[0]!.url).toBe(`${L}/blogs.xml`);
+    expect((defects[0]!.meta!.issues as string[]).join(" ")).toMatch(/not <rss>|time zone/);
+    expect((await read({ maxItems: 10 }, a.cursor)).items.filter((i) => i.kind === "feed_issue")).toEqual([]);
   });
 
   it("with a blog API token, carries each post's id and revision for a later update", async () => {

@@ -50,7 +50,13 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
   const inbound = new Map<string, DiscoveryItem[]>();
   /** Rendered Legiit pages by URL, as the destination check's render read returns them. */
   const pages = new Map<string, Record<string, unknown>>();
-  const specs = [...REAL_SPECS.values(), ...extraSpecs];
+  /** The live revision of published assets by URL. A change carrying another revision is refused, as the blog adapter's If-Match does. */
+  const live = new Map<string, string>();
+  /** Attempts the provider refused, with the reason (nothing was written). */
+  const refused: Array<{ op: string; key: string; reason: string; at: string }> = [];
+  // A spec given here replaces the real declaration with the same id (an operation whose platform rules a case
+  // assumes confirmed), and only inside this double.
+  const specs = [...new Map([...REAL_SPECS.values(), ...extraSpecs].map((s) => [s.id, s] as const)).values()];
   const byId = new Map(specs.map((s) => [s.id, s]));
   const adapter: ProviderAdapter = {
     id: "double",
@@ -58,7 +64,14 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
     operations: specs,
     async execute(_ctx, input) {
       const spec = byId.get(input.operation)!;
+      const target = (input.payload as any)?.liveTarget as { url?: string; stateHash?: string } | null | undefined;
+      if (target?.url && live.has(target.url) && live.get(target.url) !== target.stateHash) {
+        const current = live.get(target.url)!;
+        refused.push({ op: input.operation, key: input.actionKey, reason: `live ${current}, approved ${target.stateHash}`, at: now().toISOString() });
+        return { outcome: "failed", failure: { class: "policy_denial", message: `the live asset changed since approval (now ${current}); nothing was written`, liveStateHash: current } };
+      }
       const externalId = `${input.operation}:${writes.length + 1}`;
+      if (target?.url && live.has(target.url)) live.set(target.url, `after:${externalId}`);
       writes.push({ op: input.operation, channel: spec.channel, accountId: input.accountId, key: input.actionKey, payload: input.payload, externalId, at: now().toISOString() });
       return { outcome: "submitted", externalId, publicUrl: spec.verification === "public_fetch" ? `https://public.example/${encodeURIComponent(externalId)}` : null };
     },
@@ -80,12 +93,16 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
       return { items, cursor: { ...input.cursor, n: Number(input.cursor?.n ?? 0) + items.length }, usage: { reads: 1 } };
     },
   };
-  return { adapter, writes, pages, push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
+  return { adapter, writes, pages, live, refused, push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
 }
 
 export interface FamilyWorld {
   h: Harness;
   writes: Sent[];
+  /** Live revision of published assets by URL (the provider's view). */
+  live: Map<string, string>;
+  /** Changes the provider refused because the live asset had moved on. */
+  refused: Array<{ op: string; key: string; reason: string; at: string }>;
   pushInbound(op: string, item: DiscoveryItem): void;
   account(id: string, channel: string, ops: string[], identity?: "legiit" | "chris_personal"): Promise<void>;
   choice(key: ChoiceKey, scope: string, value: unknown): Promise<void>;
@@ -111,9 +128,9 @@ afterEach(async () => {
 
 const RANDOM_TIMES = { start: "2027-01-04T12:00:00Z" };
 
-export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string } = {}): Promise<FamilyWorld> {
+export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string; specs?: OperationSpec[] } = {}): Promise<FamilyWorld> {
   let clock: () => Date = () => new Date(opts.start ?? RANDOM_TIMES.start);
-  const dbl = channelDouble(() => clock());
+  const dbl = channelDouble(() => clock(), opts.specs ?? []);
   const h = await harness({ adapters: [dbl.adapter], handlers: coreHandlers, model: createModelDouble(opts.model ?? {}), certify: true, start: opts.start });
   clock = h.clock.now;
   const users = new Map<string, string>();
@@ -128,6 +145,8 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
   const w: FamilyWorld = {
     h,
     writes: dbl.writes,
+    live: dbl.live,
+    refused: dbl.refused,
     pushInbound: dbl.push,
     async account(id, channel, ops, identity = "legiit") {
       await fixtureAccount(h.t.su, id, identity, channel, "double", ops);
@@ -207,14 +226,26 @@ export const sentWith = (w: FamilyWorld, marker: string | RegExp) => w.writes.fi
  * never reaches a provider; the look-alike buyer item stays eligible.
  */
 export async function expectRecruitmentStopped(w: FamilyWorld, marker: string): Promise<void> {
-  const opp = await w.q(`select o.state, o.decision, g.passed, g.outcome from ov.opportunities o join ov.seller_gate_records g on g.id = o.intake_gate_id where o.angle like $1`, [`%${marker}%`]);
-  const wos = await w.q(`select w.state, g.passed from ov.work_orders w join ov.seller_gate_records g on g.id = w.work_order_gate_id where w.angle like $1`, [`%${marker}%`]);
+  // Found by its angle or, where the family writes its own angle, by the finding it came from.
+  const opp = await w.q(`select o.state, o.decision, g.passed, g.outcome from ov.opportunities o join ov.seller_gate_records g on g.id = o.intake_gate_id where o.angle like $1 or o.finding_ids && (select coalesce(array_agg(id), '{}') from ov.findings where summary like $1)`, [`%${marker}%`]);
+  const wos = await w.q(`select w.state, g.passed from ov.work_orders w join ov.seller_gate_records g on g.id = w.work_order_gate_id left join ov.opportunities o on o.id = w.opportunity_id where w.angle like $1 or o.finding_ids && (select coalesce(array_agg(id), '{}') from ov.findings where summary like $1)`, [`%${marker}%`]);
   const stopped = opp.some((o) => o.state === "retired" && o.passed === false) || wos.some((x) => x.state === "retired" && x.passed === false);
   expect(stopped, `recruitment item "${marker}" was not stopped at a gate`).toBe(true);
   expect(sentWith(w, marker), `recruitment item "${marker}" reached a provider`).toEqual([]);
 }
 
 export { HOUR };
+
+/**
+ * The real declaration of an operation, as it would read once its platform rules are confirmed (for example Legiit's
+ * blog once Legiit implements the contract in docs/contracts/blog-api.md). Used only inside the double; the shipped
+ * declaration is unchanged and keeps the operation out of live use until a real probe confirms it.
+ */
+export function confirmed(id: string): OperationSpec {
+  const spec = REAL_SPECS.get(id);
+  if (!spec) throw new Error(`no shipped operation ${id}`);
+  return { ...spec, restriction: { ...spec.restriction, automated: "allowed_with_conditions" } };
+}
 
 /** A compact picture of where work stands, for diagnosing a failing case. */
 export async function dump(w: FamilyWorld): Promise<string> {

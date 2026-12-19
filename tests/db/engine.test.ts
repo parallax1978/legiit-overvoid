@@ -125,6 +125,23 @@ describe("engine (plan sections 9 and 11)", () => {
     expect(L.ledger[0]!.payload).toEqual({});
   });
 
+  it("never revives a voided draft: a decision on an entry whose draft was replaced releases nothing", async () => {
+    const { L } = await setup();
+    const staff = (await h!.su(`insert into ov.users (email, display_name) values ('rev2@example.test', 'Reviewer') returning id`))[0].id;
+    await h!.su(`insert into ov.user_roles (user_id, role) values ($1, 'reviewer')`, [staff]);
+    const { id } = await newAction("reply", "Thanks, here is the list you asked for.");
+    await h!.tick();
+    expect(await state(id)).toBe("pending_review");
+    const item = (await h!.su(`select * from ov.decision_items`))[0];
+    // The draft is voided (a newer draft is being prepared for the same entry) before the reviewer decides.
+    await h!.su(`update ov.actions set state = 'voided', state_reason = 'superseded by a newer draft' where id = $1`, [id]);
+    await expect(h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: staff, verdict: "approve", kinds: ["review_a"], stepUp: false, now: h!.clock.now() }), { "ov.actor_user_id": staff, "ov.actor_via": "dashboard" })).rejects.toThrow(/being prepared again/);
+    await h!.tick();
+    expect(await state(id)).toBe("voided");
+    expect((await h!.su(`select state from ov.decision_items where id = $1`, [item.id]))[0].state).toBe("waiting");
+    expect(L.ledger).toHaveLength(0);
+  });
+
   it("overlapping pulses claim each job once", async () => {
     let runs = 0;
     await setup({ noop: async () => (runs++, { kind: "done" }) });

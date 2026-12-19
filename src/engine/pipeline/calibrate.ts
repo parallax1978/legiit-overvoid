@@ -113,7 +113,11 @@ export const calibrateHandler: Handler = async (ctx) => {
   await ctx.tx("ov_learning", async (c) => {
     const choices = await loadChoices(c);
     const minSample = numOrNull(choices, "learning.min_sample", [`account:${accountId}`], now, env) ?? null;
-    const write = async (key: ChoiceKey, scope: string, value: unknown, unit: string, status: "verified" | "trial" | "labelled_assumption", basis: { providerRequirements: SourceRef[]; firstParty: Array<{ metric: string; window: string; n: number; summary: string }> }, method: string, changeTrigger: string, rationale: string, uncertainty: string) => {
+    const write = async (key: ChoiceKey, scope: string, value: unknown, unit: string, status0: "verified" | "trial" | "labelled_assumption", basis: { providerRequirements: SourceRef[]; firstParty: Array<{ metric: string; window: string; n: number; summary: string }> }, method: string, changeTrigger: string, rationale: string, uncertainty: string) => {
+      // A trial rests on a cited provider rule or first-party data. Where the operation publishes no limit and the
+      // account has no history (a channel whose platform states no rate), the same value is recorded as what it is:
+      // a labelled assumption, sized by the same method and moved by the same triggers.
+      const status = status0 === "trial" && basis.providerRequirements.length + basis.firstParty.length === 0 ? "labelled_assumption" : status0;
       const w = await writeChoiceVersion(c, {
         key, scope, value, unit, status, basis: { providerRequirements: basis.providerRequirements, research: [], firstParty: basis.firstParty }, method, changeTrigger, rationale, uncertainty, applicability: scope,
         trial: status === "trial" ? { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + TRIAL_DAYS * DAY).toISOString(), bound: `${key} = ${JSON.stringify(value)} for ${TRIAL_DAYS} days unless results say otherwise` } : null,
@@ -220,6 +224,15 @@ export const calibrateHandler: Handler = async (ctx) => {
   if (reactivate.length) {
     await ctx.tx("ov_app", async (c) => {
       for (const id of reactivate) await c.query(`update ov.sources set active = true, last_error = null, next_run_at = $2 where id = $1`, [id, now]);
+    });
+  }
+  // A newly recorded account choice (a posting ceiling, a gap, a measurement period) can make held work placeable:
+  // opportunities waiting for a recheck are brought forward. The condition is on the state alone, so a selection
+  // in progress (which may have read the choices before this record) is waited for and then rechecked.
+  if (written.some((w) => w.includes("@account:"))) {
+    await ctx.tx("ov_app", async (c) => {
+      const r = await c.query(`update ov.opportunities set next_check_at = least(coalesce(next_check_at, $1), $1) where state in ('detected', 'scored')`, [now]);
+      if (r.rowCount) await enqueue(c, { key: `select:calibrated:${accountId}:${now.toISOString()}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" });
     });
   }
   return { kind: "done", result: { written, reactivated: reactivate.length, history: history.length } };

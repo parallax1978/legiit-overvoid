@@ -29,7 +29,6 @@ export const selectHandler: Handler = async (ctx) => {
     const choices = await loadChoices(c);
     const priorities = (await one(c, `select record from ov.priorities order by version desc limit 1`))!.record as PriorityRecord;
     const model = (await one(c, `select model from ov.scoring_models order by version desc limit 1`))!.model as ScoringModel;
-    const fctx = await familyContext(c, now);
     const visitsAvailable = await visitSourceAvailable(c);
     // Recheck held opportunities at the calendar roll; the pulse interval is the floor when no roll cadence exists.
     const recheck = numOrNull(choices, "schedule.cadence_seconds", ["schedule:calendar_roll"], now, env) ?? num(choices, "scheduler.pulse_interval_seconds", [], now, env);
@@ -39,6 +38,8 @@ export const selectHandler: Handler = async (ctx) => {
     // Locked for this run: a concurrent selection skips them, so no opportunity is planned twice.
     const opps = await all<OpportunityRow & { state: string; components: Record<string, number>; finding_ids: string[] }>(c, `select * from ov.opportunities where state in ('detected', 'scored') and (state = 'detected' or next_check_at <= $1) order by created_at limit 500 for update skip locked`, [now]);
     if (!opps.length) return { kind: "done" as const, result: { candidates: 0 } };
+    // Changes to published content are planned against the latest read of the page (its revision and content).
+    const fctx = await familyContext(c, now, opps.filter((o) => o.work_kind === "modify_published").map((o) => String(o.meta?.liveUrl ?? "")));
 
     const candidates: Candidate[] = [];
     const plans = new Map<string, WorkOrderDraft[]>();
@@ -83,7 +84,12 @@ export const selectHandler: Handler = async (ctx) => {
       const sc = comps.get(d.id)!;
       // Not ready (no granted channel, no verified destination) is not a decline: it is rechecked later.
       if (sc.placementReadiness < 1 && sc.evidenceStrength >= model.qualify.minEvidence && sc.audienceRelevance >= model.qualify.minRelevance) {
-        await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [d.id, new Date(now.getTime() + recheck * 1000), { reason: "not ready: no granted channel or verified destination", priorityClass: priorityClass(priorities, cand.products) }]);
+        const o = opps.find((x) => x.id === d.id)!;
+        // A change to published content waits for a read of the page with its revision; that read brings it forward
+        // (discover: liveStateRead), so the recheck below is only the fallback.
+        const blind = o.work_kind === "modify_published" && !!o.meta?.liveUrl && !fctx.live?.has(String(o.meta.liveUrl)) && !o.meta?.stateHash;
+        const reason = blind ? "not ready: waiting for a read of the live page and its revision" : "not ready: no granted channel or verified destination";
+        await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [d.id, new Date(now.getTime() + recheck * 1000), { reason, priorityClass: priorityClass(priorities, cand.products) }]);
       } else if (!cand.qualifies) {
         await c.query(`update ov.opportunities set state = 'declined', decision = $2, updated_at = $3 where id = $1`, [d.id, { reason: d.reason, components: sc }, now]);
       }

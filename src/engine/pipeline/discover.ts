@@ -13,6 +13,8 @@ import { loadChoices, numOrNull } from "../choices";
 import { enqueue } from "../jobs";
 import { openException } from "../exceptions";
 import { runRole, RoleRefused } from "../../roles/harness";
+import { observeLiveState } from "./live-state";
+import { cadenceFromRecord, recordRetests } from "./retest";
 import { untrusted } from "../../roles/specs";
 import { canonicalJson } from "../../core/canonical";
 import { evaluateSellerRule } from "../../core/policy/seller-rule";
@@ -78,6 +80,25 @@ export const discoverHandler: Handler = async (ctx) => {
       if (r) fresh.push({ id: r.id, item: it });
     }
   });
+
+  // A page read again that differs from the state a waiting change was prepared against voids that change, which is
+  // prepared again against the current page (live-state.ts).
+  const observed = fresh.filter((x) => x.item.url && typeof x.item.meta?.stateHash === "string" && x.item.meta.stateHash);
+  if (observed.length) {
+    await ctx.tx("ov_app", async (c) => {
+      for (const { item } of observed) await observeLiveState(c, { url: item.url, stateHash: String(item.meta!.stateHash), before: item.meta?.body !== undefined ? { title: item.text, body: item.meta?.body ?? null } : null }, now);
+    });
+  }
+
+  // The retest record: a source that asks the same thing again sets its own interval from how often the answers
+  // actually change (retest.ts).
+  if (kind.retest && fresh.length) {
+    const decl = kind.retest;
+    const rec = await ctx.tx("ov_app", (c) => recordRetests(c, source.id, fresh.map((x) => x.item), decl, evidenceClass, now));
+    if (rec.keys.length) {
+      await ctx.tx("ov_learning", async (c) => cadenceFromRecord(c, { sourceId: source.id, keys: rec.keys, decl, choices: await loadChoices(c), env: envClass(deps), evidenceClass, now }));
+    }
+  }
 
   // 3. Findings.
   const findingIds: string[] = [];

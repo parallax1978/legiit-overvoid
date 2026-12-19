@@ -7,6 +7,7 @@ import type pg from "pg";
 import type { Handler, JobCtx } from "./runner";
 import { envClass } from "./deps";
 import { all, one } from "../db/pool";
+import { prepareAgain } from "./pipeline/live-state";
 import { evaluatePolicy, type DispatchFacts, type PolicyResult } from "../core/policy/engine";
 import { evaluateSellerRule, type GateResult, type RenderedDestination, type SellerRuleSubject } from "../core/policy/seller-rule";
 import { scopeFor, type ControlState } from "../core/policy/approvals";
@@ -96,6 +97,12 @@ export const dispatchHandler: Handler = async (ctx) => {
     const cap = num(choices, "jobs.retry_cap_seconds", ["job_class:dispatch"], now, env);
     const step = nextStep(f, { attempt: a.attempts, sideEffect: true, deadlinePassed: !!a.payload?.deadline && new Date(a.payload.deadline) < now, baseSeconds: base, capSeconds: cap, random: deps.random, repairsTried: Number(a.payload?.repairsTried ?? 0), lastRepairMadeProgress: null, alternativeAvailable: false });
     await c.query(`insert into ov.receipts (action_id, kind, evidence, evidence_class) values ($1, 'failed', $2, $3)`, [a.id, { class: f.class, status: f.status ?? null, message: f.message }, a.evidence_class]);
+    // A change to a published asset refused because the live asset moved on since approval: that approval is void.
+    // The change is prepared again against the current state and returns for review once; nothing was written.
+    if (a.kind === "modify_published" && f.class === "policy_denial" && f.liveStateHash) {
+      await prepareAgain(c, { actionId: a.id, workOrderId: a.work_order_id, stateHash: f.liveStateHash, before: null, voidFrom: ["dispatching"] }, now);
+      return { kind: "done", result: { preparedAgain: a.id } };
+    }
     switch (step.kind) {
       case "retry":
         if (max !== null && a.attempts >= max) {
