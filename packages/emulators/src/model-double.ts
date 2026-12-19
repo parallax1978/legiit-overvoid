@@ -184,7 +184,21 @@ const RESPONDERS: Record<string, (input: any) => unknown> = {
     return { ...extra, title: b.form === "article" || b.form === "video" ? b.angle.slice(0, 120) : b.form === "search_campaign" || b.form === "social_campaign" ? b.angle.replace(/^Paid test of a proven angle: /, "").slice(0, 30).replace(/\s+\S*$/, "") : null, text, altText: b.form === "image_post" ? b.angle.slice(0, 200) : null, factIds: facts.map((f) => f.id), hashtags: [] };
   },
   designer(i) {
-    return { layout: "list", headline: String(i.headline).slice(0, 90), sub: null, bullets: (i.facts as Array<{ statement: string }>).slice(0, 3).map((f) => f.statement.slice(0, 80)), factIds: (i.facts as Array<{ id: string }>).slice(0, 3).map((f) => f.id) };
+    // Shortens at a word boundary; a repair's "about N fit" budget applies to the field it names.
+    const cut = (s: string, n: number) => {
+      const t = String(s).trim();
+      if ([...t].length <= n) return t;
+      const w = t.slice(0, n + 1);
+      const k = w.lastIndexOf(" ");
+      return (k > n / 2 ? w.slice(0, k) : t.slice(0, n)).trim();
+    };
+    const budget: Record<string, number> = {};
+    for (const d of (i.repair ?? []) as Array<{ code: string; detail: string }>) {
+      const m = /^([\w.]+): .*about (\d+) fit/.exec(d.detail);
+      if (d.code === "text_overflow" && m) budget[m[1]!] = Number(m[2]);
+    }
+    const facts = (i.facts as Array<{ id: string; statement: string }>).slice(0, 3);
+    return { layout: "list", headline: cut(i.headline, Math.min(90, budget.headline ?? 90)), sub: null, bullets: facts.map((f, k) => cut(f.statement, Math.min(80, budget[`bullets.${k}`] ?? 80))), factIds: facts.map((f) => f.id) };
   },
   localiser(i) {
     if (!/^en-(GB|AU|NZ|IE)$/i.test(i.locale)) return { text: i.text };

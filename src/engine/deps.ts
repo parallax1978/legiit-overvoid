@@ -36,6 +36,8 @@ export interface Deps {
   executor: Executor;
   strategies: Strategies;
   log: (event: string, detail?: Record<string, unknown>) => void;
+  /** Media store and ffmpeg for rendered media (src/media); absent means not configured. */
+  media?: import("../media/pipeline").MediaDeps;
 }
 
 export function envClass(d: Pick<Deps, "env">): "production" | "other" {

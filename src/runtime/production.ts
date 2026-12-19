@@ -4,6 +4,8 @@
  * Settings come from the host's environment (names only appear in code or docs; values live in the host's secret
  * store): OV_DATABASE_URL, OV_ENV, OV_PROJECT_REF, OV_MODEL_PROVIDER and the provider's own key, OV_HOST_* for
  * Legiit-side hosts. A database that belongs to another environment or project is refused before any job runs.
+ * Media (src/media): SUPABASE_URL, SUPABASE_SECRET_KEY and OV_MEDIA_BUCKET for the media store; OV_FFMPEG_PATH and
+ * OV_FFPROBE_PATH for the media_render runner. Missing media settings hold only the work that needs media.
  */
 import { createGateway } from "@ai-sdk/gateway";
 import type { LanguageModel } from "ai";
@@ -18,6 +20,8 @@ import { systemClock } from "../core/types";
 import { createSafeFetch } from "./safe-fetch";
 import type { CredentialResolver } from "../connections/types";
 import { noCredentials } from "../connections/types";
+import { mediaStoreFromEnv } from "../media/store";
+import { ffmpegFromEnv } from "../media/video";
 
 export class RuntimeNotConfigured extends Error {}
 
@@ -88,6 +92,7 @@ export function productionDeps(ports: ProductionPorts, env: Record<string, strin
       db, clock: systemClock, random: Math.random, env: { name: cfg.env, targetKind },
       providers: createRegistry(ADAPTERS), providerCtx, model: modelPortFor(cfg, env), executor: ports.executor,
       strategies: defaultStrategies, log: jsonLog,
+      media: { store: (() => { const s = mediaStoreFromEnv(env); return s.ok ? s.store : null; })(), ffmpeg: ffmpegFromEnv(env) },
     };
     return d;
   })();

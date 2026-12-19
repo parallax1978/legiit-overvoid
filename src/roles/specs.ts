@@ -141,7 +141,14 @@ const CopyOut = z.object({
 });
 
 // Designer: layout spec for the deterministic renderer.
-const DesignIn = z.object({ headline: z.string(), facts: z.array(Fact), size: z.object({ w: z.number().int(), h: z.number().int() }), brand: z.enum(["legiit_brand", "chris_personal"]) });
+const DesignIn = z.object({
+  headline: z.string(),
+  facts: z.array(Fact),
+  size: z.object({ w: z.number().int(), h: z.number().int() }),
+  brand: z.enum(["legiit_brand", "chris_personal"]),
+  /** Render defects of the previous design (e.g. "headline: 132 characters do not fit …; about 95 fit"). */
+  repair: z.array(z.object({ code: z.string(), detail: z.string() })).optional(),
+});
 const DesignOut = z.object({ layout: z.enum(["quote", "stat", "list", "checklist", "title"]), headline: z.string().max(90), sub: z.string().max(140).nullable(), bullets: z.array(z.string().max(80)).max(6), factIds: z.array(z.string()) });
 
 // Localiser.
@@ -247,7 +254,7 @@ export const ROLE_SPECS = {
   },
   designer: {
     id: "designer", name: "Designer", kind: "specialist", version: 1, capability: "write", tools: [],
-    instructions: "Choose a layout and short text for a deterministic image template. Use only the facts given. Headline at most 90 characters.",
+    instructions: "Choose a layout and short text for a deterministic image template. Use only the facts given. Headline at most 90 characters. When repair defects are given, shorten exactly the named fields to the character budget each defect states and keep the rest.",
     input: DesignIn, output: DesignOut, validatorsVersion: "designer/1", timeLimitSeconds: 60, qualityBar: {},
     validate: (o: z.infer<typeof DesignOut>, i: z.infer<typeof DesignIn>) => claimsOnlyFromFacts([o.headline, o.sub ?? "", ...o.bullets].join(" "), i.facts),
   },

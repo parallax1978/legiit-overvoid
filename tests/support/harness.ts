@@ -50,7 +50,7 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Record<string, Handler>; fetch?: Fetch; credential?: (id: string) => Promise<string | null>; model?: ModelPort | null; strategies?: Partial<Strategies>; start?: string; env?: "test" | "simulation"; seed?: number; monitor?: boolean; certify?: boolean; host?: HostFacts }): Promise<Harness> {
+export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Record<string, Handler>; fetch?: Fetch; credential?: (id: string) => Promise<string | null>; model?: ModelPort | null; strategies?: Partial<Strategies>; start?: string; env?: "test" | "simulation"; seed?: number; monitor?: boolean; certify?: boolean; host?: HostFacts; media?: Deps["media"] }): Promise<Harness> {
   const t = await freshDb();
   const clock = new FakeClock(Date.parse(opts.start ?? "2027-01-04T12:00:00Z"));
   const c = await t.su.connect();
@@ -68,6 +68,7 @@ export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Rec
     db: withClock(t.db, () => clock.now()), clock, random: seededRandom(opts.seed ?? 7), env: { name: opts.env ?? "test", targetKind: "emulator" },
     providers: createRegistry(opts.adapters), providerCtx, model: opts.model ?? null, executor,
     strategies: { ...defaultStrategies, ...opts.strategies }, log: () => undefined,
+    ...(opts.media ? { media: opts.media } : {}),
   };
   executor.deps = deps;
   if (opts.model !== null && opts.model !== undefined) {
