@@ -12,17 +12,28 @@
  * widths the renderer lays out.
  */
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
 export type FontWeight = "regular" | "bold";
 
 export const FONT_FAMILY = "Inter";
 export const FONT_LICENCE = { name: "Inter 4.1", licence: "OFL-1.1", source: "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip", readAt: "2026-12-19" } as const;
 
-/** Absolute paths of the bundled font files (traced as assets by the bundler through `new URL(…, import.meta.url)`). */
-export const FONT_FILES: Record<FontWeight, string> = {
-  regular: fileURLToPath(new URL("./fonts/Inter-Regular.ttf", import.meta.url)),
-  bold: fileURLToPath(new URL("./fonts/Inter-Bold.ttf", import.meta.url)),
+const FONT_FILE_NAMES: Record<FontWeight, string> = { regular: "Inter-Regular.ttf", bold: "Inter-Bold.ttf" };
+
+/**
+ * Absolute paths of the bundled font files, resolved from the project root when first read. That is the path Next.js
+ * documents for reading project files from server code, and `outputFileTracingIncludes` in next.config.ts ships the
+ * files with every server function. (A module-level `new URL(…, import.meta.url)` is rewritten by the bundler into a
+ * value `fileURLToPath` rejects, which broke the production build.)
+ */
+export const FONT_FILES: Readonly<Record<FontWeight, string>> = {
+  get regular() {
+    return join(process.cwd(), "src", "media", "fonts", FONT_FILE_NAMES.regular);
+  },
+  get bold() {
+    return join(process.cwd(), "src", "media", "fonts", FONT_FILE_NAMES.bold);
+  },
 };
 
 export interface FontMetrics {
