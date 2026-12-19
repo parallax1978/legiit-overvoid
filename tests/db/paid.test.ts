@@ -122,8 +122,8 @@ describe("paid path (OD-27)", () => {
     expect(new Set(seller.filter((g) => g.passed).map((g) => g.gate))).toEqual(new Set(["intake", "work_order", "audience"]));
 
     // The approver states an amount in the dashboard (web role writes the requested values only).
-    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [p.id, { amountMinor: 50_000 }, approver]), { "ov.actor_user_id": approver });
-    await expect(h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set state = 'approved' where id = $1`, [p.id]), { "ov.actor_user_id": approver })).rejects.toThrow(/permission denied/);
+    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [p.id, { amountMinor: 50_000 }, approver]), { "ov.actor_user_id": approver, "ov.actor_via": "dashboard" });
+    await expect(h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set state = 'approved' where id = $1`, [p.id]), { "ov.actor_user_id": approver, "ov.actor_via": "dashboard" })).rejects.toThrow(/permission denied/);
     await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${p.id}:1`, { proposalId: p.id }, h!.clock.now()]));
     await run(3);
     const v1 = (await h!.su(`select * from ov.paid_proposal_versions where proposal_id = $1`, [p.id]))[0];
@@ -142,14 +142,14 @@ describe("paid path (OD-27)", () => {
     expect((await h!.su(`select state from ov.paid_proposals where id = $1`, [p.id]))[0].state).toBe("waiting");
 
     // A staff reviewer has no purchase authority; without the second sign-in step the approver's decision is void.
-    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: reviewer, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }), { "ov.actor_user_id": reviewer });
-    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: false, now: h!.clock.now() }), { "ov.actor_user_id": approver });
+    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: reviewer, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }), { "ov.actor_user_id": reviewer, "ov.actor_via": "dashboard" });
+    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: false, now: h!.clock.now() }), { "ov.actor_user_id": approver, "ov.actor_via": "dashboard" });
     await run(3);
     expect(ads.writes).toHaveLength(0);
     expect((await h!.su(`select state from ov.actions where id = $1`, [launch1.id]))[0].state).toBe("pending_review");
 
     // An edit before approval makes a new version; the first is voided and can never launch.
-    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [p.id, { amountMinor: 40_000 }, approver]), { "ov.actor_user_id": approver });
+    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [p.id, { amountMinor: 40_000 }, approver]), { "ov.actor_user_id": approver, "ov.actor_via": "dashboard" });
     await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${p.id}:2`, { proposalId: p.id }, h!.clock.now()]));
     await run(3);
     expect((await h!.su(`select state from ov.actions where id = $1`, [launch1.id]))[0].state).toBe("voided");
@@ -159,7 +159,7 @@ describe("paid path (OD-27)", () => {
     expect((await h!.su(`select request_count from ov.decision_items where id = $1`, [item.id]))[0].request_count).toBe(1);
 
     // The approver approves the exact version with the second sign-in step: launched exactly once.
-    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }), { "ov.actor_user_id": approver });
+    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }), { "ov.actor_user_id": approver, "ov.actor_via": "dashboard" });
     await run(4);
     expect(ads.writes.filter((w) => w.op === "googleads.campaigns.create")).toHaveLength(1);
     const sent = ads.writes[0]!;
@@ -171,7 +171,7 @@ describe("paid path (OD-27)", () => {
     expect(Number(mc.enforced_cap_minor)).toBe(40_000);
     expect((await h!.su(`select state from ov.paid_proposals where id = $1`, [p.id]))[0].state).toBe("launched");
     // A launched proposal cannot be re-versioned: a restart or increase is a new proposal.
-    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2 where id = $1`, [p.id, { amountMinor: 90_000 }]), { "ov.actor_user_id": approver });
+    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2 where id = $1`, [p.id, { amountMinor: 90_000 }]), { "ov.actor_user_id": approver, "ov.actor_via": "dashboard" });
     await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${p.id}:3`, { proposalId: p.id }, h!.clock.now()]));
     await run(2);
     expect(await h!.su(`select count(*)::int n from ov.paid_proposal_versions where proposal_id = $1`, [p.id])).toEqual([{ n: 2 }]);
@@ -205,7 +205,7 @@ describe("paid path (OD-27)", () => {
     });
     await run(6);
     const p = (await h!.su(`select * from ov.paid_proposals where kind = 'campaign'`))[0];
-    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [p.id, { amountMinor: 50_000 }, approver]), { "ov.actor_user_id": approver });
+    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [p.id, { amountMinor: 50_000 }, approver]), { "ov.actor_user_id": approver, "ov.actor_via": "dashboard" });
     await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${p.id}:1`, { proposalId: p.id }, h!.clock.now()]));
     await run(3);
     // Checked on the exact request (approved terms included), refused: no version, no launch action, no decision item.

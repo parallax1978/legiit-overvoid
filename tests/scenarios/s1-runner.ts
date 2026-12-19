@@ -105,7 +105,7 @@ export async function runScenario1(o: S1Options): Promise<S1Result> {
     world.advanceTo(t);
     for (const rv of pendingRevocations.filter((x) => Date.parse(x.at) <= t.getTime())) {
       pendingRevocations.splice(pendingRevocations.indexOf(rv), 1);
-      await h.deps.db.tx("ov_web", (c) => revokeGrant(c, { accountId: rv.account, userId: owner, now: t, reason: "owner revoked the account" }), { "ov.actor_user_id": owner });
+      await h.deps.db.tx("ov_web", (c) => revokeGrant(c, { accountId: rv.account, userId: owner, now: t, reason: "owner revoked the account" }), { "ov.actor_user_id": owner, "ov.actor_via": "dashboard" });
     }
     o.onPulse?.(t, h);
     await h.tick();

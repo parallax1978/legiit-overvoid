@@ -112,14 +112,14 @@ describe("engine (plan sections 9 and 11)", () => {
     }
     expect(L.ledger).toHaveLength(0); // nothing sends while waiting; the request is not repeated
     expect((await h!.su(`select request_count from ov.decision_items`))[0].request_count).toBe(1);
-    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: staff, verdict: "approve", kinds: ["review_a"], stepUp: false, now: h!.clock.now() }), { "ov.actor_user_id": staff });
+    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: staff, verdict: "approve", kinds: ["review_a"], stepUp: false, now: h!.clock.now() }), { "ov.actor_user_id": staff, "ov.actor_via": "dashboard" });
     // The recipient changes after approval: the approval is void and the item returns to the list once.
     await h!.su(`update ov.actions set recipients = '[{"id":"p2","address":"@p2"}]' where id = $1`, [id]);
     await h!.tick();
     expect(await state(id)).toBe("pending_review");
     expect(L.ledger).toHaveLength(0);
     expect((await h!.su(`select request_count, state from ov.decision_items`))[0]).toMatchObject({ request_count: 2, state: "waiting" });
-    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: staff, verdict: "approve", kinds: ["review_a"], stepUp: false, now: h!.clock.now() }), { "ov.actor_user_id": staff });
+    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: staff, verdict: "approve", kinds: ["review_a"], stepUp: false, now: h!.clock.now() }), { "ov.actor_user_id": staff, "ov.actor_via": "dashboard" });
     await h!.tick();
     expect(L.ledger).toHaveLength(1);
     expect(L.ledger[0]!.payload).toEqual({});

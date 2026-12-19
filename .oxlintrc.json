@@ -19,7 +19,8 @@
     ".sim-out",
     "coverage-report",
     "artifacts",
-    "next-env.d.ts"
+    "next-env.d.ts",
+    ".claude"
   ],
   "rules": {
     "no-unused-vars": [

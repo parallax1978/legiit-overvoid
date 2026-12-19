@@ -16,3 +16,4 @@ coverage-report/
 .eve/
 .output/
 next-env.d.ts
+.claude/worktrees/
