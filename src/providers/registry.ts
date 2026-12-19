@@ -8,6 +8,7 @@
  * - per-account hosts whose documented form contains a placeholder (ActiveCampaign's account URL);
  * - Legiit-side contracts that Legiit's developers have not implemented yet (the blog API in
  *   docs/contracts/blog-api.md is Overvoid's proposal, not an existing endpoint);
+ * - the site API this deployment serves itself (docs/contracts/site-api.md), derived from OV_PUBLIC_URL;
  * - any host the owner moves (a Bluesky account on its own PDS).
  * Emulator hosts are refused in production and real hosts elsewhere (src/core/policy/engine.ts).
  */
@@ -36,6 +37,7 @@ import { pinterestadsAdapter, HOSTS as PINTEREST_ADS } from "./pinterestads";
 import { redditAdapter, HOSTS as REDDIT } from "./reddit";
 import { redditadsAdapter, HOSTS as REDDIT_ADS } from "./redditads";
 import { rssAdapter } from "./rss";
+import { siteAdapter } from "./site";
 import { threadsAdapter, HOSTS as THREADS } from "./threads";
 import { tiktokAdapter, HOSTS as TIKTOK } from "./tiktok";
 import { tiktokadsAdapter, HOSTS as TIKTOK_ADS } from "./tiktokads";
@@ -45,7 +47,7 @@ import { xadsAdapter, HOSTS as X_ADS } from "./xads";
 import { youtubeAdapter, HOSTS as YOUTUBE } from "./youtube";
 
 export const ADAPTERS: ProviderAdapter[] = [
-  legiitAdapter, blogAdapter, webAdapter, rssAdapter, discourseAdapter,
+  legiitAdapter, blogAdapter, siteAdapter, webAdapter, rssAdapter, discourseAdapter,
   ga4Adapter, gscAdapter, bingAdapter, clickyAdapter, aiAnswersAdapter,
   youtubeAdapter, xAdapter, facebookAdapter, instagramAdapter, threadsAdapter, linkedinAdapter, blueskyAdapter,
   tiktokAdapter, pinterestAdapter, redditAdapter,
@@ -60,6 +62,21 @@ const X = { x: "https://api.x.com" };
 export const CONFIGURED_HOSTS: Record<string, string> = {
   activecampaign: "the account's own API URL from ActiveCampaign Settings > Developer (https://<account>.api-us1.com)",
   blog: "the base URL of Legiit's implementation of docs/contracts/blog-api.md, once it exists",
+  site: "this deployment's own site API, <OV_PUBLIC_URL>/api/site/v1 (docs/contracts/site-api.md); it is derived from OV_PUBLIC_URL when that is set",
+};
+
+/** Hosts this deployment serves itself: their base URL follows from its public address. */
+const DERIVED: Record<string, (env: Record<string, string | undefined>) => string | null> = {
+  site: (env) => {
+    const pub = (env.OV_PUBLIC_URL ?? "").trim();
+    if (!pub) return null;
+    try {
+      const u = new URL(pub);
+      return u.protocol === "https:" ? `${u.origin}/api/site/v1` : null;
+    } catch {
+      return null;
+    }
+  },
 };
 
 const DEFAULTS: Record<string, string> = Object.fromEntries(
@@ -86,6 +103,8 @@ export function productionBaseUrl(hostKey: string, env: Record<string, string | 
     if (u.protocol !== "https:") throw new Error(`OV_HOST_${envKey(hostKey)} must be an https URL`);
     return set.replace(/\/+$/, "");
   }
+  const derived = DERIVED[hostKey]?.(env);
+  if (derived) return derived;
   const d = DEFAULTS[hostKey];
   if (!d) throw new HostNotConfigured(hostKey);
   return d;

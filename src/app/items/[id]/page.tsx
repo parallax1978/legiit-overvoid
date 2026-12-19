@@ -6,6 +6,8 @@ import { webTx } from "../../../web/session";
 import { decisionItem } from "../../../web/dashboard/read";
 import { decideAction } from "../../actions";
 import { plain, when } from "../../_ui/format";
+import type { SitePreview } from "../../../site/preview";
+import { describeRedirect } from "../../../site/render";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +23,65 @@ function Version({ label, v }: { label: string; v: unknown }) {
         </p>
       ))}
     </div>
+  );
+}
+
+/**
+ * A change to Overvoid's own site: the live state the approval binds to and the state after approval, each version
+ * rendered by the public template in a private, sandboxed frame (no scripts, no forms, no navigation).
+ */
+function SiteChange({ id, site }: { id: string; site: SitePreview }) {
+  const problems = site.problems.length > 0 && (
+    <ul role="alert" className="error">
+      {site.problems.map((p) => (
+        <li key={p}>{p}</li>
+      ))}
+    </ul>
+  );
+  if (site.kind === "redirect") {
+    return (
+      <>
+        {problems}
+        <div className="compare">
+          <div className="version">
+            <h3>Live now</h3>
+            <p>{site.live ? describeRedirect(site.live.state) : "Not known"}</p>
+          </div>
+          <div className="version">
+            <h3>After approval</h3>
+            <p>{site.proposed ? describeRedirect(site.proposed.state) : "No valid change"}</p>
+          </div>
+        </div>
+      </>
+    );
+  }
+  const arms = (["control", "variant"] as const).filter((arm) => arm === "control" || site.live?.state.variant || site.proposed?.state.variant);
+  return (
+    <>
+      {problems}
+      {arms.map((arm) => (
+        <div className="compare" key={arm}>
+          {(["live", "proposed"] as const).map((side) => {
+            const st = site[side];
+            const shown = st && (arm === "control" || st.state.variant);
+            const label = `${side === "live" ? "Live now" : "After approval"}${arms.length > 1 ? ` · ${arm}` : ""}`;
+            return (
+              <div className="version" key={side}>
+                <h3>{label}</h3>
+                {shown ? (
+                  <iframe title={`${label}: /${site.slug}`} src={`/items/${id}/site-preview?side=${side}&arm=${arm}`} sandbox="" loading="lazy" className="site-preview" />
+                ) : (
+                  <p className="muted">{side === "live" && !st ? "Not live yet: a new page." : arm === "variant" ? "No variant." : "No valid change."}</p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      <p className="muted">
+        /{site.slug} · state {site.live?.stateHash.slice(0, 12) ?? "new"} → {site.proposed?.stateHash.slice(0, 12) ?? "none"}. The approval binds to the live state shown; if the page changes first, the change is refused and prepared again.
+      </p>
+    </>
   );
 }
 
@@ -50,7 +111,9 @@ export default async function Item({ params, searchParams }: { params: Promise<{
             {d.item.expiresAt ? ` · expires ${when(d.item.expiresAt, now)}` : ""}
             {d.item.action ? ` · ${d.item.action.operation} on ${d.item.action.accountName ?? d.item.action.accountId}` : ""}
           </p>
-          {d.item.preview.before !== null && d.item.preview.before !== undefined ? (
+          {d.item.preview.site ? (
+            <SiteChange id={d.item.id} site={d.item.preview.site} />
+          ) : d.item.preview.before !== null && d.item.preview.before !== undefined ? (
             <div className="compare">
               <Version label="Live now" v={d.item.preview.before} />
               <Version label="After approval" v={d.item.preview.after} />

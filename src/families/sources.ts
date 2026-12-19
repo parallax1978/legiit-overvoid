@@ -8,6 +8,10 @@ import { evaluateContact } from "../core/policy/contact-eligibility";
 import type pg from "pg";
 import type { DiscoveryItem } from "../providers/types";
 import type { FindingDraft, SourceKindDef } from "./types";
+import { loadChoices, numOrNull } from "../engine/choices";
+import { CALCULATOR_ID, specFromFacts, type PriceFact } from "../site/calculator";
+import { contentHash } from "../site/document";
+import { pageStats } from "../site/store";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -32,6 +36,17 @@ export function robustOutlier(value: number, own: number[]): { outlier: boolean;
 export function significantDrop(cur: number, prev: number): boolean {
   if (prev + cur === 0) return false;
   return (prev - cur) / Math.sqrt(prev + cur) >= Z95;
+}
+/**
+ * Two proportions (successes over trials per arm): is the variant's rate significantly below the control's? A
+ * one-sided pooled two-proportion z-test at the same 95% level as every other comparison here.
+ */
+export function significantlyLowerRate(variantSuccesses: number, variantTrials: number, controlSuccesses: number, controlTrials: number): boolean {
+  if (variantTrials <= 0 || controlTrials <= 0) return false;
+  const pooled = (variantSuccesses + controlSuccesses) / (variantTrials + controlTrials);
+  if (pooled <= 0 || pooled >= 1) return false;
+  const se = Math.sqrt(pooled * (1 - pooled) * (1 / variantTrials + 1 / controlTrials));
+  return (controlSuccesses / controlTrials - variantSuccesses / variantTrials) / se >= Z95;
 }
 /** Observed rate significantly below an expected rate (binomial normal approximation). */
 export function significantlyBelow(successes: number, trials: number, expectedRate: number): boolean {
@@ -446,6 +461,143 @@ export const OPS_HEALTH: SourceKindDef = {
       const hourly = spanHours > 0 ? Number(r.n) / spanHours : 0;
       const silentHours = last ? (now.getTime() - last.getTime()) / HOUR : 0;
       if (last && hourly > 0 && significantDrop(0, hourly * silentHours)) out.push(f({ kind: "tracking_loss", summary: `No visit events for ${Math.round(silentHours)} hours while a visit source is connected`, quote: `last event ${last.toISOString()}; about ${hourly.toFixed(2)} events an hour before`, url: "", observedAt: now, products: [], evidenceStrength: 0.9, freshHours: null, meta: { silentHours, hourlyRate: hourly }, dedupeKey: `${src.id}:tracking:${last.toISOString()}` }));
+    }
+    return out;
+  },
+};
+
+// ------------------------------------------------------------------------------------------------
+// Overvoid's own site (families 07 and 08): computed from the site's own tables and the directory.
+
+const SITE_FAMILY = "08-landing-measurement";
+
+/** A URL without its query and fragment (tracking parameters differ per campaign; the destination does not). */
+export function destinationBase(u: string): string | null {
+  try {
+    const x = new URL(u);
+    return `${x.origin}${x.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return null;
+  }
+}
+
+async function envOf(c: C): Promise<"production" | "other"> {
+  const r = (await c.query(`select name from ov.env_identity where id = 1`)).rows[0];
+  return r?.name === "production" ? "production" : "other";
+}
+
+async function livePages(c: C): Promise<any[]> {
+  return (await c.query(
+    `select p.id, p.slug, p.kind, p.account_id, p.state_hash, p.variant_share, p.updated_at,
+            lv.document as control, lv.content_hash as control_hash, lv.created_at as control_at,
+            vv.document as variant, vv.content_hash as variant_hash,
+            (select max(seq) from ov.site_page_versions s where s.page_id = p.id) as max_seq
+       from ov.site_pages p
+       join ov.site_page_versions lv on lv.id = p.live_version_id
+       left join ov.site_page_versions vv on vv.id = p.variant_version_id
+      order by p.slug`,
+  )).rows;
+}
+
+/**
+ * Verified catalogue prices changed under a live cost calculator (family 07). The calculator's spec is rebuilt from
+ * the verified `price:seo:<service>` facts exactly as the page was built; a different spec is a finding, keyed to the
+ * page's live state and the new spec, so the update is prepared once and held for review B like any live change.
+ */
+export const TOOL_PRICES: SourceKindDef = {
+  id: "tools.prices", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    const facts = (await c.query(`select key, value, sources from ov.facts where status = 'verified' and key like 'price:seo:%' order by key`)).rows as PriceFact[];
+    const out: FindingDraft[] = [];
+    for (const p of await livePages(c)) {
+      const tool = p.control?.tool;
+      if (p.kind !== "tool" || tool?.id !== CALCULATOR_ID) continue;
+      const spec = specFromFacts(facts, Number(tool.customRows) || 1);
+      const cur = contentHash(tool);
+      const next = contentHash(spec);
+      if (cur === next) continue;
+      const was = new Map<string, any>((tool.services ?? []).map((x: any) => [x.id, x]));
+      const fresh = new Map(spec.services.map((x) => [x.id, x]));
+      const changes = [...new Set([...was.keys(), ...fresh.keys()])].sort().map((id) => {
+        const a = was.get(id);
+        const b = fresh.get(id);
+        return !a ? `${b!.label}: added` : !b ? `${a.label}: removed (buyers enter their own quote)` : a.unitMinor !== b.unitMinor || a.unit !== b.unit ? `${b.label}: ${a.unitMinor} → ${b.unitMinor} minor units per ${b.unit}` : `${b.label}: source ${b.source.readAt}`;
+      });
+      out.push(f({ kind: "tool_prices_changed", summary: `Verified prices changed under the calculator on /${p.slug}`, quote: changes.join("; ").slice(0, 300) || "currency or source changed", url: `/${p.slug}`, observedAt: now, products: ["marketplace"], evidenceStrength: 0.9, freshHours: null, meta: { slug: p.slug, accountId: p.account_id, stateHash: p.state_hash, toolHash: cur, specHash: next, changes, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${p.slug}:${p.state_hash}:${next}` }));
+    }
+    return out;
+  },
+};
+
+/**
+ * Live pages and redirects on Overvoid's own site (family 08), judged by code from the directory and the site's own
+ * per-version counters (human views and calls to action followed; requests the ingest filter marks are excluded):
+ * - a page call to action or redirect whose directory destination stopped being healthy (failing, stale, or no
+ *   longer a buyer or neutral destination): the change moves it to a healthy destination of the same product and
+ *   destination group, prepared and held under review B;
+ * - a page with no variant whose own traffic, at the recorded experiment share, gives each arm the recorded minimum
+ *   sample within one recorded measurement window: a variant test is opened (held under review B). With any of the
+ *   three choices unrecorded, no variant is opened;
+ * - a live variant whose call-to-action rate is significantly below its control's, once both arms reach the
+ *   recorded minimum sample and a measurement window has passed: the variant is withdrawn (held under review B).
+ */
+export const SITE_PAGES: SourceKindDef = {
+  id: "site.pages", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) => {
+    const out: FindingDraft[] = [];
+    const dirs = (await c.query(`select url, product, destination_group, status, destination_class from ov.destinations`)).rows;
+    const byBase = new Map<string, any>();
+    for (const d of dirs) {
+      const b = destinationBase(d.url);
+      if (b) byBase.set(b, d);
+    }
+    const unhealthy = (href: unknown): any | null => {
+      const d = typeof href === "string" ? byBase.get(destinationBase(href) ?? "") : null;
+      return d && (d.status === "failing" || d.status === "stale" || !["buyer", "neutral"].includes(d.destination_class)) ? d : null;
+    };
+    const pages = await livePages(c);
+    for (const p of pages) {
+      const bad = unhealthy(p.control?.cta?.href) ?? unhealthy(p.variant?.cta?.href);
+      if (!bad) continue;
+      out.push(f({ kind: "site_destination_unhealthy", summary: `/${p.slug} sends buyers to ${bad.url}, which is ${bad.status === "healthy" ? `now classed ${bad.destination_class}` : bad.status}`, quote: `${bad.url}: ${bad.status}, ${bad.destination_class}`, url: `/${p.slug}`, observedAt: now, products: bad.product ? [bad.product] : [], evidenceStrength: 0.95, freshHours: null, meta: { target: "page", slug: p.slug, accountId: p.account_id, stateHash: p.state_hash, oldUrl: bad.url, product: bad.product, group: bad.destination_group, ctaType: p.control?.cta?.type ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:dest:${p.slug}:${p.state_hash}:${bad.url}` }));
+    }
+    const redirects = (await c.query(`select r.path, r.account_id, r.state_hash, v.target, v.status from ov.site_redirects r join ov.site_redirect_versions v on v.id = r.current_version_id where v.target is not null order by r.path`)).rows;
+    for (const r of redirects) {
+      const bad = unhealthy(r.target);
+      if (!bad) continue;
+      out.push(f({ kind: "site_redirect_unhealthy", summary: `${r.path} redirects to ${bad.url}, which is ${bad.status === "healthy" ? `now classed ${bad.destination_class}` : bad.status}`, quote: `${bad.url}: ${bad.status}, ${bad.destination_class}`, url: r.path, observedAt: now, products: bad.product ? [bad.product] : [], evidenceStrength: 0.95, freshHours: null, meta: { target: "redirect", path: r.path, accountId: r.account_id, stateHash: r.state_hash, status: Number(r.status), oldUrl: bad.url, product: bad.product, group: bad.destination_group, buyerIntent: "buyer" }, dedupeKey: `${src.id}:redirect:${r.path}:${r.state_hash}:${bad.url}` }));
+    }
+
+    const choices = await loadChoices(c);
+    const env = await envOf(c);
+    for (const p of pages) {
+      if (!p.control?.cta) continue; // no call to action: nothing a variant could be judged on
+      const windowHours = numOrNull(choices, "measurement.evaluate_after_hours", ["channel:overvoid_site", `account:${p.account_id}`], now, env);
+      const minSample = numOrNull(choices, "learning.min_sample", [`account:${p.account_id}`, `family:${SITE_FAMILY}`], now, env);
+      if (windowHours === null || minSample === null || !(windowHours > 0) || !(minSample > 0)) continue;
+      if (!p.variant) {
+        const share = numOrNull(choices, "experiment.share", [`family:${SITE_FAMILY}`, "channel:overvoid_site"], now, env);
+        if (share === null || !(share > 0 && share < 1)) continue;
+        // The control's own traffic over one full measurement window (the control must have been live that long).
+        if (now.getTime() - new Date(p.control_at).getTime() < windowHours * HOUR) continue;
+        const from = new Date(now.getTime() - windowHours * HOUR);
+        const fromDay = new Date(`${from.toISOString().slice(0, 10)}T00:00:00Z`);
+        const views = (await pageStats(c, p.id, fromDay)).find((x) => x.versionHash === p.control_hash)?.views ?? 0;
+        const perHour = views / ((now.getTime() - fromDay.getTime()) / HOUR);
+        const perArm = perHour * windowHours * Math.min(share, 1 - share);
+        if (perArm < minSample) continue;
+        out.push(f({ kind: "site_variant_ready", summary: `/${p.slug} has the traffic for a variant test: about ${Math.floor(perArm)} views per arm in ${windowHours} hours at a ${share} share`, quote: `${views} human views since ${fromDay.toISOString().slice(0, 10)}; minimum sample ${minSample} per arm`, url: `/${p.slug}`, observedAt: now, products: [], evidenceStrength: 0.8, freshHours: null, baseline: { views, perHour, perArm, minSample, windowHours, share }, meta: { slug: p.slug, accountId: p.account_id, stateHash: p.state_hash, share, title: p.control?.title ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:variant:${p.slug}:${p.state_hash}:${p.max_seq}` }));
+        continue;
+      }
+      // A live variant against its control since the page took its current state, after one measurement window.
+      const since = new Date(p.updated_at);
+      if (now.getTime() - since.getTime() < windowHours * HOUR) continue;
+      const stats = await pageStats(c, p.id, since);
+      const ctl = stats.find((x) => x.versionHash === p.control_hash);
+      const vnt = stats.find((x) => x.versionHash === p.variant_hash);
+      if (!ctl || !vnt || ctl.views < minSample || vnt.views < minSample) continue;
+      if (!significantlyLowerRate(vnt.ctaClicks, vnt.views, ctl.ctaClicks, ctl.views)) continue;
+      out.push(f({ kind: "site_variant_underperforming", summary: `The variant on /${p.slug} converts below its control: ${vnt.ctaClicks}/${vnt.views} against ${ctl.ctaClicks}/${ctl.views}`, quote: `variant ${vnt.ctaClicks} of ${vnt.views} views followed the call to action; control ${ctl.ctaClicks} of ${ctl.views}`, url: `/${p.slug}`, observedAt: now, products: [], evidenceStrength: 0.9, freshHours: null, baseline: { control: { views: ctl.views, clicks: ctl.ctaClicks }, variant: { views: vnt.views, clicks: vnt.ctaClicks }, minSample, since: since.toISOString() }, meta: { slug: p.slug, accountId: p.account_id, stateHash: p.state_hash, buyerIntent: "buyer" }, dedupeKey: `${src.id}:revert:${p.slug}:${p.state_hash}` }));
     }
     return out;
   },

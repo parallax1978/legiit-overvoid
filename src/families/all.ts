@@ -8,6 +8,8 @@ import type { AssetDraftContent, Defect, FamilyContext, FamilyModule, FindingRow
 import { destinationFor, networkDefects, opportunityFromFinding, planChange, planOn, productsFrom, serviceDestination, SOCIAL } from "./kit";
 import * as S from "./sources";
 import { firstPartyEligibility } from "../core/policy/contact-eligibility";
+import { CALCULATOR_ID, isLoginGatedToolsUrl, specFromFacts } from "../site/calculator";
+import { assetIdForPage, assetIdForRedirect, contentHash } from "../site/document";
 
 const HOUR = 3600_000;
 const ENGAGE = ["engagements", "qualified_visits"];
@@ -152,32 +154,117 @@ const F06 = fam({
 });
 
 // 07 ---------------------------------------------------------------------------------------------
+/** The buyer SEO outsourcing cost calculator: one page on Overvoid's own site, built by code from verified prices. */
+const CALCULATOR_SLUG = "seo-outsourcing-cost-calculator";
+const isToolsPage = isLoginGatedToolsUrl;
+const liveSiteTarget = (slug: string, stateHash: string) => ({ assetId: assetIdForPage(slug), url: `/${slug}`, stateHash });
+
+/**
+ * The calculator's buyer destination: a verified healthy Legiit.com buyer destination for the marketplace, an SEO one
+ * when the directory has it, never the login-gated /tools. None verified: the page waits (no page ships without it).
+ */
+function calculatorDestination(ctx: FamilyContext): string | null {
+  const ok = ctx.destinations.filter((d) => d.status === "healthy" && (d.destinationClass === "buyer" || d.destinationClass === "neutral") && d.product === "marketplace" && d.group === "legiit_com" && !isToolsPage(d.url));
+  return (ok.find((d) => /\bseo\b/i.test(`${d.url} ${d.title ?? ""}`)) ?? ok[0])?.url ?? null;
+}
+
+/** Plans on one site write operation of the opportunity's account (a page change and a redirect are different ops). */
+const onSite = (ctx: FamilyContext, opp: OpportunityRow, operation: string, spec: Omit<Parameters<typeof planOn>[2], "channels">) =>
+  planOn(ctx, opp, { ...spec, channels: ["overvoid_site"], onePerChannel: false }).filter((w) => w.operation === operation).slice(0, 1);
+
 const F07 = fam({
   id: "07-free-tools", name: "Free tools",
-  sourceKinds: [S.COMPUTABLE_QUESTIONS],
-  triggers: ["a recurring question with a computable answer", "tool-intent queries"],
+  sourceKinds: [S.COMPUTABLE_QUESTIONS, S.TOOL_PRICES],
+  triggers: ["a recurring question with a computable answer", "tool-intent queries", "a verified catalogue price changes under a live calculator"],
   successEvent: "the tool is live and its first verified use events arrive",
-  fromFindings: (ctx, fs) => by(fs, "computable_question").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "07-free-tools", origin: "questions", windowHours: 24 * 30, angle: () => "SEO outsourcing cost calculator for buyers" }), meta: { tool: f.meta?.tool } })),
-  plan: (ctx, opp) => planOn(ctx, opp, { channels: ["overvoid_site"], actionKind: "original", metrics: ["tool_uses", "qualified_visits"], meta: { tool: opp.meta?.tool } }),
+  fromFindings: (ctx, fs) => [
+    ...by(fs, "computable_question")
+      .filter((f) => f.meta?.tool === CALCULATOR_ID)
+      .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "07-free-tools", origin: "questions", channel: "overvoid_site", objective: "buyer_acquisition", windowHours: 24 * 30, angle: () => "SEO outsourcing cost calculator for buyers" }), destinationUrl: calculatorDestination(ctx), meta: { tool: f.meta?.tool } })),
+    // New verified prices under the live calculator: the same page with the new spec, held for review B.
+    ...by(fs, "tool_prices_changed").map((f) => {
+      const o = opportunityFromFinding(ctx, f, { family: "07-free-tools", origin: "tools", workKind: "modify_published", channel: "overvoid_site", accountId: f.meta?.accountId ?? null, linkFree: true, angle: (x) => `Update the calculator on /${x.meta?.slug} to the verified prices` });
+      return { ...o, meta: { ...o.meta, slug: f.meta?.slug, stateHash: f.meta?.stateHash, specHash: f.meta?.specHash, before: { changes: f.meta?.changes ?? [] } } };
+    }),
+  ],
+  plan: (ctx, opp) => {
+    if (opp.work_kind === "modify_published") {
+      const page = ctx.sitePages?.find((p) => p.slug === opp.meta?.slug);
+      // The page changed since the finding: the source raises a new finding for its new state.
+      if (!page || page.stateHash !== opp.meta?.stateHash || page.kind !== "tool") return [];
+      const tool = specFromFacts(ctx.prices ?? [], Number(page.tool?.customRows) || 1);
+      if (contentHash(tool) === page.toolHash) return [];
+      return onSite(ctx, { ...opp, account_id: page.accountId }, "site.pages.update", { actionKind: "modify_published", metrics: ["tool_uses"], linkFree: true, meta: { request: { site: { slug: page.slug, change: { kind: "tool" }, tool } } } }).map((w) => ({ ...w, liveTarget: liveSiteTarget(page.slug, page.stateHash), meta: { ...w.meta, before: opp.meta?.before ?? null } }));
+    }
+    if (ctx.sitePages?.some((p) => p.slug === CALCULATOR_SLUG)) return []; // already live: new prices arrive as updates
+    const destination = calculatorDestination(ctx);
+    if (!destination) return [];
+    // Prices only from verified catalogue facts; a service without one is priced by the buyer's own quote.
+    const tool = specFromFacts(ctx.prices ?? []);
+    return onSite(ctx, { ...opp, destination_url: destination }, "site.pages.publish", { actionKind: "original", metrics: ["tool_uses", "qualified_visits"], meta: { tool: CALCULATOR_ID, request: { site: { slug: CALCULATOR_SLUG, kind: "tool", tool, ctaType: "hire_freelancer", ctaText: "Find an SEO provider on Legiit" } } } });
+  },
   validate: (c, wo, facts) => {
     const d = validate(c, wo, facts);
-    if (/legiit\.com\/tools\b/.test(c.text)) d.push({ code: "login_gated_link", detail: "no link to the login-gated /tools" });
+    if (/legiit\.com\/tools\b/i.test(c.text) || c.links.some(isToolsPage)) d.push({ code: "login_gated_link", detail: "no link to the login-gated /tools" });
     return d;
   },
 });
 
 // 08 ---------------------------------------------------------------------------------------------
+/**
+ * A healthy directory destination with the same intent as one that stopped being healthy: the same product and
+ * destination group, a buyer or neutral class, a different URL, never /tools. None: a ticket, no change.
+ */
+function replacementFor(ctx: FamilyContext, f: FindingRow): string | null {
+  const product = f.meta?.product;
+  const old = S.destinationBase(String(f.meta?.oldUrl ?? ""));
+  if (!product) return null;
+  return ctx.destinations.find((d) => d.status === "healthy" && (d.destinationClass === "buyer" || d.destinationClass === "neutral") && d.product === product && d.group === f.meta?.group && S.destinationBase(d.url) !== old && !isToolsPage(d.url))?.url ?? null;
+}
+
+const SITE_CHANGE: Record<string, string> = { site_destination_unhealthy: "cta", site_redirect_unhealthy: "redirect", site_variant_ready: "variant", site_variant_underperforming: "revert_variant" };
+
 const F08 = fam({
   id: "08-landing-measurement", name: "Landing pages and measurement",
-  sourceKinds: [S.OPS_HEALTH],
-  triggers: ["preflight before every linked send", "a destination change", "tracking loss"],
+  sourceKinds: [S.OPS_HEALTH, S.SITE_PAGES],
+  triggers: ["preflight before every linked send", "a destination change", "tracking loss", "a live page's destination stops being healthy", "a page's own traffic supports a variant test", "a live variant underperforms its control"],
   successEvent: "a new page is live at the expected version; an approved variant is live; a difference reaches the sample its own traffic requires",
-  fromFindings: () => [],
-  tickets: (_ctx, fs) => by(fs, "destination_failing", "tracking_loss").map((f) => ticket(f, f.kind)),
-  plan: (ctx, opp) =>
-    opp.work_kind === "modify_published"
-      ? planChange(ctx, opp, { channels: ["overvoid_site"], metrics: ["qualified_visits"] })
-      : planOn(ctx, opp, { channels: ["overvoid_site"], actionKind: "original", metrics: ["qualified_visits"] }),
+  fromFindings: (ctx, fs) =>
+    by(fs, ...Object.keys(SITE_CHANGE)).flatMap((f) => {
+      const change = SITE_CHANGE[f.kind]!;
+      const moves = change === "cta" || change === "redirect";
+      const to = moves ? replacementFor(ctx, f) : null;
+      if (moves && !to) return []; // no healthy destination with the same intent: ticketed, nothing changes
+      const where = change === "redirect" ? String(f.meta?.path) : `/${f.meta?.slug}`;
+      const angle = change === "cta" ? `Move the call to action on ${where} to a healthy destination` : change === "redirect" ? `Point ${where} at a healthy destination` : change === "variant" ? `A variant of ${where}: ${f.meta?.title ?? ""}` : `Withdraw the underperforming variant on ${where}`;
+      const o = opportunityFromFinding(ctx, f, { family: "08-landing-measurement", origin: "site", workKind: "modify_published", channel: "overvoid_site", accountId: f.meta?.accountId ?? null, linkFree: !moves, objective: moves ? "buyer_acquisition" : undefined, angle: () => angle });
+      return [{ ...o, destinationUrl: to, meta: { ...o.meta, siteChange: change, slug: f.meta?.slug ?? null, path: f.meta?.path ?? null, stateHash: f.meta?.stateHash, share: f.meta?.share ?? null, redirectStatus: f.meta?.status ?? null, before: moves ? { destination: f.meta?.oldUrl } : null } }];
+    }),
+  tickets: (ctx, fs) => [
+    ...by(fs, "destination_failing", "tracking_loss").map((f) => ticket(f, f.kind)),
+    ...by(fs, "site_destination_unhealthy", "site_redirect_unhealthy").filter((f) => !replacementFor(ctx, f)).map((f) => ticket(f, "site_destination_without_replacement", { oldUrl: f.meta?.oldUrl, product: f.meta?.product ?? null })),
+  ],
+  plan: (ctx, opp) => {
+    const change = opp.meta?.siteChange as string | undefined;
+    if (!change) {
+      return opp.work_kind === "modify_published"
+        ? planChange(ctx, opp, { channels: ["overvoid_site"], metrics: ["qualified_visits"] })
+        : planOn(ctx, opp, { channels: ["overvoid_site"], actionKind: "original", metrics: ["qualified_visits"] });
+    }
+    if (change === "redirect") {
+      const r = ctx.siteRedirects?.find((x) => x.path === opp.meta?.path);
+      if (!r || r.stateHash !== opp.meta?.stateHash) return [];
+      return onSite(ctx, { ...opp, account_id: r.accountId }, "site.redirects.set", { actionKind: "modify_published", metrics: ["qualified_visits"], meta: { request: { site: { redirect: { path: r.path, status: r.status } } } } }).map((w) => ({ ...w, liveTarget: { assetId: assetIdForRedirect(r.path), url: r.path, stateHash: r.stateHash }, meta: { ...w.meta, before: { target: r.target, status: r.status } } }));
+    }
+    const page = ctx.sitePages?.find((p) => p.slug === opp.meta?.slug);
+    // The page changed since the finding: the source raises a new finding for its new state, if one is still due.
+    if (!page || page.stateHash !== opp.meta?.stateHash) return [];
+    if (change === "variant" && (page.variant || !(Number(opp.meta?.share) > 0 && Number(opp.meta?.share) < 1))) return [];
+    if (change === "revert_variant" && !page.variant) return [];
+    const site = change === "variant" ? { slug: page.slug, change: { kind: "variant", share: Number(opp.meta?.share) } } : { slug: page.slug, change: { kind: change } };
+    const metrics = change === "cta" ? ["qualified_visits"] : ["cta_clicks", "qualified_visits"];
+    return onSite(ctx, { ...opp, account_id: page.accountId }, "site.pages.update", { actionKind: "modify_published", metrics, linkFree: change !== "cta", meta: { request: { site } } }).map((w) => ({ ...w, liveTarget: liveSiteTarget(page.slug, page.stateHash), meta: { ...w.meta, before: opp.meta?.before ?? { title: page.title, cta: page.ctaHref, variant: page.variant } } }));
+  },
 });
 
 // 09 ---------------------------------------------------------------------------------------------

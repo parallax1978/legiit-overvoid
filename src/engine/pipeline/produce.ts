@@ -238,7 +238,7 @@ export const produceHandler: Handler = async (ctx) => {
         segment: wo.audience?.segment ?? null,
         seller: { objective: wo.objective ?? strat.output.objective, products: wo.products ?? [], targeting, recipients: wo.audience?.sellerOnly ? recipients : undefined },
         requiredChoices: requiredChoicesFor(wo),
-        request: providerRequest(wo, content, draft),
+        request: providerRequest(wo, content, draft, { destination, ctaType: strat.output.cta }),
         before: wo.meta?.before ?? null,
         after: wo.action_kind === "modify_published" ? content : null,
         proposesChris,
@@ -330,7 +330,7 @@ function requiredChoicesFor(wo: any): Array<{ key: string; scopes: string[] }> {
 }
 
 /** The provider request body is built by the family's operation mapping; adapters translate it to the API call. */
-function providerRequest(wo: any, content: AssetDraftContent, draft: WorkOrderDraft): Record<string, unknown> {
+function providerRequest(wo: any, content: AssetDraftContent, draft: WorkOrderDraft, chosen: { destination: string | null; ctaType: string }): Record<string, unknown> {
   return {
     text: content.text,
     title: content.title,
@@ -344,6 +344,9 @@ function providerRequest(wo: any, content: AssetDraftContent, draft: WorkOrderDr
     liveTarget: draft.liveTarget ?? null,
     segment: wo.audience?.segment ?? null,
     form: wo.form,
+    // The tracked destination and call-to-action type the strategist chose (the site builds its buyer button from them).
+    destination: chosen.destination,
+    ctaType: chosen.ctaType,
     media: content.media ?? wo.meta?.media ?? [],
     ...mediaRequestFields(wo.operation, content.media ?? []),
     ...wo.meta?.request,

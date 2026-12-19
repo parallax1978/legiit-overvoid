@@ -135,8 +135,9 @@ export interface ProviderAdapter {
   /** A local check of an execute request against the platform's own rules, with no network call. Paid proposals
    * run it before a version reaches the approval list, so an approval is never spent on terms that cannot launch. */
   preflight?(input: { operation: string; payload: Record<string, any>; actionKey: string; now: Date }): Promise<FailureInfo | null>;
-  /** Read-only per-operation probe: no test posts or emails. */
-  probe?(ctx: ProviderContext, input: { operation: string; accountId: string; externalAccountId: string }): Promise<{ ok: boolean; detail: string }>;
+  /** Read-only per-operation probe: no test posts or emails. `status: "needs_connection"` on a failed probe says the
+   * operation is waiting for setup (a key or a configured host), not degraded. */
+  probe?(ctx: ProviderContext, input: { operation: string; accountId: string; externalAccountId: string }): Promise<{ ok: boolean; detail: string; status?: "needs_connection" }>;
 }
 
 export async function httpJson(ctx: ProviderContext, url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<{ status: number; body: any; headers: Headers } | { status: 0; error: "timeout" | "network"; detail: string }> {
