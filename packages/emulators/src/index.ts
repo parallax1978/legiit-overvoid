@@ -9,3 +9,4 @@ export * from "./gsc";
 export * from "./ga4";
 export * from "./bing";
 export * from "./clicky";
+export * from "./ai-answers";

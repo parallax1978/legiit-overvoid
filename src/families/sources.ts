@@ -155,16 +155,19 @@ export const BLOG_INVENTORY: SourceKindDef = {
 };
 
 export const AI_PANEL: SourceKindDef = {
-  id: "ai.panel", operation: "ai.answers.query", needsAccount: false, extraction: "code", params: (s) => ({ questions: s.config.questions }),
+  // One source per answer surface (an account per provider key). The versioned panel, the model per surface and
+  // the fact checks are written into the source's config by source sync from verified facts and staff settings.
+  id: "ai.panel", operation: "ai.answers.query", needsAccount: true, extraction: "code",
+  params: (s) => ({ questions: s.config.questions ?? [], models: s.config.models ?? {}, checks: s.config.checks ?? [], panelVersion: s.config.panelVersion ?? "" }),
   toFindings: (items, src) =>
     items.flatMap((it) => {
       const out: FindingDraft[] = [];
       const facts = (src.config.facts ?? {}) as Record<string, string>;
       for (const claim of (it.meta?.statedFacts as Array<{ key: string; value: string }> | undefined) ?? []) {
-        if (facts[claim.key] !== undefined && String(facts[claim.key]) !== String(claim.value)) out.push(f({ kind: "ai_wrong_fact", summary: `An answer engine states ${claim.key} = ${claim.value}; the verified value is ${facts[claim.key]}`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.85, freshHours: 24 * 30, meta: { key: claim.key, stated: claim.value, verified: facts[claim.key], surface: it.meta?.surface, question: it.meta?.question }, dedupeKey: `${src.id}:fact:${claim.key}:${it.meta?.surface}:${claim.value}` }));
+        if (facts[claim.key] !== undefined && String(facts[claim.key]) !== String(claim.value)) out.push(f({ kind: "ai_wrong_fact", summary: `An answer engine states ${claim.key} = ${claim.value}; the verified value is ${facts[claim.key]}`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.85, freshHours: 24 * 30, meta: { key: claim.key, stated: claim.value, verified: facts[claim.key], surface: it.meta?.surface, question: it.meta?.question, correctionUrl: ((it.meta?.citedUrls as string[] | undefined) ?? []).find((u) => /^https?:\/\/([^/]+\.)?legiit(leads)?\.com\//i.test(u)) ?? null }, dedupeKey: `${src.id}:fact:${claim.key}:${it.meta?.surface}:${claim.value}` }));
       }
       const cited = (it.meta?.citedDomains as string[] | undefined) ?? [];
-      if (!it.meta?.mentionsLegiit && cited.length) out.push(f({ kind: "ai_competitor_only", summary: `For "${it.meta?.question}", ${it.meta?.surface} cites ${cited.slice(0, 3).join(", ")} and not Legiit`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: 24 * 30, meta: { question: it.meta?.question, surface: it.meta?.surface, cited }, dedupeKey: `${src.id}:gap:${it.meta?.surface}:${it.meta?.question}` }));
+      if (!it.meta?.mentionsLegiit && cited.length) out.push(f({ kind: "ai_competitor_only", summary: `For "${it.meta?.question}", ${it.meta?.surface} (API observation) cites ${cited.slice(0, 3).join(", ")} and not Legiit`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: 24 * 30, meta: { question: it.meta?.question, surface: it.meta?.surface, cited }, dedupeKey: `${src.id}:gap:${it.meta?.surface}:${it.meta?.question}` }));
       // Uncited praise is not a ranking: nothing is recorded for it.
       return out;
     }),

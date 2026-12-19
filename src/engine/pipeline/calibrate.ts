@@ -203,6 +203,8 @@ export const calibrateHandler: Handler = async (ctx) => {
       const scope = `source:${s.id}`;
       for (const [key, value, unit] of [["schedule.cadence_seconds", size.cadenceSeconds, "seconds"], ["listening.max_reads_per_cycle", size.maxReads, "items"]] as const) {
         if (!needs(choices, key, scope, now)) continue;
+        // A decision recorded for the whole source kind (with its own basis, such as the billed answer panel) holds.
+        if (choices.get(key, `source_kind:${s.kind}`)) continue;
         const w = await writeChoiceVersion(c, {
           key, scope, value, unit, status: "labelled_assumption", basis: { providerRequirements: srcOf(spec), research: [], firstParty: [] },
           method: "discoverySizing: the read limit shared across sources on the operation; hourly where no limit is published.", changeTrigger: "Findings per run (a source that rarely changes is read less often), rate-limit responses, or a limit change.",

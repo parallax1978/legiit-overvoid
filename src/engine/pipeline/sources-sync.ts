@@ -7,6 +7,7 @@
  * - Search-style listening sources get one source per query. Queries come from Legiit's verified directory (category
  *   facts recorded by the crawler) and from queries staff add to shared settings; none are invented here.
  */
+import { createHash } from "node:crypto";
 import type pg from "pg";
 import type { Handler } from "../runner";
 import { all } from "../../db/pool";
@@ -26,6 +27,32 @@ export async function listeningQueries(c: pg.PoolClient): Promise<string[]> {
   const derived = names.map((n) => `"hire ${n.toLowerCase()}" OR "need ${n.toLowerCase()}" OR "${n.toLowerCase()} recommendations"`);
   // A query worded to find people seeking freelance or seller work is never listened for, whoever added it.
   return [...new Set([...added, ...derived])].filter((q) => findRecruitmentWording({ query: q }).length === 0);
+}
+
+/**
+ * The AI answer panel (family 05): buyer questions from verified directory categories and staff-added questions,
+ * fact questions with their answer patterns from verified facts, and the model staff recorded per surface. The
+ * version is a hash of all of it, so retests compare like with like.
+ */
+export async function panelConfig(c: pg.PoolClient): Promise<{ questions: Array<{ id: string; text: string }>; checks: Array<{ key: string; pattern: string }>; facts: Record<string, string>; models: Record<string, string>; panelVersion: string }> {
+  const cats = await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified' order by key`);
+  const names = cats.map((r) => String(r.value?.name ?? "").trim()).filter((n) => n && n.length <= 60);
+  const staff = await all(c, `select key, value from ov.settings where key in ('ai.panel.questions', 'ai.panel.models')`);
+  const staffQs: string[] = Array.isArray(staff.find((r) => r.key === "ai.panel.questions")?.value) ? staff.find((r) => r.key === "ai.panel.questions")!.value.map(String) : [];
+  const modelsRow = staff.find((r) => r.key === "ai.panel.models")?.value;
+  const models: Record<string, string> = modelsRow && typeof modelsRow === "object" && !Array.isArray(modelsRow) ? Object.fromEntries(Object.entries(modelsRow).filter(([, v]) => typeof v === "string" && v.trim()).map(([k, v]) => [k, String(v).trim()])) : {};
+  const factRows = await all(c, `select key, value from ov.facts where status = 'verified' and value ? 'question' and value ? 'answerPattern' order by key`);
+  const checks = factRows.map((r) => ({ key: String(r.key), pattern: String(r.value.answerPattern) }));
+  const facts = Object.fromEntries(factRows.map((r) => [String(r.key), String(r.value.value ?? r.value.number ?? r.value.statement ?? "")]));
+  const texts = [
+    ...names.flatMap((n) => [`Where can I hire someone for ${n.toLowerCase()}?`, `What is the best place to buy ${n.toLowerCase()} services online?`]),
+    ...factRows.map((r) => String(r.value.question)),
+    ...staffQs,
+  ];
+  // Buyer questions only (OD-09): a question worded to find freelance or seller work is never asked.
+  const questions = [...new Set(texts.map((t) => t.trim()).filter(Boolean))].filter((t) => findRecruitmentWording({ question: t }).length === 0).map((text) => ({ id: createHash("sha256").update(text).digest("hex").slice(0, 12), text }));
+  const panelVersion = createHash("sha256").update(JSON.stringify({ questions, checks, models })).digest("hex").slice(0, 12);
+  return { questions, checks, facts, models, panelVersion };
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
@@ -56,6 +83,15 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
   for (const [id, w] of wanted) {
     const r = await c.query(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing`, [id, w.family, w.kind, w.channel, w.account, w.config, now]);
     if (r.rowCount) created++;
+  }
+  // The answer panel's sources carry the current panel (a changed panel is a new version).
+  const panelSources = await all(c, `select id, config from ov.sources where kind = 'ai.panel'`);
+  if (panelSources.length) {
+    const panel = await panelConfig(c);
+    for (const s of panelSources) {
+      if (s.config?.panelVersion === panel.panelVersion && JSON.stringify(s.config?.facts ?? {}) === JSON.stringify(panel.facts)) continue;
+      await c.query(`update ov.sources set config = config || $2::jsonb where id = $1`, [s.id, JSON.stringify(panel)]);
+    }
   }
   // Every account-backed source, generated here or configured by staff, runs exactly while its own read operation
   // is granted and usable on its account. Stopping keeps the cursor; a re-grant resumes it.
