@@ -51,7 +51,7 @@ function f(d: Omit<FindingDraft, "observedAt" | "freshUntil" | "baseline" | "met
 export const X_SEARCH: SourceKindDef = { id: "x.search", operation: "x.search.recent", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }) };
 export const BLUESKY_SEARCH: SourceKindDef = { id: "bluesky.search", operation: "bluesky.search.posts", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }) };
 export const REDDIT_SEARCH: SourceKindDef = { id: "reddit.search", operation: "reddit.search.read", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query, subreddits: s.config.subreddits }) };
-export const DISCOURSE_TOPICS: SourceKindDef = { id: "discourse.topics", operation: "discourse.latest.read", needsAccount: true, extraction: "model" };
+export const DISCOURSE_TOPICS: SourceKindDef = { id: "discourse.topics", operation: "discourse.latest.read", needsAccount: true, extraction: "model", params: (s) => ({ noPromotionCategories: s.config.noPromotionCategories ?? [] }) };
 export const PRESS_REQUESTS: SourceKindDef = { id: "press.requests", operation: "gmail.threads.read", needsAccount: true, extraction: "model", params: (s) => ({ label: s.config.label }) };
 
 // ------------------------------------------------------------------------------------------------
@@ -133,13 +133,27 @@ export const GSC_PAGES: SourceKindDef = {
  * (Bing reports no previous-period clicks or country, so only the click-through finding can arise). */
 export const BING_QUERIES: SourceKindDef = { ...GSC_PAGES, id: "bing.queries", operation: "bing.querystats.read", params: undefined };
 
+/**
+ * Legiit's sitemap index has one child per section (read 2026-12-19: profile, services, jobs, categories,
+ * sub_categories, blogs). Items are classed by the section they were listed in, not by URL shape (a category such as
+ * /categories/seo has the same shape as a service URL /<seller>/<service>).
+ * - services: a new service (supply), sub_categories: a new subcategory, categories: a new category page.
+ * - jobs: buyers' job posts are where freelancers look for work; promoting them would recruit sellers (OD-09), so
+ *   they open nothing. profile: a seller's profile page is not evidence of buyer demand; their services are read
+ *   individually. blogs: read by the blog inventory source.
+ * Staff can keep further path prefixes out through the source's config (excludePathPrefixes).
+ */
+const SITEMAP_KIND: Record<string, "new_service" | "new_subcategory" | "new_page" | null> = { services: "new_service", sub_categories: "new_subcategory", categories: "new_page", jobs: null, profile: null, blogs: null };
+
 export const LEGIIT_SITEMAP: SourceKindDef = {
   id: "legiit.sitemap", operation: "legiit.sitemap.read", needsAccount: false, extraction: "code",
+  params: (s) => ({ excludePathPrefixes: Array.isArray(s.config.excludePathPrefixes) ? s.config.excludePathPrefixes : [] }),
   toFindings: (items, src) =>
-    items.map((it) => {
-      const sub = /\/categories\/[^/]+\/[^/]+/.test(new URL(it.url).pathname);
-      const svc = /\/services?\//.test(new URL(it.url).pathname) || /^\/[^/]+\/[^/]+$/.test(new URL(it.url).pathname);
-      return f({ kind: sub ? "new_subcategory" : svc ? "new_service" : "new_page", summary: `New on legiit.com: ${it.text || it.url}`, quote: it.url, url: it.url, observedAt: it.observedAt, products: ["marketplace"], evidenceStrength: 0.7, freshHours: 24 * 14, meta: { inventory: it.meta?.inventory ?? null, thin: it.meta?.thin ?? null, service: svc ? it.url : null }, dedupeKey: `${src.id}:${it.externalId}` });
+    items.flatMap((it) => {
+      const section = String(it.meta?.section ?? "");
+      const kind = section in SITEMAP_KIND ? SITEMAP_KIND[section] : "new_page";
+      if (!kind || it.meta?.change !== "new") return [];
+      return [f({ kind, summary: `New on legiit.com: ${it.text || it.url}`, quote: it.url, url: it.url, observedAt: it.observedAt, products: ["marketplace"], evidenceStrength: 0.7, freshHours: 24 * 14, meta: { section, inventory: it.meta?.inventory ?? null, thin: it.meta?.thin ?? null, service: kind === "new_service" ? it.url : null }, dedupeKey: `${src.id}:${it.externalId}` })];
     }),
 };
 
@@ -154,9 +168,9 @@ export const BLOG_INVENTORY: SourceKindDef = {
   toFindings: (items, src, now) =>
     items.flatMap((it) => {
       const out: FindingDraft[] = [];
-      if (it.meta?.internalLinks === 0) out.push(f({ kind: "no_internal_links", summary: `"${it.text.slice(0, 100)}" has no internal links`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: null, meta: { title: it.text, body: it.meta?.body ?? null }, dedupeKey: `${src.id}:links:${it.externalId}` }));
+      if (it.meta?.internalLinks === 0) out.push(f({ kind: "no_internal_links", summary: `"${it.text.slice(0, 100)}" has no internal links`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: null, meta: { title: it.text, body: it.meta?.body ?? null, postId: it.meta?.postId ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:links:${it.externalId}` }));
       const year = Number(/\b(20\d\d)\b/.exec(it.text)?.[1] ?? NaN);
-      if (Number.isFinite(year) && year < now.getUTCFullYear()) out.push(f({ kind: "dated_title", summary: `"${it.text.slice(0, 100)}" carries ${year} in its title`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.75, freshHours: null, meta: { title: it.text, year, body: it.meta?.body ?? null }, dedupeKey: `${src.id}:dated:${it.externalId}:${now.getUTCFullYear()}` }));
+      if (Number.isFinite(year) && year < now.getUTCFullYear()) out.push(f({ kind: "dated_title", summary: `"${it.text.slice(0, 100)}" carries ${year} in its title`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.75, freshHours: null, meta: { title: it.text, year, body: it.meta?.body ?? null, postId: it.meta?.postId ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:dated:${it.externalId}:${now.getUTCFullYear()}` }));
       return out;
     }),
 };
@@ -182,6 +196,7 @@ export const AI_PANEL: SourceKindDef = {
 
 export const PODCAST_FEED: SourceKindDef = {
   id: "podcast.feed", operation: "rss.feed.read", needsAccount: false, extraction: "code",
+  params: (s) => ({ url: s.config.url, urls: s.config.urls }),
   toFindings: (items, src) => items.map((it) => f({ kind: "new_episode", summary: `New episode: ${it.text.slice(0, 120)}`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: 24 * 14, meta: { enclosure: it.meta?.enclosure ?? null, transcript: it.meta?.transcriptUrl ?? null }, dedupeKey: `${src.id}:${it.externalId}` })),
 };
 
