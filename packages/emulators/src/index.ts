@@ -14,3 +14,8 @@ export * from "./facebook";
 export * from "./instagram";
 export * from "./threads";
 export * from "./youtube";
+export * from "./linkedin";
+export * from "./bluesky";
+export * from "./tiktok";
+export * from "./pinterest";
+export * from "./reddit";

@@ -302,6 +302,7 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
       planImpact: p.planImpact ?? { wouldUpgradePlan: false },
       monitorRunning,
       deliveryVerifiable: !!reg && (reg.spec.verification !== "none" || a.kind === "read" || a.kind === "internal"),
+      automation: reg?.spec.restriction.automated,
       paid,
     },
   };

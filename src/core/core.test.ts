@@ -150,7 +150,7 @@ describe("policy engine", () => {
   const facts: DispatchFacts = {
     env: { name: "production", targetKind: "real" }, paused: null, grant: { active: true, operations: ["x.posts.create"], identity: "legiit" }, accountIdentity: "legiit",
     capability: "verified_live", certificate: { required: true, valid: true }, quality: { passed: true }, sellerGate: gate, claims: { unverified: [] }, rights: { missing: [] },
-    contacts: { suppressed: [], ineligible: [] }, operatingChoices: { missing: [] }, destinations: { failing: [] }, planImpact: { wouldUpgradePlan: false }, monitorRunning: true, deliveryVerifiable: true,
+    contacts: { suppressed: [], ineligible: [] }, operatingChoices: { missing: [] }, destinations: { failing: [] }, planImpact: { wouldUpgradePlan: false }, monitorRunning: true, deliveryVerifiable: true, automation: "allowed",
   };
   const run = (f: Partial<DispatchFacts>, a: Partial<ActionForPolicy> = {}) => evaluatePolicy({ action: { ...action, ...a }, ctx: { openConversationHandles: new Set(), heldReplyDraftIds: new Set() }, controls: { review_a: true, review_b: true }, persistedRequirements: [], decisions: [], currentRoles: () => [], facts: { ...facts, ...f } });
   it("allows ordinary original content with a grant and passing checks", () => expect(run({}).verdict).toBe("allow"));
@@ -167,5 +167,11 @@ describe("policy engine", () => {
   });
   it("treats an untagged operation as the most restricted", () => {
     expect(run({}, { spendEffect: undefined }).requirementKinds).toContain("purchase");
+  });
+  it("never sends through an operation the platform does not allow to be automated, and holds one whose rules are unverified", () => {
+    expect(run({ automation: "not_allowed" }).verdict).toBe("refuse");
+    expect(run({ automation: "unverified" }).verdict).toBe("block");
+    expect(run({ automation: undefined }).verdict).toBe("block");
+    expect(run({ automation: "allowed_with_conditions" }).verdict).toBe("allow");
   });
 });

@@ -16,7 +16,7 @@ import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull, valueOrNull, writeChoiceVersion } from "../choices";
 import { enqueue } from "../jobs";
 import type { ChoiceKey, ChoiceReader } from "../../core/operating-choices";
-import type { DiscoveryItem, OperationSpec } from "../../providers/types";
+import { restrictedCapability, type DiscoveryItem, type OperationSpec } from "../../providers/types";
 import type { EvidenceClass, SourceRef } from "../../core/types";
 import { sourceKindById } from "../../families/registry";
 import { USABLE_CAPABILITY } from "./context";
@@ -232,6 +232,13 @@ export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
   let degraded = 0;
   for (const r of rows) {
     const reg = deps.providers.op(r.op);
+    // A platform rule outranks any probe: an operation the platform does not allow to be automated stays blocked,
+    // and one whose rules are unverified waits for a person, however healthy the connection is.
+    const restricted = reg ? restrictedCapability(reg.spec) : null;
+    if (restricted) {
+      await ctx.tx("ov_app", (c) => c.query(`update ov.capability_status set status = $3, last_check_at = $4, fix = $5 where operation = $1 and account_id = $2 and status <> $3`, [r.op, r.account_id, restricted.status, now, restricted.fix]));
+      continue;
+    }
     if (!reg?.adapter.probe) continue;
     ctx.usage.providerCalls++;
     const p = await reg.adapter.probe(deps.providerCtx, { operation: r.op, accountId: r.account_id, externalAccountId: r.external_id }).catch((e) => ({ ok: false, detail: (e as Error).message }));

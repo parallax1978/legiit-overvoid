@@ -148,3 +148,15 @@ export async function httpJson(ctx: ProviderContext, url: string, init: RequestI
     clearTimeout(t);
   }
 }
+
+/**
+ * The capability status a platform's own rule imposes on an operation, whatever a probe reports: an operation the
+ * platform does not allow to be automated is blocked, and one whose rules could not be verified waits for a person
+ * to confirm them. Returns null when the platform permits automation (with or without conditions).
+ */
+export function restrictedCapability(spec: Pick<OperationSpec, "restriction">): { status: "blocked" | "needs_review"; fix: string } | null {
+  const r = spec.restriction;
+  if (r.automated === "not_allowed") return { status: "blocked", fix: `the platform does not allow this to be automated: ${r.summary}${r.alternative ? ` Permitted alternative: ${r.alternative}` : ""}` };
+  if (r.automated === "unverified") return { status: "needs_review", fix: `the platform's current rules for this operation could not be verified: ${r.summary}` };
+  return null;
+}

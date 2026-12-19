@@ -47,6 +47,8 @@ export interface DispatchFacts {
   planImpact: { wouldUpgradePlan: boolean; detail?: string };
   monitorRunning: boolean;
   deliveryVerifiable: boolean;
+  /** What the platform permits for this operation's automation, from the adapter's verified restriction. */
+  automation?: "allowed" | "allowed_with_conditions" | "not_allowed" | "unverified";
   /** Paid path facts (OD-27): a launch is the current version of an open proposal; a stop names one managed campaign. */
   paid?: { kind: "launch"; currentVersion: boolean; proposalOpen: boolean } | { kind: "stop"; managed: boolean; sharedBudget: boolean; portfolioBidding: boolean; targetMatches: boolean } | null;
 }
@@ -129,6 +131,10 @@ export function evaluatePolicy(i: EvaluateInput): PolicyResult {
   if (f.rights.missing.length) blocks.push({ code: "rights", detail: f.rights.missing.join(", ") });
   if (f.operatingChoices.missing.length) blocks.push({ code: "no_operating_choice", detail: f.operatingChoices.missing.join(", ") });
   if (f.destinations.failing.length) blocks.push({ code: "destination", detail: f.destinations.failing.join(", ") });
+  if (a.kind !== "read" && a.kind !== "internal") {
+    if (f.automation === "not_allowed") refusals.push({ code: "automation_not_allowed", detail: "the platform does not allow this operation to be automated" });
+    else if (f.automation === "unverified" || f.automation === undefined) blocks.push({ code: "automation_unverified", detail: "the platform's rules for automating this operation are not verified" });
+  }
   if (!f.monitorRunning) blocks.push({ code: "monitor_not_running", detail: "the independent monitor has no fresh heartbeat" });
   if (!f.deliveryVerifiable && a.kind !== "read" && a.kind !== "internal") blocks.push({ code: "no_verification_path", detail: "no way to verify delivery for this operation" });
 
