@@ -111,3 +111,12 @@ begin
   return new;
 end $$;
 create trigger web_action_guard before update on ov.actions for each row execute function ov.guard_web_action();
+
+-- The owner removes a staff role from the dashboard (the guard above still requires the owner).
+grant delete on ov.user_roles to ov_web;
+
+-- The clock must name the system clock explicitly: inside a function whose search path puts ov first (for example
+-- the review-control guard), an unqualified now() resolved to ov.now() itself and recursed when no test clock was set.
+create or replace function ov.now() returns timestamptz language sql stable as $$
+  select coalesce(nullif(current_setting('ov.now', true), '')::timestamptz, pg_catalog.now())
+$$;

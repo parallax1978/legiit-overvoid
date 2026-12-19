@@ -1,0 +1,267 @@
+/**
+ * What the dashboard shows (brief section 3 and 8). Every read runs as the signed-in person under the web role, so
+ * row-level security applies. Observed results, estimates, pending checks and missing data are kept apart: a value
+ * the system does not have is null with a reason, never zero.
+ */
+import type pg from "pg";
+import { all, one } from "../../db/pool";
+import { hasAuthority, rolesWithAuthority } from "../../core/policy/approvals";
+import type { RequirementKind, Role } from "../../core/types";
+import { periodSummary, humanTouch } from "../../engine/pipeline/reports";
+import type { WebSession } from "../session";
+
+const DAY = 86_400_000;
+
+export const REQUIREMENT_LABEL: Record<string, string> = {
+  review_a: "Review A · reply or requested item",
+  review_b: "Review B · change to published content",
+  rule_c: "Rule C · pitch proposing Chris (owner only)",
+  purchase: "Purchase · financial commitment (second sign-in step)",
+};
+export function requirementLabel(k: string): string {
+  return REQUIREMENT_LABEL[k] ?? `Exception · ${k.replace(/^exception:/, "").replace(/_/g, " ")}`;
+}
+
+export interface RequirementView {
+  kind: RequirementKind;
+  label: string;
+  state: string;
+  whoCanDecide: string[];
+  youCanDecide: boolean;
+  needsStepUp: boolean;
+  scope: { account: string; recipients: string[]; attachments: number; liveTarget: string | null; amount: { amountMinor: number; currency: string } | null };
+}
+
+export interface DecisionView {
+  id: string;
+  title: string;
+  summary: string;
+  requestedAt: string;
+  expiresAt: string | null;
+  requestCount: number;
+  preview: { text: string; title: string | null; before: unknown; after: unknown; recipients: Array<{ id: string; name?: string; address?: string }>; attachments: Array<{ name?: string; hash: string }>; channel: string; account: string | null };
+  action: { id: string; channel: string; operation: string; kind: string; accountId: string | null; accountName: string | null; identity: string | null } | null;
+  requirements: RequirementView[];
+}
+
+const roleOf = (s: WebSession) => (s.isOwner ? [...s.roles, "owner"] : s.roles) as Role[];
+
+export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise<DecisionView[]> {
+  const items = await all(
+    c,
+    `select d.*, a.id as a_id, a.channel as a_channel, a.operation as a_operation, a.kind as a_kind, a.account_id as a_account,
+            acc.display_name as a_account_name, acc.identity as a_identity
+       from ov.decision_items d left join ov.actions a on a.id = d.current_action_id left join ov.accounts acc on acc.id = a.account_id
+      where d.state = 'waiting' order by d.requested_at asc limit 200`,
+  );
+  const ids = items.map((i) => i.a_id).filter(Boolean);
+  const reqs = ids.length ? await all(c, `select action_id, kind, state, scope from ov.action_requirements where action_id = any($1::uuid[]) order by kind`, [ids]) : [];
+  const roles = roleOf(s);
+  return items.map((i) => ({
+    id: i.id,
+    title: i.title,
+    summary: i.summary,
+    requestedAt: new Date(i.requested_at).toISOString(),
+    expiresAt: i.expires_at ? new Date(i.expires_at).toISOString() : null,
+    requestCount: i.request_count,
+    preview: {
+      text: String(i.preview?.text ?? ""),
+      title: i.preview?.title ?? null,
+      before: i.preview?.before ?? null,
+      after: i.preview?.after ?? null,
+      recipients: Array.isArray(i.preview?.recipients) ? i.preview.recipients : [],
+      attachments: Array.isArray(i.preview?.attachments) ? i.preview.attachments : [],
+      channel: String(i.preview?.channel ?? i.a_channel ?? ""),
+      account: i.preview?.account ?? i.a_account ?? null,
+    },
+    action: i.a_id ? { id: i.a_id, channel: i.a_channel, operation: i.a_operation, kind: i.a_kind, accountId: i.a_account, accountName: i.a_account_name, identity: i.a_identity } : null,
+    requirements: reqs
+      .filter((r) => r.action_id === i.a_id)
+      .map((r) => {
+        const kind = r.kind as RequirementKind;
+        return {
+          kind,
+          label: requirementLabel(kind),
+          state: r.state,
+          whoCanDecide: [...rolesWithAuthority(kind)],
+          youCanDecide: r.state === "open" && hasAuthority(roles, kind),
+          needsStepUp: kind === "purchase",
+          scope: {
+            account: r.scope?.accountId ?? "",
+            recipients: r.scope?.recipients ?? [],
+            attachments: (r.scope?.attachments ?? []).length,
+            liveTarget: r.scope?.liveTarget?.assetId ?? null,
+            amount: r.scope?.amount ?? null,
+          },
+        } satisfies RequirementView;
+      }),
+  }));
+}
+
+/** Paid proposals that cannot become a version until a person states a value (amount, currency, locations, schedule). */
+export async function proposalsNeedingValues(c: pg.PoolClient) {
+  const rows = await all(c, `select id, platform, account_id, needs, draft->'spec' as spec, draft->'evidence' as evidence, requested, created_at from ov.paid_proposals where state in ('draft', 'waiting') and cardinality(needs) > 0 order by created_at`);
+  return rows.map((r) => ({ id: r.id, platform: r.platform, accountId: r.account_id, needs: r.needs as string[], spec: r.spec, evidence: r.evidence, requested: r.requested, createdAt: new Date(r.created_at).toISOString() }));
+}
+
+export async function status(c: pg.PoolClient, now: Date) {
+  const pauses = await all(c, `select scope_kind, scope_id, paused, reason, changed_at, (select display_name from ov.users u where u.id = p.changed_by) as by from ov.pause_controls p where paused order by scope_kind, scope_id`);
+  const beats = await all(c, `select name, at, detail from ov.heartbeats`);
+  const controls = await all(c, `select control, enabled, changed_at, (select display_name from ov.users u where u.id = r.changed_by) as by from ov.review_controls r order by control`);
+  const pulse = await one(c, `select value, status, basis, rationale from ov.operating_choices where key = 'scheduler.pulse_interval_seconds' and superseded_at is null order by version desc limit 1`);
+  const openIncidents = await all(c, `select id, kind, scope, opened_at, detail from ov.incidents where closed_at is null order by opened_at`);
+  const beat = (n: string) => {
+    const b = beats.find((x) => x.name === n);
+    return b ? { at: new Date(b.at).toISOString(), ageSeconds: Math.round((now.getTime() - new Date(b.at).getTime()) / 1000) } : null;
+  };
+  return {
+    orgPaused: pauses.some((p) => p.scope_kind === "org"),
+    pauses: pauses.map((p) => ({ scopeKind: p.scope_kind, scopeId: p.scope_id, reason: p.reason, changedAt: new Date(p.changed_at).toISOString(), by: p.by })),
+    pulse: { last: beat("tick"), intervalSeconds: pulse ? Number(pulse.value) : null, basis: pulse?.status ?? null },
+    monitor: beat("monitor"),
+    reviewControls: controls.map((r) => ({ control: r.control as "review_a" | "review_b", enabled: r.enabled, changedAt: new Date(r.changed_at).toISOString(), by: r.by })),
+    openIncidents: openIncidents.map((i) => ({ id: i.id, kind: i.kind, scope: i.scope, openedAt: new Date(i.opened_at).toISOString(), detail: i.detail })),
+  };
+}
+
+export async function activity(c: pg.PoolClient, now: Date) {
+  const since = new Date(now.getTime() - 7 * DAY);
+  const delivered = await all(
+    c,
+    `select a.id, a.channel, a.kind, a.state, a.public_url, a.verified_at, a.evidence_class, w.family, w.angle, w.id as work_order_id, acc.display_name as account
+       from ov.actions a left join ov.work_orders w on w.id = a.work_order_id left join ov.accounts acc on acc.id = a.account_id
+      where a.state in ('verified', 'delivered_not_public') and a.verified_at > $1 order by a.verified_at desc limit 50`,
+    [since],
+  );
+  const pending = await all(c, `select a.id, a.channel, a.kind, a.state, a.submitted_at, a.state_reason from ov.actions a where a.state in ('submitted', 'uncertain', 'dispatching') order by a.updated_at desc limit 50`);
+  const notDelivered = await all(c, `select a.id, a.channel, a.kind, a.state, a.state_reason, a.updated_at from ov.actions a where a.state in ('failed', 'unverified') and a.updated_at > $1 order by a.updated_at desc limit 50`, [since]);
+  const missed = await all(c, `select m.stage, m.reason, m.in_review, m.created_at, o.family, o.angle from ov.missed_windows m join ov.opportunities o on o.id = m.opportunity_id where m.created_at > $1 order by m.created_at desc limit 30`, [since]);
+  const upcoming = await all(
+    c,
+    `select a.id, a.channel, a.kind, a.wake_at, w.family, w.angle, (a.payload ? 'followUpOf') as follow_up
+       from ov.actions a left join ov.work_orders w on w.id = a.work_order_id where a.state in ('scheduled', 'eligible', 'deferred') order by a.wake_at nulls last limit 50`,
+  );
+  const opportunities = await all(c, `select id, family, angle, products, channel, state, score_value, deadline, decision->>'reason' as reason from ov.opportunities where state in ('detected', 'scored', 'selected') order by score_value desc nulls last limit 20`);
+  const declined = await all(c, `select family, angle, decision->>'reason' as reason, updated_at from ov.opportunities where state = 'declined' and updated_at > $1 order by updated_at desc limit 20`, [since]);
+  const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
+  return {
+    delivered: delivered.map((d) => ({ id: d.id, channel: d.channel, kind: d.kind, state: d.state, url: d.public_url, verifiedAt: iso(d.verified_at), evidenceClass: d.evidence_class, family: d.family, angle: d.angle, workOrderId: d.work_order_id, account: d.account })),
+    pendingChecks: pending.map((p) => ({ id: p.id, channel: p.channel, kind: p.kind, state: p.state, submittedAt: iso(p.submitted_at), reason: p.state_reason })),
+    notDelivered: notDelivered.map((p) => ({ id: p.id, channel: p.channel, kind: p.kind, state: p.state, reason: p.state_reason, at: iso(p.updated_at) })),
+    missedOpportunities: missed.map((m) => ({ stage: m.stage, reason: m.reason, inReview: m.in_review, at: iso(m.created_at), family: m.family, angle: m.angle })),
+    upcoming: upcoming.map((u) => ({ id: u.id, channel: u.channel, kind: u.kind, at: iso(u.wake_at), family: u.family, angle: u.angle, followUp: u.follow_up })),
+    opportunities: opportunities.map((o) => ({ id: o.id, family: o.family, angle: o.angle, products: o.products, channel: o.channel, state: o.state, score: o.score_value === null ? null : Number(o.score_value), deadline: iso(o.deadline) })),
+    declined: declined.map((o) => ({ family: o.family, angle: o.angle, reason: o.reason, at: iso(o.updated_at) })),
+  };
+}
+
+export async function results(c: pg.PoolClient, now: Date) {
+  const day = await periodSummary(c, new Date(now.getTime() - DAY), now);
+  const week = await periodSummary(c, new Date(now.getTime() - 7 * DAY), now);
+  return { day, week };
+}
+
+export async function learning(c: pg.PoolClient) {
+  const lessons = await all(c, `select id, scope, statement, status, created_at, (select count(*)::int from ov.lesson_applications la where la.lesson_id = l.id) as applied from ov.lessons l order by created_at desc limit 30`);
+  const choices = await all(
+    c,
+    `select distinct on (key, scope) key, scope, version, value, unit, status, evidence_class, method, change_trigger, rationale, uncertainty, trial, created_at
+       from ov.operating_choices where superseded_at is null order by key, scope, version desc`,
+  );
+  const playbooks = await all(c, `select p.family, p.name, v.version, v.status, v.rollout_share, v.created_at from ov.playbook_versions v join ov.playbooks p on p.id = v.playbook_id where v.status in ('active', 'trial', 'rolled_back') order by v.created_at desc limit 30`);
+  const experiments = await all(c, `select id, hypothesis, state, decision_at, result from ov.experiments order by started_at desc nulls last limit 20`);
+  return {
+    lessons: lessons.map((l) => ({ id: l.id, scope: l.scope, statement: l.statement, status: l.status, applied: l.applied, at: new Date(l.created_at).toISOString() })),
+    operatingChoices: choices.map((x) => ({ key: x.key, scope: x.scope, version: x.version, value: x.value, unit: x.unit, status: x.status, evidenceClass: x.evidence_class, method: x.method, changeTrigger: x.change_trigger, rationale: x.rationale, uncertainty: x.uncertainty, trial: x.trial })),
+    playbooks: playbooks.map((p) => ({ family: p.family, name: p.name, version: p.version, status: p.status, rolloutShare: p.rollout_share === null ? null : Number(p.rollout_share), at: new Date(p.created_at).toISOString() })),
+    experiments: experiments.map((e) => ({ id: e.id, hypothesis: e.hypothesis, state: e.state, decisionAt: e.decision_at ? new Date(e.decision_at).toISOString() : null, result: e.result })),
+  };
+}
+
+/** Usage and cost by provider: provider reports apart from the app's own estimates; ad spend in its own category. */
+export async function costs(c: pg.PoolClient, now: Date) {
+  const since = new Date(now.getTime() - 30 * DAY);
+  const rows = await all(
+    c,
+    `select provider, category, basis, currency, sum(amount_minor)::bigint as amount, count(*) filter (where amount_minor is null)::int as unknown, count(*)::int as entries
+       from ov.costs where period_end > $1 group by 1, 2, 3, 4 order by category = 'ad_spend', provider, category`,
+    [since],
+  );
+  return {
+    since: since.toISOString(),
+    lines: rows.map((r) => ({ provider: r.provider, category: r.category, basis: r.basis as "provider_report" | "estimate", currency: r.currency, amountMinor: r.amount === null ? null : Number(r.amount), entriesWithUnknownAmount: r.unknown, entries: r.entries })),
+  };
+}
+
+export async function exceptions(c: pg.PoolClient) {
+  const rows = await all(c, `select id, kind, scope, summary, tried, if_no_answer, smallest_fix, created_at from ov.exceptions where state = 'open' order by created_at`);
+  return rows.map((e) => ({ id: e.id, kind: e.kind, scope: e.scope, summary: e.summary, tried: e.tried, ifNoAnswer: e.if_no_answer, smallestFix: e.smallest_fix, at: new Date(e.created_at).toISOString() }));
+}
+
+/** Accounts, their identity, grant, connection health and per-operation status. */
+export async function connections(c: pg.PoolClient) {
+  const accounts = await all(
+    c,
+    `select a.id, a.identity, a.channel, a.provider, a.display_name, a.external_id,
+            g.id as grant_id, g.operations, g.granted_at, g.expires_at, (select display_name from ov.users u where u.id = g.granted_by) as granted_by
+       from ov.accounts a left join ov.grants g on g.account_id = a.id and g.revoked_at is null order by a.identity, a.channel, a.display_name`,
+  );
+  const conns = await all(c, `select id, provider, identity, status, scopes, expires_at, last_checked_at, last_error from ov.connections order by provider, identity`);
+  const caps = await all(c, `select operation, account_id, status, last_check_at, fix, restriction from ov.capability_status order by operation, account_id`);
+  return {
+    accounts: accounts.map((a) => ({ id: a.id, identity: a.identity, channel: a.channel, provider: a.provider, name: a.display_name, externalId: a.external_id, grant: a.grant_id ? { id: a.grant_id, operations: a.operations as string[], grantedAt: new Date(a.granted_at).toISOString(), expiresAt: a.expires_at ? new Date(a.expires_at).toISOString() : null, by: a.granted_by } : null })),
+    connections: conns.map((x) => ({ id: x.id, provider: x.provider, identity: x.identity, status: x.status, scopes: x.scopes, expiresAt: x.expires_at ? new Date(x.expires_at).toISOString() : null, lastCheckedAt: x.last_checked_at ? new Date(x.last_checked_at).toISOString() : null, lastError: x.last_error })),
+    capabilities: caps.map((x) => ({ operation: x.operation, accountId: x.account_id, status: x.status, lastCheckAt: x.last_check_at ? new Date(x.last_check_at).toISOString() : null, fix: x.fix, restriction: x.restriction })),
+  };
+}
+
+/** Shared instructions with the playbooks each one affects, and the CMO directions in force. */
+export async function instructions(c: pg.PoolClient) {
+  const rows = await all(c, `select i.id, i.scope, i.text, i.active, i.created_at, u.display_name as by from ov.shared_instructions i left join ov.users u on u.id = i.created_by order by i.active desc, i.created_at desc limit 50`);
+  const playbooks = await all(c, `select family, name from ov.playbooks order by family, name`);
+  const affected = (scope: string) => (scope === "global" ? playbooks : scope.startsWith("family:") ? playbooks.filter((p) => p.family === scope.slice(7)) : []).map((p) => `${p.family} · ${p.name}`);
+  const directions = await all(c, `select d.id, d.text, d.status, d.created_at, u.display_name as by from ov.cmo_directions d left join ov.users u on u.id = d.created_by order by d.created_at desc limit 30`);
+  return {
+    shared: rows.map((r) => ({ id: r.id, scope: r.scope, text: r.text, active: r.active, at: new Date(r.created_at).toISOString(), by: r.by, affectedPlaybooks: affected(r.scope) })),
+    directions: directions.map((d) => ({ id: d.id, text: d.text, status: d.status, at: new Date(d.created_at).toISOString(), by: d.by })),
+  };
+}
+
+export async function priorities(c: pg.PoolClient) {
+  const p = await one(c, `select version, record, set_at, (select display_name from ov.users u where u.id = p.set_by) as by from ov.priorities p order by version desc limit 1`);
+  return p ? { version: p.version, record: p.record, setAt: new Date(p.set_at).toISOString(), by: p.by } : null;
+}
+
+export async function people(c: pg.PoolClient) {
+  const rows = await all(c, `select u.id, u.email, u.display_name, u.is_owner, u.active, u.mfa_enrolled, coalesce(array_agg(r.role order by r.role) filter (where r.role is not null), '{}') as roles from ov.users u left join ov.user_roles r on r.user_id = u.id group by u.id order by u.is_owner desc, u.display_name`);
+  return rows.map((u) => ({ id: u.id, email: u.email, name: u.display_name, isOwner: u.is_owner, active: u.active, mfaEnrolled: u.mfa_enrolled, roles: u.roles as string[] }));
+}
+
+export async function touches(c: pg.PoolClient, now: Date) {
+  return humanTouch(c, new Date(now.getTime() - 7 * DAY), now);
+}
+
+/** Inspect one campaign (work order): its evidence, assets, actions, receipts and results. */
+export async function workOrder(c: pg.PoolClient, id: string) {
+  const w = await one(c, `select * from ov.work_orders where id = $1`, [id]);
+  if (!w) return null;
+  const opp = w.opportunity_id ? await one(c, `select id, family, origin, angle, products, objective, score_value, components, decision, deadline from ov.opportunities where id = $1`, [w.opportunity_id]) : null;
+  const assets = await all(c, `select v.id, v.version, a.kind, a.channel, v.content, v.quality, v.quality_passed, v.claims, v.created_at from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = $1 order by v.created_at`, [id]);
+  const actions = await all(c, `select id, channel, operation, kind, state, state_reason, public_url, external_id, submitted_at, verified_at, evidence_class from ov.actions where work_order_id = $1 order by created_at`, [id]);
+  const receipts = actions.length ? await all(c, `select action_id, kind, evidence, external_id, evidence_class, observed_at from ov.receipts where action_id = any($1::uuid[]) order by observed_at`, [actions.map((a) => a.id)]) : [];
+  const visits = await all(c, `select v.destination_group, v.visitor_status, count(*) filter (where v.filter_reason is null)::int as n, count(*) filter (where v.filter_reason is null and v.qualified)::int as q from ov.visits v join ov.actions a on a.id = v.action_id where a.work_order_id = $1 group by 1, 2`, [id]);
+  return { workOrder: w, opportunity: opp, assets, actions, receipts, visits };
+}
+
+export async function decisionItem(c: pg.PoolClient, s: WebSession, id: string) {
+  const list = await decisionsWaiting(c, s);
+  const found = list.find((d) => d.id === id);
+  if (found) return { waiting: true as const, item: found, history: await decisionHistory(c, id) };
+  const row = await one(c, `select id, title, summary, state, preview, requested_at, resolved_at from ov.decision_items where id = $1`, [id]);
+  return row ? { waiting: false as const, row, history: await decisionHistory(c, id) } : null;
+}
+
+async function decisionHistory(c: pg.PoolClient, itemId: string) {
+  const rows = await all(c, `select d.verdict, d.covers, d.step_up, d.decided_at, d.note, u.display_name as by from ov.approval_decisions d join ov.users u on u.id = d.decider_user_id where d.decision_item_id = $1 order by d.decided_at`, [itemId]);
+  return rows.map((r) => ({ verdict: r.verdict, kinds: (r.covers as Array<{ kind: string }>).map((x) => x.kind), stepUp: r.step_up, at: new Date(r.decided_at).toISOString(), note: r.note, by: r.by }));
+}

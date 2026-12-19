@@ -26,6 +26,70 @@ async function visitsBlock(c: pg.PoolClient, start: Date, end: Date): Promise<Re
   return { status: "measured", byDestination: out };
 }
 
+/** The period summary shared by the daily report, the weekly review and the dashboard. */
+export async function periodSummary(c: pg.PoolClient, start: Date, end: Date) {
+  return common(c, start, end);
+}
+
+/**
+ * How much the system needed people (brief section 8): human decisions, manual steps per delivered campaign, time
+ * waiting for a person, work diverted to staff, automatic recovery rate, cost per verified outcome and the recurring
+ * reasons for intervention. Purchase and ad approvals are counted apart from reviews and speaking pitches.
+ */
+export async function humanTouch(c: pg.PoolClient, start: Date, end: Date) {
+  const byKind = await all(
+    c,
+    `select x.kind, count(distinct d.id)::int n from ov.approval_decisions d cross join lateral jsonb_array_elements(d.covers) e cross join lateral (select e->>'kind' as kind) x
+      where d.decided_at > $1 and d.decided_at <= $2 group by 1`,
+    [start, end],
+  );
+  const decisions = (await one(c, `select count(*)::int n from ov.approval_decisions where decided_at > $1 and decided_at <= $2`, [start, end]))!.n;
+  const kinds = Object.fromEntries(byKind.map((r) => [r.kind, r.n])) as Record<string, number>;
+  const waits = (await one(
+    c,
+    `select count(*)::int n, percentile_cont(0.5) within group (order by extract(epoch from resolved_at - requested_at)) as median_s,
+            max(extract(epoch from resolved_at - requested_at)) as max_s
+       from ov.decision_items where resolved_at > $1 and resolved_at <= $2 and state in ('approved', 'rejected', 'sent')`,
+    [start, end],
+  ))!;
+  const oldest = await one(c, `select extract(epoch from ($1::timestamptz - min(requested_at)))::float as s, count(*)::int n from ov.decision_items where state = 'waiting'`, [end]);
+  const delivered = (await one(c, `select count(*)::int n from ov.actions where state in ('verified', 'delivered_not_public') and verified_at > $1 and verified_at <= $2`, [start, end]))!.n;
+  const assisted = (await one(c, `select count(*)::int n from ov.actions where evidence_class = 'assisted' and updated_at > $1 and updated_at <= $2`, [start, end]))!.n;
+  const diverted = (await one(c, `select count(*)::int n from ov.conversations where routed_to is not null and coalesce(last_inbound_at, created_at) > $1 and coalesce(last_inbound_at, created_at) <= $2`, [start, end]))?.n ?? 0;
+  const jobs = (await one(
+    c,
+    `select count(*) filter (where attempts > 1 and state = 'succeeded')::int recovered,
+            count(*) filter (where attempts > 1 or state = 'failed')::int troubled,
+            count(*) filter (where state = 'failed')::int failed
+       from ov.jobs where updated_at > $1 and updated_at <= $2`,
+    [start, end],
+  ))!;
+  const cost = (await one(
+    c,
+    `select sum(amount_minor) filter (where category <> 'ad_spend')::bigint as known, count(*) filter (where amount_minor is null and category <> 'ad_spend')::int unknown
+       from ov.costs where period_end > $1 and period_end <= $2`,
+    [start, end],
+  ))!;
+  const reasons = await all(c, `select kind, count(*)::int n from ov.exceptions where created_at > $1 and created_at <= $2 group by kind order by 2 desc limit 5`, [start, end]);
+  const known = cost.known === null ? null : Number(cost.known);
+  return {
+    decisions: {
+      total: decisions,
+      reviews: (kinds.review_a ?? 0) + (kinds.review_b ?? 0),
+      speakingPitches: kinds.rule_c ?? 0,
+      purchasesAndAds: kinds.purchase ?? 0,
+      other: Object.entries(kinds).filter(([k]) => k.startsWith("exception:")).reduce((s, [, n]) => s + n, 0),
+    },
+    manualStepsPerDeliveredCampaign: delivered ? (decisions + assisted) / delivered : null,
+    assistedSteps: assisted,
+    waitingForAPerson: { resolved: waits.n, medianSeconds: waits.median_s === null ? null : Number(waits.median_s), maxSeconds: waits.max_s === null ? null : Number(waits.max_s), waitingNow: oldest?.n ?? 0, oldestWaitingSeconds: oldest?.s ?? null },
+    divertedToStaff: diverted,
+    automaticRecovery: { recovered: jobs.recovered, troubled: jobs.troubled, failed: jobs.failed, rate: jobs.troubled ? jobs.recovered / jobs.troubled : null },
+    costPerVerifiedOutcome: { amountMinor: delivered && known !== null ? Math.round(known / delivered) : null, verifiedOutcomes: delivered, entriesWithUnknownAmount: cost.unknown, note: "operating cost only; ad spend is reported apart" },
+    recurringReasons: reasons,
+  };
+}
+
 async function common(c: pg.PoolClient, start: Date, end: Date) {
   const findings = (await one(c, `select count(*)::int n from ov.findings where created_at > $1 and created_at <= $2`, [start, end]))!.n;
   const opps = await all(c, `select state, count(*)::int n from ov.opportunities where updated_at > $1 and updated_at <= $2 group by state`, [start, end]);
@@ -109,9 +173,8 @@ export const reportWeeklyHandler: Handler = async (ctx) => {
     );
     const missed = await all(c, `select stage, count(*)::int n from ov.missed_windows where created_at > $1 and created_at <= $2 group by stage`, [start, now]);
     const active = await all(c, `select id, statement, scope, (select count(*)::int from ov.lesson_applications la where la.lesson_id = l.id) as applied from ov.lessons l where status = 'active' order by created_at desc limit 20`);
-    const touches = (await one(c, `select count(*)::int n from ov.approval_decisions where decided_at > $1 and decided_at <= $2`, [start, now]))!.n;
     const next = await all(c, `select family, angle, products, deadline, score from ov.opportunities where state in ('detected', 'scored') order by score desc nulls last limit 10`);
-    const review = { ...body, allocation, missedWindows: missed, activeLessons: active, humanTouches: { decisions: touches, perDeliveredCampaign: body.delivered.count ? touches / body.delivered.count : null }, next };
+    const review = { ...body, allocation, missedWindows: missed, activeLessons: active, humanTouches: await humanTouch(c, start, now), next };
     const r = await store(c, "weekly", start, now, review, true, summaryText("weekly", body));
     return { kind: "done" as const, result: { report: r?.id ?? null } };
   });
