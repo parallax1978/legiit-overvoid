@@ -17,6 +17,14 @@
  * Blog API (apiHost, default blog.emulator.local; base path "/"): bearer tokens with scopes, Idempotency-Key replay,
  * If-Match revisions, revisions list, rollback, lookups by public URL or external reference. Error shape
  * {error:{code,message}}.
+ *
+ * Catalog feed (catalogHost, default catalog.emulator.local; base path "/"; docs/contracts/catalog-feed.md, the
+ * reference implementation): read-only GET /programme and GET /services with bearer tokens scoped catalog:read,
+ * keyset paging ordered by (updatedAt, id) with a server maximum of CATALOG_MAX_PAGE_SIZE records per page,
+ * `updatedSince` (strictly later), serverTime from the emulator clock, and removals returned as records (active false,
+ * seller.verifiedSeller false). Stamps are monotonic: a change made after a response always carries an updatedAt
+ * later than that response's serverTime, even with a frozen test clock. A seeded active service also gets its public
+ * page on the site; deactivating it removes the page.
  */
 import { createHash } from "node:crypto";
 import { bearer, json, type EmulatedRequest, type EmulatedResponse } from "./router";
@@ -62,9 +70,38 @@ export interface LegiitBlogPost {
   creator: string;
 }
 
+/** Seller as the catalog feed reports it (docs/contracts/catalog-feed.md). */
+export interface LegiitCatalogSeller {
+  id: string;
+  username: string;
+  verifiedSeller: boolean;
+  refCode: string | null;
+  contact: { email: string; consent: "seller_updates" } | null;
+  audiences: Array<{ url: string; platform: string; followers: number | null }>;
+}
+/** Service record of the catalog feed; the seller is referenced by id and joined when served. */
+export interface LegiitCatalogService {
+  id: string;
+  url: string;
+  title: string;
+  category: string | null;
+  active: boolean;
+  updatedAt: string;
+  sellerId: string;
+}
+export interface LegiitProgramme {
+  version: string;
+  updatedAt: string;
+  link: { param: string } | null;
+  terms: { summary: string; url: string };
+}
+/** The emulator's documented maximum page size for GET /services (small, so tests exercise paging). */
+export const CATALOG_MAX_PAGE_SIZE = 2;
+
 export interface LegiitEmulator {
   host: string;
   apiHost: string;
+  catalogHost: string;
   publicOrigin: string;
   handle: (req: EmulatedRequest) => EmulatedResponse;
   categories: Map<string, LegiitCategory>;
@@ -83,6 +120,21 @@ export interface LegiitEmulator {
   addService(s: Omit<LegiitService, "priceUsd"> & { priceUsd?: number }): LegiitService;
   /** A post that already exists on the blog (published, legacy author). */
   seedPost(p: { slug: string; title: string; body: string; publishedAt?: string; categories?: string[] }): LegiitBlogPost;
+  /** Bearer token -> scopes for the catalog feed (catalog:read). */
+  catalogTokens: Map<string, string[]>;
+  catalogServices: Map<string, LegiitCatalogService>;
+  catalogSellers: Map<string, LegiitCatalogSeller>;
+  programme: LegiitProgramme;
+  /** A live service in the catalog. The seller is matched by id or username and created when new (verified by default). */
+  seedService(s: { id?: string; slug?: string; title: string; category?: string | null; active?: boolean; url?: string; seller: Partial<LegiitCatalogSeller> & { username: string } }): LegiitCatalogService;
+  /** Replace programme fields; a new version is set by the caller. updatedAt defaults to the emulator clock. */
+  setProgramme(p: Partial<LegiitProgramme>): LegiitProgramme;
+  /** Change a service record (stamps updatedAt). */
+  updateService(id: string, patch: Partial<Omit<LegiitCatalogService, "id" | "updatedAt" | "sellerId">>): LegiitCatalogService;
+  /** Change a seller (stamps updatedAt on each of their services, so an incremental reader sees it). */
+  updateSeller(id: string, patch: Partial<Omit<LegiitCatalogSeller, "id">>): LegiitCatalogSeller;
+  deactivateService(id: string): LegiitCatalogService;
+  unverifySeller(id: string): LegiitCatalogSeller;
 }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -110,9 +162,10 @@ export function renderMarkdown(md: string): string {
     .join("\n");
 }
 
-export function createLegiitEmulator(opts: { now: () => Date; host?: string; apiHost?: string; publicOrigin?: string }): LegiitEmulator {
+export function createLegiitEmulator(opts: { now: () => Date; host?: string; apiHost?: string; catalogHost?: string; publicOrigin?: string }): LegiitEmulator {
   const host = opts.host ?? "legiit.emulator.local";
   const apiHost = opts.apiHost ?? "blog.emulator.local";
+  const catalogHost = opts.catalogHost ?? "catalog.emulator.local";
   const origin = (opts.publicOrigin ?? "https://legiit.com").replace(/\/+$/, "");
   const categories = new Map<string, LegiitCategory>();
   const services: LegiitService[] = [];
@@ -123,9 +176,46 @@ export function createLegiitEmulator(opts: { now: () => Date; host?: string; api
   let postSeq = 1000;
   let revSeq = 1;
   const nextRev = () => `rev-${revSeq++}`;
+  const catalogTokens = new Map<string, string[]>();
+  const catalogServices = new Map<string, LegiitCatalogService>();
+  const catalogSellers = new Map<string, LegiitCatalogSeller>();
+  /** Public site pages of catalog services (service id -> the site's record), present while the service is active. */
+  const catalogPages = new Map<string, LegiitService>();
+  let serviceSeq = 1000;
+  let sellerSeq = 100;
+  let lastServed = 0;
+  /** Monotonic change stamp: later than every serverTime already returned. */
+  const changeStamp = () => new Date(Math.max(opts.now().getTime(), lastServed + 1)).toISOString();
+  const slugify = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 120);
+  const sitePath = (url: string) => {
+    if (!url.startsWith(`${origin}/`)) return null;
+    const m = /^\/([^/]+)\/([^/?#]+)$/.exec(url.slice(origin.length));
+    return m ? { user: m[1]!, slug: m[2]! } : null;
+  };
+  /** Keep the public service page in step with the catalog record (only for URLs of the form origin/<user>/<slug>). */
+  const syncPage = (svc: LegiitCatalogService) => {
+    const cur = catalogPages.get(svc.id);
+    if (cur) {
+      const i = services.indexOf(cur);
+      if (i >= 0) services.splice(i, 1);
+      catalogPages.delete(svc.id);
+    }
+    const at = sitePath(svc.url);
+    if (!svc.active || !at) return;
+    const rec: LegiitService = { user: at.user, slug: at.slug, title: svc.title, category: svc.category ? slugify(svc.category) : "", subcategory: null, priceUsd: 25 };
+    services.push(rec);
+    catalogPages.set(svc.id, rec);
+  };
+  const sellerOf = (id: string) => {
+    const seller = catalogSellers.get(id) ?? [...catalogSellers.values()].find((x) => x.username === id);
+    if (!seller) throw new Error(`no catalog seller ${id}`);
+    return seller;
+  };
+  const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 
   const emu: LegiitEmulator = {
-    host, apiHost, publicOrigin: origin, categories, services, posts, blogTokens, hiddenPosts,
+    host, apiHost, catalogHost, publicOrigin: origin, categories, services, posts, blogTokens, hiddenPosts, catalogTokens, catalogServices, catalogSellers,
+    programme: { version: "2026-12-01", updatedAt: opts.now().toISOString(), link: { param: "ref" }, terms: { summary: "Emulator programme: existing sellers and affiliates earn a commission when a buyer they refer orders.", url: `${origin}/affiliates` } },
     robotsTxt: "User-agent: *\nDisallow: /private/\n",
     generatedAt: opts.now(),
     lastmods: new Map(),
@@ -145,7 +235,41 @@ export function createLegiitEmulator(opts: { now: () => Date; host?: string; api
       posts.set(post.id, post);
       return post;
     },
-    handle: (req) => (req.url.host === apiHost ? api(req) : site(req)),
+    seedService(s) {
+      const want = s.seller;
+      let seller = [...catalogSellers.values()].find((x) => (want.id && x.id === want.id) || x.username === want.username);
+      if (seller) Object.assign(seller, defined({ ...want, id: undefined }));
+      else {
+        seller = { id: want.id ?? `usr-${sellerSeq++}`, username: want.username, verifiedSeller: want.verifiedSeller ?? true, refCode: want.refCode ?? null, contact: want.contact ?? null, audiences: want.audiences ?? [] };
+        catalogSellers.set(seller.id, seller);
+      }
+      const id = s.id ?? `svc-${serviceSeq++}`;
+      const svc: LegiitCatalogService = { id, url: s.url ?? `${origin}/${seller.username}/${s.slug ?? slugify(s.title)}`, title: s.title, category: s.category ?? null, active: s.active ?? true, updatedAt: changeStamp(), sellerId: seller.id };
+      catalogServices.set(id, svc);
+      syncPage(svc);
+      return svc;
+    },
+    setProgramme(p) {
+      emu.programme = { ...emu.programme, updatedAt: opts.now().toISOString(), ...defined(p) };
+      return emu.programme;
+    },
+    updateService(id, patch) {
+      const svc = catalogServices.get(id);
+      if (!svc) throw new Error(`no catalog service ${id}`);
+      Object.assign(svc, defined(patch), { updatedAt: changeStamp() });
+      syncPage(svc);
+      return svc;
+    },
+    updateSeller(id, patch) {
+      const seller = sellerOf(id);
+      Object.assign(seller, defined(patch));
+      const at = changeStamp();
+      for (const svc of catalogServices.values()) if (svc.sellerId === seller.id) svc.updatedAt = at;
+      return seller;
+    },
+    deactivateService: (id) => emu.updateService(id, { active: false }),
+    unverifySeller: (id) => emu.updateSeller(id, { verifiedSeller: false }),
+    handle: (req) => (req.url.host === apiHost ? api(req) : req.url.host === catalogHost ? catalogApi(req) : site(req)),
   };
 
   const postUrl = (p: LegiitBlogPost) => `${origin}/blog/${p.slug}`;
@@ -413,6 +537,59 @@ ${kids.map((k) => `<sitemap><loc>${origin}/${k}</loc><lastmod>${stamp}</lastmod>
       return json(200, { post: view(p) }, etag(p));
     }
     return apiError(404, "not_found", `no route ${req.method} ${path}`);
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Catalog feed (contract, read-only)
+  const serviceView = (svc: LegiitCatalogService) => {
+    const seller = catalogSellers.get(svc.sellerId)!;
+    return {
+      id: svc.id, url: svc.url, title: svc.title, category: svc.category, active: svc.active, updatedAt: svc.updatedAt,
+      seller: { id: seller.id, username: seller.username, verifiedSeller: seller.verifiedSeller, refCode: seller.refCode, contact: seller.contact ? { ...seller.contact } : null, audiences: seller.audiences.map((a) => ({ ...a })) },
+    };
+  };
+  const after = (a: { updatedAt: string; id: string }, b: { u: string; i: string }) => {
+    const d = Date.parse(a.updatedAt) - Date.parse(b.u);
+    return d > 0 || (d === 0 && a.id > b.i);
+  };
+  const encodeCursor = (c: { u: string; i: string; s: string | null }) => Buffer.from(JSON.stringify(c)).toString("base64url");
+  const decodeCursor = (raw: string): { u: string; i: string; s: string | null } | null => {
+    try {
+      const c = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+      return c && typeof c.u === "string" && typeof c.i === "string" && Number.isFinite(Date.parse(c.u)) ? { u: c.u, i: c.i, s: typeof c.s === "string" ? c.s : null } : null;
+    } catch {
+      return null;
+    }
+  };
+
+  function catalogApi(req: EmulatedRequest): EmulatedResponse {
+    const token = bearer(req);
+    const scopes = token ? catalogTokens.get(token) : undefined;
+    if (!scopes) return apiError(401, "unauthorized", "missing, invalid or expired token", {}, { "www-authenticate": 'Bearer realm="legiit-catalog"' });
+    if (!scopes.includes("catalog:read")) return apiError(403, "insufficient_scope", "token lacks catalog:read");
+    if (req.method !== "GET") return apiError(405, "method_not_allowed", "the catalog feed is read-only", {}, { allow: "GET" });
+    const path = req.url.pathname.replace(/\/+$/, "");
+    if (path === "/programme") return json(200, { programme: { ...emu.programme, link: emu.programme.link ? { ...emu.programme.link } : null, terms: { ...emu.programme.terms } } });
+    if (path !== "/services") return apiError(404, "not_found", `no route ${req.method} ${path}`);
+    const q = req.url.searchParams;
+    const since = q.get("updatedSince");
+    if (since !== null && !Number.isFinite(Date.parse(since))) return apiError(400, "invalid_request", "updatedSince must be an RFC 3339 time");
+    const limitRaw = q.get("limit");
+    if (limitRaw !== null && (!/^\d+$/.test(limitRaw) || Number(limitRaw) < 1)) return apiError(400, "invalid_request", "limit must be a positive integer");
+    const size = Math.min(limitRaw === null ? CATALOG_MAX_PAGE_SIZE : Number(limitRaw), CATALOG_MAX_PAGE_SIZE);
+    const rawCursor = q.get("cursor");
+    const cur = rawCursor === null ? null : decodeCursor(rawCursor);
+    if (rawCursor !== null && (!cur || cur.s !== since)) return apiError(400, "invalid_cursor", "unknown or expired cursor; restart the pass from updatedSince");
+    const servedAt = Math.max(opts.now().getTime(), lastServed);
+    lastServed = servedAt;
+    const rows = [...catalogServices.values()]
+      .filter((svc) => (since === null ? svc.active : Date.parse(svc.updatedAt) > Date.parse(since)))
+      .filter((svc) => !cur || after(svc, cur))
+      .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const pageRows = rows.slice(0, size);
+    const last = pageRows[pageRows.length - 1];
+    const nextCursor = rows.length > size && last ? encodeCursor({ u: last.updatedAt, i: last.id, s: since }) : null;
+    return json(200, { services: pageRows.map(serviceView), nextCursor, serverTime: new Date(servedAt).toISOString() });
   }
 
   return emu;

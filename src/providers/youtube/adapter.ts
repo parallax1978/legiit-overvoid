@@ -808,6 +808,11 @@ async function searchRead(ctx: ProviderContext, token: string, input: { cursor: 
       channelTitle: sn.channelTitle ?? h.snippet?.channelTitle ?? ch?.snippet?.title ?? null,
       subscribers: ch?.statistics?.hiddenSubscriberCount ? null : count(ch?.statistics?.subscriberCount),
       channelRecentViews: recent.has(cid) ? recent.get(cid)!.filter((x) => x !== id).map(viewsOf).filter((n): n is number => n !== null) : [],
+      // The channel's own words and declared location (channels.list snippet.description and snippet.country, both
+      // documented): a creator's audience and any business address are read from what the creator published.
+      channelDescription: typeof ch?.snippet?.description === "string" ? ch.snippet.description.slice(0, 2000) : null,
+      channelCountry: typeof ch?.snippet?.country === "string" && /^[A-Z]{2}$/.test(ch.snippet.country) ? ch.snippet.country : null,
+      channelUrl: cid ? (typeof ch?.snippet?.customUrl === "string" && /^@[\w.-]+$/.test(ch.snippet.customUrl) ? `https://www.youtube.com/${ch.snippet.customUrl}` : `https://www.youtube.com/channel/${cid}`) : null,
       topic: null,
       liveBroadcastContent: h.snippet?.liveBroadcastContent ?? null,
     };

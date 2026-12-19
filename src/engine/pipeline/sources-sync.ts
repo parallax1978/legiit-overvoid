@@ -15,7 +15,7 @@ import { allFamilies } from "../../families/registry";
 import { USABLE_CAPABILITY } from "./context";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
 
-const QUERY_KINDS = new Set(["x.search", "bluesky.search", "reddit.search"]);
+const QUERY_KINDS = new Set(["x.search", "bluesky.search", "reddit.search", "youtube.outliers", "youtube.creators"]);
 
 /** Buyer-intent listening queries from verified directory categories and staff-added queries. */
 export async function listeningQueries(c: pg.PoolClient): Promise<string[]> {

@@ -182,7 +182,10 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
   // Linked work whose product had no healthy page when it was found takes one once a page heals, else it waits.
   const awaiting = !spec.linkFree && !opp.destination_url && Array.isArray(opp.meta?.awaitingDestination) ? (opp.meta.awaitingDestination as Product[]) : null;
   if (awaiting) {
-    const healed = destinationFor(ctx, awaiting, (opp.meta?.service as string | undefined) ?? null);
+    // Work that names one exact page (a seller's own service page with their parameter) takes only that page once it
+    // renders healthy, never another page of the product.
+    const exact = typeof opp.meta?.exactDestination === "string" ? opp.meta.exactDestination : null;
+    const healed = exact ? (ctx.destinations.find((d) => d.url === exact)?.url ?? null) : destinationFor(ctx, awaiting, (opp.meta?.service as string | undefined) ?? null);
     if (!healed) return [];
     opp = { ...opp, destination_url: healed };
   }

@@ -1,0 +1,40 @@
+/**
+ * A deployment's directory starts from each product's own page, unrendered, so the first destination check renders
+ * them before any work links to them (plan section 5, first hour). Tests and simulations build their own worlds.
+ */
+import { afterAll, describe, expect, it } from "vitest";
+import { freshDb, type TestDb } from "../support/db";
+import { bootstrap, DIRECTORY_SEED } from "../../src/db/bootstrap";
+import { TEST_HOST } from "../support/harness";
+
+const dbs: TestDb[] = [];
+afterAll(async () => {
+  for (const t of dbs) await t.drop();
+});
+
+async function installed(env: "staging" | "test") {
+  const t = await freshDb();
+  dbs.push(t);
+  const c = await t.su.connect();
+  try {
+    await bootstrap(c, { env, projectRef: t.name, host: TEST_HOST, now: new Date("2027-01-04T12:00:00Z") });
+    await bootstrap(c, { env, projectRef: t.name, host: TEST_HOST, now: new Date("2027-01-04T12:00:00Z") });
+  } finally {
+    c.release();
+  }
+  return (await t.su.query(`select url, product, destination_class, destination_group, status from ov.destinations order by url`)).rows;
+}
+
+describe("directory seed", () => {
+  it("a deployment registers each product's own page once, unrendered, seller-only pages as seller-only", async () => {
+    const rows = await installed("staging");
+    expect(rows).toHaveLength(DIRECTORY_SEED.length);
+    expect(rows.every((r) => r.status === "unknown")).toBe(true);
+    expect(rows.find((r) => r.url === "https://legiitleads.com")).toMatchObject({ product: "legiit_leads", destination_group: "legiit_leads", destination_class: "buyer" });
+    expect(rows.find((r) => r.url === "https://legiit.com/seller-plus")).toMatchObject({ product: "seller_plus", destination_class: "seller_only" });
+    expect(rows.filter((r) => r.destination_class === "buyer").map((r) => r.product).sort()).toEqual(["command_center", "courses", "legiit_leads", "marketplace"]);
+  });
+  it("a test install starts with an empty directory", async () => {
+    expect(await installed("test")).toEqual([]);
+  });
+});

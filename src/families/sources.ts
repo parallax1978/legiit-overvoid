@@ -4,7 +4,7 @@
  * read Overvoid's own tables. Every rule that decides "far above", "losing" or "recurring" is relative to the
  * source's own baseline (its median and spread, or a significance test on its own counts), never a preset number.
  */
-import { evaluateContact } from "../core/policy/contact-eligibility";
+import { evaluateContact, firstPartyEligibility } from "../core/policy/contact-eligibility";
 import { findRecruitmentWording } from "../core/policy/seller-rule";
 import type pg from "pg";
 import type { DiscoveryItem } from "../providers/types";
@@ -104,8 +104,16 @@ export const PRESS_REQUESTS: SourceKindDef = {
 
 // ------------------------------------------------------------------------------------------------
 // Structured readings (code)
+/**
+ * A listening query in YouTube's own search syntax: search.list documents "|" as its OR operator (and "-" for NOT);
+ * quoted phrases are kept as written.
+ */
+export function youtubeQuery(q: unknown): string {
+  return String(q ?? "").replace(/\s+OR\s+/g, "|").trim();
+}
+
 export const YOUTUBE_OUTLIERS: SourceKindDef = {
-  id: "youtube.outliers", operation: "youtube.search.list", needsAccount: true, extraction: "code", params: (s) => ({ query: s.config.query }),
+  id: "youtube.outliers", operation: "youtube.search.list", needsAccount: true, extraction: "code", params: (s) => ({ query: youtubeQuery(s.config.query) }),
   toFindings: (items, src) =>
     items.flatMap((it) => {
       if (isSponsored(it)) return []; // a sponsored spike is not organic demand
@@ -115,6 +123,89 @@ export const YOUTUBE_OUTLIERS: SourceKindDef = {
       const o = robustOutlier(views, own);
       if (!o.outlier) return [];
       return [f({ kind: "outlier", summary: `${it.text.slice(0, 120)} (${o.ratio.toFixed(1)}× its channel's median)`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: Math.min(1, 0.6 + Math.min(0.3, Math.log10(o.ratio) / 3)), freshHours: 72, baseline: { channelMedian: median(own), n: own.length }, meta: { channel: it.meta?.channelId, channelTitle: it.meta?.channelTitle, subscribers: it.meta?.subscribers ?? null, buyerIntent: it.meta?.buyerIntent ?? "unknown", topic: it.meta?.topic ?? null }, dedupeKey: `${src.id}:${it.externalId}` })];
+    }),
+};
+
+/**
+ * Family 19: creators whose videos answer the buyer questions Legiit listens for. A creator is judged on four things
+ * together, each from their own published words and numbers, never on size (OD-21):
+ * - overlap: the buyer audiences their channel and video name, quoted (audienceOverlap); none quoted is a poor fit
+ *   however large the channel is;
+ * - fit: whether the video speaks to people buying or hiring. What it teaches is carried into the opportunity's
+ *   angle, so a channel that teaches people to start freelancing or selling is retired at the intake seller gate;
+ * - quality: how the video did against the creator's own recent uploads (not against other channels), with the
+ *   number of uploads that baseline rests on;
+ * - cost: what the creator says about paid work. The pitch proposes an unpaid mention and commits nothing; a creator
+ *   who says they accept paid sponsorships only is not sent an unpaid request (any fee they quote later is held and
+ *   opens its own proposal).
+ * The address is the business address the creator published in their channel description; whether a first message
+ * may go to it follows the verified rules for the location the page or the channel declares (contact-eligibility).
+ */
+const BUYER_PROBLEM = /\b(?:hir(?:e|ing)|outsourc\w*|(?:choos|pick|vet)(?:e|ing)?\s+(?:a|an|the right)\s+\w+|(?:buy|order)(?:ing)?\s+(?:\w+\s+){0,2}services?|what\s+(?:to|should\s+you)\s+(?:pay|expect)|before\s+you\s+(?:hire|buy|pay))\b/i;
+const PAID_ONLY = /\b(?:paid|sponsored)\s+(?:collaborations?|partnerships?|sponsorships?|integrations?|work)\s+only\b|\bonly\s+(?:accept|do|take)\s+(?:paid|sponsored)\b|\bno\s+(?:unpaid|free)\s+(?:collab\w*|promotions?|mentions?|features?)\b/i;
+const RATE = /(?:\$|usd\s?)(\d[\d,]*)(?:\.\d{2})?[^.\n]{0,60}\b(?:sponsor\w*|integration|mention|dedicated|per video)\b|\b(?:sponsor\w*|integration|mention|dedicated)\b[^.\n]{0,60}(?:\$|usd\s?)(\d[\d,]*)/i;
+const EMAIL_IN_TEXT = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+
+/** The four judgements for one creator, as stored on the finding (exported for tests). */
+export function judgeCreator(it: DiscoveryItem): {
+  overlap: { terms: string[]; quote: string };
+  fit: "buyer_problem" | "unclear";
+  quality: { ratio: number | null; n: number; median: number | null; evidenceStrength: number; basis: string };
+  cost: { paidOnly: boolean; publishedRate: { amountMinor: number; currency: string; quote: string } | null; component: number };
+  audienceRelevance: number;
+  risk: number;
+} {
+  const desc = String(it.meta?.channelDescription ?? "");
+  const overlap = audienceOverlap(`${it.text}\n${desc}`);
+  const fit = BUYER_PROBLEM.test(it.text) ? "buyer_problem" : "unclear";
+  const own = ((it.meta?.channelRecentViews as number[] | undefined) ?? []).filter((n) => Number.isFinite(n));
+  const views = Number(it.metrics?.views ?? NaN);
+  const med = own.length ? median(own) : null;
+  const ratio = Number.isFinite(views) && med && med > 0 ? views / med : null;
+  // Against the creator's own uploads only: at least three to form a baseline (the same floor robustOutlier uses).
+  const evidenceStrength = own.length < 3 || ratio === null ? 0.45 : ratio >= 1 ? Math.min(0.85, 0.6 + Math.log10(ratio) / 4) : ratio >= 0.5 ? 0.5 : 0.35;
+  const basis = own.length < 3 || ratio === null ? `fewer than three recent uploads with views (${own.length}): a limited, labelled trial` : `${ratio.toFixed(2)}× the median of the creator's last ${own.length} uploads`;
+  const rate = RATE.exec(desc);
+  const paidOnly = PAID_ONLY.test(desc);
+  const publishedRate = rate ? { amountMinor: Math.round(Number((rate[1] ?? rate[2]!).replace(/,/g, "")) * 100), currency: "USD", quote: rate[0].slice(0, 160) } : null;
+  // Relevance follows the quoted overlap and the fit; with no buyer audience quoted it is low whatever the size.
+  const audienceRelevance = overlap.terms.length === 0 ? 0.2 : fit === "buyer_problem" ? Math.min(0.9, 0.6 + 0.1 * overlap.terms.length) : 0.55;
+  // An unpaid request to someone who says they take paid work only is unwelcome: it is not sent (risk above the bar).
+  const risk = paidOnly ? 0.7 : 0.1;
+  return { overlap, fit, quality: { ratio, n: own.length, median: med, evidenceStrength, basis }, cost: { paidOnly, publishedRate, component: paidOnly ? 1 : publishedRate ? 0.5 : 0.2 }, audienceRelevance, risk };
+}
+
+export const YOUTUBE_CREATORS: SourceKindDef = {
+  id: "youtube.creators", operation: "youtube.search.list", needsAccount: true, extraction: "code", params: (s) => ({ query: youtubeQuery(s.config.query) }),
+  toFindings: (items, src) =>
+    items.flatMap((it) => {
+      const channel = typeof it.meta?.channelId === "string" ? it.meta.channelId : null;
+      if (!channel || isSponsored(it)) return []; // a sponsored video says little about the creator's own audience
+      const desc = String(it.meta?.channelDescription ?? "");
+      const address = EMAIL_IN_TEXT.exec(desc)?.[0]?.toLowerCase() ?? null;
+      const channelUrl = String(it.meta?.channelUrl ?? `https://www.youtube.com/channel/${channel}`);
+      const declared = typeof it.meta?.channelCountry === "string" ? { country: it.meta.channelCountry, basis: `the channel's declared country (YouTube channel snippet.country: ${it.meta.channelCountry})` } : null;
+      const eligibility = address ? evaluateContact({ address, pageUrl: channelUrl, pageText: desc, relevantToRecipientsWork: true, declaredCountry: declared }) : null;
+      const j = judgeCreator(it);
+      const title = it.text.split("\n")[0]!.slice(0, 160);
+      const name = String(it.meta?.channelTitle ?? channel);
+      return [
+        f({
+          kind: "creator_candidate",
+          summary: `${name}: "${title}" (${j.overlap.terms.length ? `audience: ${j.overlap.terms.join(", ")}` : "no buyer audience quoted"}; ${j.quality.basis})`,
+          quote: (j.overlap.quote || desc.slice(0, 240) || title).slice(0, 300),
+          url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: j.quality.evidenceStrength, freshHours: 24 * 14,
+          baseline: { channelMedian: j.quality.median, n: j.quality.n },
+          meta: {
+            channel, channelTitle: name, channelUrl, title: name, videoTitle: title, channelExcerpt: desc.slice(0, 300), subscribers: it.meta?.subscribers ?? null,
+            contact: eligibility ? address : null, contactType: address ? "email" : null, contactBasis: eligibility?.status ?? null, eligibility, country: eligibility?.country ?? null,
+            overlapTerms: j.overlap.terms, overlapQuote: j.overlap.quote, fit: j.fit, quality: j.quality, cost: j.cost,
+            mentionsLegiit: /\blegiit\b/i.test(it.text), buyerIntent: j.fit === "buyer_problem" ? "buyer" : "unknown",
+            components: { audienceRelevance: j.audienceRelevance, risk: j.risk, cost: j.cost.component },
+          },
+          dedupeKey: `${src.id}:creator:${channel}`,
+        }),
+      ];
     }),
 };
 
@@ -368,6 +459,96 @@ export async function provenOrganic(c: C, now: Date): Promise<any[]> {
   }
   return out;
 }
+
+/** A seller's own link to their service: the programme's referral parameter with their code, else the plain page. */
+export function sellerLinkFor(serviceUrl: string, linkParam: unknown, refCode: unknown): string {
+  const u = new URL(serviceUrl);
+  if (typeof linkParam === "string" && linkParam && typeof refCode === "string" && refCode) u.searchParams.set(linkParam, refCode);
+  return u.toString();
+}
+
+/** The first-party record a catalog-verified contact's eligibility and seller status rest on. */
+export const catalogRecord = (sourceId: string, sellerId: string) => `catalog:${sourceId}:${sellerId}`;
+
+/**
+ * Legiit's catalog feed (docs/contracts/catalog-feed.md, awaiting Legiit's implementation): the first-party record of
+ * live services and their sellers (family 18, OD-12).
+ * - Seller status: a seller the feed shows as a verified Legiit seller, with an address they agreed to Legiit's
+ *   seller emails for, is a verified existing seller on that contact. A later reading that shows the seller
+ *   unverified, or no longer consenting, clears what this record set; a status another first-party record set stays.
+ * - Findings: an active service of such a seller who lists a public audience on their Legiit profile. The link is the
+ *   service page carrying the seller's own referral parameter where the programme defines one, else the plain page;
+ *   it is never wrapped. A new programme version changes the link, so a seller then gets a pack with the new link.
+ * - A seller the feed does not show as verified, or with no consenting address, opens nothing (no widening).
+ */
+export const LEGIIT_CATALOG: SourceKindDef = {
+  id: "legiit.catalog", operation: "legiit.catalog.read", needsAccount: true, extraction: "code",
+  toFindings: (items, src) =>
+    items.flatMap((it) => {
+      const m = (it.meta ?? {}) as Record<string, any>;
+      if (it.kind === "programme") {
+        return [f({ kind: "programme_terms", summary: `Legiit's promote-link programme is at version ${String(m.version)}`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.9, freshHours: null, meta: { version: m.version ?? null, linkParam: m.linkParam ?? null }, dedupeKey: `${src.id}:programme:${String(m.version)}` })];
+      }
+      if (it.kind !== "service") return [];
+      const audiences = (Array.isArray(m.audiences) ? m.audiences : []).filter((a: any) => typeof a?.url === "string" && /^https?:\/\//.test(a.url));
+      if (m.active !== true || m.verifiedSeller !== true || m.consent !== true || typeof m.contact !== "string" || !m.contact || !audiences.length || typeof m.sellerId !== "string") return [];
+      let link: string;
+      try {
+        link = sellerLinkFor(it.url, m.linkParam, m.refCode);
+      } catch {
+        return [];
+      }
+      const listed = audiences.map((a: any) => `${String(a.platform ?? "site")} ${a.url}${typeof a.followers === "number" ? ` (${a.followers.toLocaleString("en-US")} followers as Legiit records it)` : ""}`).join("; ");
+      return [
+        f({
+          kind: "verified_seller_audience",
+          summary: `${String(m.sellerUsername ?? "A verified seller")} lists an audience and sells "${String(m.title ?? it.text)}" on Legiit`,
+          quote: `${String(m.sellerUsername ?? "The seller")} lists on their Legiit profile: ${listed}`.slice(0, 400),
+          url: it.url,
+          observedAt: it.observedAt,
+          products: ["marketplace"],
+          evidenceStrength: 0.8,
+          freshHours: null,
+          meta: { service: String(m.title ?? it.text), serviceUrl: it.url, sellerLink: link, contact: String(m.contact).trim().toLowerCase(), sellerId: m.sellerId, sellerUsername: m.sellerUsername ?? null, audiences, linkParam: m.linkParam ?? null, record: catalogRecord(src.id, m.sellerId), subscribed: true },
+          dedupeKey: `${src.id}:pack:${m.sellerId}:${String(m.serviceId ?? it.url)}:${link}`,
+        }),
+      ];
+    }),
+  apply: async (c, items, src, now) => {
+    const source = `catalog:${src.id}`;
+    const at = now.toISOString();
+    for (const it of items) {
+      if (it.kind !== "service") continue;
+      const m = (it.meta ?? {}) as Record<string, any>;
+      const sellerId = typeof m.sellerId === "string" && m.sellerId ? m.sellerId : null;
+      if (!sellerId) continue;
+      const email = typeof m.contact === "string" ? m.contact.trim().toLowerCase() : "";
+      const shown = m.verifiedSeller === true && m.consent === true && email.includes("@");
+      const record = catalogRecord(src.id, sellerId);
+      // What this record set for this seller on any other address (or on this one, when it no longer shows it) goes.
+      await c.query(
+        `update ov_contacts.contacts set seller_status = 'unknown', status_basis = status_basis - 'seller' where status_basis->'seller'->>'source' = $1 and status_basis->'seller'->>'sellerId' = $2 and ($3 = '' or lower(email) <> $3)`,
+        [source, sellerId, shown ? email : ""],
+      );
+      await c.query(
+        `update ov_contacts.contacts set eligibility = $3 where eligibility->>'countryBasis' = $1 and eligibility->>'status' = 'eligible' and ($2 = '' or lower(email) <> $2)`,
+        [`first-party record (${record})`, shown ? email : "", { ...firstPartyEligibility(false, record), checkedAt: at }],
+      );
+      if (!shown) continue;
+      const existing = (await c.query(`select id, status_basis, eligibility from ov_contacts.contacts where lower(email) = $1 limit 1`, [email])).rows[0];
+      const basis = { source, at, sellerId };
+      const eligibility = { ...firstPartyEligibility(true, record), checkedAt: at };
+      if (!existing) {
+        await c.query(`insert into ov_contacts.contacts (email, name, source, seller_status, status_basis, eligibility) values ($1, $2, $3, 'verified_existing_seller', $4, $5) on conflict (email) do nothing`, [email, m.sellerUsername ?? null, source, { seller: basis }, eligibility]);
+        continue;
+      }
+      // A status another first-party record set (the seller list) stays as that record keeps it.
+      const own = !existing.status_basis?.seller || existing.status_basis.seller.source === source;
+      if (own) await c.query(`update ov_contacts.contacts set seller_status = 'verified_existing_seller', status_basis = status_basis || $2 where id = $1`, [existing.id, { seller: basis }]);
+      if (existing.eligibility?.status !== "eligible") await c.query(`update ov_contacts.contacts set eligibility = $2 where id = $1`, [existing.id, eligibility]);
+    }
+  },
+};
 
 export const RESULTS_REVIEW: SourceKindDef = {
   id: "results.review", operation: null, needsAccount: false, extraction: "code",

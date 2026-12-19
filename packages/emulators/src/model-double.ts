@@ -162,7 +162,7 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     // Targeted repair of a blocked or wrong claim: the clause stating it goes; the verified facts already in the copy
     // carry the claim instead (never inside a URL).
     for (const d of (i.repair ?? []) as Array<{ code: string; detail: string }>) {
-      if (d.code !== "blocked_claim" && d.code !== "wrong_fact" && d.code !== "expired_offer") continue;
+      if (d.code !== "blocked_claim" && d.code !== "wrong_fact" && d.code !== "expired_offer" && d.code !== "custom_rate" && d.code !== "offers_payment") continue;
       const phrase = /"([^"]+)"/.exec(d.detail)?.[1];
       if (!phrase) continue;
       const esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

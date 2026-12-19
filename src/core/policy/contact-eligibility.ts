@@ -139,6 +139,11 @@ export interface ContactEvidence {
   pageText: string;
   /** The message is about the recipient's own site or work (a resource page, a contribution invitation, a mention). */
   relevantToRecipientsWork: boolean;
+  /**
+   * A location the recipient declared themselves on the platform that published the address (a YouTube channel's
+   * country), with where it was read. Used only when the page shows none (no country-code domain, no postal address).
+   */
+  declaredCountry?: { country: string; basis: string } | null;
 }
 
 export interface ContactEligibility {
@@ -159,7 +164,9 @@ export function ruleFor(country: string | null): JurisdictionRule | null {
 /** Whether a first, unsolicited business message may go to this published address, and what it must then carry. */
 export function evaluateContact(e: ContactEvidence): ContactEligibility {
   const address = e.address.trim().toLowerCase().replace(/^mailto:/, "");
-  const where = countryOf(e.pageUrl, e.pageText);
+  const found = countryOf(e.pageUrl, e.pageText);
+  const declared = e.declaredCountry && /^[A-Z]{2}$/.test(e.declaredCountry.country) ? e.declaredCountry : null;
+  const where = found.country === null && declared && !/several countries/.test(found.basis) ? { country: declared.country, basis: declared.basis } : found;
   const base = { country: where.country, countryBasis: where.basis };
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) return { ...base, status: "ineligible", rule: null, reasons: ["not an email address"], requirements: [], sources: [] };
   // A page that says the operator will not give out addresses is never used (15 U.S.C. 7704(b)(1)(A)(i)); a page

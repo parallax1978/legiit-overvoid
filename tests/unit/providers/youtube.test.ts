@@ -33,7 +33,7 @@ beforeEach(() => {
     req.url.pathname === "/clip.mp4" ? { status: 200, body: "FAKE-MP4-BYTES-0123456789", headers: { "content-type": "video/mp4" } } : req.url.pathname === "/thumb.jpg" ? { status: 200, body: "JPEG-IMAGE-DATA", headers: { "content-type": "image/jpeg" } } : { status: 404, body: "missing" },
   );
   yt.addChannel({ id: ME, title: "Legiit", subscribers: 9_000 });
-  yt.addChannel({ id: AGENCY, title: "Agency Growth", subscribers: 12_000 });
+  yt.addChannel({ id: AGENCY, title: "Agency Growth", subscribers: 12_000, description: "SEO help for agencies. Business: hello@agencygrowth.example", country: "US", customUrl: "@agencygrowth" });
   yt.addChannel({ id: HIDDEN, title: "Quiet Channel", subscribers: 700, hiddenSubscriberCount: true });
   yt.addChannel({ id: VIEWER, title: "A Viewer" });
   yt.tokens.set("yt-user-token", ME);
@@ -338,10 +338,11 @@ describe("YouTube adapter: reads", () => {
     const a = r.items.find((i: any) => i.externalId === outlier.id) as any;
     expect(a).toMatchObject({ kind: "video", url: watchUrl(outlier.id), author: "Agency Growth", metrics: { views: 5_000, likes: 200, comments: 40 } });
     expect(a.text).toMatch(/^SEO audit checklist for small stores\n\nEverything we check/);
-    expect(a.meta).toMatchObject({ channelId: AGENCY, channelTitle: "Agency Growth", subscribers: 12_000, sponsored: false, topic: null });
+    expect(a.meta).toMatchObject({ channelId: AGENCY, channelTitle: "Agency Growth", subscribers: 12_000, sponsored: false, topic: null, channelDescription: "SEO help for agencies. Business: hello@agencygrowth.example", channelCountry: "US", channelUrl: "https://www.youtube.com/@agencygrowth" });
     expect([...a.meta.channelRecentViews].sort()).toEqual([...baseline].sort());
     const b = r.items.find((i: any) => i.externalId === sponsored.id) as any;
     expect(b.meta.subscribers).toBeNull();
+    expect(b.meta).toMatchObject({ channelDescription: "", channelCountry: null, channelUrl: `https://www.youtube.com/channel/${HIDDEN}` });
     expect(b.meta.sponsored).toBe(true);
     expect(b.meta.channelRecentViews).toEqual([50]);
 

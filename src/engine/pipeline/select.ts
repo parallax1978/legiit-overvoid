@@ -235,7 +235,7 @@ async function components(c: pg.PoolClient, o: OpportunityRow & { components: Re
     expectedQualified: expected,
     learningValue: o.components.learningValue ?? (expected ? 0.3 : 0.8),
     risk: o.components.risk ?? 0.1,
-    cost: 0.2,
+    cost: o.components.cost ?? 0.2,
     opportunityCost: 0,
     trial: expected === null,
   };

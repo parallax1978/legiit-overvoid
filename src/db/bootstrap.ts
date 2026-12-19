@@ -9,6 +9,7 @@ import { INITIAL_SCORING } from "../core/scoring";
 import type { EvidenceClass } from "../core/types";
 import type { EnvironmentName } from "../core/policy/engine";
 import { seedRoles } from "../roles/harness";
+import { destinationGroup } from "../core/measurement";
 
 export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "learn", "missed_window_scan", "destination_check", "cost_collect", "health_probe", "alert_deliver", "inbound_poll", "sequence_step", "visits_collect", "paid_monitor", "tag_visits", "connection_watch", "contacts_sync"] as const;
 
@@ -37,11 +38,35 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
     ["other_verified", "Other verified product", false, "https://legiit.com"],
   ];
   for (const [id, name, sellerOnly, url] of products) await c.query(`insert into ov.products (id, name, seller_only, url) values ($1, $2, $3, $4) on conflict (id) do nothing`, [id, name, sellerOnly, url]);
+  // A deployment's directory starts from each product's own page; tests and simulations build their own worlds.
+  if (input.env === "production" || input.env === "staging") await seedDirectory(c);
   await seedRoles(c);
   // Qualified visit v1: an engaged session in Google Analytics' published definition, at the destination group the
   // campaign intended. Legiit has no documented qualified-visit rule yet; a new version replaces this one when it does.
   await c.query(`insert into ov.metric_definitions (metric, version, definition) values ('qualified_visit', 1, $1) on conflict do nothing`, [QUALIFIED_VISIT_V1]);
   for (const s of SCHEDULES) await c.query(`insert into ov.schedules (id, job_class, choice_key, next_due_at) values ($1, $1, 'schedule.cadence_seconds', $2) on conflict (id) do nothing`, [s, input.now]);
+}
+
+/**
+ * The directory's first pages: each product's own page, unrendered (status unknown). The first destination check
+ * renders them (final URL after redirects, offer, inventory, recruitment wording) before any work can link to them; a
+ * page that fails is ticketed and linked work waits for a healthy page with the same intent. A seller-only product's
+ * page is a seller-only destination, usable only by work aimed at verified existing sellers. Products without a page
+ * of their own (seller advertising, other verified products) add none. Later pages come from the work that needs
+ * them (an exact service page a family registers).
+ */
+export const DIRECTORY_SEED: ReadonlyArray<{ url: string; product: string; destinationClass: "buyer" | "seller_only" }> = [
+  { url: "https://legiit.com", product: "marketplace", destinationClass: "buyer" },
+  { url: "https://legiit.com/command-center", product: "command_center", destinationClass: "buyer" },
+  { url: "https://legiitleads.com", product: "legiit_leads", destinationClass: "buyer" },
+  { url: "https://legiit.com/courses", product: "courses", destinationClass: "buyer" },
+  { url: "https://legiit.com/seller-plus", product: "seller_plus", destinationClass: "seller_only" },
+];
+
+export async function seedDirectory(c: pg.PoolClient | pg.Client): Promise<void> {
+  for (const d of DIRECTORY_SEED) {
+    await c.query(`insert into ov.destinations (url, destination_class, destination_group, product, status) values ($1, $2, $3, $4, 'unknown') on conflict (url) do nothing`, [d.url, d.destinationClass, destinationGroup(d.url), d.product]);
+  }
 }
 
 export const QUALIFIED_VISIT_V1 = {

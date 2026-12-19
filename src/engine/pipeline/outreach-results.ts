@@ -9,6 +9,8 @@
  *   was fetched and links to Legiit, or shows the requested item: its title, or a sentence of it as sent (a quote
  *   published without a link is a placement, counted as awareness and never as a visit). A page that could not be
  *   read leaves the reading unknown, never zero.
+ * - disclosure_found (creators): where the placement was found, whether that page discloses the collaboration in the
+ *   creator's words or with a paid-promotion label. With no placement found it is not read (unknown, never zero).
  * Bounces are not read here: they stay unknown until the sending provider's bounce records are read.
  */
 import type pg from "pg";
@@ -48,18 +50,27 @@ export function distinctiveSentences(body: string | null | undefined): string[] 
   return String(body ?? "").split(/(?<=[.!?])\s+|\n+/).map((x) => norm(x).replace(/[.!?,;:]+$/, "")).filter((x) => x.split(" ").length >= 8);
 }
 
-export function placementIn(items: DiscoveryItem[], urls: string[], item: { title?: string | null; body?: string | null } | null): boolean | null {
+/** The pages read that carry the placement; null when none of the pages could be read. */
+export function placementPages(items: DiscoveryItem[], urls: string[], item: { title?: string | null; body?: string | null } | null): DiscoveryItem[] | null {
   const read = items.filter((it) => urls.includes(it.url) || urls.includes(String(it.meta?.finalUrl ?? "")));
   if (!read.length) return null;
   const title = norm(String(item?.title ?? ""));
   const sentences = distinctiveSentences(item?.body);
-  return read.some((it) => {
+  return read.filter((it) => {
     const links = Array.isArray(it.meta?.links) ? (it.meta!.links as unknown[]).filter((x): x is string => typeof x === "string") : [];
     if (links.some((l) => LEGIIT_HOST.test(hostOf(l) ?? ""))) return true;
     const text = norm(it.text);
     return (title.length >= 12 && text.includes(title)) || sentences.some((x) => text.includes(x));
   });
 }
+
+export function placementIn(items: DiscoveryItem[], urls: string[], item: { title?: string | null; body?: string | null } | null): boolean | null {
+  const pages = placementPages(items, urls, item);
+  return pages === null ? null : pages.length > 0;
+}
+
+/** A collaboration disclosed in the creator's own words, or a paid-promotion label on the page. */
+export const DISCLOSURE = /#(?:ad|sponsored|partner|collab)\b|\b(?:sponsored\s+by|paid\s+(?:partnership|promotion)|includes\s+paid\s+promotion|in\s+(?:partnership|collaboration)\s+with|(?:a|is\s+a)\s+collaboration\s+with|partnered\s+with|affiliate\s+links?)\b/i;
 
 /** Readings for one verified action; empty when it is not outreach or declares none of these metrics. */
 export async function outreachReadings(ctx: JobCtx, a: { id: string; kind: string; account_id: string; recipients: Array<{ address?: string }> | null; conversation_id: string | null; submitted_at: Date | string | null; verified_at: Date | string | null; item?: { title?: string | null; body?: string | null } | null; measurement: { metrics?: string[] } | null; wo_meta: Record<string, unknown> | null }): Promise<Reading[]> {
@@ -108,17 +119,20 @@ export async function outreachReadings(ctx: JobCtx, a: { id: string; kind: strin
     const urls = [...new Set([...(page ? [page] : []), ...pointed])].slice(0, 5);
     const fetch = deps.providers.op("web.page.fetch");
     let value: number | null = null;
+    let disclosed: number | null = null;
     if (urls.length && fetch?.adapter.read) {
       ctx.usage.providerCalls++;
       try {
         const r = await fetch.adapter.read(deps.providerCtx, { operation: "web.page.fetch", accountId: null, externalAccountId: null, cursor: {}, params: { urls } });
-        const found = placementIn(r.items as DiscoveryItem[], urls, a.item ?? null);
-        value = found === null ? null : found ? 1 : 0;
+        const pages = placementPages(r.items as DiscoveryItem[], urls, a.item ?? null);
+        value = pages === null ? null : pages.length ? 1 : 0;
+        if (declared.has("disclosure_found") && pages?.length) disclosed = pages.some((it) => DISCLOSURE.test(it.text)) ? 1 : 0;
       } catch (e) {
         deps.log("placement_read_failed", { action: a.id, error: (e as Error).message });
       }
     }
     out.push({ metric: "placement_found", value, source: "web.page.fetch" });
+    if (declared.has("disclosure_found")) out.push({ metric: "disclosure_found", value: disclosed, source: "web.page.fetch" });
   }
   return out;
 }

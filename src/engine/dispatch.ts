@@ -10,6 +10,7 @@ import { all, one } from "../db/pool";
 import { prepareAgain } from "./pipeline/live-state";
 import { evaluatePolicy, type DispatchFacts, type PolicyResult } from "../core/policy/engine";
 import { evaluateSellerRule, type GateResult, type RenderedDestination, type SellerRuleSubject } from "../core/policy/seller-rule";
+import { firstPartySellerBasis, namedSellerStatus } from "./seller-status";
 import { scopeFor, type ControlState } from "../core/policy/approvals";
 import type { RequirementKind } from "../core/types";
 import { toPolicyAction, type ActionRow } from "./action-model";
@@ -87,10 +88,15 @@ export const dispatchHandler: Handler = async (ctx) => {
   if (BULK_EMAIL_KINDS.has(a.kind) && Array.isArray(a.payload?.members)) {
     const members = a.payload.members as Array<{ contactId: string; address: string }>;
     const gone = new Set((await deps.db.tx("ov_app", (c) => all(c, `select address from ov_contacts.suppressions where address = any($1)`, [members.map((m) => m.address.toLowerCase())]))).map((r) => String(r.address)));
-    const keep = members.filter((m) => !gone.has(m.address.toLowerCase()));
+    // A seller-only issue goes only to members the first-party record still shows as verified existing sellers. Members
+    // carry the email provider's contact id, so they are matched to Overvoid's contact records by address.
+    const sellers = a.payload?.seller?.targeting?.sellerOnly
+      ? new Set((await deps.db.tx("ov_app", (c) => all(c, `select lower(email) as address, status_basis from ov_contacts.contacts where lower(email) = any($1) and seller_status = 'verified_existing_seller'`, [members.map((m) => m.address.toLowerCase())]))).filter((r) => firstPartySellerBasis(r.status_basis?.seller?.source)).map((r) => String(r.address)))
+      : null;
+    const keep = members.filter((m) => !gone.has(m.address.toLowerCase()) && (!sellers || sellers.has(m.address.toLowerCase())));
     dropped = members.length - keep.length;
     if (!keep.length) {
-      await ctx.tx("ov_app", (c) => c.query(`update ov.actions set state = 'retired', state_reason = 'every chosen recipient was suppressed before sending' where id = $1 and state = 'dispatching'`, [a.id]));
+      await ctx.tx("ov_app", (c) => c.query(`update ov.actions set state = 'retired', state_reason = $2 where id = $1 and state = 'dispatching'`, [a.id, sellers ? "no chosen recipient is still eligible: suppressed, or no longer a verified existing seller in the first-party record" : "every chosen recipient was suppressed before sending"]));
       return { kind: "done", result: { retired: "no eligible recipient at send time" } };
     }
     if (dropped) request = { ...request, contactIds: keep.map((m) => m.contactId) };
@@ -329,11 +335,14 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
   // Seller rule send gate, recomputed now with the destinations as currently rendered (redirects included).
   let gate: (GateResult & { id: string }) | null = null;
   if (av) {
+    // Seller-only work to named people: each recipient's seller status is read again now from the first-party record
+    // that set it, so a seller the record no longer shows is skipped at send and at every retry (seller-status.ts).
+    const named = p.seller?.targeting?.sellerOnly && !Array.isArray(p.members) && (a.recipients ?? []).length ? await namedSellerStatus(c, a.recipients ?? []) : null;
     const subject: SellerRuleSubject = {
       objective: p.seller?.objective ?? "buyer_acquisition",
       products: p.seller?.products ?? [],
-      targeting: p.seller?.targeting,
-      recipients: p.seller?.recipients,
+      targeting: named ? { ...p.seller.targeting, sellerVerification: named.verification } : p.seller?.targeting,
+      recipients: named ? named.recipients : p.seller?.recipients,
       creative: { text: p.text, title: p.title, html: p.html, imageText: p.imageText, captions: p.captions, transcript: p.transcript, ctas: p.ctas ?? [], links: p.links ?? destUrls },
       destinations: dests.map((d): RenderedDestination => ({ requestedUrl: d.url, redirectChain: d.redirect_chain ?? [], finalUrl: d.final_url ?? d.url, title: d.title ?? "", mainOffer: d.main_offer ?? "", primaryCtas: d.primary_ctas ?? [], navLinks: [], directoryClass: d.destination_class })),
     };

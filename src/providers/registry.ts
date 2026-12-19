@@ -7,7 +7,8 @@
  * with a concrete fix) until it is set through OV_HOST_<KEY>:
  * - per-account hosts whose documented form contains a placeholder (ActiveCampaign's account URL);
  * - Legiit-side contracts that Legiit's developers have not implemented yet (the blog API in
- *   docs/contracts/blog-api.md is Overvoid's proposal, not an existing endpoint);
+ *   docs/contracts/blog-api.md and the catalog feed in docs/contracts/catalog-feed.md are Overvoid's proposals, not
+ *   existing endpoints);
  * - the site API this deployment serves itself (docs/contracts/site-api.md), derived from OV_PUBLIC_URL;
  * - any host the owner moves (a Bluesky account on its own PDS).
  * Emulator hosts are refused in production and real hosts elsewhere (src/core/policy/engine.ts).
@@ -18,6 +19,7 @@ import { aiAnswersAdapter, HOSTS as AI_ANSWERS } from "./ai-answers";
 import { bingAdapter, HOSTS as BING } from "./bing";
 import { blogAdapter } from "./blog";
 import { blueskyAdapter, HOSTS as BLUESKY } from "./bluesky";
+import { catalogAdapter } from "./catalog";
 import { clickyAdapter, HOSTS as CLICKY } from "./clicky";
 import { discourseAdapter, HOSTS as DISCOURSE } from "./discourse";
 import { facebookAdapter, HOSTS as FACEBOOK } from "./facebook";
@@ -47,7 +49,7 @@ import { xadsAdapter, HOSTS as X_ADS } from "./xads";
 import { youtubeAdapter, HOSTS as YOUTUBE } from "./youtube";
 
 export const ADAPTERS: ProviderAdapter[] = [
-  legiitAdapter, blogAdapter, siteAdapter, webAdapter, rssAdapter, discourseAdapter,
+  legiitAdapter, blogAdapter, catalogAdapter, siteAdapter, webAdapter, rssAdapter, discourseAdapter,
   ga4Adapter, gscAdapter, bingAdapter, clickyAdapter, aiAnswersAdapter,
   youtubeAdapter, xAdapter, facebookAdapter, instagramAdapter, threadsAdapter, linkedinAdapter, blueskyAdapter,
   tiktokAdapter, pinterestAdapter, redditAdapter,
@@ -62,6 +64,7 @@ const X = { x: "https://api.x.com" };
 export const CONFIGURED_HOSTS: Record<string, string> = {
   activecampaign: "the account's own API URL from ActiveCampaign Settings > Developer (https://<account>.api-us1.com)",
   blog: "the base URL of Legiit's implementation of docs/contracts/blog-api.md, once it exists",
+  catalog: "the base URL of Legiit's implementation of docs/contracts/catalog-feed.md, once it exists",
   site: "this deployment's own site API, <OV_PUBLIC_URL>/api/site/v1 (docs/contracts/site-api.md); it is derived from OV_PUBLIC_URL when that is set",
 };
 

@@ -28,6 +28,10 @@ import { claimDefects, creativeFields, offerDefects, offerExpired } from "../../
 import { disclosureLine } from "../../families/kit";
 import { BULK_EMAIL_KINDS, chooseRecipients, type RecipientChoice } from "./contacts-sync";
 import { SELLER_ONLY_PRODUCTS } from "../../core/types";
+import { namedSellerStatus } from "../seller-status";
+
+/** The disclosure a creator pitch asks for, written in code (never left to the model). */
+export const CREATOR_DISCLOSURE_REQUEST = "If you mention Legiit, please say in the video and its description that it is a collaboration with Legiit.";
 
 export const produceHandler: Handler = async (ctx) => {
   const { deps } = ctx;
@@ -77,6 +81,8 @@ export const produceHandler: Handler = async (ctx) => {
       return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "setup", reason: `sender identity: ${f.missing}` };
     }
     footer = f.lines;
+    // A creator pitch and its follow-ups ask that any mention be disclosed (family 19 counts only disclosed content).
+    if (wo.meta?.sequenceKind === "creator" && (wo.action_kind === "cold_outreach" || wo.action_kind === "follow_up")) footer = [CREATOR_DISCLOSURE_REQUEST, ...footer];
   }
   // An issue goes to the contacts chosen for it from the audience's stored membership, before any model call: one per
   // address, none suppressed, no seller-only contact in a buyer issue, only verified sellers in a seller-only issue.
@@ -280,11 +286,14 @@ export const produceHandler: Handler = async (ctx) => {
         return { kind: "done" as const, result: { blocked: defects.map((d) => d.code).concat(review.output.pass ? [] : ["review"]).concat(classifier.output.recruits ? ["seller_classifier"] : []) } };
       }
       // Audience gate: targeting, segments, prospect lists, community choice.
-      const sellerVerification = audienceRow?.seller_only ? { source: (audienceRow.verification?.source ?? "none") as "first_party_seller_record" | "none", verifiedAt: audienceRow.verification?.verifiedAt, allMembersVerified: !!audienceRow.verification?.allMembersVerified } : undefined;
-      const recipients = issue ? issue.recipients.map((r) => ({ id: r.contactId, sellerStatus: r.sellerStatus as any })) : (draft.recipients ?? []).map((r) => ({ id: r.id, sellerStatus: (r.sellerStatus ?? "unknown") as any }));
       // An issue's audience is the one recorded on the grant: its intents are the targeting, and a seller-only audience
       // makes the issue seller-only (never widened, skipped without a first-party seller record).
       const sellerOnly = !!wo.audience?.sellerOnly || (!!issue && sellerOnlyIssue);
+      // Seller-only work to named people (a share pack to an existing seller): each recipient's status is read now
+      // from the first-party record that set it, never taken from the plan (seller-status.ts).
+      const named = sellerOnly && !issue && !audienceRow?.seller_only ? await namedSellerStatus(c, draft.recipients ?? []) : null;
+      const sellerVerification = audienceRow?.seller_only ? { source: (audienceRow.verification?.source ?? "none") as "first_party_seller_record" | "none", verifiedAt: audienceRow.verification?.verifiedAt, allMembersVerified: !!audienceRow.verification?.allMembersVerified } : named ? named.verification : undefined;
+      const recipients = issue ? issue.recipients.map((r) => ({ id: r.contactId, sellerStatus: r.sellerStatus as any })) : named ? named.recipients : (draft.recipients ?? []).map((r) => ({ id: r.id, sellerStatus: (r.sellerStatus ?? "unknown") as any }));
       const targeting = { intents: issue && audienceRow ? (audienceRow.intents ?? []) : (wo.audience?.intents ?? []), descriptors: wo.audience?.descriptors ?? [], sellerOnly, sellerVerification, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } };
       const gate = evaluateSellerRule("audience", { objective: wo.objective ?? strat.output.objective, products: (wo.products ?? []) as Product[], targeting, recipients: sellerOnly ? recipients : undefined, creative: { text: content.text, title: content.title ?? undefined, imageText: content.imageText, captions: content.captions, ctas: [{ type: strat.output.cta, text: strat.output.cta }], links: content.links } });
       const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('audience', 'work_order', $1, $2, $3, $4, $5, $6) returning id`, [wo.id, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);

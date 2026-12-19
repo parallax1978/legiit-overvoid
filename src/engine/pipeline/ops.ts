@@ -39,6 +39,18 @@ export interface RenderedPage {
   appShellEmpty: boolean;
 }
 
+/** Query parameters of the requested URL that the final URL no longer carries with the same value. */
+export function droppedParameters(requested: string, final: string): string[] {
+  let a: URL, b: URL;
+  try {
+    a = new URL(requested);
+    b = new URL(final);
+  } catch {
+    return [];
+  }
+  return [...new Set(a.searchParams.keys())].filter((k) => b.searchParams.getAll(k).join("\u0000") !== a.searchParams.getAll(k).join("\u0000"));
+}
+
 /** Health of a rendered destination (exported for tests). */
 export function destinationHealth(p: RenderedPage, requestedGroup: string): { status: "healthy" | "failing"; failure: string | null } {
   if (p.soft404) return { status: "failing", failure: "soft 404: the page renders a not-found state" };
@@ -46,6 +58,10 @@ export function destinationHealth(p: RenderedPage, requestedGroup: string): { st
   if (p.appShellEmpty) return { status: "failing", failure: "the app shell rendered no main content" };
   if (p.inventory.empty === true || p.inventory.count === 0) return { status: "failing", failure: "empty inventory: no services listed" };
   if (destinationGroup(p.finalUrl) !== requestedGroup) return { status: "failing", failure: `redirects out of its destination group to ${p.finalUrl}` };
+  // A link's own parameters (a seller's referral code, Legiit's acquisition tracking) must reach the page: a redirect
+  // that drops or changes one would lose the attribution the link exists for.
+  const lost = droppedParameters(p.url, p.finalUrl);
+  if (lost.length) return { status: "failing", failure: `a redirect drops the link's ${lost.join(", ")} parameter${lost.length > 1 ? "s" : ""} (attribution would be lost) at ${p.finalUrl}` };
   if (!p.title.trim() && !p.mainOffer.trim()) return { status: "failing", failure: "no title or main offer rendered" };
   return { status: "healthy", failure: null };
 }

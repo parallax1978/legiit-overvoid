@@ -18,6 +18,7 @@ import { cadenceFromRecord, recordRetests } from "./retest";
 import { untrusted } from "../../roles/specs";
 import { canonicalJson } from "../../core/canonical";
 import { evaluateSellerRule } from "../../core/policy/seller-rule";
+import { destinationGroup } from "../../core/measurement";
 import { familyById, sourceKindById } from "../../families/registry";
 import type { FamilyContext, FamilyModule, FindingDraft, FindingRow, OpportunityDraft } from "../../families/types";
 import type { DiscoveryItem } from "../../providers/types";
@@ -80,6 +81,10 @@ export const discoverHandler: Handler = async (ctx) => {
       if (r) fresh.push({ id: r.id, item: it });
     }
   });
+
+  // A first-party record the source keeps current (the catalog feed's seller status) is updated from every new
+  // reading before any finding is made from it, so the audience and send gates read the record as of this read.
+  if (kind.apply && fresh.length) await ctx.tx("ov_app", (c) => kind.apply!(c, fresh.map((x) => x.item), { id: source.id, config: source.config }, now));
 
   // A page read again that differs from the state a waiting change was prepared against voids that change, which is
   // prepared again against the current page (live-state.ts).
@@ -194,6 +199,14 @@ export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, e
   if (exists) return "duplicate";
   const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('intake', 'opportunity', $1, $2, $3, $4, $5, $6) returning id`, [o.dedupeKey, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);
   const state = gate.outcome === "retire" ? "retired" : gate.outcome === "skip" ? "declined" : "detected";
+  // Exact pages the work will link to enter the directory unrendered; the destination check renders them (final URL,
+  // offer, recruitment, parameters kept through redirects) before anything can link to them.
+  if (state === "detected" && o.registerDestinations?.length) {
+    for (const d of o.registerDestinations) {
+      const r = await c.query(`insert into ov.destinations (url, destination_class, destination_group, product, status) values ($1, $2, $3, $4, 'unknown') on conflict (url) do nothing`, [d.url, d.destinationClass, destinationGroup(d.url), d.product]);
+      if (r.rowCount) await enqueue(c, { key: `destination_check:registered:${o.nextCheckAt.toISOString()}`, class: "destination_check", payload: { via: "registered" }, dueAt: o.nextCheckAt, fairnessKey: "destination_check" });
+    }
+  }
   await c.query(
     `insert into ov.opportunities (family, origin, finding_ids, products, objective, audience_intents, angle, channel, account_id, destination_url, mention_target, locale, deadline, next_check_at, state, owner_role, intake_gate_id, dedupe_key, evidence_class, work_kind, meta, components, decision)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) on conflict (dedupe_key) do nothing`,

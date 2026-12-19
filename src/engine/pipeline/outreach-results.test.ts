@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distinctiveSentences, placementIn } from "./outreach-results";
+import { DISCLOSURE, distinctiveSentences, placementIn, placementPages } from "./outreach-results";
 import type { DiscoveryItem } from "../../providers/types";
 
 const page = (url: string, text: string, links: string[] = []): DiscoveryItem => ({ externalId: url, observedAt: "2027-01-04T12:00:00Z", url, text, kind: "page", meta: { links } });
@@ -27,5 +27,22 @@ describe("placement of an outreach item (plan section 3, outreach)", () => {
   });
   it("uses only sentences long enough not to match by coincidence", () => {
     expect(distinctiveSentences(QUOTE.body)).toEqual(["agencies that outsource audits should ask for a sample report before they buy anything"]);
+  });
+});
+
+describe("disclosure on a creator's placement (family 19)", () => {
+  const VIDEO = "https://www.youtube.com/watch?v=abc";
+  it("is read only from the pages where the placement was found", () => {
+    const disclosed = page(VIDEO, "My checklist. This video is a collaboration with Legiit.", ["https://legiit.com/categories/seo"]);
+    const silent = page(VIDEO, "My checklist for hiring help.", ["https://legiit.com/categories/seo"]);
+    const found = (p: DiscoveryItem) => placementPages([p], [VIDEO], null)!;
+    expect(found(disclosed).some((p) => DISCLOSURE.test(p.text))).toBe(true);
+    expect(found(silent)).toHaveLength(1);
+    expect(found(silent).some((p) => DISCLOSURE.test(p.text))).toBe(false);
+    expect(placementPages([page(VIDEO, "Sponsored by Legiit.")], [VIDEO], null)).toEqual([]);
+  });
+  it("recognises the usual ways a creator discloses, and not ordinary words", () => {
+    for (const t of ["#ad", "#sponsored", "Sponsored by Legiit", "This is a paid partnership", "Includes paid promotion", "In collaboration with Legiit", "Partnered with Legiit", "Affiliate links below"]) expect(DISCLOSURE.test(t)).toBe(true);
+    for (const t of ["We collaborate on audits", "my partner reviewed it", "an advert for hiring", "sponsorship rates on request"]) expect(DISCLOSURE.test(t)).toBe(false);
   });
 });

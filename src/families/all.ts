@@ -393,7 +393,7 @@ const F14 = fam({
 // 15–17, 19: outreach families share the prospect source and plan cold outreach on the sending account.
 // A partner candidate's angle carries the programme the page invites us into, so the intake seller gate reads what
 // the partnership would be: a "partner" programme that recruits people to sell is retired before scoring.
-function outreachFamily(id: "15-outreach" | "16-digital-pr" | "17-partnerships" | "19-creators", name: string, kinds: string[], triggers: string[], successEvent: string, sourceKinds: FamilyModule["sourceKinds"]): FamilyModule {
+function outreachFamily(id: "15-outreach" | "16-digital-pr" | "17-partnerships", name: string, kinds: string[], triggers: string[], successEvent: string, sourceKinds: FamilyModule["sourceKinds"]): FamilyModule {
   return fam({
     id, name, sourceKinds, triggers, successEvent,
     fromFindings: (ctx, fs) => [
@@ -401,7 +401,7 @@ function outreachFamily(id: "15-outreach" | "16-digital-pr" | "17-partnerships" 
       ...fs
         .filter((f) => kinds.includes(f.kind) && f.kind !== "press_request")
         .filter((f) => f.meta?.contact && f.meta?.eligibility?.status === "eligible")
-        .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: id, origin: "prospects", workKind: "cold_outreach", windowHours: 24 * 21, angle: (x) => (x.kind === "partner_candidate" && x.meta?.partnerExcerpt ? `${x.summary}. Their programme: ${x.meta.partnerExcerpt}` : x.summary), mentionTarget: f.url }), meta: { contact: f.meta.contact, contactName: f.meta?.title ?? null, pageUrl: f.url, eligibility: f.meta.eligibility, sequenceKind: id === "16-digital-pr" ? "pr" : id === "17-partnerships" ? "partner" : id === "19-creators" ? "creator" : "cold_outreach" } })),
+        .map((f) => ({ ...opportunityFromFinding(ctx, f, { family: id, origin: "prospects", workKind: "cold_outreach", windowHours: 24 * 21, angle: (x) => (x.kind === "partner_candidate" && x.meta?.partnerExcerpt ? `${x.summary}. Their programme: ${x.meta.partnerExcerpt}` : x.summary), mentionTarget: f.url }), meta: { contact: f.meta.contact, contactName: f.meta?.title ?? null, pageUrl: f.url, eligibility: f.meta.eligibility, sequenceKind: id === "16-digital-pr" ? "pr" : id === "17-partnerships" ? "partner" : "cold_outreach" } })),
       // A journalist's request is answered as a requested item (held for review A): drafted from verified material,
       // sent only to the platform's allowlisted reply address, and only where the platform's AI-pitch rule is recorded
       // as allowing it (PRESS_REQUESTS).
@@ -418,21 +418,102 @@ function outreachFamily(id: "15-outreach" | "16-digital-pr" | "17-partnerships" 
 const F15 = outreachFamily("15-outreach", "Outreach", ["resource_page_omits_legiit", "dead_link_old_host", "unlinked_mention", "contribution_invitation"], ["a prospect opportunity", "a reply", "an evidence-based follow-up time for a non-responder"], "the placement is fetched and the mention or link found", [S.WEB_PROSPECTS]);
 const F16 = outreachFamily("16-digital-pr", "Digital PR", ["press_request", "unlinked_mention", "data_story"], ["a matching request", "an unlinked mention", "a data-story opening"], "an earned placement is live; a pitch never counts", [S.PRESS_REQUESTS, S.WEB_PROSPECTS]);
 const F17 = outreachFamily("17-partnerships", "Partnerships", ["partner_candidate"], ["a candidate whose audience overlap the evidence supports", "partner activity"], "the partner asset or listing is live", [S.WEB_PROSPECTS]);
-const F19 = outreachFamily("19-creators", "Creators", ["outlier", "creator_candidate"], ["a creator outlier on a buyer problem", "a mention", "existing licensed content"], "creator content live with disclosure", [S.YOUTUBE_OUTLIERS]);
+
+// 19 ---------------------------------------------------------------------------------------------
+/**
+ * 19: creators. Candidates are creators whose videos answer the buyer questions Legiit listens for (sources.ts
+ * YOUTUBE_CREATORS), each judged on audience overlap, fit, quality and cost together from their own words and numbers.
+ * Size is not a component: a small channel whose audience is Legiit's buyers can qualify, and a large channel whose
+ * audience is not is declined at selection with its reasons recorded.
+ * - The first pitch proposes an unpaid mention and commits nothing; it asks, in a line written in code, that any
+ *   mention be disclosed (produce.ts). It sends on its own like any cold pitch; follow-ups go to non-responders.
+ * - Every reply is drafted and held for review A. A quoted fee stops the sequence, holds the neutral acknowledgement
+ *   and opens a proposal that needs a purchase approval. An unpaid collaboration proceeds through approved replies.
+ * - Success is the creator's content live with the mention and a disclosure (outreach-results.ts: disclosure_found).
+ * - What the creator's channel teaches is part of the angle, so a channel that teaches people to start freelancing or
+ *   selling is retired at the intake seller gate; one that teaches buyers how to hire stays eligible.
+ */
+const OFFERS_PAYMENT = /\b(?:we(?:'|\u2019)?ll\s+pay|we\s+(?:will|can|would)\s+pay|(?:paid|sponsored)\s+(?:collab\w*|partnership|sponsorship|placement|mention)|our\s+budget|compensat\w+|a\s+fee\s+of|commission\s+of)\b|\$\s?\d/i;
+const F19 = fam({
+  id: "19-creators", name: "Creators",
+  sourceKinds: [S.YOUTUBE_CREATORS],
+  triggers: ["a creator whose video answers a buyer question", "a creator's mention of Legiit", "a reply in a creator conversation"],
+  successEvent: "creator content live with disclosure",
+  fromFindings: (ctx, fs) =>
+    fs
+      .filter((f) => f.kind === "creator_candidate" && f.meta?.contact && f.meta?.eligibility?.status === "eligible")
+      .map((f) => {
+        const base = opportunityFromFinding(ctx, f, { family: "19-creators", origin: "creators", workKind: "cold_outreach", windowHours: 24 * 21, angle: (x) => `${x.summary}. Their channel says: ${String(x.meta?.channelExcerpt ?? "").slice(0, 300)}`, mentionTarget: f.url });
+        return {
+          ...base,
+          // The creator judgement (sources.ts judgeCreator): relevance from quoted overlap and fit, risk and cost from
+          // what they say about paid work; evidence strength is the quality against their own uploads.
+          components: { ...base.components, ...(f.meta?.components as Record<string, number> | undefined) },
+          meta: { ...base.meta, contact: f.meta.contact, contactName: f.meta?.channelTitle ?? null, pageUrl: f.url, eligibility: f.meta.eligibility, sequenceKind: "creator", creator: { overlapTerms: f.meta?.overlapTerms ?? [], fit: f.meta?.fit ?? null, quality: f.meta?.quality ?? null, cost: f.meta?.cost ?? null } },
+        };
+      }),
+  plan: (ctx, opp) =>
+    planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["reply", "placement_found", "disclosure_found", "bounces", "complaints"] })
+      .filter((w) => w.operation === "gmail.messages.send")
+      .map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact) }], meta: { ...w.meta, sequenceKind: "creator", contactName: opp.meta?.contactName ?? null, pageUrl: opp.meta?.pageUrl, eligibility: opp.meta?.eligibility ?? null } })),
+  // A pitch offers no payment: money is committed only through a proposal and its purchase approval.
+  validate: (c, wo, facts) => {
+    const d = validate(c, wo, facts);
+    const pay = OFFERS_PAYMENT.exec(c.text);
+    if (pay) d.push({ code: "offers_payment", detail: `"${pay[0]}": the pitch proposes an unpaid mention; any payment needs its own proposal and approval` });
+    return d;
+  },
+});
 
 // 18 ---------------------------------------------------------------------------------------------
+/**
+ * 18: existing sellers and affiliates send buyers to existing services (OD-12). Evidence is Legiit's catalog feed, the
+ * first-party record (sources.ts LEGIIT_CATALOG): a verified existing seller who lists an audience gets a share pack
+ * for one of their own live services.
+ * - Seller-only work: it goes only to that seller, whose status the audience and send gates read again from the
+ *   first-party record (seller-status.ts); a seller the record does not show as verified gets nothing, and the pack is
+ *   never sent to anyone else.
+ * - The link is the seller's own: that service page with their referral parameter. It enters the directory and is
+ *   used only once it renders healthy as a buyer page with the parameter intact through every redirect (ops.ts); no
+ *   other page stands in for it.
+ * - No custom rate is offered, and no pack invites anyone to sell (the seller rule's gates read the finished pack).
+ * - A pack the seller asks for in a reply is a requested item, held for review A like any other.
+ */
 const F18 = fam({
   id: "18-affiliate-existing-sellers", name: "Affiliate and existing sellers",
-  sourceKinds: [],
+  sourceKinds: [S.LEGIIT_CATALOG],
   triggers: ["programme terms change", "a verified existing seller has an audience", "a kit gets no clicks"],
   successEvent: "a partner placement that sends buyers to an existing service, with attribution intact",
   fromFindings: (ctx, fs) =>
-    by(fs, "verified_seller_audience").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "18-affiliate-existing-sellers", origin: "sellers", workKind: "cold_outreach", objective: "buyer_distribution_by_existing_sellers", intents: ["existing_sellers"], angle: (x) => `Share pack for ${x.meta?.service ?? "your existing service"}: send buyers to it` }), destinationUrl: f.meta?.serviceUrl ?? null, meta: { contact: f.meta?.contact, sellerStatus: "verified_existing_seller", segment: f.meta?.segment ?? null, eligibility: firstPartyEligibility(f.meta?.subscribed === true, String(f.meta?.segment ?? "seller record")) } })),
+    by(fs, "verified_seller_audience")
+      .filter((f) => typeof f.meta?.contact === "string" && typeof f.meta?.sellerLink === "string")
+      .map((f) => {
+        const link = String(f.meta.sellerLink);
+        const ready = ctx.destinations.find((d) => d.url === link)?.url ?? null;
+        const base = opportunityFromFinding(ctx, f, { family: "18-affiliate-existing-sellers", origin: "sellers", workKind: "cold_outreach", objective: "buyer_distribution_by_existing_sellers", intents: ["existing_sellers"], angle: (x) => `Share pack for ${x.meta?.service ?? "an existing service"} so ${x.meta?.sellerUsername ?? "its seller"} can send their audience to it` });
+        return {
+          ...base,
+          destinationUrl: ready,
+          registerDestinations: ready ? [] : [{ url: link, product: "marketplace" as const, destinationClass: "buyer" as const }],
+          meta: {
+            ...base.meta,
+            awaitingDestination: ready ? undefined : ["marketplace"],
+            exactDestination: link,
+            service: f.meta.service,
+            contact: f.meta.contact,
+            contactName: f.meta.sellerUsername ?? null,
+            sellerStatus: "verified_existing_seller",
+            eligibility: firstPartyEligibility(f.meta.subscribed === true, String(f.meta.record ?? "Legiit catalog")),
+            sequenceKind: "seller_pack",
+          },
+        };
+      }),
   plan: (ctx, opp) =>
-    planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["placement_found", "qualified_visits"], sellerOnly: true, segment: (opp.meta?.segment as string) ?? null }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact), sellerStatus: String(opp.meta?.sellerStatus ?? "unknown") }], meta: { ...w.meta, eligibility: opp.meta?.eligibility ?? null } })),
+    planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["placement_found", "qualified_visits"], sellerOnly: true }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact), sellerStatus: String(opp.meta?.sellerStatus ?? "unknown") }], meta: { ...w.meta, sequenceKind: opp.meta?.sequenceKind, contactName: opp.meta?.contactName ?? null, eligibility: opp.meta?.eligibility ?? null } })),
   validate: (c, wo, facts) => {
     const d = validate(c, wo, facts);
-    if (/\b(custom|special|higher) (commission|rate)\b/i.test(c.text)) d.push({ code: "custom_rate", detail: "no custom rate is offered" });
+    const rate = /\b(?:custom|special|higher|better|bonus|increased) (?:commission|rate|payout)s?\b/i.exec(c.text);
+    if (rate) d.push({ code: "custom_rate", detail: `"${rate[0]}": no custom rate is offered; the programme's published terms apply` });
     return d;
   },
 });

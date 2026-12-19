@@ -75,6 +75,10 @@ export interface YoutubeChannelRecord {
   subscribers: number;
   hiddenSubscriberCount: boolean;
   uploadsPlaylistId: string;
+  /** snippet.description, snippet.country and snippet.customUrl as the channel owner set them (optional). */
+  description?: string;
+  country?: string | null;
+  customUrl?: string | null;
 }
 
 export interface YoutubeCommentRecord {
@@ -457,7 +461,7 @@ export function createYoutubeEmulator(opts: { now: () => Date; host?: string; an
       const items = recs.map((c) => {
         const own = owner(who, c.id);
         const out: Record<string, unknown> = { kind: "youtube#channel", etag: `ch${c.id}`, id: c.id };
-        if (parts.has("snippet")) out.snippet = { title: c.title, description: "", publishedAt: "2015-01-01T00:00:00Z" };
+        if (parts.has("snippet")) out.snippet = { title: c.title, description: c.description ?? "", publishedAt: "2015-01-01T00:00:00Z", ...(c.customUrl ? { customUrl: c.customUrl } : {}), ...(c.country ? { country: c.country } : {}) };
         if (parts.has("statistics")) out.statistics = { viewCount: String([...videos.values()].filter((v) => v.channelId === c.id).reduce((n, v) => n + v.views, 0)), ...(!c.hiddenSubscriberCount || own ? { subscriberCount: String(c.subscribers) } : {}), hiddenSubscriberCount: c.hiddenSubscriberCount, videoCount: String([...videos.values()].filter((v) => v.channelId === c.id && v.privacyStatus === "public").length) };
         if (parts.has("contentDetails")) out.contentDetails = { relatedPlaylists: { likes: "", uploads: c.uploadsPlaylistId } };
         return out;
