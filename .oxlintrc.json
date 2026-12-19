@@ -1,0 +1,73 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import"
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "ignorePatterns": [
+    "node_modules",
+    ".next",
+    ".output",
+    ".eve",
+    ".pg",
+    ".sim-out",
+    "coverage-report",
+    "artifacts",
+    "next-env.d.ts"
+  ],
+  "rules": {
+    "no-unused-vars": [
+      "warn",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_"
+      }
+    ],
+    "typescript/no-explicit-any": "off",
+    "unicorn/no-array-sort": "off",
+    "unicorn/consistent-function-scoping": "off",
+    "unicorn/require-module-specifiers": "off",
+    "import/no-unassigned-import": "off"
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/**/*.ts",
+        "src/**/*.tsx",
+        "agent/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@overvoid/sim-judge",
+                "message": "The judge is independent of the application."
+              },
+              {
+                "name": "@overvoid/sim-world",
+                "message": "The simulated world is test-only."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "**/packages/sim-judge/**",
+                  "**/packages/sim-world/**"
+                ],
+                "message": "Test-only package."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

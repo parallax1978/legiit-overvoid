@@ -16,6 +16,7 @@ Each entry records what was decided, the evidence it rests on, the date it was c
 | AI SDK (`ai`) | 7.1.15, `@ai-sdk/gateway` 4.0.176 | `generateText` with `Output.object({ schema })`; usage typed as `LanguageModelUsage`. The gateway package is a reference option only (owner decision 25): the model port accepts any AI SDK provider instance Chris configures. |
 | zod | 4.6.7 | Schemas for every role output and API body. |
 | pg | 8.23.1 | Plain Postgres client; no ORM, so business logic stays portable. |
+| vite (vitest peer) | 8.4.4 | Installed explicitly because `auto-install-peers` is off. |
 | vitest | 5.1.2 | Two projects: `unit` (no database) and `db` (local Postgres). |
 | Playwright | 1.66.1 | Matches the preinstalled Chromium (`/opt/pw-browsers/chromium-1243`); never reinstalled. |
 | @resvg/resvg-js | 2.6.2 | Deterministic SVG-to-PNG rendering for layouts; no browser needed. |
@@ -44,3 +45,7 @@ Deterministic test doubles exist only at external boundaries (`packages/emulator
 ## D-007 The judge is independent
 
 `packages/sim-judge` reads emulator ledgers and hashed expectations. Application code cannot import it (ESLint `no-restricted-imports`), so the app cannot shape what the judge sees.
+
+## D-008 Linter
+
+`typescript-eslint` 8.76.0 (latest on 2026-12-19) refuses to load with TypeScript 7 ("typescript-eslint does not support TS 7.0"). The project lints with oxlint 1.98.0, which does not depend on the TypeScript compiler. Type safety comes from `tsc --noEmit`. The rule that keeps application code from importing the judge or the simulated world (`no-restricted-imports`) is enforced by oxlint; a probe import fails lint.

@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest";
+import { INITIAL_PRIORITIES, select, lowerMayGoFirst, type Candidate } from "./priority";
+import { funnel, breakdown, classifyVisitor, destinationGroup, decisionsHeldBack, learnable, type SessionRecord } from "./measurement";
+import { validateChoice, requireChoice, deriveSchedulerInterval, NoOperatingChoice, type OperatingChoice } from "./operating-choices";
+import { score, INITIAL_SCORING } from "./scoring";
+import { importImpact, isSafeReduction, enforcedCap } from "./money";
+import { evaluatePolicy, type DispatchFacts } from "./policy/engine";
+import { evaluateSellerRule } from "./policy/seller-rule";
+import type { ActionForPolicy } from "./policy/approvals";
+
+const cand = (p: Partial<Candidate>): Candidate => ({ id: "x", products: ["marketplace"], qualifies: true, score: 0.5, evidence: 0.6, relevance: 0.6, hoursToClose: null, delayCost: 0.05, capacityPool: "x:legiit", ...p });
+
+describe("priorities (OD-01, OD-02)", () => {
+  it("easier clicks alone never displace qualifying primary work", () => {
+    const primary = cand({ id: "mp", score: 0.5 });
+    const leads = cand({ id: "leads", products: ["legiit_leads"], score: 0.9, expectedVolume: 5000, evidence: 0.5, relevance: 0.5, hoursToClose: null });
+    const d = select(INITIAL_PRIORITIES, [primary, leads], { "x:legiit": 1 });
+    expect(d.selected).toEqual(["mp"]);
+  });
+  it("a strong, time-sensitive Legiit Leads opportunity still runs while primary work is available", () => {
+    const primary = cand({ id: "cc", products: ["command_center"], score: 0.6, delayCost: 0.05 });
+    const leads = cand({ id: "leads-event", products: ["legiit_leads"], score: 0.55, evidence: 0.85, relevance: 0.8, hoursToClose: 12 });
+    const d = select(INITIAL_PRIORITIES, [primary, leads], { "x:legiit": 1 });
+    expect(d.selected).toEqual(["leads-event"]);
+    expect(d.overrides[0]?.displacedPrimary).toBe("cc");
+  });
+  it("the override does not read expected volume", () => {
+    expect(lowerMayGoFirst(INITIAL_PRIORITIES, { evidence: 0.3, relevance: 0.3, hoursToClose: 2 }, { delayCost: 0 })).toBe(false);
+  });
+  it("where there is room for both, both run; empty capacity stays empty; non-qualifying work is not filler", () => {
+    const d = select(INITIAL_PRIORITIES, [cand({ id: "a" }), cand({ id: "b", products: ["legiit_leads"] }), cand({ id: "junk", qualifies: false })], { "x:legiit": 5 });
+    expect(d.selected.sort()).toEqual(["a", "b"]);
+    expect(d.declined.find((x) => x.id === "junk")?.reason).toBe("does not qualify");
+  });
+  it("no product has a quota: zero qualifying lower-priority work selects nothing for it", () => {
+    const d = select(INITIAL_PRIORITIES, [cand({ id: "a" })], { "x:legiit": 3 });
+    expect(d.selected).toEqual(["a"]);
+  });
+});
+
+describe("measurement arithmetic (scenario 3)", () => {
+  function sessions(): SessionRecord[] {
+    const out: SessionRecord[] = [];
+    let i = 0;
+    const mk = (filter: SessionRecord["filter"], measurable: boolean, qualified: boolean): SessionRecord => ({ id: `s${i}`, eventId: `e${i++}`, filter, measurable, qualified, destination: "legiit_com", visitor: { consent: "unknown" }, campaignId: "c1" });
+    for (let k = 0; k < 10; k++) out.push(mk("bot", false, false));
+    for (let k = 0; k < 5; k++) out.push(mk("staff", true, true));
+    for (let k = 0; k < 5; k++) out.push(mk("preview", true, true));
+    for (let k = 0; k < 36; k++) out.push(mk(null, true, true));
+    for (let k = 0; k < 54; k++) out.push(mk(null, true, false));
+    for (let k = 0; k < 10; k++) out.push(mk(null, false, false));
+    return out;
+  }
+  it("120 sessions give 90% coverage, 40% qualified visit rate and $5 per qualified visit", () => {
+    const f = funnel(sessions(), 18000);
+    expect(f.total).toBe(120);
+    expect(f.eligible).toBe(100);
+    expect(f.coverage).toEqual({ kind: "value", value: 0.9 });
+    expect(f.qualifiedVisitRate).toEqual({ kind: "value", value: 0.4 });
+    expect(f.costPerQualifiedVisit).toEqual({ kind: "value", value: 5 });
+  });
+  it("a duplicate replay changes nothing", () => {
+    const s = sessions();
+    expect(funnel([...s, ...s], 18000).coverage).toEqual(funnel(s, 18000).coverage);
+  });
+  it("zero and missing denominators read unknown, never zero", () => {
+    const f = funnel([], null);
+    expect(f.coverage.kind).toBe("unknown");
+    expect(f.costPerQualifiedVisit.kind).toBe("unknown");
+  });
+  it("one return-campaign link brings new, returning and unknown visitors, each counted as what it is (OD-05)", () => {
+    const v = (id: string, visitor: SessionRecord["visitor"]): SessionRecord => ({ id, eventId: id, filter: null, measurable: true, qualified: true, destination: "legiit_com", visitor, campaignId: "return-campaign-7" });
+    const b = breakdown([
+      v("a", { consent: "granted", firstPartyId: { seenBefore: false } }),
+      v("b", { consent: "granted", signedIn: { accountExistedBeforeVisit: true } }),
+      v("c", { consent: "denied" }),
+    ]);
+    expect(b.byDestination.legiit_com).toMatchObject({ new: 1, returning: 1, unknown: 1 });
+  });
+  it("classifies visitors only from permitted first-party evidence", () => {
+    expect(classifyVisitor({ consent: "unknown", firstPartyId: { seenBefore: true } })).toBe("unknown");
+    expect(classifyVisitor({ consent: "granted" })).toBe("unknown");
+  });
+  it("splits Legiit.com, Legiit Leads and other destinations", () => {
+    expect(destinationGroup("https://legiit.com/categories/seo")).toBe("legiit_com");
+    expect(destinationGroup("https://www.legiitleads.com/plans")).toBe("legiit_leads");
+    expect(destinationGroup("https://example.com")).toBe("other");
+  });
+  it("missing analytics holds back only the decisions that depend on it", () => {
+    const r = decisionsHeldBack([{ id: "dest-choice", dependsOn: ["site_visits"] }, { id: "hook-choice", dependsOn: ["platform_engagement"] }], new Set(["platform_engagement"]));
+    expect(r.runnable.map((x) => x.id)).toEqual(["hook-choice"]);
+    expect(r.heldBack[0]).toEqual({ id: "dest-choice", missing: ["site_visits"] });
+  });
+  it("simulated results never reach production learning", () => {
+    expect(learnable([{ evidenceClass: "simulated" as const }, { evidenceClass: "live" as const }], "production")).toHaveLength(1);
+  });
+});
+
+describe("operating choices (OD-20 to OD-22)", () => {
+  const base: OperatingChoice<number> = {
+    key: "posting.max_per_day", scope: "account:x", version: 1, value: 3, unit: "posts/day", status: "trial",
+    basis: { providerRequirements: [{ url: "https://docs.x.com/x-api/getting-started/pricing", title: "X API pricing", readAt: "2026-12-19", applicability: "cost per post" }], research: [], firstParty: [] },
+    method: "limited trial", changeTrigger: "results per post", rationale: "no history", uncertainty: "high", applicability: "this account",
+    trial: { startedAt: "2026-12-19", expiresAt: "2027-01-02", bound: "max 3/day" }, evidenceClass: "live", createdAt: "2026-12-19", createdBy: "build",
+  };
+  it("refuses a value with no record", () => {
+    expect(() => requireChoice({ get: () => undefined }, "scheduler.pulse_interval_seconds", ["global"], new Date(), "production")).toThrow(NoOperatingChoice);
+  });
+  it("refuses an expired trial and a non-live record in production", () => {
+    expect(() => requireChoice({ get: () => base as any }, "posting.max_per_day", ["account:x"], new Date("2027-02-01"), "production")).toThrow(/expired/);
+    expect(() => requireChoice({ get: () => ({ ...base, evidenceClass: "simulated" }) as any }, "posting.max_per_day", ["account:x"], new Date("2026-12-20"), "production")).toThrow(/non-live/);
+  });
+  it("validates basis, method, trigger and rationale", () => {
+    expect(validateChoice(base)).toEqual([]);
+    expect(validateChoice({ ...base, method: "", basis: { providerRequirements: [], research: [], firstParty: [] } }).length).toBeGreaterThan(0);
+  });
+  it("derives the scheduler interval from host and job needs, never below the host minimum", () => {
+    const src = { url: "https://vercel.com/docs/cron-jobs", title: "Cron", readAt: "2026-12-19", applicability: "pulse" };
+    expect(deriveSchedulerInterval({ hostMinIntervalSeconds: 60, hostSource: src, jobNeeds: [{ jobClass: "dispatch", maxPickupLatencySeconds: 300, why: "w" }, { jobClass: "monitor", maxPickupLatencySeconds: 600, why: "w" }] }).seconds).toBe(300);
+    const r = deriveSchedulerInterval({ hostMinIntervalSeconds: 86400, hostSource: src, jobNeeds: [{ jobClass: "dispatch", maxPickupLatencySeconds: 300, why: "w" }] });
+    expect(r.seconds).toBe(86400);
+    expect(r.shortfall).toMatch(/exceeds/);
+  });
+});
+
+describe("scoring, money", () => {
+  it("unknown expected results make a trial candidate, not a confident bet", () => {
+    const r = score(INITIAL_SCORING, { evidenceStrength: 0.7, audienceRelevance: 0.8, placementReadiness: 1, timeLeft: null, expectedQualified: null, learningValue: 0.5, risk: 0.1, cost: 0.1, opportunityCost: 0.1 });
+    expect(r.qualifies).toBe(true);
+    expect(r.trialCandidate).toBe(true);
+  });
+  it("blocks an import that would cross a plan tier", () => {
+    const lim = { provider: "getresponse", autoUpgradeAtContacts: 1000, source: { url: "https://www.getresponse.com/pricing", readAt: "2026-12-19" } };
+    expect(importImpact(lim, 990, 20).wouldUpgradePlan).toBe(true);
+    expect(importImpact(lim, 100, 20).wouldUpgradePlan).toBe(false);
+    expect(importImpact(lim, null, 1).wouldUpgradePlan).toBe(true);
+  });
+  it("allows only safe reductions on managed campaigns", () => {
+    expect(isSafeReduction({ kind: "pause", sharedBudget: false, portfolioBidding: false, managed: true })).toBe(true);
+    expect(isSafeReduction({ kind: "reduce_budget", sharedBudget: true, portfolioBidding: false, managed: true })).toBe(false);
+    expect(isSafeReduction({ kind: "pause", sharedBudget: false, portfolioBidding: false, managed: false })).toBe(false);
+    expect(isSafeReduction({ kind: "restart", sharedBudget: false, portfolioBidding: false, managed: true })).toBe(false);
+    expect(enforcedCap(10000, 500)).toBe(9500);
+  });
+});
+
+describe("policy engine", () => {
+  const action: ActionForPolicy = { id: "a", kind: "original", channel: "x", operation: "x.posts.create", spendEffect: "none", accountId: "acc", contentVersionId: "v", contentHash: "h", text: "Hire an SEO freelancer", recipients: [], attachments: [] };
+  const gate = evaluateSellerRule("send", { objective: "buyer_acquisition", products: ["marketplace"], creative: { text: action.text, ctas: [], links: [] } });
+  const facts: DispatchFacts = {
+    env: { name: "production", targetKind: "real" }, paused: null, grant: { active: true, operations: ["x.posts.create"], identity: "legiit" }, accountIdentity: "legiit",
+    capability: "verified_live", certificate: { required: true, valid: true }, quality: { passed: true }, sellerGate: gate, claims: { unverified: [] }, rights: { missing: [] },
+    contacts: { suppressed: [], ineligible: [] }, operatingChoices: { missing: [] }, destinations: { failing: [] }, planImpact: { wouldUpgradePlan: false }, monitorRunning: true, deliveryVerifiable: true,
+  };
+  const run = (f: Partial<DispatchFacts>, a: Partial<ActionForPolicy> = {}) => evaluatePolicy({ action: { ...action, ...a }, ctx: { openConversationHandles: new Set(), heldReplyDraftIds: new Set() }, controls: { review_a: true, review_b: true }, persistedRequirements: [], decisions: [], currentRoles: () => [], facts: { ...facts, ...f } });
+  it("allows ordinary original content with a grant and passing checks", () => expect(run({}).verdict).toBe("allow"));
+  it("credentials without a grant publish nothing", () => expect(run({ grant: null }).verdict).toBe("block"));
+  it("refuses emulator targets in production and real targets elsewhere", () => {
+    expect(run({ env: { name: "production", targetKind: "emulator" } }).verdict).toBe("refuse");
+    expect(run({ env: { name: "staging", targetKind: "real" } }).verdict).toBe("refuse");
+  });
+  it("holds a reply for review", () => expect(run({}, { kind: "reply", conversationId: "c" }).verdict).toBe("hold"));
+  it("refuses a Legiit grant acting on a personal account", () => expect(run({ accountIdentity: "chris_personal" }).verdict).toBe("refuse"));
+  it("defers when paused and refuses provider billing", () => {
+    expect(run({ paused: { scope: "org" } }).verdict).toBe("defer");
+    expect(run({}, { spendEffect: "provider_plan_or_billing" }).verdict).toBe("refuse");
+  });
+  it("treats an untagged operation as the most restricted", () => {
+    expect(run({}, { spendEffect: undefined }).requirementKinds).toContain("purchase");
+  });
+});
