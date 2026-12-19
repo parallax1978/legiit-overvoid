@@ -63,8 +63,11 @@ export function classifyVisit(item: DiscoveryItem, def: QualifiedVisitDefinition
   const secs = typeof m.engagementSeconds === "number" ? m.engagementSeconds : null;
   const views = typeof m.pageViews === "number" ? m.pageViews : null;
   const keyEvent = typeof m.keyEvent === "boolean" ? m.keyEvent : null;
-  const measurable = !!landing && (secs !== null || views !== null || keyEvent !== null);
-  const engaged = (secs !== null && secs > def.engagedSecondsOver) || (views !== null && views >= def.minPageViews) || (def.keyEventCounts && keyEvent === true);
+  // A source that applies the same published engaged-session definition itself (GA4 aggregates) reports the result
+  // per session as engagedBySource; it is used only when the session carries no raw engagement fields.
+  const bySource = typeof m.engagedBySource === "boolean" ? m.engagedBySource : null;
+  const measurable = !!landing && (secs !== null || views !== null || keyEvent !== null || bySource !== null);
+  const engaged = (secs !== null && secs > def.engagedSecondsOver) || (views !== null && views >= def.minPageViews) || (def.keyEventCounts && keyEvent === true) || (secs === null && views === null && keyEvent === null && bySource === true);
   const qualified = !filterReason && measurable && engaged && (!def.requireIntendedGroup || !intendedGroup || intendedGroup === group);
   return {
     eventId: String(m.eventId ?? item.externalId),
