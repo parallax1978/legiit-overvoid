@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import { DB_ROLES } from "./pool";
 
 export const MIGRATIONS_DIR = path.resolve(import.meta.dirname, "../../supabase/migrations");
 
@@ -27,8 +28,30 @@ export async function migrate(connectionString: string): Promise<string[]> {
         throw new Error(`migration ${f} failed: ${(e as Error).message}`, { cause: e });
       }
     }
+    await grantRuntimeRoles(c);
     return applied;
   } finally {
     await c.end();
   }
+}
+
+/**
+ * Let the connecting user switch into each runtime role. A superuser already can. On a hosted database the user that
+ * runs migrations (Supabase's `postgres`) has CREATEROLE but is not a superuser; since Postgres 16 the creator of a role
+ * receives only ADMIN OPTION on it, so `SET LOCAL ROLE` would be refused ("permission denied to set role") and every
+ * transaction would fail. The grant gives SET without INHERIT, so the user never holds a role's rights implicitly.
+ * Before Postgres 16 membership carries both, which is what the grant then gives. Returns the roles it granted.
+ */
+export async function grantRuntimeRoles(c: pg.Client | pg.PoolClient): Promise<string[]> {
+  const me = (await c.query("select rolsuper, current_setting('server_version_num')::int v from pg_roles where rolname = current_user")).rows[0];
+  if (!me || me.rolsuper) return [];
+  const pg16 = me.v >= 160000;
+  const granted: string[] = [];
+  for (const role of DB_ROLES) {
+    const ok = (await c.query("select pg_has_role(current_user, $1, $2) ok", [role, pg16 ? "SET" : "MEMBER"])).rows[0].ok;
+    if (ok) continue;
+    await c.query(pg16 ? `grant ${role} to current_user with inherit false, set true` : `grant ${role} to current_user`);
+    granted.push(role);
+  }
+  return granted;
 }

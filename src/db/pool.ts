@@ -4,7 +4,9 @@
  */
 import pg from "pg";
 
-export type DbRole = "ov_app" | "ov_reconciler" | "ov_learning" | "ov_web" | "ov_monitor" | "ov_ingest";
+/** Every database role the application switches into. A new role must be added here so the migrator can grant it. */
+export const DB_ROLES = ["ov_app", "ov_reconciler", "ov_learning", "ov_web", "ov_monitor", "ov_ingest"] as const;
+export type DbRole = (typeof DB_ROLES)[number];
 
 export interface Db {
   pool: pg.Pool;
