@@ -11,6 +11,8 @@ import type { Handler } from "../../src/engine/runner";
 import type { ProviderAdapter, ProviderContext, Fetch } from "../../src/providers/types";
 import type { ModelPort } from "../../src/roles/model";
 import { tick } from "../../src/engine/tick";
+import { capabilities, issueCertificates } from "../../src/roles/harness";
+import { MODEL_DOUBLE_ID } from "../../packages/emulators/src/model-double";
 
 export class FakeClock {
   constructor(public t: number) {}
@@ -46,7 +48,7 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Record<string, Handler>; fetch?: Fetch; model?: ModelPort | null; strategies?: Partial<Strategies>; start?: string; env?: "test" | "simulation"; seed?: number; monitor?: boolean }): Promise<Harness> {
+export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Record<string, Handler>; fetch?: Fetch; model?: ModelPort | null; strategies?: Partial<Strategies>; start?: string; env?: "test" | "simulation"; seed?: number; monitor?: boolean; certify?: boolean }): Promise<Harness> {
   const t = await freshDb();
   const clock = new FakeClock(Date.parse(opts.start ?? "2027-01-04T12:00:00Z"));
   const c = await t.su.connect();
@@ -64,6 +66,15 @@ export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Rec
     strategies: { ...defaultStrategies, ...opts.strategies }, log: () => undefined,
   };
   executor.deps = deps;
+  if (opts.model !== null && opts.model !== undefined) {
+    // Choose the double for every capability. With certify, stand in for a passed private gate (test fixture only).
+    await t.db.tx("ov_app", async (mc) => {
+      for (const cap of capabilities()) {
+        await mc.query(`insert into ov.settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value`, [`model.capability.${cap}`, { modelId: MODEL_DOUBLE_ID }]);
+        if (opts.certify) await issueCertificates(mc, { capability: cap, modelId: MODEL_DOUBLE_ID, report: { fixture: "test harness" }, at: clock.now() });
+      }
+    });
+  }
   const monitor = () => deps.db.tx("ov_monitor", async (mc) => (await mc.query(`select ov.monitor_check($1) as r`, [clock.now()])).rows[0].r);
   return {
     t, clock, deps, executor, monitor,

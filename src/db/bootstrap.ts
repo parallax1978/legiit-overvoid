@@ -8,6 +8,7 @@ import { INITIAL_PRIORITIES } from "../core/priority";
 import { INITIAL_SCORING } from "../core/scoring";
 import type { EvidenceClass } from "../core/types";
 import type { EnvironmentName } from "../core/policy/engine";
+import { seedRoles } from "../roles/harness";
 
 export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "learn", "missed_window_scan", "destination_check", "cost_collect", "health_probe", "alert_deliver", "inbound_poll"] as const;
 
@@ -36,5 +37,6 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
     ["other_verified", "Other verified product", false, "https://legiit.com"],
   ];
   for (const [id, name, sellerOnly, url] of products) await c.query(`insert into ov.products (id, name, seller_only, url) values ($1, $2, $3, $4) on conflict (id) do nothing`, [id, name, sellerOnly, url]);
+  await seedRoles(c);
   for (const s of SCHEDULES) await c.query(`insert into ov.schedules (id, job_class, choice_key, next_due_at) values ($1, $1, 'schedule.cadence_seconds', $2) on conflict (id) do nothing`, [s, input.now]);
 }

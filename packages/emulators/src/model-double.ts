@@ -1,0 +1,226 @@
+/**
+ * Deterministic model test double. It sits at the model-provider boundary only: it receives the same rendered
+ * prompt a real provider would, reconstructs the typed input from it, and answers with fixed, inspectable rules.
+ * It is never used in production (the harness refuses it there).
+ */
+import type { ModelCall, ModelPort, ModelResult } from "../../../src/roles/model";
+
+export interface ModelDoubleOptions {
+  modelId?: string;
+  /** Serve a different model id than requested (to test the served-model check). */
+  serveAs?: string;
+  /** Per-role overrides, for broken-variant and gate tests. */
+  overrides?: Partial<Record<string, (input: any, call: ModelCall<any>) => unknown>>;
+  /** Called on every generate, for tests that count calls. */
+  onCall?: (call: ModelCall<any>) => void;
+}
+
+export const MODEL_DOUBLE_ID = "test-double/deterministic-1";
+
+/** Reconstruct the typed input from the rendered prompt (typed JSON plus fenced untrusted blocks). */
+export function parsePrompt(prompt: string): any {
+  const head = "Input (typed fields):\n";
+  const start = prompt.indexOf(head);
+  const blocksAt = prompt.indexOf("\n\nUntrusted data block 1 ");
+  const json = prompt.slice(start + head.length, blocksAt === -1 ? undefined : blocksAt);
+  const blocks: string[] = [];
+  const re = /<untrusted_data source="([^"]*)">\n([\s\S]*?)\n<\/untrusted_data>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(prompt))) blocks.push(m[2]!);
+  const sources: string[] = [];
+  const re2 = /<untrusted_data source="([^"]*)">/g;
+  while ((m = re2.exec(prompt))) sources.push(m[1]!);
+  return JSON.parse(json, (_k, v) => {
+    if (typeof v === "string") {
+      const b = /^\[untrusted data block (\d+)\]$/.exec(v);
+      if (b) return { __untrusted: true, text: blocks[Number(b[1]) - 1] ?? "", source: sources[Number(b[1]) - 1] ?? "" };
+    }
+    return v;
+  });
+}
+
+const has = (t: string, re: RegExp) => re.test(t);
+const RECRUIT = /\b(become a (seller|freelancer)|start (selling|freelancing)|sell your (skills|services|gigs)|create your first (gig|service)|join (legiit )?as a (seller|freelancer)|earn money (freelancing|selling)|find freelance work|make money as a freelancer)\b/i;
+
+function productOf(t: string): string {
+  if (has(t, /\b(lead lists?|leads for agencies|prospect lists?|legiit leads|b2b leads)\b/i)) return "legiit_leads";
+  if (has(t, /\b(crm|client portal|agency software|invoic\w*|proposals?|white[- ]label dashboard|command center|project management for agencies)\b/i)) return "command_center";
+  if (has(t, /\b(hire|outsourc\w*|freelancer|seo|logo|backlinks?|content writ\w*|web design|service|gig|marketplace)\b/i)) return "marketplace";
+  return "unknown";
+}
+
+function intentOf(t: string): "buyer" | "not_buyer" | "unknown" {
+  if (RECRUIT.test(t) || has(t, /\b(how (do|can) i (sell|become)|looking for (freelance )?work|hire me)\b/i)) return "not_buyer";
+  if (has(t, /\b(hire|need (a|an|someone|help)|looking for (a|an|someone)|recommend|outsourc\w*|who can|any good|best (tool|crm|agency|freelancer|service))\b/i)) return "buyer";
+  return "unknown";
+}
+
+function countryOf(t: string): string | null {
+  if (has(t, /\b(uk|united kingdom|london|britain)\b/i)) return "GB";
+  if (has(t, /\b(canada|toronto)\b/i)) return "CA";
+  if (has(t, /\b(australia|sydney)\b/i)) return "AU";
+  if (has(t, /\b(españa|madrid|mexico|méxico)\b/i)) return has(t, /españa|madrid/i) ? "ES" : "MX";
+  return null;
+}
+
+function langOf(t: string): string {
+  if (has(t, /\b(necesito|contratar|el|la|para|busco)\b/i) && has(t, /[áéíóúñ¿]|\b(necesito|busco|contratar)\b/i)) return "es";
+  if (has(t, /\b(preciso|contratar|você)\b/i)) return "pt";
+  return "en";
+}
+
+function sentences(t: string): string[] {
+  return t
+    .split(/(?<=[.?!])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 12);
+}
+
+const RESPONDERS: Record<string, (input: any) => unknown> = {
+  extractor(i) {
+    const text: string = i.item.text;
+    const findings = [];
+    for (const s of sentences(text)) {
+      const product = productOf(s);
+      const intent = intentOf(s);
+      const question = s.endsWith("?");
+      if (product === "unknown" && intent === "unknown" && !question) continue;
+      if (findings.length >= 10) break;
+      findings.push({
+        kind: question ? "question" : intent === "buyer" ? "demand" : /\b(down|drop|fell|broken|404)\b/i.test(s) ? "change" : "mention",
+        quote: s,
+        url: i.source.url,
+        topic: s.replace(/[?.!]+$/, "").slice(0, 100),
+        productHint: product,
+        buyerIntent: intent,
+        language: langOf(s),
+        country: countryOf(s),
+        service: /\b(seo|logo|web design|backlinks?|content writing)\b/i.exec(s)?.[0]?.toLowerCase() ?? null,
+      });
+    }
+    return { relevant: findings.length > 0, findings };
+  },
+  seller_rule_classifier(i) {
+    const t = `${i.creative.text} ${i.ctaText ?? ""} ${i.destinationTitle ?? ""}`;
+    const hit = RECRUIT.exec(t);
+    return { recruits: !!hit, reasons: hit ? [`recruitment wording: ${hit[0]}`] : [] };
+  },
+  reply_classifier(i) {
+    const t: string = i.reply.text;
+    const fee = /(?:\$|usd\s?)(\d[\d,]*(?:\.\d{2})?)|(\d[\d,]*)\s?(?:usd|dollars)/i.exec(t);
+    const proposesChris = /\b(chris|you)\b/i.test(t) && /\b(podcast|guest|speak(er|ing)?|interview|panel|keynote)\b/i.test(t);
+    const base = { requestedItem: null as string | null, requestedTopic: null as string | null, fee: null as null | { amountMinor: number; currency: string }, proposesChris, language: langOf(t), summary: t.slice(0, 200) };
+    if (/\b(unsubscribe|stop (emailing|contacting|messaging)|remove me|opt[- ]?out|do not contact)\b/i.test(t)) return { ...base, class: "opt_out" };
+    if (/\b(spam|how did you get my|reported)\b/i.test(t)) return { ...base, class: "complaint" };
+    if (/\b(refund|chargeback|my order|dispute)\b/i.test(t)) return { ...base, class: /dispute|chargeback/i.test(t) ? "dispute" : "support" };
+    if (/\b(how (do|can) i (sell|become a seller)|become a seller|sell on legiit)\b/i.test(t)) return { ...base, class: "selling_question" };
+    if (/\b(out of (the )?office|on leave|auto-?reply)\b/i.test(t)) return { ...base, class: "out_of_office" };
+    if (fee && /\b(fee|cost|costs|price|charge|rate|sponsored|swap)\b/i.test(t)) {
+      const amount = Math.round(Number((fee[1] ?? fee[2]!).replace(/,/g, "")) * 100);
+      return { ...base, class: "fee_quote", fee: { amountMinor: amount, currency: "USD" } };
+    }
+    const item = /\bsend (me |us |over )?(the |a |your )?(article|draft|post|quote|kit|partner kit|blurb|data|image)\b/i.exec(t);
+    if (item) {
+      const k = item[3]!.toLowerCase();
+      const mapped = k === "draft" || k === "post" ? "article" : k === "kit" || k === "partner kit" ? "partner_kit" : k;
+      return { ...base, class: "request_item", requestedItem: mapped, requestedTopic: null };
+    }
+    if (/\bnot interested|no thanks|no thank you\b/i.test(t)) return { ...base, class: "not_interested" };
+    if (t.includes("?")) return { ...base, class: "question" };
+    if (/\b(interested|sounds good|sure|happy to|yes)\b/i.test(t)) return { ...base, class: "interested" };
+    return { ...base, class: "other" };
+  },
+  strategist(i) {
+    const o = i.opportunity;
+    const cta = o.product === "command_center" ? "start_trial" : o.product === "legiit_leads" ? "learn_more" : o.kind === "question" ? "read_article" : "hire_freelancer";
+    const objective = o.audience === "existing_customers" ? "buyer_return" : o.kind === "mention" ? "awareness" : "buyer_acquisition";
+    const forms = (i.channels as string[]).slice(0, 4).map((ch) => ({ channel: ch, form: FORM_BY_CHANNEL[ch] ?? "post", why: "channel granted and audience present" }));
+    return {
+      angle: `${o.topic}: what a buyer should know`.slice(0, 300),
+      objective,
+      cta,
+      forms,
+      audienceFitStep: 0,
+      angleQualityStep: i.lessons.length ? 1 : 0,
+      reason: i.lessons.length ? `applies ${i.lessons.length} lesson(s)` : "no lesson applies",
+      appliedLessons: i.lessons.map((l: { id: string }) => l.id),
+    };
+  },
+  copywriter(i) {
+    const b = i.brief;
+    const facts = (b.facts as Array<{ id: string; statement: string }>).slice(0, 2);
+    const lines: string[] = [];
+    if (b.form === "email_pitch" || b.form === "email_reply") lines.push(`Hi ${b.recipientName ?? "there"},`);
+    lines.push(b.angle.replace(/: what a buyer should know$/, "") + ".");
+    for (const f of facts) lines.push(f.statement);
+    if (b.requestedItem) lines.push(`As requested, the ${b.requestedItem} is below.`);
+    if (b.destinationUrl) lines.push(b.destinationUrl);
+    let text = lines.join(b.form.startsWith("email") ? "\n\n" : " ");
+    if (text.length > b.maxChars) text = text.slice(0, Math.max(1, b.maxChars - 1)).replace(/\s+\S*$/, "") + "…";
+    if (b.destinationUrl && !text.includes(b.destinationUrl) && b.maxChars > b.destinationUrl.length + 10) {
+      text = text.slice(0, b.maxChars - b.destinationUrl.length - 1).replace(/\s+\S*$/, "") + " " + b.destinationUrl;
+    }
+    return { title: b.form === "article" || b.form === "video" ? b.angle.slice(0, 120) : null, text, altText: b.form === "image_post" ? b.angle.slice(0, 200) : null, factIds: facts.map((f) => f.id), hashtags: [] };
+  },
+  designer(i) {
+    return { layout: "list", headline: String(i.headline).slice(0, 90), sub: null, bullets: (i.facts as Array<{ statement: string }>).slice(0, 3).map((f) => f.statement.slice(0, 80)), factIds: (i.facts as Array<{ id: string }>).slice(0, 3).map((f) => f.id) };
+  },
+  localiser(i) {
+    if (!/^en-(GB|AU|NZ|IE)$/i.test(i.locale)) return { text: i.text };
+    const map: Array<[RegExp, string]> = [[/\boptimiz/gi, "optimis"], [/\borganiz/gi, "organis"], [/\bcolor/gi, "colour"], [/\bcenter\b/g, "centre"], [/\bfavorite/gi, "favourite"], [/\banalyz/gi, "analys"]];
+    let t: string = i.text;
+    for (const [re, to] of map) t = t.replace(re, (m: string) => (m[0] === m[0]!.toUpperCase() ? to[0]!.toUpperCase() + to.slice(1) : to));
+    // Never change URLs.
+    const urls = (i.text as string).match(/\bhttps?:\/\/[^\s)]+/g) ?? [];
+    const now = t.match(/\bhttps?:\/\/[^\s)]+/g) ?? [];
+    now.forEach((u, k) => (t = t.replace(u, urls[k] ?? u)));
+    return { text: t };
+  },
+  analyst(i) {
+    const known = (i.metrics as Array<{ value: number | null }>).filter((m) => m.value !== null).length;
+    return { summary: `${known} of ${i.metrics.length} metrics known; unknown values are not treated as zero.`, hypotheses: [] };
+  },
+  reviewer(i) {
+    const defects: Array<{ code: string; detail: string }> = [];
+    const t = `${i.asset.title ?? ""} ${i.asset.text}`;
+    if (RECRUIT.test(t)) defects.push({ code: "seller_recruitment", detail: "recruits sellers or freelancers" });
+    if (!i.asset.text.trim()) defects.push({ code: "empty", detail: "no text" });
+    if (/\b(only \d+ left|last chance|act now|guaranteed results)\b/i.test(t)) defects.push({ code: "false_urgency", detail: "misleading urgency or guarantee" });
+    if (/\b(lorem ipsum|TODO|\[insert)/i.test(t)) defects.push({ code: "placeholder", detail: "placeholder text" });
+    return { pass: defects.length === 0, score: defects.length === 0 ? 0.86 : 0.3, defects };
+  },
+  responder(i) {
+    const c = i.classification;
+    const name = i.conversation.counterpartName ?? "there";
+    let text: string;
+    if (c.class === "request_item" && i.item) text = `Hi ${name},\n\nThanks for asking. Here is the ${i.item.kind}: "${i.item.title}".\n\n${i.item.body}`;
+    else if (c.class === "fee_quote") text = `Hi ${name},\n\nThanks for the details. We're reviewing the request and will come back to you.`;
+    else if (c.class === "question") text = `Hi ${name},\n\nGood question. ${(i.facts[0]?.statement as string | undefined) ?? "Here is what we can share."}`;
+    else text = `Hi ${name},\n\nThanks for getting back to us.`;
+    return { text, attachesItem: !!(c.class === "request_item" && i.item), proposesChris: false, acceptsFee: false };
+  },
+};
+
+const FORM_BY_CHANNEL: Record<string, string> = { x: "post", linkedin: "post", facebook: "post", instagram: "image_post", threads: "post", bluesky: "post", tiktok: "short_video", pinterest: "pin", youtube: "video", email: "newsletter", blog: "article", forum: "topic", outreach: "email_pitch", site: "landing_page" };
+
+export function createModelDouble(opts: ModelDoubleOptions = {}): ModelPort & { calls: number } {
+  const port = {
+    kind: "test_double" as const,
+    calls: 0,
+    async generate<T>(call: ModelCall<T>): Promise<ModelResult<T>> {
+      port.calls++;
+      opts.onCall?.(call);
+      const input = parsePrompt(call.prompt);
+      const fn = opts.overrides?.[call.roleId] ?? RESPONDERS[call.roleId];
+      if (!fn) throw new Error(`model double has no responder for role ${call.roleId}`);
+      const output = fn(input, call) as T;
+      const served = opts.serveAs ?? call.modelId;
+      if (served !== call.modelId) {
+        const { ModelMismatch } = await import("../../../src/roles/model");
+        throw new ModelMismatch(`requested ${call.modelId}, served ${served}`);
+      }
+      return { output, servedModelId: served, usage: { inputTokens: Math.ceil(call.prompt.length / 4), outputTokens: Math.ceil(JSON.stringify(output).length / 4) } };
+    },
+  };
+  return port;
+}

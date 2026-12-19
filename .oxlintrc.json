@@ -34,7 +34,8 @@
     "unicorn/consistent-function-scoping": "off",
     "unicorn/require-module-specifiers": "off",
     "import/no-unassigned-import": "off",
-    "import/no-named-as-default-member": "off"
+    "import/no-named-as-default-member": "off",
+    "no-underscore-dangle": "off"
   },
   "overrides": [
     {
