@@ -1,0 +1,75 @@
+/**
+ * Initial operating-choice records. Every value carries its basis, method, change trigger, uncertainty and status.
+ * Where no Legiit data exists yet the status is `labelled_assumption` and the rationale says why the value is reasonable;
+ * the learning loop and the deployed system's own measurements replace them. Simulation writes `simulated` records only.
+ */
+import type { OperatingChoice, ChoiceKey } from "./operating-choices";
+import { deriveSchedulerInterval } from "./operating-choices";
+import type { EvidenceClass, SourceRef } from "./types";
+
+const READ = "2026-12-19";
+const BRIEF: SourceRef = { url: "https://github.com/parallax1978/legiit-overvoid/blob/claude/friendly-cori-plqhyf/docs/BRIEF.md", title: "Owner brief and decisions", readAt: READ, applicability: "owner requirements" };
+
+export interface HostFacts {
+  name: string;
+  /** Shortest supported scheduler interval on the selected host and plan. */
+  minPulseSeconds: number;
+  /** The job route's configured maximum duration (our own route config). */
+  maxFunctionSeconds: number;
+  source: SourceRef;
+}
+
+type Seed = Omit<OperatingChoice, "version" | "createdAt" | "createdBy" | "evidenceClass">;
+
+const la = (key: ChoiceKey, scope: string, value: unknown, unit: string, rationale: string, method: string, changeTrigger: string, uncertainty = "high: no first-party data yet", sources: SourceRef[] = []): Seed => ({
+  key, scope, value, unit, status: "labelled_assumption", basis: { providerRequirements: sources, research: [], firstParty: [] }, method, changeTrigger, rationale, uncertainty, applicability: scope,
+});
+
+export function seedChoices(host: HostFacts, evidenceClass: EvidenceClass, createdBy: string, now: Date): OperatingChoice[] {
+  const jobNeeds = [
+    { jobClass: "dispatch", maxPickupLatencySeconds: 300, why: "send times are chosen from audience activity measured per hour; a pickup within five minutes keeps a send inside its chosen hour with margin. Conversation replies wait for review A, so pulse latency is not their bottleneck" },
+    { jobClass: "recovery", maxPickupLatencySeconds: 900, why: "a stalled lease should be returned well inside one hour so time-sensitive windows measured in hours are not lost" },
+  ];
+  const pulse = deriveSchedulerInterval({ hostMinIntervalSeconds: host.minPulseSeconds, hostSource: host.source, jobNeeds });
+  const lease = host.maxFunctionSeconds * 2;
+  const seeds: Seed[] = [
+    {
+      key: "scheduler.pulse_interval_seconds", scope: "global", value: pulse.seconds, unit: "seconds", status: "labelled_assumption",
+      basis: { providerRequirements: [host.source], research: [], firstParty: [] },
+      method: "Tightest job pickup need, never below the host's supported minimum (deriveSchedulerInterval).",
+      changeTrigger: "Tuned from observed p95 pickup latency, jobs missed for lateness, and empty-run share once the deployed system has a week of runs (tuneSchedulerInterval).",
+      rationale: pulse.rationale + (pulse.shortfall ? ` Shortfall: ${pulse.shortfall}.` : ""), uncertainty: "medium: job needs are reasoned, not yet measured", applicability: `host ${host.name}`,
+    },
+    la("scheduler.claim_batch_size", "global", 25, "jobs per pulse", "Each job is one short run; 25 per pulse bounds concurrent provider calls from one pulse while the backlog of a normal day clears in a few pulses.", "Raise when queued jobs age past one pulse interval; lower when provider rate-limit responses rise.", "Queue age p95 above one pulse, or rate-limit share above the provider's documented limit.", "medium"),
+    la("jobs.lease_seconds", "global", lease, "seconds", `Twice the job route's configured maximum duration (${host.maxFunctionSeconds}s), so a still-running job is never reaped while a stalled one is returned within one lease.`, "2 × configured maximum function duration.", "A change to the route's maximum duration.", "low: derived from our own route configuration", [host.source]),
+    la("jobs.retry_base_seconds", "global", Math.max(60, pulse.seconds), "seconds", "Retries cannot happen faster than the pulse; one pulse is the smallest meaningful base. Provider reset times always override it.", "Exponential backoff with full jitter from this base.", "Observed success rate of first retries by provider.", "medium"),
+    la("jobs.retry_cap_seconds", "global", 3600, "seconds", "One hour bounds a backoff so a transient outage never pushes a job past an opportunity window measured in hours.", "Cap on the exponential backoff.", "Missed windows attributed to backoff.", "medium"),
+    la("jobs.max_attempts", "global", 5, "attempts", "Transient failures that persist past five spaced attempts (about an hour with the cap) are treated as not transient and routed by type.", "Per job class; this is the default record.", "Share of jobs that succeed on attempts 4–5.", "medium"),
+    la("jobs.max_attempts", "job_class:reconcile", 6, "probes", "Public visibility can lag behind submission; six probes spaced by the probe interval cover the lags documented for platforms that publish asynchronously.", "Reconciliation probes before an action is recorded as unverified.", "Share of actions confirmed only on late probes.", "medium"),
+    la("reconcile.probe_after_minutes", "global", 2, "minutes", "A first probe two minutes after submission catches asynchronous processing (video, media containers) without waiting a full pulse when pulses are short.", "First reconciliation probe delay; later probes back off linearly.", "Observed time-to-public by channel.", "medium"),
+    la("monitor.pulse_late_after_seconds", "global", pulse.seconds * 2, "seconds", "Until lateness is measured on the deployed scheduler, two intervals: one missed pulse is tolerated, two trigger recovery.", "2 × pulse interval until a week of measured pulse lateness exists; then p99 lateness plus one interval.", "A false alert or a late detection.", "medium", [host.source]),
+    la("monitor.incident_after_seconds", "global", pulse.seconds * 4, "seconds", "Recovery normally completes within one interval; an incident opens when the pulse is still missing after recovery had two chances.", "4 × pulse interval until measured; then recovery p99 duration plus late threshold.", "A false alert or a late detection.", "medium", [host.source]),
+    la("monitor.starvation_after_hours", "global", 24, "hours", "Work that needs no review normally verifies within a day of falling due; a full day with eligible work and zero verified deliveries means something between scheduling and verification is broken.", "Hours of overdue eligible work with zero verified deliveries.", "A false starvation alert or a late detection.", "medium"),
+    la("monitor.timer_cron", "global", "* * * * *", "cron", "The monitor must run more often than the pulse so it can see a missing pulse; pg_cron's finest documented granularity is one minute.", "Every minute on Supabase pg_cron.", "Database load attributed to the monitor.", "low", [{ url: "https://supabase.com/docs/guides/database/extensions/pg_cron", title: "pg_cron", readAt: READ, applicability: "cron syntax" }]),
+    la("review.draft_expiry_hours", "global", 168, "hours", "A drafted reply or change older than a week is usually stale for its conversation or live page; it is closed as expired rather than sent late.", "Hours a waiting draft stays open.", "Approvals given to drafts older than the expiry, or drafts sent stale.", "high"),
+    la("schedule.cadence_seconds", "schedule:report_daily", 86400, "seconds", "The brief asks for one brief daily summary, sent only when something material changed.", "Daily.", "Owner instruction.", "low", [BRIEF]),
+    la("schedule.cadence_seconds", "schedule:report_weekly", 604800, "seconds", "The brief asks for a weekly strategy review.", "Weekly.", "Owner instruction.", "low", [BRIEF]),
+    la("schedule.cadence_seconds", "schedule:calendar_roll", 86400, "seconds", "The brief asks for a rolling 30-day calendar adapted daily as signals arrive.", "Nightly roll-forward.", "Owner instruction.", "low", [BRIEF]),
+    la("schedule.cadence_seconds", "schedule:learn", 86400, "seconds", "Learning runs once results have had a day to accrue; most formats accrue over days, so daily evaluation loses nothing.", "Daily learning pass over matured results.", "Results maturing faster than a day for a format with enough volume.", "medium"),
+    la("schedule.cadence_seconds", "schedule:missed_window_scan", 3600, "seconds", "Opportunity windows are tracked in hours; an hourly scan records missed windows promptly.", "Hourly.", "Missed windows detected late.", "medium"),
+    la("schedule.cadence_seconds", "schedule:destination_check", 21600, "seconds", "Linked destinations are re-rendered before every linked send; a six-hourly sweep keeps the directory fresh between sends without measurable load on legiit.com.", "Every six hours plus before each linked send.", "A destination change caught only at send time.", "medium"),
+    la("schedule.cadence_seconds", "schedule:cost_collect", 86400, "seconds", "Provider usage reports update daily at most for most providers.", "Daily.", "A provider offering finer usage reporting that matters for cost guards.", "medium"),
+    la("schedule.cadence_seconds", "schedule:health_probe", 21600, "seconds", "Read-only probes per operation catch expired tokens before the next send window without spending rate limits.", "Every six hours.", "A token expiry caught first at send time.", "medium"),
+    la("schedule.cadence_seconds", "schedule:alert_deliver", 60, "seconds", "Alerts must leave as soon as they are created; one-minute delivery attempts when the database timer is unavailable.", "Every minute.", "Alert delivery latency.", "low"),
+    la("schedule.cadence_seconds", "schedule:inbound_poll", 900, "seconds", "Replies stop an outbound sequence at once; polling providers without webhooks every 15 minutes keeps any follow-up from going out after a reply that arrived since the last poll, because follow-ups are spaced in days.", "Every 15 minutes where no webhook exists.", "A follow-up sent after an unseen reply.", "medium"),
+    la("experiment.share", "global", 0.2, "share of new work", "With no Legiit history every estimate is uncertain, so a fifth of new work explores untested angles and formats; the share falls as estimates firm up.", "Sized from the number of untested eligible options and the uncertainty of current estimates.", "Verified returns of explored versus proven work.", "high"),
+    la("learning.min_sample", "global", 30, "observations", "Below about 30 observations per arm the variance of engagement-type metrics in small accounts makes comparisons unreliable; replaced per account by the variance seen in its own data.", "Minimum observations per arm before a comparison counts.", "Observed variance per account and metric.", "high"),
+    la("learning.rollout_share", "global", 0.25, "share of new work", "A validated change is applied to a quarter of new work first, so a later regression is visible against the rest.", "Bounded rollout of new playbook versions.", "Rollback rate of rolled-out changes.", "medium"),
+    la("alerts.usage_outlier_factor", "global", 5, "× measured job-class range", "Usage far outside a job class's own measured range indicates a loop or a provider change; five times the observed p99 avoids alerting on normal variation.", "Isolate a job class whose usage exceeds this factor × its p99.", "False isolation or a missed runaway.", "medium"),
+    la("catchup.max_items_after_outage", "global", 20, "items per channel", "After reconnection only the freshest work is caught up; older items are retired so a channel never floods its audience.", "Cap on delayed items sent per channel after an outage.", "Audience fatigue signals after a catch-up.", "medium"),
+    la("retention.raw_events_days", "global", 400, "days", "Year-over-year comparisons need a year of raw sessions plus a month of margin; aggregates are kept after that.", "Raw events older than this are reduced to daily aggregates.", "A documented analysis needing longer, or a privacy rule needing shorter.", "medium"),
+    la("retention.raw_text_days", "global", 90, "days", "Raw external text (pages, emails, replies) is needed only for extraction and audit of recent decisions.", "Raw text older than this is deleted; extracted fields remain.", "An audit needing older text.", "medium"),
+    la("paid.max_open_proposals", "global", 5, "proposals", "Until reviewers' decision rate is measured, a short list keeps proposals decidable; duplicates are merged and undecided ones lapse.", "Sized to proposals actually decided per week once measured.", "Measured decision rate.", "high"),
+  ];
+  return seeds.map((s) => ({ ...s, version: 1, createdAt: now.toISOString(), createdBy, evidenceClass }));
+}

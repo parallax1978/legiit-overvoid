@@ -1,0 +1,40 @@
+/**
+ * Installation: environment identity, initial operating choices, Chris's priority record, scoring model,
+ * products and schedules. Idempotent: running twice changes nothing. Starts no marketing: grants do that.
+ */
+import type pg from "pg";
+import { seedChoices, type HostFacts } from "../core/choice-seed";
+import { INITIAL_PRIORITIES } from "../core/priority";
+import { INITIAL_SCORING } from "../core/scoring";
+import type { EvidenceClass } from "../core/types";
+import type { EnvironmentName } from "../core/policy/engine";
+
+export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "learn", "missed_window_scan", "destination_check", "cost_collect", "health_probe", "alert_deliver", "inbound_poll"] as const;
+
+export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: EnvironmentName; projectRef: string; host: HostFacts; now: Date }): Promise<void> {
+  const targetKind = input.env === "production" ? "real" : "emulator";
+  await c.query(`insert into ov.env_identity (id, name, target_kind, project_ref) values (1, $1, $2, $3) on conflict (id) do nothing`, [input.env, targetKind, input.projectRef]);
+  const row = (await c.query(`select name, project_ref from ov.env_identity where id = 1`)).rows[0];
+  if (row.name !== input.env || row.project_ref !== input.projectRef) throw new Error(`database belongs to ${row.name}/${row.project_ref}, not ${input.env}/${input.projectRef}`);
+  const evidence: EvidenceClass = input.env === "simulation" || input.env === "test" ? "simulated" : "live";
+  for (const ch of seedChoices(input.host, evidence, "install", input.now)) {
+    await c.query(
+      `insert into ov.operating_choices (key, scope, version, value, unit, status, basis, method, change_trigger, rationale, uncertainty, applicability, trial, evidence_class, created_at, created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) on conflict (key, scope, version) do nothing`,
+      [ch.key, ch.scope, ch.version, JSON.stringify(ch.value), ch.unit, ch.status, ch.basis, ch.method, ch.changeTrigger, ch.rationale, ch.uncertainty, ch.applicability, ch.trial ?? null, ch.evidenceClass, ch.createdAt, ch.createdBy],
+    );
+  }
+  await c.query(`insert into ov.priorities (version, record) select 1, $1 where not exists (select 1 from ov.priorities)`, [INITIAL_PRIORITIES]);
+  await c.query(`insert into ov.scoring_models (version, model) values (1, $1) on conflict do nothing`, [INITIAL_SCORING]);
+  const products: Array<[string, string, boolean, string]> = [
+    ["marketplace", "Legiit marketplace", false, "https://legiit.com"],
+    ["command_center", "Legiit Command Center", false, "https://legiit.com/command-center"],
+    ["legiit_leads", "Legiit Leads", false, "https://legiitleads.com"],
+    ["courses", "Legiit courses", false, "https://legiit.com/courses"],
+    ["seller_plus", "Seller Plus", true, "https://legiit.com/seller-plus"],
+    ["seller_advertising", "Seller advertising", true, "https://legiit.com"],
+    ["other_verified", "Other verified product", false, "https://legiit.com"],
+  ];
+  for (const [id, name, sellerOnly, url] of products) await c.query(`insert into ov.products (id, name, seller_only, url) values ($1, $2, $3, $4) on conflict (id) do nothing`, [id, name, sellerOnly, url]);
+  for (const s of SCHEDULES) await c.query(`insert into ov.schedules (id, job_class, choice_key, next_due_at) values ($1, $1, 'schedule.cadence_seconds', $2) on conflict (id) do nothing`, [s, input.now]);
+}

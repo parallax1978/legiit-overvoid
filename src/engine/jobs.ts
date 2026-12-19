@@ -1,0 +1,114 @@
+/**
+ * The jobs table is the only scheduling authority. Claims are fair across channels and job classes and safe
+ * under overlapping pulses (FOR UPDATE SKIP LOCKED). Every write carries the lease number (fencing).
+ */
+import type pg from "pg";
+import { all, one } from "../db/pool";
+
+export interface JobRow {
+  id: string;
+  key: string;
+  class: string;
+  payload: Record<string, any>;
+  state: string;
+  fairness_key: string;
+  due_at: Date;
+  lease_no: number;
+  lease_until: Date | null;
+  attempts: number;
+  evidence_class: string;
+}
+
+export class LeaseLost extends Error {
+  constructor(jobId: string) {
+    super(`lease lost for job ${jobId}`);
+  }
+}
+
+export async function enqueue(c: pg.PoolClient, j: { key: string; class: string; payload?: Record<string, unknown>; dueAt: Date; fairnessKey?: string; evidenceClass?: string }): Promise<boolean> {
+  const r = await c.query(
+    `insert into ov.jobs (key, class, payload, due_at, fairness_key, evidence_class) values ($1, $2, $3, $4, $5, $6) on conflict (key) do nothing`,
+    [j.key, j.class, j.payload ?? {}, j.dueAt, j.fairnessKey ?? j.class, j.evidenceClass ?? "live"],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+const PAUSED = `exists (select 1 from ov.pause_controls p where p.paused and (
+  (p.scope_kind = 'org') or
+  (p.scope_kind = 'channel' and p.scope_id = j.payload->>'channel') or
+  (p.scope_kind = 'account' and p.scope_id = j.payload->>'accountId') or
+  (p.scope_kind = 'family' and p.scope_id = j.payload->>'family') or
+  (p.scope_kind = 'campaign' and p.scope_id = j.payload->>'campaignId') or
+  (p.scope_kind = 'spend_category' and p.scope_id = j.payload->>'spendCategory')))`;
+
+/** Claim up to `n` due jobs, round-robin across fairness keys. Paused scopes are skipped. */
+export async function claim(c: pg.PoolClient, now: Date, n: number, leaseSeconds: number): Promise<JobRow[]> {
+  return all<JobRow>(
+    c,
+    `with due as (
+       select j.id, row_number() over (partition by j.fairness_key order by j.due_at, j.id) as rn, j.due_at
+       from ov.jobs j
+       where j.state in ('queued', 'deferred') and j.due_at <= $1 and not ${PAUSED}
+       order by rn, j.due_at
+       limit $2 * 4
+     ), picked as (
+       select j.id from ov.jobs j join due d on d.id = j.id
+       where j.state in ('queued', 'deferred')
+       order by d.rn, d.due_at
+       limit $2
+       for update of j skip locked
+     )
+     update ov.jobs j set state = 'running', lease_no = j.lease_no + 1, lease_until = $1::timestamptz + make_interval(secs => $3),
+       attempts = j.attempts + 1, updated_at = $1
+     from picked where j.id = picked.id
+     returning j.*`,
+    [now, n, leaseSeconds],
+  );
+}
+
+/** Return expired leases to the queue. The attempt stays counted; a resumed stale run can no longer write. */
+export async function reap(c: pg.PoolClient, now: Date): Promise<number> {
+  const r = await c.query(`update ov.jobs set state = 'queued', lease_until = null, due_at = $1, last_error = 'lease expired', updated_at = $1 where state = 'running' and lease_until < $1`, [now]);
+  // An action claimed by a dispatch job that has ended without recording an outcome may have reached the provider:
+  // it is reconciled, never resent.
+  const orphans = await c.query(
+    `update ov.actions a set state = 'uncertain', state_reason = 'dispatch job ended without an outcome'
+      where a.state = 'dispatching' and not exists (select 1 from ov.jobs j where j.key = a.job_key and j.state in ('queued', 'running'))
+      returning a.id, a.channel, a.account_id, a.attempts`,
+  );
+  for (const o of orphans.rows) {
+    await enqueue(c, { key: `reconcile:${o.id}:${o.attempts}`, class: "reconcile", payload: { actionId: o.id, channel: o.channel, accountId: o.account_id }, dueAt: now, fairnessKey: `reconcile:${o.channel}` });
+  }
+  return (r.rowCount ?? 0) + (orphans.rowCount ?? 0);
+}
+
+/** Fence: lock the job row and confirm this run still holds the lease. */
+export async function assertLease(c: pg.PoolClient, jobId: string, leaseNo: number): Promise<void> {
+  const row = await one(c, `select 1 from ov.jobs where id = $1 and lease_no = $2 and state = 'running' for update`, [jobId, leaseNo]);
+  if (!row) throw new LeaseLost(jobId);
+}
+
+export type JobOutcome =
+  | { kind: "done"; result?: Record<string, unknown> }
+  | { kind: "retry"; afterSeconds: number; error: string }
+  | { kind: "defer"; dueAt: Date; wake: string; reason: string }
+  | { kind: "dead"; error: string };
+
+export async function finish(c: pg.PoolClient, jobId: string, leaseNo: number, now: Date, o: JobOutcome): Promise<boolean> {
+  let r: pg.QueryResult;
+  switch (o.kind) {
+    case "done":
+      r = await c.query(`update ov.jobs set state = 'succeeded', lease_until = null, result = $3, updated_at = $4 where id = $1 and lease_no = $2 and state = 'running'`, [jobId, leaseNo, o.result ?? {}, now]);
+      break;
+    case "retry":
+      r = await c.query(`update ov.jobs set state = 'queued', lease_until = null, last_error = $3, due_at = $4::timestamptz + make_interval(secs => $5), updated_at = $4 where id = $1 and lease_no = $2 and state = 'running'`, [jobId, leaseNo, o.error.slice(0, 2000), now, o.afterSeconds]);
+      break;
+    case "defer":
+      r = await c.query(`update ov.jobs set state = 'deferred', lease_until = null, defer_reason = $3, wake_condition = $4, due_at = $5, updated_at = $6 where id = $1 and lease_no = $2 and state = 'running'`, [jobId, leaseNo, o.reason, o.wake, o.dueAt, now]);
+      break;
+    case "dead":
+      r = await c.query(`update ov.jobs set state = 'dead', lease_until = null, last_error = $3, updated_at = $4 where id = $1 and lease_no = $2 and state = 'running'`, [jobId, leaseNo, o.error.slice(0, 2000), now]);
+      break;
+  }
+  return (r.rowCount ?? 0) > 0;
+}

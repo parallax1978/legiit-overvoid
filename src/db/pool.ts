@@ -1,0 +1,50 @@
+/**
+ * Postgres access. Every transaction switches into a database role (SET LOCAL ROLE) so grants and
+ * row-level security apply: workers, the reconciler, learning, the web app and the monitor are separate.
+ */
+import pg from "pg";
+
+export type DbRole = "ov_app" | "ov_reconciler" | "ov_learning" | "ov_web" | "ov_monitor";
+
+export interface Db {
+  pool: pg.Pool;
+  tx<T>(role: DbRole, fn: (c: pg.PoolClient) => Promise<T>, settings?: Record<string, string>): Promise<T>;
+  close(): Promise<void>;
+}
+
+export function createDb(connectionString: string, opts: { max?: number } = {}): Db {
+  const pool = new pg.Pool({ connectionString, max: opts.max ?? 10 });
+  pool.on("error", () => {
+    /* idle client errors are surfaced on the next query */
+  });
+  return {
+    pool,
+    async tx(role, fn, settings = {}) {
+      const c = await pool.connect();
+      try {
+        await c.query("begin");
+        await c.query(`set local role ${role}`);
+        for (const [k, v] of Object.entries(settings)) await c.query("select set_config($1, $2, true)", [k, v]);
+        const out = await fn(c);
+        await c.query("commit");
+        return out;
+      } catch (e) {
+        await c.query("rollback").catch(() => undefined);
+        throw e;
+      } finally {
+        c.release();
+      }
+    },
+    close: () => pool.end(),
+  };
+}
+
+export async function one<T = any>(c: pg.PoolClient | pg.Pool, sql: string, params: unknown[] = []): Promise<T | undefined> {
+  const r = await c.query(sql, params);
+  return r.rows[0] as T | undefined;
+}
+
+export async function all<T = any>(c: pg.PoolClient | pg.Pool, sql: string, params: unknown[] = []): Promise<T[]> {
+  const r = await c.query(sql, params);
+  return r.rows as T[];
+}

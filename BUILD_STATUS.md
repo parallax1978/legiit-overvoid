@@ -6,7 +6,7 @@ Updated: 2026-12-19. Build released by Chris's standalone `BUILD LEGIIT OVERVOID
 
 | Stage | Status | Evidence |
 |---|---|---|
-| Built and tested | In progress | — |
+| Built and tested | In progress: core, database and engine done | 104 tests passing |
 | Deployed | Pending: no authorized target yet | — |
 | Activated | Pending: no grants, no model provider configured | — |
 | Unattended operation verified | Pending deployment | — |
@@ -17,23 +17,31 @@ Updated: 2026-12-19. Build released by Chris's standalone `BUILD LEGIIT OVERVOID
 
 ## Completed work
 
-- Step 1 (gate and records): docs/BRIEF.md (owner decisions above the verbatim brief), docs/PLAN.md, CLAUDE.md, docs/REQUIREMENTS-LEDGER.md, this file.
+- Step 1, gate and records: docs/BRIEF.md (owner decisions above the verbatim brief), docs/PLAN.md, CLAUDE.md, docs/REQUIREMENTS-LEDGER.md, coverage/ledger.json, this file.
+- Step 2, platform spike: Node 26, pnpm 10, Next 16 with TypeScript 7, Workflow SDK durable run, eve health, local Postgres 16 (`scripts/local-pg.sh`). Versions pinned; findings in docs/DECISIONS.md D-001 to D-008 (oxlint replaces typescript-eslint, which rejects TS 7).
+- Step 3, core domain (`src/core`): seller rule with recruitment and look-alike corpus (`policy/seller-rule.ts`), approvals with overlapping requirements, exact scopes, owner-only controls and setting changes (`policy/approvals.ts`), policy engine (`policy/engine.ts`), priorities as a weighting (`priority.ts`), operating-choice registry and scheduler interval derivation (`operating-choices.ts`, `choice-seed.ts`), scoring, states, money classifier, recovery policy, measurement arithmetic (scenario 3), canonical JSON for scope and content hashes.
+- Step 4, database (`supabase/migrations/0001` to `0005`): roles ov_app, ov_reconciler, ov_learning, ov_web, ov_monitor; RLS on every table; single-owner guard; review controls owner-only with history; immutable priorities; append-only audit; send-gate constraint on the outbox; delivery states writable only by the reconciler; independent monitor (`ov.monitor_check`) and the Supabase timer installer (pg_cron and pg_net, conditional).
+- Step 5, engine (`src/engine`): tick (heartbeat, reaper, schedules from recorded cadences, discovery jobs per source, dispatch sweep keyed per dispatch evaluation, fair claims with SKIP LOCKED and lease fencing), job runner, in-process executor, outbox dispatch (three phases, one provider call, unknown → uncertain → reconcile), reconciler under its own role, decisions list (one entry per item, newer draft replaces older, scope voiding returns the item once), exceptions sent once.
+- Tests: 92 unit, 12 database (`tests/db/engine.test.ts`): send once and verify; timeout after success reconciled, not resent; unverified never retried; only the reconciler records delivery; send-gate constraint; seller recruitment retired at dispatch; review A hold, approval, recipient change voids, re-approval sends exactly once; overlapping pulses; stale lease; paused channel; owner-only review controls; monitor recovery, one incident, one alert, pause raises nothing.
 
 ## Exact next task
 
-Step 2, platform spike: toolchain (Node, pnpm workspace, TypeScript, vitest, local Postgres), pin versions, record results in docs/DECISIONS.md.
+Step 6, role harness: `src/roles/run-role.ts` (`runRole()` with certificate check, served-model check, schema validation, usage counters), the deterministic model test double, role seeds (extractor, strategist, copywriter, designer, analyst, localiser, reply classifier, reviewer, seller-rule classifier), then step 7: emulators (`packages/emulators`, in-process fetch routing by host with ledgers), simulated world and independent judge, and the first full path from discovery to a follow-up chosen from simulated results.
 
 ## Unresolved defects
 
-None recorded yet.
+None open. Fixed in this checkpoint: jsonb key reordering broke approval scope hashes (now canonical JSON); held or deferred actions reused their old dispatch job key and never re-dispatched (now keyed by `dispatch_seq`); a dispatch job that ended without an outcome left its action in `dispatching` (the reaper now reconciles it).
 
 ## External limitations
 
 - No hosting, database, model or marketing credentials in the build environment; Chris has not yet named his hosting and APIs. Deployment, the private real-model gate and live verification stay pending.
+- Local Postgres has no pg_cron or pg_net, so `0005_supabase_timer.sql` is a no-op locally; the monitor function itself is tested directly.
 
 ## Test commands
 
-- `pnpm verify` (once the workspace exists)
+- `scripts/local-pg.sh start` (local Postgres on port 54329)
+- `pnpm test:unit`, `pnpm test:db`, `pnpm test` (both projects)
+- `pnpm exec tsc --noEmit -p .`, `pnpm lint`
 
 ## Resume instructions
 

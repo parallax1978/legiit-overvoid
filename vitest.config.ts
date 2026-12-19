@@ -18,7 +18,9 @@ export default defineConfig({
         test: {
           name: "unit",
           include: ["src/**/*.test.ts", "packages/**/*.test.ts", "tests/unit/**/*.test.ts"],
+          exclude: ["src/**/*.db.test.ts", "**/node_modules/**"],
           environment: "node",
+          sequence: { groupOrder: 0 },
         },
       },
       {
@@ -31,6 +33,7 @@ export default defineConfig({
           hookTimeout: 120_000,
           fileParallelism: true,
           maxWorkers: 4,
+          sequence: { groupOrder: 1 },
         },
       },
     ],

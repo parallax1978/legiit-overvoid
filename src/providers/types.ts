@@ -1,0 +1,110 @@
+/**
+ * Provider adapter contract. Adapters are real code against each provider's documented API. In test and
+ * simulation the injected `fetch` routes to emulators that implement the same API shapes; production uses the
+ * network. Every operation declares its spend effect and the kinds of action it can carry; an untagged operation
+ * fails CI and is treated as the most restricted.
+ */
+import type { ActionKind, ChannelId, SpendEffect } from "../core/types";
+import type { FailureInfo } from "../core/recovery";
+
+export type VerificationMethod =
+  | "public_fetch" // signed-out fetch of a public URL
+  | "provider_read" // provider read of the created object (status, privacy)
+  | "private_evidence" // provider send records, delivery statistics, thread records
+  | "none"; // reads only
+
+export interface Restriction {
+  /** What the platform permits for this operation today, verified per operation while the adapter was built. */
+  summary: string;
+  automated: "allowed" | "allowed_with_conditions" | "not_allowed" | "unverified";
+  conditions: string[];
+  sources: Array<{ url: string; readAt: string }>;
+  /** Permitted alternative where direct automation is unavailable (never used to get around a review). */
+  alternative?: string;
+}
+
+export interface OperationSpec {
+  id: string; // e.g. "x.posts.create"
+  provider: string;
+  channel: ChannelId;
+  title: string;
+  spendEffect: SpendEffect;
+  actionKinds: ActionKind[];
+  verification: VerificationMethod;
+  /** Reads used by discovery and listening. */
+  isRead: boolean;
+  restriction: Restriction;
+  /** Documented endpoint, for the coverage manifest and contract tests. */
+  endpoint: { method: string; url: string; docs: string };
+}
+
+export type Fetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
+
+export interface ProviderContext {
+  fetch: Fetch;
+  /** Base URLs per provider host key, resolved from the environment identity (real or emulator). */
+  baseUrl(hostKey: string): string;
+  /** Access token or key for the account, from the vault. Never logged. */
+  credential(accountId: string): Promise<string | null>;
+  now(): Date;
+}
+
+export interface ExecuteInput {
+  operation: string;
+  accountId: string;
+  externalAccountId: string;
+  actionKey: string; // embedded where the provider allows, for reconciliation
+  payload: Record<string, any>;
+}
+
+export type ExecuteResult =
+  | { outcome: "submitted"; externalId: string; publicUrl?: string | null; raw?: unknown }
+  | { outcome: "unknown"; reason: string } // timeout or lost response after the request may have taken effect
+  | { outcome: "failed"; failure: FailureInfo };
+
+export type ReconcileResult =
+  | { state: "verified"; evidence: Record<string, unknown>; publicUrl?: string | null; externalId?: string }
+  | { state: "delivered_not_public"; evidence: Record<string, unknown> }
+  | { state: "submitted"; evidence: Record<string, unknown> } // provider confirmed, public check pending
+  | { state: "not_found"; evidence: Record<string, unknown> }
+  | { state: "failed"; evidence: Record<string, unknown> }
+  | { state: "unknown"; evidence: Record<string, unknown> };
+
+export interface ReadResult<T = unknown> {
+  items: T[];
+  cursor: Record<string, unknown>;
+  usage: { reads: number };
+}
+
+export interface ProviderAdapter {
+  id: string;
+  hostKeys: string[];
+  operations: OperationSpec[];
+  execute(ctx: ProviderContext, input: ExecuteInput): Promise<ExecuteResult>;
+  /** Match by external id, embedded key, content hash or tracking id. Never resends. */
+  reconcile(ctx: ProviderContext, input: { operation: string; accountId: string; externalAccountId: string; actionKey: string; externalId: string | null; contentHash: string; publicUrl: string | null; payload: Record<string, any> }): Promise<ReconcileResult>;
+  read?(ctx: ProviderContext, input: { operation: string; accountId: string | null; externalAccountId: string | null; cursor: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult>;
+  /** Read-only per-operation probe: no test posts or emails. */
+  probe?(ctx: ProviderContext, input: { operation: string; accountId: string; externalAccountId: string }): Promise<{ ok: boolean; detail: string }>;
+}
+
+export async function httpJson(ctx: ProviderContext, url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<{ status: number; body: any; headers: Headers } | { status: 0; error: "timeout" | "network"; detail: string }> {
+  const ac = new AbortController();
+  const t = setTimeout(() => ac.abort(), init.timeoutMs ?? 30_000);
+  try {
+    const res = await ctx.fetch(url, { ...init, signal: ac.signal });
+    const text = await res.text();
+    let body: any = text;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      /* non-JSON body */
+    }
+    return { status: res.status, body, headers: res.headers };
+  } catch (e) {
+    const name = (e as Error).name;
+    return { status: 0, error: name === "AbortError" || name === "TimeoutError" ? "timeout" : "network", detail: (e as Error).message };
+  } finally {
+    clearTimeout(t);
+  }
+}

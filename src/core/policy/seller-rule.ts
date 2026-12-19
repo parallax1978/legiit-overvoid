@@ -9,6 +9,7 @@
  */
 import { SELLER_ONLY_PRODUCTS, type Product, type SellerStatus } from "../types";
 import { createHash } from "node:crypto";
+import { canonicalJson } from "../canonical";
 
 export const SELLER_RULE_VERSION = "seller-rule/1";
 
@@ -300,7 +301,7 @@ function isSellerOnly(s: SellerRuleSubject): boolean {
 }
 
 export function subjectHash(s: SellerRuleSubject): string {
-  return createHash("sha256").update(JSON.stringify(s)).digest("hex");
+  return createHash("sha256").update(canonicalJson(s)).digest("hex");
 }
 
 function checkObjective(s: SellerRuleSubject, v: Violation[]) {

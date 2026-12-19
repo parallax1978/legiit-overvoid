@@ -1,0 +1,75 @@
+/**
+ * The pulse. Idempotent and safe when the scheduler delivers it late, twice or overlapping.
+ */
+import type { Deps } from "./deps";
+import { envClass } from "./deps";
+import { claim, enqueue, reap } from "./jobs";
+import { all, one } from "../db/pool";
+import { loadChoices, num, numOrNull } from "./choices";
+
+export interface TickResult {
+  paused: boolean;
+  reaped: number;
+  scheduled: number;
+  discovery: number;
+  dispatchSwept: number;
+  claimed: number;
+  monitorStale: boolean;
+}
+
+export async function tick(deps: Deps, via: "pulse" | "recovery" = "pulse"): Promise<TickResult> {
+  const now = deps.clock.now();
+  const env = envClass(deps);
+  const res: TickResult = { paused: false, reaped: 0, scheduled: 0, discovery: 0, dispatchSwept: 0, claimed: 0, monitorStale: false };
+  const claimed = await deps.db.tx("ov_app", async (c) => {
+    await c.query(`insert into ov.heartbeats (name, at, detail) values ($1, $2, $3) on conflict (name) do update set at = excluded.at, detail = excluded.detail`, [via === "pulse" ? "tick" : "recovery", now, { via }]);
+    if (via === "recovery") {
+      await c.query(`insert into ov.heartbeats (name, at, detail) values ('tick', $1, '{"via":"recovery"}') on conflict (name) do update set at = excluded.at, detail = excluded.detail`, [now]);
+      await c.query(`update ov.recovery_requests set handled_at = $1 where handled_at is null`, [now]);
+    }
+    const orgPaused = await one(c, `select 1 from ov.pause_controls where scope_kind = 'org' and paused`);
+    res.reaped = await reap(c, now);
+    if (orgPaused) {
+      res.paused = true;
+      return [];
+    }
+    const choices = await loadChoices(c);
+    // Due schedules: one job per due time under a unique key, cadence from its operating choice.
+    const schedules = await all(c, `select * from ov.schedules where active and next_due_at <= $1 for update skip locked`, [now]);
+    for (const s of schedules) {
+      const cadence = numOrNull(choices, "schedule.cadence_seconds", [`schedule:${s.id}`], now, env);
+      if (cadence === null) continue; // no recorded cadence: the schedule does not run
+      if (await enqueue(c, { key: `${s.id}:${new Date(s.next_due_at).toISOString()}`, class: s.job_class, payload: { schedule: s.id }, dueAt: now, fairnessKey: s.job_class })) res.scheduled++;
+      let next = new Date(s.next_due_at).getTime() + cadence * 1000;
+      while (next <= now.getTime()) next += cadence * 1000; // bounded catch-up: one run per schedule per tick
+      await c.query(`update ov.schedules set next_due_at = $2 where id = $1`, [s.id, new Date(next)]);
+    }
+    // Every active source has a future discovery job.
+    const sources = await all(c, `select id, family, channel, account_id, next_run_at from ov.sources where active and (next_run_at is null or next_run_at <= $1::timestamptz + interval '1 day')`, [now]);
+    for (const s of sources) {
+      const due = s.next_run_at ? new Date(s.next_run_at) : now;
+      if (await enqueue(c, { key: `discover:${s.id}:${due.toISOString()}`, class: "discover", payload: { sourceId: s.id, family: s.family, channel: s.channel, accountId: s.account_id }, dueAt: due, fairnessKey: `discover:${s.channel ?? s.family}` })) res.discovery++;
+    }
+    // Actions whose time has come get a dispatch job, unique per action and dispatch evaluation: overlapping
+    // pulses produce one job, and an action held or deferred earlier gets a fresh job when it is due again.
+    const ready = await all(c, `select id, channel, account_id, dispatch_seq from ov.actions where state in ('eligible', 'scheduled', 'deferred') and wake_at <= $1 order by wake_at limit 500`, [now]);
+    for (const a of ready) {
+      if (await enqueue(c, { key: `dispatch:${a.id}:${a.dispatch_seq}`, class: "dispatch", payload: { actionId: a.id, seq: a.dispatch_seq, channel: a.channel, accountId: a.account_id }, dueAt: now, fairnessKey: `dispatch:${a.channel}` })) res.dispatchSwept++;
+    }
+    const batch = num(choices, "scheduler.claim_batch_size", [], now, env);
+    const lease = num(choices, "jobs.lease_seconds", [], now, env);
+    const monitorStaleAfter = numOrNull(choices, "monitor.incident_after_seconds", [], now, env);
+    const mon = await one(c, `select at from ov.heartbeats where name = 'monitor'`);
+    if (monitorStaleAfter !== null && (!mon || now.getTime() - new Date(mon.at).getTime() > monitorStaleAfter * 1000)) {
+      // The scheduler alerts directly when the monitor's heartbeat is missing.
+      res.monitorStale = true;
+      await c.query(`select ov.open_incident('monitor_missing', 'global', $1, $2)`, [{ lastMonitor: mon?.at ?? null }, now]);
+    } else if (mon) {
+      await c.query(`select ov.close_incident('monitor_missing', 'global', $1)`, [now]);
+    }
+    return claim(c, now, batch, lease);
+  });
+  res.claimed = claimed.length;
+  for (const j of claimed) await deps.executor.start(j.id, j.lease_no);
+  return res;
+}

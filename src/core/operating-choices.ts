@@ -13,9 +13,15 @@ export type ChoiceStatus = "verified" | "trial" | "labelled_assumption";
 export const CHOICE_KEYS = [
   "scheduler.pulse_interval_seconds",
   "scheduler.claim_batch_size",
+  "jobs.lease_seconds",
+  "jobs.retry_base_seconds",
+  "jobs.retry_cap_seconds",
+  "jobs.max_attempts", // per job class: limits are per class, no universal retry count
+  "schedule.cadence_seconds", // per schedule id
   "monitor.pulse_late_after_seconds",
   "monitor.incident_after_seconds",
   "monitor.starvation_after_hours",
+  "monitor.timer_cron",
   "posting.max_per_day", // per account; a ceiling, never a quota
   "posting.min_gap_minutes",
   "newsletter.min_days_between_issues", // per segment

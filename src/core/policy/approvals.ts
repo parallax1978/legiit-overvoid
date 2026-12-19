@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import type { ActionKind, ExceptionKind, RequirementKind, ReviewControl, Role, SpendEffect } from "../types";
 import { normalizeText } from "./seller-rule";
+import { canonicalJson } from "../canonical";
 
 export interface Recipient {
   id: string; // stable contact or handle id
@@ -185,7 +186,7 @@ export function scopeFor(kind: RequirementKind, a: ActionForPolicy): ApprovalSco
 }
 
 export function scopeHash(s: ApprovalScope): string {
-  return sha256(JSON.stringify(s));
+  return sha256(canonicalJson(s));
 }
 
 /** Does an approved scope cover the scope the action needs now? */
@@ -199,7 +200,7 @@ export function scopeCovers(approved: ApprovalScope, needed: ApprovalScope): boo
       approved.pitchHash === needed.pitchHash &&
       approved.accountId === needed.accountId &&
       needed.recipients.every((r) => approved.recipients.includes(r)) &&
-      JSON.stringify(approved.attachments) === JSON.stringify(needed.attachments)
+      canonicalJson(approved.attachments) === canonicalJson(needed.attachments)
     );
   }
   return scopeHash(approved) === scopeHash(needed);

@@ -1,0 +1,298 @@
+/**
+ * Outbox dispatch. Every rule is evaluated on the actual action at dispatch and at every retry.
+ * One transaction claims the action (and consumes any spend approval); then exactly one provider call;
+ * then the external id is stored. An unknown outcome goes to `uncertain` and reconciliation, never a resend.
+ */
+import type pg from "pg";
+import type { Handler, JobCtx } from "./runner";
+import { envClass } from "./deps";
+import { all, one } from "../db/pool";
+import { evaluatePolicy, type DispatchFacts, type PolicyResult } from "../core/policy/engine";
+import { evaluateSellerRule, type GateResult, type RenderedDestination, type SellerRuleSubject } from "../core/policy/seller-rule";
+import type { ControlState } from "../core/policy/approvals";
+import type { RequirementKind } from "../core/types";
+import { toPolicyAction, type ActionRow } from "./action-model";
+import { holdForReview, loadDecisions, rolesLookup } from "./decisions";
+import { loadChoices, num, numOrNull } from "./choices";
+import { enqueue } from "./jobs";
+import { nextStep } from "../core/recovery";
+import { requireChoice, NoOperatingChoice } from "../core/operating-choices";
+import { openException } from "./exceptions";
+
+const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up", "newsletter", "return_campaign"]);
+
+export const dispatchHandler: Handler = async (ctx) => {
+  const { deps } = ctx;
+  const actionId = String(ctx.job.payload.actionId);
+  const now = deps.clock.now();
+  const env = envClass(deps);
+
+  // Phase 1: evaluate and claim, fenced on this run's lease.
+  const phase1 = await ctx.tx("ov_app", async (c) => {
+    const a = await one<ActionRow>(c, `select * from ov.actions where id = $1 for update`, [actionId]);
+    if (!a) return { stop: "missing" as const };
+    if (!["eligible", "scheduled", "deferred", "dispatching"].includes(a.state)) return { stop: `state ${a.state}` as const };
+    if (a.state === "dispatching") {
+      if (a.job_key !== ctx.job.key) return { stop: "in flight under another job" as const };
+      // This job claimed the action before and was interrupted: it may have called the provider. Never resend.
+      await c.query(`update ov.actions set state = 'uncertain', state_reason = 'run interrupted after claim' where id = $1`, [a.id]);
+      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id }, dueAt: now, fairnessKey: `reconcile:${a.channel}` });
+      return { stop: "reconciling" as const };
+    }
+    if (ctx.job.payload.seq !== undefined && Number(ctx.job.payload.seq) !== a.dispatch_seq) return { stop: "stale dispatch job" as const };
+    if (a.wake_at && new Date(a.wake_at).getTime() > now.getTime()) return { stop: "not yet due" as const };
+    await c.query(`update ov.actions set dispatch_seq = dispatch_seq + 1 where id = $1`, [a.id]);
+    const choices = await loadChoices(c);
+    const controls = await loadControls(c);
+    const { facts, gate } = await gatherFacts(c, ctx, a, choices);
+    const heldDrafts = new Set((await all(c, `select av.asset_id::text as id from ov.actions x join ov.asset_versions av on av.id = x.asset_version_id where x.state = 'pending_review'`)).map((r) => r.id));
+    const openHandles = new Set((await all(c, `select lower(handle) as h from ov.conversations where state = 'open' and handle is not null and channel = $1`, [a.channel])).map((r) => r.h));
+    const policy = evaluatePolicy({
+      action: toPolicyAction(a),
+      ctx: { openConversationHandles: openHandles, heldReplyDraftIds: heldDrafts },
+      controls,
+      persistedRequirements: a.requirement_kinds as RequirementKind[],
+      decisions: await loadDecisions(c, a.decision_item_id),
+      currentRoles: await rolesLookup(c),
+      facts,
+      classifier: { proposesChris: a.payload?.classifier?.proposesChris, commitsMoney: a.payload?.classifier?.commitsMoney },
+    });
+    await c.query(`update ov.actions set last_policy = $2 where id = $1`, [a.id, policy]);
+    const rate = await rateCheck(c, a, choices, now, env);
+    return applyVerdict(c, ctx, a, policy, gate, rate, choices);
+  });
+  if ("stop" in phase1) return { kind: "done", result: { stop: phase1.stop } };
+
+  // Phase 2: exactly one provider call.
+  const a = phase1.action;
+  const reg = deps.providers.op(a.operation);
+  if (!reg) {
+    await ctx.tx("ov_app", (c) => c.query(`update ov.actions set state = 'retired', state_reason = 'operation not implemented' where id = $1`, [a.id]));
+    return { kind: "done", result: { retired: "no adapter" } };
+  }
+  ctx.usage.providerCalls++;
+  const acct = await deps.db.tx("ov_app", (c) => one(c, `select external_id from ov.accounts where id = $1`, [a.account_id]));
+  const result = await reg.adapter.execute(deps.providerCtx, { operation: a.operation, accountId: a.account_id ?? "", externalAccountId: acct?.external_id ?? "", actionKey: a.action_key, payload: a.payload?.request ?? {} });
+
+  // Phase 3: record the outcome.
+  return ctx.tx("ov_app", async (c) => {
+    const choices = await loadChoices(c);
+    const probeMin = numOrNull(choices, "reconcile.probe_after_minutes", [`channel:${a.channel}`], now, env) ?? 0;
+    const probeAt = new Date(deps.clock.now().getTime() + probeMin * 60_000);
+    if (result.outcome === "submitted") {
+      await c.query(`update ov.actions set state = 'submitted', external_id = $2, public_url = $3, submitted_at = $4 where id = $1`, [a.id, result.externalId, result.publicUrl ?? null, deps.clock.now()]);
+      await c.query(`insert into ov.receipts (action_id, kind, evidence, external_id, evidence_class) values ($1, 'submitted', $2, $3, $4)`, [a.id, { publicUrl: result.publicUrl ?? null }, result.externalId, a.evidence_class]);
+      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id }, dueAt: probeAt, fairnessKey: `reconcile:${a.channel}` });
+      if (a.payload?.sequenceId) await c.query(`update ov.sequences set step = step + 1 where id = $1`, [a.payload.sequenceId]);
+      return { kind: "done", result: { submitted: result.externalId } };
+    }
+    if (result.outcome === "unknown") {
+      await c.query(`update ov.actions set state = 'uncertain', state_reason = $2 where id = $1`, [a.id, result.reason]);
+      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id }, dueAt: probeAt, fairnessKey: `reconcile:${a.channel}` });
+      return { kind: "done", result: { uncertain: result.reason } };
+    }
+    const f = result.failure;
+    const max = numOrNull(choices, "jobs.max_attempts", ["job_class:dispatch"], now, env);
+    const base = num(choices, "jobs.retry_base_seconds", ["job_class:dispatch"], now, env);
+    const cap = num(choices, "jobs.retry_cap_seconds", ["job_class:dispatch"], now, env);
+    const step = nextStep(f, { attempt: a.attempts, sideEffect: true, deadlinePassed: !!a.payload?.deadline && new Date(a.payload.deadline) < now, baseSeconds: base, capSeconds: cap, random: deps.random, repairsTried: Number(a.payload?.repairsTried ?? 0), lastRepairMadeProgress: null, alternativeAvailable: false });
+    await c.query(`insert into ov.receipts (action_id, kind, evidence, evidence_class) values ($1, 'failed', $2, $3)`, [a.id, { class: f.class, status: f.status ?? null, message: f.message }, a.evidence_class]);
+    switch (step.kind) {
+      case "retry":
+        if (max !== null && a.attempts >= max) {
+          await c.query(`update ov.actions set state = 'failed', state_reason = $2 where id = $1`, [a.id, `attempt limit: ${f.message}`]);
+          return { kind: "done", result: { failed: f.class } };
+        }
+        await c.query(`update ov.actions set state = 'scheduled', wake_at = $2, state_reason = $3 where id = $1`, [a.id, new Date(now.getTime() + step.afterSeconds * 1000), step.reason]);
+        return { kind: "done", result: { retryIn: step.afterSeconds } };
+      case "degrade_channel":
+        await c.query(`insert into ov.capability_status (operation, account_id, status, last_check_at, fix) values ($1, $2, 'degraded', $3, $4) on conflict (operation, account_id) do update set status = 'degraded', last_check_at = $3, fix = $4`, [a.operation, a.account_id ?? "*", now, step.exception]);
+        await c.query(`update ov.actions set state = 'deferred', wake_at = $2, state_reason = $3 where id = $1`, [a.id, await nextCheck(c, now, env), step.reason]);
+        await openException(c, { kind: "connection", scope: `account:${a.account_id}`, summary: `${a.channel} connection needs attention: ${f.message}`, tried: [a.operation], ifNoAnswer: "This account stays paused; every other channel keeps running.", smallestFix: step.exception });
+        return { kind: "done", result: { degraded: a.account_id } };
+      case "defer":
+        await c.query(`update ov.actions set state = 'deferred', wake_at = $2, state_reason = $3 where id = $1`, [a.id, await nextCheck(c, now, env), step.reason]);
+        if (step.exception) await openException(c, { kind: step.wake, scope: `provider:${reg.adapter.id}`, summary: step.exception, tried: [a.operation], ifNoAnswer: "Affected jobs wait; everything else continues.", smallestFix: null });
+        return { kind: "done", result: { deferred: step.wake } };
+      default:
+        await c.query(`update ov.actions set state = 'retired', state_reason = $2 where id = $1`, [a.id, `${f.class}: ${f.message}`.slice(0, 500)]);
+        return { kind: "done", result: { retired: f.class } };
+    }
+  });
+};
+
+async function loadControls(c: pg.PoolClient): Promise<ControlState> {
+  const rows = await all(c, `select control, enabled from ov.review_controls`);
+  const m = Object.fromEntries(rows.map((r) => [r.control, r.enabled]));
+  // A missing row reads as on: the controls never lapse.
+  return { review_a: m.review_a !== false, review_b: m.review_b !== false };
+}
+
+async function nextCheck(c: pg.PoolClient, now: Date, env: "production" | "other"): Promise<Date> {
+  const choices = await loadChoices(c);
+  const s = num(choices, "scheduler.pulse_interval_seconds", [], now, env);
+  return new Date(now.getTime() + s * 1000);
+}
+
+type Phase1 = { stop: string } | { action: ActionRow };
+
+async function applyVerdict(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, p: PolicyResult, gate: GateResult | null, rate: { ok: true } | { ok: false; until: Date; why: string }, choices: Awaited<ReturnType<typeof loadChoices>>): Promise<Phase1> {
+  const now = ctx.now;
+  const env = envClass(ctx.deps);
+  const reason = (xs: { code: string; detail: string }[]) => xs.map((x) => `${x.code}: ${x.detail}`).join("; ").slice(0, 1000);
+  switch (p.verdict) {
+    case "refuse":
+      await c.query(`update ov.actions set state = 'retired', state_reason = $2 where id = $1`, [a.id, reason(p.refusals)]);
+      if (a.decision_item_id) await c.query(`update ov.decision_items set state = 'expired', resolved_at = $2 where id = $1 and state = 'waiting'`, [a.decision_item_id, now]);
+      if (p.refusals.some((r) => r.code === "would_upgrade_plan")) await openException(c, { kind: "plan_limit", scope: `operation:${a.operation}`, summary: reason(p.refusals), tried: [], ifNoAnswer: "The blocked action stays blocked; all other work continues. Plan changes are yours, outside Overvoid.", smallestFix: null });
+      return { stop: "refused" };
+    case "skip":
+      await c.query(`update ov.actions set state = 'skipped', state_reason = $2 where id = $1`, [a.id, reason(p.refusals)]);
+      return { stop: "skipped" };
+    case "reject":
+      await c.query(`update ov.actions set state = 'declined', state_reason = 'rejected' where id = $1`, [a.id]);
+      return { stop: "declined" };
+    case "defer":
+    case "block": {
+      const wake = await nextCheck(c, now, env);
+      await c.query(`update ov.actions set state = 'deferred', wake_at = $2, state_reason = $3 where id = $1`, [a.id, wake, reason([...p.deferrals, ...p.blocks])]);
+      // Review requirements are requested even while the action is blocked for another reason.
+      const open = p.requirements.filter((r) => r.state !== "satisfied").map((r) => r.kind);
+      if (open.length && p.verdict === "block") await requestReview(c, a, open, now, choices, env, wake);
+      return { stop: p.verdict };
+    }
+    case "hold": {
+      const open = p.requirements.filter((r) => r.state !== "satisfied").map((r) => r.kind);
+      await requestReview(c, a, [...new Set([...open, ...p.requirementKinds])], now, choices, env, null);
+      return { stop: "held" };
+    }
+    case "allow": {
+      if (!rate.ok) {
+        await c.query(`update ov.actions set state = 'deferred', wake_at = $2, state_reason = $3 where id = $1`, [a.id, rate.until, rate.why]);
+        return { stop: "rate" };
+      }
+      if (a.kind === "paid_launch") {
+        const purchase = p.requirements.find((r) => r.kind === "purchase");
+        if (!purchase?.decisionId || !a.payload?.proposalVersionId) {
+          await c.query(`update ov.actions set state = 'retired', state_reason = 'launch without a purchase approval' where id = $1`, [a.id]);
+          return { stop: "refused" };
+        }
+        // The approval is used up in the same transaction that records the launch: at most one launch.
+        const ins = await c.query(`insert into ov.spend_reservations (proposal_version_id, decision_id, launch_action_id) values ($1, $2, $3) on conflict do nothing`, [a.payload.proposalVersionId, purchase.decisionId, a.id]);
+        if ((ins.rowCount ?? 0) === 0) {
+          await c.query(`update ov.actions set state = 'retired', state_reason = 'approval already used' where id = $1`, [a.id]);
+          return { stop: "refused" };
+        }
+      }
+      const upd = await one<ActionRow>(c, `update ov.actions set state = 'dispatching', job_key = $2, attempts = attempts + 1, send_gate_id = coalesce($3, send_gate_id), wake_at = null where id = $1 returning *`, [a.id, ctx.job.key, gate?.passed ? (gate as any).id : null]);
+      return { action: upd! };
+    }
+  }
+}
+
+async function requestReview(c: pg.PoolClient, a: ActionRow, kinds: RequirementKind[], now: Date, choices: Awaited<ReturnType<typeof loadChoices>>, env: "production" | "other", _wake: Date | null) {
+  const hours = numOrNull(choices, "review.draft_expiry_hours", [`channel:${a.channel}`], now, env);
+  const expires = hours === null ? null : new Date(now.getTime() + hours * 3600_000);
+  if (a.decision_item_id) {
+    const item = await one(c, `select state from ov.decision_items where id = $1`, [a.decision_item_id]);
+    if (item?.state === "approved") {
+      // The approval no longer matches (scope changed or authority lost): the item returns to the list once.
+      const waiting = await one(c, `select id from ov.decision_items where item_key = (select item_key from ov.decision_items where id = $1) and state = 'waiting'`, [a.decision_item_id]);
+      if (!waiting) await c.query(`update ov.decision_items set state = 'waiting', request_count = request_count + 1, resolved_at = null where id = $1`, [a.decision_item_id]);
+    }
+  }
+  await holdForReview(c, a, kinds, now, expires);
+}
+
+/** Rate ceilings from operating choices (a ceiling, never a quota). */
+async function rateCheck(c: pg.PoolClient, a: ActionRow, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<{ ok: true } | { ok: false; until: Date; why: string }> {
+  const rl = a.payload?.rateLimit as { key: string; scopes: string[]; windowHours: number } | undefined;
+  if (!rl || !a.account_id) return { ok: true };
+  const ceiling = numOrNull(choices, rl.key as any, rl.scopes, now, env);
+  if (ceiling === null) return { ok: true }; // the missing choice is reported by the policy check
+  const rows = await all(c, `select submitted_at from ov.actions where account_id = $1 and channel = $2 and submitted_at > $3 and id <> $4 order by submitted_at asc`, [a.account_id, a.channel, new Date(now.getTime() - rl.windowHours * 3600_000), a.id]);
+  if (rows.length < ceiling) return { ok: true };
+  const until = new Date(new Date(rows[0].submitted_at).getTime() + rl.windowHours * 3600_000 + 1000);
+  return { ok: false, until, why: `${rl.key} ceiling ${ceiling} reached` };
+}
+
+async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices: Awaited<ReturnType<typeof loadChoices>>): Promise<{ facts: DispatchFacts; gate: (GateResult & { id: string }) | null }> {
+  const { deps, now } = ctx;
+  const env = envClass(deps);
+  const p = a.payload ?? {};
+  const pauses = await all(c, `select scope_kind, scope_id from ov.pause_controls where paused`);
+  const pausedHit = pauses.find((x) => x.scope_kind === "org" || (x.scope_kind === "channel" && x.scope_id === a.channel) || (x.scope_kind === "account" && x.scope_id === a.account_id) || (x.scope_kind === "campaign" && x.scope_id === p.campaignId) || (x.scope_kind === "family" && x.scope_id === p.family) || (x.scope_kind === "spend_category" && x.scope_id === p.spendCategory));
+  const acct = a.account_id ? await one(c, `select identity from ov.accounts where id = $1`, [a.account_id]) : null;
+  const grant = a.account_id ? await one(c, `select operations, identity from ov.grants where account_id = $1 and revoked_at is null and (expires_at is null or expires_at > $2)`, [a.account_id, now]) : null;
+  const cap = await one(c, `select status from ov.capability_status where operation = $1 and account_id in ($2, '*') order by (account_id = '*') asc limit 1`, [a.operation, a.account_id ?? "*"]);
+  const av = a.asset_version_id ? await one(c, `select * from ov.asset_versions where id = $1`, [a.asset_version_id]) : null;
+  let certificate = { required: false, valid: true } as DispatchFacts["certificate"];
+  if (av?.model_cert_hash) {
+    const cert = await one(c, `select valid from ov.model_certificates where cert_hash = $1`, [av.model_cert_hash]);
+    certificate = { required: true, valid: !!cert?.valid, reason: cert ? (cert.valid ? undefined : "certificate revoked") : "no certificate" };
+  }
+  const claims: string[] = av?.claims ?? [];
+  const unverified = claims.length ? (await all(c, `select key from ov.facts where key = any($1) and status = 'verified'`, [claims])).map((r) => r.key) : [];
+  const rights = ((av?.rights ?? []) as Array<{ id: string; licensed: boolean }>).filter((r) => !r.licensed).map((r) => r.id);
+  const addrs = (a.recipients ?? []).map((r) => r.address.toLowerCase());
+  const suppressed = addrs.length ? (await all(c, `select address from ov_contacts.suppressions where address = any($1)`, [addrs])).map((r) => r.address) : [];
+  let ineligible: string[] = [];
+  if (OUTREACH_KINDS.has(a.kind) && addrs.length) {
+    const ok = (await all(c, `select lower(coalesce(email, handle)) as addr from ov_contacts.contacts where lower(coalesce(email, handle)) = any($1) and eligibility->>'status' = 'eligible'`, [addrs])).map((r) => r.addr);
+    ineligible = addrs.filter((x) => !ok.includes(x));
+  }
+  const missingChoices: string[] = [];
+  for (const rc of (p.requiredChoices ?? []) as Array<{ key: string; scopes: string[] }>) {
+    try {
+      requireChoice(choices, rc.key as any, [...rc.scopes, "global"], now, env);
+    } catch (e) {
+      if (e instanceof NoOperatingChoice) missingChoices.push(`${rc.key}@${rc.scopes.join(">")}`);
+    }
+  }
+  const destUrls: string[] = p.destinations ?? [];
+  const dests = destUrls.length ? await all(c, `select * from ov.destinations where url = any($1)`, [destUrls]) : [];
+  const failing = destUrls.filter((u) => !dests.find((d) => d.url === u && d.status === "healthy"));
+  // Seller rule send gate, recomputed now with the destinations as currently rendered (redirects included).
+  let gate: (GateResult & { id: string }) | null = null;
+  if (av) {
+    const subject: SellerRuleSubject = {
+      objective: p.seller?.objective ?? "buyer_acquisition",
+      products: p.seller?.products ?? [],
+      targeting: p.seller?.targeting,
+      recipients: p.seller?.recipients,
+      creative: { text: p.text, title: p.title, html: p.html, imageText: p.imageText, captions: p.captions, transcript: p.transcript, ctas: p.ctas ?? [], links: p.links ?? destUrls },
+      destinations: dests.map((d): RenderedDestination => ({ requestedUrl: d.url, redirectChain: d.redirect_chain ?? [], finalUrl: d.final_url ?? d.url, title: d.title ?? "", mainOffer: d.main_offer ?? "", primaryCtas: d.primary_ctas ?? [], navLinks: [], directoryClass: d.destination_class })),
+    };
+    const g = evaluateSellerRule("send", subject);
+    const classifierBlock = av.quality?.sellerClassifier?.recruits === true;
+    const final: GateResult = classifierBlock ? { ...g, passed: false, outcome: "retire", violations: [...g.violations, { code: "classifier_block", detail: av.quality.sellerClassifier.reason ?? "" }] } : g;
+    const row = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('send', 'asset_version', $1, $2, $3, $4, $5, $6) returning id`, [av.id, final.subjectHash, final.ruleVersion, final.passed, final.outcome, JSON.stringify(final.violations)]);
+    gate = { ...final, id: row.id };
+  }
+  const monAfter = numOrNull(choices, "monitor.incident_after_seconds", [], now, env);
+  const mon = await one(c, `select at from ov.heartbeats where name = 'monitor'`);
+  const monitorRunning = monAfter !== null && !!mon && now.getTime() - new Date(mon.at).getTime() <= monAfter * 1000;
+  const reg = deps.providers.op(a.operation);
+  return {
+    gate,
+    facts: {
+      env: deps.env,
+      paused: pausedHit ? { scope: `${pausedHit.scope_kind}:${pausedHit.scope_id}` } : null,
+      grant: grant ? { active: true, operations: grant.operations, identity: grant.identity } : null,
+      accountIdentity: acct?.identity ?? "legiit",
+      capability: cap?.status ?? "needs_connection",
+      certificate,
+      quality: av ? { passed: av.quality_passed } : null,
+      sellerGate: gate,
+      claims: { unverified: claims.filter((k) => !unverified.includes(k)) },
+      rights: { missing: rights },
+      contacts: { suppressed, ineligible },
+      operatingChoices: { missing: missingChoices },
+      destinations: { failing },
+      planImpact: p.planImpact ?? { wouldUpgradePlan: false },
+      monitorRunning,
+      deliveryVerifiable: !!reg && (reg.spec.verification !== "none" || a.kind === "read" || a.kind === "internal"),
+    },
+  };
+}
+
