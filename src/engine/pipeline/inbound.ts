@@ -64,7 +64,9 @@ export async function handleInbound(ctx: JobCtx, input: { accountId: string; cha
     const stopped = await stopSequences(c, conv!.id, contact?.id ?? null, "reply received", now);
     const seq = await one(c, `select s.*, o.family as opp_family, o.products as opp_products, o.objective as opp_objective from ov.sequences s left join ov.opportunities o on o.id = s.opportunity_id where s.conversation_id = $1 or ($2::uuid is not null and s.contact_id = $2) order by s.created_at desc limit 1`, [conv!.id, contact?.id ?? null]);
     const ourLast = await one(c, `select payload->>'text' as text, work_order_id from ov.actions where conversation_id = $1 and state in ('verified', 'submitted') order by created_at desc limit 1`, [conv!.id]);
-    return { conv: conv!, msgId: msg.id as string, contact, stopped, seq, ourLast };
+    // A sender on a synced email list with no outreach sequence is answering an issue (family 14).
+    const listMember = address && !seq ? await one(c, `select 1 from ov_contacts.list_members where email_norm = $1 and removed_at is null limit 1`, [address]) : null;
+    return { conv: conv!, msgId: msg.id as string, contact, stopped, seq, ourLast, listMember: !!listMember };
   });
   if (!rec) return null;
 
@@ -113,7 +115,7 @@ export async function handleInbound(ctx: JobCtx, input: { accountId: string; cha
       await recordFeeQuote(c, { channel: input.channel, accountId: input.accountId, conversationId: rec.conv.id, amountMinor: cls.fee.amountMinor, currency: cls.fee.currency.toUpperCase(), summary: cls.summary, messageId: rec.msgId ?? null, validUntil: new Date(now.getTime() + (hours ?? 0) * 3600_000), now });
     }
     // 6. Draft the response: an opportunity (intake gate) and a work order (work-order gate), produced by the responder.
-    const family: FamilyId = (rec.seq?.opp_family as FamilyId) ?? FAMILY_BY_SEQUENCE[rec.seq?.kind ?? ""] ?? FAMILY_BY_CHANNEL[input.channel] ?? "09-organic-social";
+    const family: FamilyId = (rec.seq?.opp_family as FamilyId) ?? FAMILY_BY_SEQUENCE[rec.seq?.kind ?? ""] ?? (rec.listMember ? "14-email" : undefined) ?? FAMILY_BY_CHANNEL[input.channel] ?? "09-organic-social";
     const workKind = cls.class === "request_item" ? "requested_item" : "reply";
     const replyOp = await replyOperation(c, deps, input.accountId, input.channel, workKind);
     if (!replyOp) {

@@ -166,6 +166,12 @@ export function createGetResponseEmulator(opts: { now: () => Date; host?: string
     else if (!segs.length) pool = [];
     // Several parameters combine with AND logic (create-newsletter sendSettings).
     for (const s of segs) pool = pool.filter((c) => s!.emails.has(c.email));
+    // selectedContacts narrows the selection with the others (AND logic, as NewNewsletter.sendSettings documents).
+    const picked = n.sendSettings.selectedContacts as string[] | undefined;
+    if (Array.isArray(picked)) {
+      const ids = new Set(picked.map(String));
+      pool = pool.filter((c) => ids.has(c.contactId));
+    }
     return new Set(pool.map((c) => c.email)).size;
   };
 
@@ -201,7 +207,11 @@ export function createGetResponseEmulator(opts: { now: () => Date; host?: string
 
     if (req.method === "GET" && path === "/accounts") return json(200, { accountId: account, email: "owner@example.test", href: "https://api.getresponse.com/v3/accounts" }, h);
     if (req.method === "GET" && path === "/accounts/billing") return json(200, { ...emu.billing }, h);
-    if (req.method === "GET" && path === "/contacts") return page(req, emu.contacts.map((c) => ({ contactId: c.contactId, email: c.email, campaign: { campaignId: c.campaignId } })), h);
+    if (req.method === "GET" && path === "/contacts") {
+      const byList = req.url.searchParams.get("query[campaignId]");
+      const rows = emu.contacts.filter((c) => !byList || c.campaignId === byList).sort((a, b) => (req.url.searchParams.get("sort[createdOn]")?.toUpperCase() === "DESC" ? -1 : 1) * (a.createdOn.localeCompare(b.createdOn) || a.contactId.localeCompare(b.contactId)));
+      return page(req, rows.map((c) => ({ contactId: c.contactId, email: c.email, campaign: { campaignId: c.campaignId, href: `https://api.getresponse.com/v3/campaigns/${c.campaignId}` }, createdOn: c.createdOn, href: `https://api.getresponse.com/v3/contacts/${c.contactId}` })), h);
+    }
     if (req.method === "GET" && path === "/campaigns") {
       const rows = [...emu.campaigns.values()].filter((c) => !nameQ || c.name.includes(nameQ)).map((c) => ({ campaignId: c.campaignId, name: c.name, isDefault: String(c.isDefault) }));
       return page(req, rows, h);

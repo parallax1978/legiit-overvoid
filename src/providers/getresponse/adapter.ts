@@ -84,6 +84,12 @@ export const GETRESPONSE_OPERATIONS: OperationSpec[] = [
     limits: { perDay: 20, note: "Up to 20 imports per 24 hours; one active import per list, two in total; 20 MB per request.", source: src(SOURCES.importCaseStudy) },
   },
   {
+    id: "getresponse.contacts.read", provider: "getresponse", channel: "email", title: "List membership (contact id, address, list) for choosing each issue's recipients", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "contacts",
+    restriction: R_READ,
+    endpoint: { method: "GET", url: "https://api.getresponse.com/v3/contacts", docs: SOURCES.contactList },
+    limits: { note: `Up to 1,000 contacts per page (perPage maximum 1000, default 100). ${RATE_NOTE}`, source: src(SOURCES.openApi) },
+  },
+  {
     id: "getresponse.segments.read", provider: "getresponse", channel: "email", title: "Newsletter history (send dates and per-issue statistics) for calibration", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "history",
     restriction: R_READ,
     endpoint: { method: "GET", url: "https://api.getresponse.com/v3/newsletters", docs: SOURCES.newsletterList },
@@ -380,6 +386,8 @@ export const getresponseAdapter: ProviderAdapter = {
   },
 
   async read(ctx, input): Promise<ReadResult> {
+    if (!input.accountId) throw new Error("getresponse read: no account");
+    if (input.operation === "getresponse.contacts.read") return readMembers(ctx, input.accountId, input.cursor ?? {});
     if (input.operation !== "getresponse.segments.read") throw new Error(`getresponse: unknown read operation ${input.operation}`);
     const a = await auth(ctx, input.accountId);
     if (!a) throw Object.assign(new Error("getresponse read: no credential"), { failure: missingCredential(input.accountId) });
@@ -461,6 +469,27 @@ export const getresponseAdapter: ProviderAdapter = {
   },
 };
 
+/**
+ * One page of list membership: every contact on every list of the account (GET /contacts; one record per address per
+ * list), oldest first so pages stay stable while a pass runs. The cursor names the next page; `done` marks the last.
+ * Page size is the documented maximum (perPage maximum 1000), so a pass takes the fewest calls.
+ */
+async function readMembers(ctx: ProviderContext, accountId: string, cursor: Record<string, unknown>): Promise<ReadResult> {
+  const a = await auth(ctx, accountId);
+  if (!a) throw Object.assign(new Error("getresponse read: no credential"), { failure: missingCredential(accountId) });
+  const page = Math.max(1, Math.floor(Number(cursor.page ?? 1)) || 1);
+  const r = await get(ctx, a, "/contacts", { fields: "contactId,email,campaign,createdOn", "sort[createdOn]": "ASC", perPage: 1000, page });
+  const ok = okResponse(r);
+  if (!ok) throw readFailure(ctx, r);
+  const rows = (Array.isArray(ok.body) ? ok.body : []) as Array<{ contactId?: string; email?: string; campaign?: { campaignId?: string }; createdOn?: string }>;
+  const items: DiscoveryItem[] = rows
+    .filter((c) => c.contactId && c.email && c.campaign?.campaignId)
+    .map((c) => ({ externalId: String(c.contactId), observedAt: c.createdOn ?? ctx.now().toISOString(), url: "", text: "", kind: "contact" as const, author: null, meta: { email: String(c.email).trim().toLowerCase(), listRef: `campaign:${c.campaign!.campaignId}`, joinedAt: c.createdOn ?? null } }));
+  const totalPages = num(ok.headers.get("totalpages"));
+  const done = !rows.length || (totalPages !== null ? page >= totalPages : rows.length < 1000);
+  return { items, cursor: done ? { done: true } : { page: page + 1 }, usage: { reads: 1 } };
+}
+
 async function sendNewsletter(ctx: ProviderContext, accountId: string, actionKey: string, payload: Record<string, any>): Promise<ExecuteResult> {
   const a = await auth(ctx, accountId);
   if (!a) return { outcome: "failed", failure: missingCredential(accountId) };
@@ -488,6 +517,15 @@ async function sendNewsletter(ctx: ProviderContext, accountId: string, actionKey
   const sendSettings: Record<string, unknown> = { timeTravel: "false", perfectTiming: "false" };
   if (targets.campaignIds.length) sendSettings.selectedCampaigns = targets.campaignIds;
   if (targets.segmentIds.length) sendSettings.selectedSegments = targets.segmentIds;
+  // The contacts chosen for this issue (one per address, none suppressed, no seller-only contact in a buyer issue).
+  // NewNewsletter.sendSettings: "You can specify multiple parameters. Then the system uses AND logic." (open-api.json,
+  // 3.2026-12-18), so the issue reaches only chosen contacts who are still on the selected lists.
+  if (payload.contactIds !== undefined) {
+    const chosen = Array.isArray(payload.contactIds) ? payload.contactIds.map((x: unknown) => String(x).trim()).filter(Boolean) : [];
+    if (!chosen.length) return fail("content_defect", "no recipients were chosen for this issue");
+    if (!targets.campaignIds.length) return fail("setup_required", "chosen contacts are sent within their lists: the audience names no GetResponse list");
+    sendSettings.selectedContacts = chosen;
+  }
   const suppressions = Array.isArray(payload.suppressionIds) ? payload.suppressionIds.map(String).filter(Boolean) : [];
   if (suppressions.length) sendSettings.selectedSuppressions = suppressions;
   // sendOn is omitted on purpose: GetResponse sends immediately when it is absent (the action is dispatched at its time).

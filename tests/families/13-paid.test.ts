@@ -81,7 +81,10 @@ describe("family 13: paid", () => {
     expect(euMeta.state_reason).toMatch(/dsa_payor and dsa_beneficiary/);
     expect(await w.q(`select id from ov.actions where kind = 'paid_launch' and payload->>'proposalId' = $1`, [euMeta.id])).toEqual([]);
     // The same angle on Google, and every other version, waits for its own purchase approval.
-    const waiting = await w.q(`select d.id, a.id as action_id, a.channel, a.payload from ov.decision_items d join ov.actions a on a.id = d.current_action_id where d.state = 'waiting' order by a.channel, a.payload->>'text'`);
+    // Each held launch is put on the list once its dispatch job runs (the pulse claims a bounded batch at a time).
+    const held = () => w.q(`select d.id, a.id as action_id, a.channel, a.payload from ov.decision_items d join ov.actions a on a.id = d.current_action_id where d.state = 'waiting' order by a.channel, a.payload->>'text'`);
+    for (let i = 0; i < 6 && (await held()).length < 4; i++) await w.run(1);
+    const waiting = await held();
     expect(waiting).toHaveLength(4);
     for (const x of waiting) {
       expect((await w.q(`select kind from ov.action_requirements where action_id = $1 and state = 'open'`, [x.action_id])).map((x2) => x2.kind)).toEqual(["purchase"]);

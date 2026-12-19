@@ -54,6 +54,31 @@ export function claimDefects(fields: Record<string, string>, facts: ReadonlyMap<
   return d;
 }
 
+/**
+ * A coupon is a fact `coupon.<id>` holding { code, expiresAt, statement }. It is usable while its expiry is in the
+ * future; one with no stated expiry stays usable, and one whose expiry cannot be read is treated as expired.
+ */
+export function offerExpired(value: unknown, now: Date): boolean {
+  if (!value || typeof value !== "object") return false;
+  const at = (value as Record<string, unknown>).expiresAt;
+  if (at === undefined || at === null || at === "") return false;
+  const t = typeof at === "string" ? Date.parse(at) : NaN;
+  return !Number.isFinite(t) || t <= now.getTime();
+}
+
+/** Coupon codes stated in the creative whose offer has expired: the clause stating each is removed before sending. */
+export function offerDefects(fields: Record<string, string>, facts: ReadonlyMap<string, unknown>, now: Date): Defect[] {
+  const d: Defect[] = [];
+  for (const [key, v] of facts) {
+    if (!key.startsWith("coupon.") || !offerExpired(v, now)) continue;
+    const code = String((v as Record<string, unknown>).code ?? "").trim();
+    if (!code) continue;
+    const re = new RegExp(`(^|[^A-Za-z0-9])${code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "i");
+    for (const [field, text] of Object.entries(fields)) if (re.test(text)) d.push({ code: "expired_offer", detail: `${field}: "${code}" is a coupon code whose offer expired (${String((v as Record<string, unknown>).expiresAt)})` });
+  }
+  return d;
+}
+
 /** The claims checks over a whole creative. */
 export function brandDefects(c: Partial<AssetDraftContent>, facts: ReadonlyMap<string, unknown>): Defect[] {
   return claimDefects(creativeFields(c), facts);

@@ -368,27 +368,44 @@ export const DERIVATIVES: SourceKindDef = {
   },
 };
 
+/**
+ * Material for an issue: verified original items (blog, YouTube, Overvoid's site) published since the segment's last
+ * issue, for each audience recorded on an email grant that is not seller-only. No new verified material means no
+ * finding, so a quiet period sends nothing (no filler); while an issue for the segment waits to go, material gathers
+ * for the next one. Spacing between issues is the segment's recorded operating choice, applied at send time.
+ */
 export const NEWSLETTER_MATERIAL: SourceKindDef = {
   id: "newsletter.material", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, src, now) => {
-    const segment = String(src.config.segment ?? "all");
-    const last = (await c.query(`select max(created_at) at from ov.actions where kind in ('newsletter') and payload->>'segment' = $1 and state not in ('voided', 'retired', 'declined', 'skipped')`, [segment])).rows[0]?.at;
-    const since = last ? new Date(last) : new Date(now.getTime() - 30 * DAY);
-    const items = (await c.query(`select a.id, a.public_url, coalesce(a.payload->>'title', left(a.payload->>'text', 100)) as title, w.products from ov.actions a join ov.work_orders w on w.id = a.work_order_id where a.state = 'verified' and a.kind = 'original' and a.channel in ('legiit_blog', 'youtube', 'overvoid_site') and a.verified_at > $1 order by a.verified_at`, [since])).rows;
-    if (!items.length) return [];
-    return [f({ kind: "newsletter_material", summary: `${items.length} verified new item(s) for the ${segment} segment since the last issue`, quote: items.map((i) => i.title).join(" | ").slice(0, 300), url: items[0].public_url ?? "", observedAt: now, products: [...new Set(items.flatMap((i) => i.products ?? []))] as string[], evidenceStrength: 0.8, freshHours: 24 * 7, meta: { segment, items: items.map((i) => ({ id: i.id, url: i.public_url, title: i.title })), buyerIntent: "buyer" }, dedupeKey: `${src.id}:${segment}:${items.map((i) => i.id).join(",").slice(0, 200)}` })];
+    const segments: string[] = src.config.segment ? [String(src.config.segment)] : (await c.query(`select id from ov.audiences where not seller_only and cardinality(lists) > 0 order by id`)).rows.map((r) => String(r.id));
+    const out: FindingDraft[] = [];
+    for (const segment of segments) {
+      const pending = (await c.query(`select 1 from ov.actions where kind = 'newsletter' and payload->>'segment' = $1 and state in ('eligible', 'scheduled', 'deferred', 'pending_review', 'dispatching') limit 1`, [segment])).rows.length;
+      if (pending) continue;
+      const last = (await c.query(`select max(created_at) at from ov.actions where kind = 'newsletter' and payload->>'segment' = $1 and state not in ('voided', 'retired', 'declined', 'skipped')`, [segment])).rows[0]?.at;
+      const items = (await c.query(`select a.id, a.public_url, coalesce(a.payload->>'title', left(a.payload->>'text', 100)) as title, w.products from ov.actions a join ov.work_orders w on w.id = a.work_order_id where a.state = 'verified' and a.kind = 'original' and a.channel in ('legiit_blog', 'youtube', 'overvoid_site') and ($1::timestamptz is null or a.verified_at > $1) order by a.verified_at`, [last ?? null])).rows;
+      if (!items.length) continue;
+      out.push(f({ kind: "newsletter_material", summary: `${items.length} verified new item(s) for the ${segment} segment since the last issue`, quote: items.map((i) => i.title).join(" | ").slice(0, 300), url: items[0].public_url ?? "", observedAt: now, products: [...new Set(items.flatMap((i) => i.products ?? []))] as string[], evidenceStrength: 0.8, freshHours: 24 * 7, meta: { segment, items: items.map((i) => ({ id: i.id, url: i.public_url, title: i.title })), buyerIntent: "buyer" }, dedupeKey: `${src.id}:${segment}:${items.map((i) => i.id).join(",").slice(0, 200)}` }));
+    }
+    return out;
   },
 };
 
+/**
+ * Existing customers due a return campaign (OD-05): each recorded audience aimed at existing customers that is not
+ * seller-only. A new return campaign is opened once the previous one has gone; the spacing between them is the
+ * segment's recorded operating choice, applied at send time, so no frequency is assumed here.
+ */
 export const RETURN_DUE: SourceKindDef = {
   id: "return.due", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, src, now) => {
-    const segs = (await c.query(`select id, name from ov.audiences where 'existing_customers' = any(intents) and not seller_only`)).rows;
+    const segs = (await c.query(`select id, name from ov.audiences where 'existing_customers' = any(intents) and not seller_only and cardinality(lists) > 0`)).rows;
     const out: FindingDraft[] = [];
     for (const s of segs) {
-      const last = (await c.query(`select max(created_at) at from ov.actions where kind = 'return_campaign' and payload->>'segment' = $1 and state not in ('voided', 'retired', 'declined', 'skipped')`, [s.id])).rows[0]?.at;
-      const week = Math.floor(now.getTime() / (7 * DAY));
-      out.push(f({ kind: "return_due", summary: `Existing customers in ${s.name} have not had a return campaign${last ? ` since ${new Date(last).toISOString().slice(0, 10)}` : ""}`, quote: s.name, url: "", observedAt: now, products: ["marketplace"], evidenceStrength: 0.7, freshHours: 24 * 7, meta: { segment: s.id, lastReturn: last ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${s.id}:${week}` }));
+      const pending = (await c.query(`select 1 from ov.actions where kind = 'return_campaign' and payload->>'segment' = $1 and state in ('eligible', 'scheduled', 'deferred', 'pending_review', 'dispatching') limit 1`, [s.id])).rows.length;
+      if (pending) continue;
+      const last = (await c.query(`select id, created_at from ov.actions where kind = 'return_campaign' and payload->>'segment' = $1 and state not in ('voided', 'retired', 'declined', 'skipped') order by created_at desc limit 1`, [s.id])).rows[0];
+      out.push(f({ kind: "return_due", summary: `Existing customers in ${s.name} have not had a return campaign${last ? ` since ${new Date(last.created_at).toISOString().slice(0, 10)}` : ""}`, quote: s.name, url: "", observedAt: now, products: ["marketplace"], evidenceStrength: 0.7, freshHours: 24 * 7, meta: { segment: s.id, lastReturn: last?.created_at ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${s.id}:${last?.id ?? "first"}` }));
     }
     return out;
   },

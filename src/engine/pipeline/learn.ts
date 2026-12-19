@@ -27,7 +27,7 @@ const DAY = 24 * HOUR;
 const HORIZON_DAYS = 30;
 const GUARDRAILS = ["complaints", "unsubscribes", "hides", "negative_feedback", "unfollows"];
 /** Metrics that need a website-visit source. */
-const VISIT_METRICS = new Set(["qualified_visits", "visits", "registrations"]);
+const VISIT_METRICS = new Set(["qualified_visits", "qualified_visits_new", "qualified_visits_returning", "qualified_visits_unknown", "visits", "registrations"]);
 
 export interface ActionResult {
   actionId: string;
@@ -73,8 +73,22 @@ export async function loadResults(c: pg.PoolClient, now: Date, classes: string[]
     const metrics: Record<string, number | null> = {};
     for (const m of mrows) metrics[m.metric] = m.value === null ? null : Number(m.value);
     if (visitsAvailable) {
-      const v = await one(c, `select count(*) filter (where qualified and filter_reason is null)::int q, count(*) filter (where filter_reason is null)::int n, count(*) filter (where filter_reason = 'bot')::int bots from ov.visits where action_id = $1`, [r.id]);
+      const v = await one(
+        c,
+        `select count(*) filter (where qualified and filter_reason is null)::int q, count(*) filter (where filter_reason is null)::int n, count(*) filter (where filter_reason = 'bot')::int bots,
+                count(*) filter (where qualified and filter_reason is null and visitor_status = 'new')::int qn,
+                count(*) filter (where qualified and filter_reason is null and visitor_status = 'returning')::int qr,
+                count(*) filter (where qualified and filter_reason is null and visitor_status = 'unknown')::int qu
+           from ov.visits where action_id = $1`,
+        [r.id],
+      );
       metrics.qualified_visits = v?.q ?? 0;
+      // New, returning and unknown stay separate outcomes, each from the visit's own evidence (never the campaign's
+      // purpose). Where no visit's status is known, new and returning are unknown rather than zero.
+      const known = (v?.qn ?? 0) + (v?.qr ?? 0);
+      metrics.qualified_visits_new = known > 0 ? v!.qn : null;
+      metrics.qualified_visits_returning = known > 0 ? v!.qr : null;
+      metrics.qualified_visits_unknown = v?.qu ?? 0;
       metrics.visits = v?.n ?? 0;
       metrics.bot_share = v && v.n + v.bots > 0 ? v.bots / (v.n + v.bots) : null;
       // Registrations the action brought, counting only outcomes that may count as results: seller registrations,

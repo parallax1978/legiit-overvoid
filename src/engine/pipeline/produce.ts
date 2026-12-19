@@ -24,8 +24,10 @@ import { openSequence } from "./sequences";
 import { draftPaidProposal, paidCapacity, preflightFrom } from "./paid";
 import { complianceFooter, type Requirement, type SenderIdentity } from "../../core/policy/contact-eligibility";
 import { attachMedia, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
-import { claimDefects } from "../../families/claims";
+import { claimDefects, creativeFields, offerDefects, offerExpired } from "../../families/claims";
 import { disclosureLine } from "../../families/kit";
+import { BULK_EMAIL_KINDS, chooseRecipients, type RecipientChoice } from "./contacts-sync";
+import { SELLER_ONLY_PRODUCTS } from "../../core/types";
 
 export const produceHandler: Handler = async (ctx) => {
   const { deps } = ctx;
@@ -46,12 +48,13 @@ export const produceHandler: Handler = async (ctx) => {
     const opp = wo.opportunity_id ? await one(c, `select * from ov.opportunities where id = $1`, [wo.opportunity_id]) : null;
     const findings = opp?.finding_ids?.length ? await all(c, `select kind, quote, url from ov.findings where id = any($1)`, [opp.finding_ids]) : [];
     const factRows = await all(c, `select key, value from ov.facts where status = 'verified' order by key`);
-    const facts = factRows.map((f) => ({ id: f.key as string, statement: String(f.value?.statement ?? f.value), source: f.value?.source ?? undefined }));
+    // A coupon whose offer has expired is never given to a writer; one stated anyway is removed by repair (offerDefects).
+    const facts = factRows.filter((f) => !offerExpired(f.value, now)).map((f) => ({ id: f.key as string, statement: String(f.value?.statement ?? f.value), source: f.value?.source ?? undefined }));
     const factValues = new Map<string, unknown>(factRows.map((f) => [f.key as string, f.value]));
     const lessons = deps.strategies.applyLessons
       ? await all(c, `select id, statement, dimension, prefer, baseline from ov.lessons where status = 'active' and expires_at > $1 and evidence_class = $2 and scope = any($3) order by created_at desc`, [now, wo.evidence_class, [`account:${wo.account_id}`, `account:${wo.account_id}:family:${wo.family}`, `channel:${wo.channel}`, `family:${wo.family}`, "global"]])
       : [];
-    const account = wo.account_id ? await one(c, `select identity from ov.accounts where id = $1`, [wo.account_id]) : null;
+    const account = wo.account_id ? await one(c, `select identity, meta from ov.accounts where id = $1`, [wo.account_id]) : null;
     const audienceRow = wo.audience?.segment ? await one(c, `select * from ov.audiences where id = $1`, [wo.audience.segment]) : null;
     const choices = await loadChoices(c);
     const senderRow = OUTREACH_KINDS.has(wo.action_kind) ? await one(c, `select value from ov.settings where key = 'outreach.sender'`) : null;
@@ -74,6 +77,27 @@ export const produceHandler: Handler = async (ctx) => {
       return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "setup", reason: `sender identity: ${f.missing}` };
     }
     footer = f.lines;
+  }
+  // An issue goes to the contacts chosen for it from the audience's stored membership, before any model call: one per
+  // address, none suppressed, no seller-only contact in a buyer issue, only verified sellers in a seller-only issue.
+  // Without a recorded audience or a completed membership pass it waits; with nobody eligible it is not sent.
+  const sellerOnlyIssue = !!wo.audience?.sellerOnly || !!audienceRow?.seller_only || ((wo.products ?? []) as Product[]).some((p) => SELLER_ONLY_PRODUCTS.has(p));
+  let issue: Extract<RecipientChoice, { kind: "ok" }> | null = null;
+  if (BULK_EMAIL_KINDS.has(wo.action_kind)) {
+    const choice = await ctx.tx("ov_app", (c) => chooseRecipients(c, { accountId: wo.account_id, audience: audienceRow, segment: wo.audience?.segment ?? null, sellerOnly: sellerOnlyIssue }));
+    if (choice.kind === "wait") {
+      await ctx.tx("ov_app", async (c) => {
+        await c.query(`update ov.work_orders set state = 'queued', updated_at = $2 where id = $1`, [wo.id, now]);
+        await openException(c, { kind: "email_audience", scope: `audience:${wo.audience?.segment ?? "none"}`, summary: `An email issue waits: ${choice.reason}.`, tried: [wo.id], ifNoAnswer: "This issue waits; every other kind of work continues.", smallestFix: choice.fix });
+      });
+      const wait = num(choices, "scheduler.pulse_interval_seconds", [], now, env);
+      return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "setup", reason: choice.reason };
+    }
+    if (choice.kind === "none") {
+      await ctx.tx("ov_app", (c) => c.query(`update ov.work_orders set state = 'retired', meta = meta || $2, updated_at = $3 where id = $1`, [wo.id, { retired: choice.reason }, now]));
+      return { kind: "done", result: { retired: choice.reason } };
+    }
+    issue = choice;
   }
   // Paid drafts: the open-proposal list is sized by its operating choice; a full list spends no model call.
   if (wo.action_kind === "paid_launch") {
@@ -135,7 +159,7 @@ export const produceHandler: Handler = async (ctx) => {
       const linked = base && !resp.output.text.includes(base) ? `${resp.output.text}\n\n${destination}` : resp.output.text;
       const replyText = wo.meta?.disclose === true ? `${linked}\n\n${disclosureLine(account?.identity)}` : linked;
       content = { channel: wo.channel, form: wo.form, title: null, text: replyText, links: (replyText.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
-      defects = [...resp.defects, ...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits)];
+      defects = [...resp.defects, ...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
     } else {
       // Strategy, with validated lessons applied (the strategist may move fit and angle quality one bounded step).
       const s1 = await runRole(deps, "strategist", {
@@ -170,13 +194,13 @@ export const produceHandler: Handler = async (ctx) => {
       content = toContent(wo, copy.output, destination);
       // Validated against the variant actually chosen (a link-free arm carries no destination by design).
       const chosenDraft: WorkOrderDraft = { ...draft, variant: variant as WorkOrderDraft["variant"] };
-      defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits)];
+      defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
       while (defects.length && repairs < maxRepairs) {
         const before = defects.length;
         for (const d of defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
         copy = await runRole(deps, "copywriter", { brief, repair: defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
         content = toContent(wo, copy.output, destination);
-        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits)];
+        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
         repairs++;
         if (defects.length >= before) break; // no progress: stop repairing
       }
@@ -225,9 +249,12 @@ export const produceHandler: Handler = async (ctx) => {
       }
       // Audience gate: targeting, segments, prospect lists, community choice.
       const sellerVerification = audienceRow?.seller_only ? { source: (audienceRow.verification?.source ?? "none") as "first_party_seller_record" | "none", verifiedAt: audienceRow.verification?.verifiedAt, allMembersVerified: !!audienceRow.verification?.allMembersVerified } : undefined;
-      const recipients = (draft.recipients ?? []).map((r) => ({ id: r.id, sellerStatus: (r.sellerStatus ?? "unknown") as any }));
-      const targeting = { intents: wo.audience?.intents ?? [], descriptors: wo.audience?.descriptors ?? [], sellerOnly: !!wo.audience?.sellerOnly, sellerVerification, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } };
-      const gate = evaluateSellerRule("audience", { objective: wo.objective ?? strat.output.objective, products: (wo.products ?? []) as Product[], targeting, recipients: wo.audience?.sellerOnly ? recipients : undefined, creative: { text: content.text, title: content.title ?? undefined, imageText: content.imageText, captions: content.captions, ctas: [{ type: strat.output.cta, text: strat.output.cta }], links: content.links } });
+      const recipients = issue ? issue.recipients.map((r) => ({ id: r.contactId, sellerStatus: r.sellerStatus as any })) : (draft.recipients ?? []).map((r) => ({ id: r.id, sellerStatus: (r.sellerStatus ?? "unknown") as any }));
+      // An issue's audience is the one recorded on the grant: its intents are the targeting, and a seller-only audience
+      // makes the issue seller-only (never widened, skipped without a first-party seller record).
+      const sellerOnly = !!wo.audience?.sellerOnly || (!!issue && sellerOnlyIssue);
+      const targeting = { intents: issue && audienceRow ? (audienceRow.intents ?? []) : (wo.audience?.intents ?? []), descriptors: wo.audience?.descriptors ?? [], sellerOnly, sellerVerification, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } };
+      const gate = evaluateSellerRule("audience", { objective: wo.objective ?? strat.output.objective, products: (wo.products ?? []) as Product[], targeting, recipients: sellerOnly ? recipients : undefined, creative: { text: content.text, title: content.title ?? undefined, imageText: content.imageText, captions: content.captions, ctas: [{ type: strat.output.cta, text: strat.output.cta }], links: content.links } });
       const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('audience', 'work_order', $1, $2, $3, $4, $5, $6) returning id`, [wo.id, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);
       if (!gate.passed) {
         await c.query(`update ov.work_orders set state = 'retired', audience_gate_id = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, g!.id, { retired: gate.outcome === "skip" ? "seller-only audience not verifiable: skipped" : "seller rule" }, now]);
@@ -253,10 +280,12 @@ export const produceHandler: Handler = async (ctx) => {
         campaignId: wo.id,
         variant,
         segment: wo.audience?.segment ?? null,
-        seller: { objective: wo.objective ?? strat.output.objective, products: wo.products ?? [], targeting, recipients: wo.audience?.sellerOnly ? recipients : undefined },
+        seller: { objective: wo.objective ?? strat.output.objective, products: wo.products ?? [], targeting, recipients: sellerOnly ? recipients : undefined },
         country: wo.meta?.country ?? null,
         requiredChoices: requiredChoicesFor(wo),
-        request: providerRequest(wo, content, draft, { destination, ctaType: strat.output.cta }),
+        // The chosen contacts, kept so send time can drop an address suppressed since (dispatch).
+        ...(issue ? { audience: { id: audienceRow?.id ?? null, lists: issue.lists, chosen: issue.recipients.length, excluded: issue.excluded, membershipReadAt: issue.syncedAt }, members: issue.recipients.map((r) => ({ contactId: r.contactId, address: r.address })) } : {}),
+        request: { ...providerRequest(wo, content, draft, { destination, ctaType: strat.output.cta }), ...(issue ? emailRequest(issue, account?.meta) : {}) },
         before: wo.meta?.before ?? null,
         after: wo.action_kind === "modify_published" ? content : null,
         proposesChris,
@@ -368,6 +397,19 @@ function providerRequest(wo: any, content: AssetDraftContent, draft: WorkOrderDr
     media: content.media ?? wo.meta?.media ?? [],
     ...mediaRequestFields(wo.operation, content.media ?? []),
     ...wo.meta?.request,
+  };
+}
+
+/** The email provider's request for an issue: its lists, the chosen contacts and the account's recorded sender ids. */
+function emailRequest(issue: Extract<RecipientChoice, { kind: "ok" }>, meta: Record<string, any> | null | undefined): Record<string, unknown> {
+  const ids = issue.lists.map((l) => l.replace(/^campaign:/, ""));
+  const gr = (meta?.getresponse ?? {}) as Record<string, unknown>;
+  return {
+    campaignIds: ids,
+    campaignId: ids[0],
+    contactIds: issue.recipients.map((r) => r.contactId),
+    ...(typeof gr.fromFieldId === "string" ? { fromFieldId: gr.fromFieldId } : {}),
+    ...(typeof gr.replyToFieldId === "string" ? { replyToFieldId: gr.replyToFieldId } : {}),
   };
 }
 

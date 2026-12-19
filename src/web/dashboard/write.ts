@@ -12,6 +12,7 @@ import { hasAuthority } from "../../core/policy/approvals";
 import { PRODUCTS, type RequirementKind, type Role } from "../../core/types";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import { ExclusionZ } from "../../core/policy/exclusions";
+import { AudienceDefZ, type AudienceDef } from "../../core/email-audience";
 import type { PriorityRecord } from "../../core/priority";
 import { Forbidden, requireOwner, requireRole, requireSession, requireStepUp, webTx, type WebSession } from "../session";
 
@@ -282,7 +283,7 @@ export async function setDirectionStatus(db: Db, s0: WebSession | null, id: unkn
 // Grants: standing permissions per account
 // ---------------------------------------------------------------------------------------------
 
-const GrantInput = z.object({ accountId: z.string().min(1).max(200), operations: z.array(z.string().regex(/^[a-z0-9_]+\.[a-z0-9_.]+$/)).min(1).max(200), expiresAt: z.string().datetime().optional(), exclusions: z.array(ExclusionZ).max(200).optional() });
+const GrantInput = z.object({ accountId: z.string().min(1).max(200), operations: z.array(z.string().regex(/^[a-z0-9_]+\.[a-z0-9_.]+$/)).min(1).max(200), expiresAt: z.string().datetime().optional(), exclusions: z.array(ExclusionZ).max(200).optional(), audiences: z.array(AudienceDefZ).max(50).optional() });
 
 /**
  * Grant standing permissions for one account. Legiit's accounts and each of Chris's personal accounts are granted
@@ -298,9 +299,64 @@ export async function grantAccount(db: Db, s0: WebSession | null, input: unknown
     await c.query(`update ov.grants set revoked_at = $2 where account_id = $1 and revoked_at is null`, [v.accountId, now]);
     // Exclusions are the restrictions the person granting configures for this account (OD-21): planning and the send
     // gate honour them. Nothing is excluded by default.
-    const g = await one(c, `insert into ov.grants (account_id, identity, operations, granted_by, expires_at, exclusions) values ($1, $2, $3, $4, $5, $6) returning id`, [v.accountId, acct.identity, v.operations, s.userId, v.expiresAt ?? null, JSON.stringify(v.exclusions ?? [])]);
-    await audit(c, s, "grant.set", v.accountId, { operations: v.operations, exclusions: v.exclusions ?? [] });
+    // The account's audiences (email lists) are kept unless this grant names them: an update without the field leaves
+    // them as they are.
+    const prior = await one(c, `select audiences from ov.grants where account_id = $1 and revoked_at = $2 order by granted_at desc limit 1`, [v.accountId, now]);
+    const audiences = v.audiences ?? (Array.isArray(prior?.audiences) ? prior.audiences : []);
+    const g = await one(c, `insert into ov.grants (account_id, identity, operations, granted_by, expires_at, exclusions, audiences) values ($1, $2, $3, $4, $5, $6, $7) returning id`, [v.accountId, acct.identity, v.operations, s.userId, v.expiresAt ?? null, JSON.stringify(v.exclusions ?? []), JSON.stringify(audiences)]);
+    if (v.audiences) await recordAudiences(c, s, v.accountId, v.audiences, now);
+    await audit(c, s, "grant.set", v.accountId, { operations: v.operations, exclusions: v.exclusions ?? [], ...(v.audiences ? { audiences: v.audiences } : {}) });
     return g.id as string;
+  });
+}
+
+/**
+ * The audiences the person granting records for an email account: each one's lists, intents and, where it is one, the
+ * first-party Legiit record it is (existing sellers; existing customers, complete or not). Selection reads only these
+ * (email-audience.ts). An audience dropped from the grant keeps its row with no lists and is no longer sent to.
+ */
+async function recordAudiences(c: import("pg").PoolClient, s: WebSession, accountId: string, list: AudienceDef[], now: Date) {
+  const ids = list.map((a) => a.id);
+  const taken = await all(c, `select id, account_id from ov.audiences where id = any($1) and account_id is distinct from $2`, [ids, accountId]);
+  if (taken.length) throw new InvalidInput(`audience id(s) already used by another account: ${taken.map((t) => t.id).join(", ")}`);
+  for (const a of list) {
+    const verification = { source: a.record, complete: a.record === "first_party_customer_record" ? a.complete : false, allMembersVerified: a.record === "first_party_seller_record", declaredBy: s.userId, declaredAt: now.toISOString() };
+    await c.query(
+      `insert into ov.audiences (id, name, kind, intents, seller_only, verification, provider_ref, account_id, lists, updated_at) values ($1, $2, 'list', $3, $4, $5, $6, $7, $8, $9)
+       on conflict (id) do update set name = excluded.name, kind = 'list', intents = excluded.intents, seller_only = excluded.seller_only, verification = excluded.verification,
+         provider_ref = excluded.provider_ref, account_id = excluded.account_id, lists = excluded.lists, updated_at = excluded.updated_at`,
+      [a.id, a.name, a.intents, a.record === "first_party_seller_record", JSON.stringify(verification), a.lists.join(","), accountId, a.lists, now],
+    );
+  }
+  await c.query(
+    `update ov.audiences set lists = '{}', verification = verification || jsonb_build_object('removedAt', $3::text, 'removedBy', $4::text), updated_at = $5 where account_id = $1 and not (id = any($2)) and cardinality(lists) > 0`,
+    [accountId, ids, now.toISOString(), s.userId, now],
+  );
+}
+
+const ImportInput = z.object({
+  accountId: z.string().min(1).max(200),
+  listRef: z.string().trim().regex(/^campaign:[A-Za-z0-9_-]{1,64}$/, "a list is written campaign:<list id>"),
+  contacts: z.array(z.object({ email: z.string().trim().min(3).max(254), name: z.string().trim().max(128).nullable().optional() })).min(1).max(10_000),
+  consent: z.string().trim().min(10, "state how these people agreed to receive email").max(500),
+});
+
+/**
+ * Staff import contacts into one of an email account's lists, stating how those people consented. The engine sends
+ * only new, valid, unsuppressed addresses; the provider adapter blocks an import that would cross the plan's contact
+ * tier before it runs, and that block is reported once, never offered for approval (OD-26).
+ */
+export async function requestContactsImport(db: Db, s0: WebSession | null, input: unknown, now: Date) {
+  const s = requireRole(requireSession(s0), ["operator"]);
+  const v = parse(ImportInput, input);
+  return webTx(db, s, async (c) => {
+    const acct = await one(c, `select id, identity, channel from ov.accounts where id = $1`, [v.accountId]);
+    if (!acct || acct.channel !== "email") throw new InvalidInput("contacts are imported into an email account's list");
+    if (acct.identity === "chris_personal") requireOwner(s);
+    const requestId = createHash("sha256").update(`${v.accountId}\n${v.listRef}\n${now.toISOString()}\n${s.userId}`).digest("hex").slice(0, 24);
+    await c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'contacts_import', $2, $3) on conflict (key) do nothing`, [`contacts_import:${requestId}`, { requestId, accountId: v.accountId, listRef: v.listRef, contacts: v.contacts, consent: v.consent, requestedBy: s.userId }, now]);
+    await audit(c, s, "contacts.import_requested", v.accountId, { listRef: v.listRef, rows: v.contacts.length, consent: v.consent, requestId });
+    return requestId;
   });
 }
 

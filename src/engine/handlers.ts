@@ -16,6 +16,7 @@ import { reportDailyHandler, reportWeeklyHandler } from "./pipeline/reports";
 import { paidMonitorHandler, paidVersionHandler } from "./pipeline/paid";
 import { sourcesSyncHandler } from "./pipeline/sources-sync";
 import { tagVisitsHandler } from "./pipeline/tag-visits";
+import { contactsImportHandler, contactsSyncHandler } from "./pipeline/contacts-sync";
 import { mediaRenderHandler } from "../media/pipeline";
 import { connectionWatch } from "../connections/watch";
 
@@ -44,6 +45,8 @@ export const coreHandlers: Record<string, Handler> = {
   paid_version: paidVersionHandler,
   sources_sync: sourcesSyncHandler,
   tag_visits: tagVisitsHandler,
+  contacts_sync: contactsSyncHandler,
+  contacts_import: contactsImportHandler,
   media_render: mediaRenderHandler,
   connection_watch: connectionWatch,
 };

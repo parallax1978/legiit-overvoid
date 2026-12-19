@@ -37,7 +37,7 @@ const reconcile = (operation: string, externalId: string | null, payload: Record
 
 describe("GetResponse adapter: operation declarations", () => {
   it("tags every operation with spend effect, action kinds, restriction sources and documented endpoint", () => {
-    expect(GETRESPONSE_OPERATIONS.map((o) => o.id).sort()).toEqual(["getresponse.contacts.import", "getresponse.newsletters.send", "getresponse.segments.read"]);
+    expect(GETRESPONSE_OPERATIONS.map((o) => o.id).sort()).toEqual(["getresponse.contacts.import", "getresponse.contacts.read", "getresponse.newsletters.send", "getresponse.segments.read"]);
     for (const op of GETRESPONSE_OPERATIONS) {
       expect(op.spendEffect).toBe("none");
       expect(op.channel).toBe("email");
@@ -45,7 +45,7 @@ describe("GetResponse adapter: operation declarations", () => {
       for (const s of op.restriction.sources) expect(s.readAt).toBe("2026-12-19");
       expect(op.endpoint.docs).toMatch(/^https:\/\/(apireference|apidocs)\.getresponse\.com\//);
       expect(op.endpoint.url).toMatch(/^https:\/\/api\.getresponse\.com\/v3\//);
-      if (op.isRead) expect(op.readKind).toBe("history");
+      if (op.isRead) expect(op.readKind).toBe(op.id === "getresponse.contacts.read" ? "contacts" : "history");
       else expect(op.actionKinds.length).toBeGreaterThan(0);
     }
     const send = GETRESPONSE_OPERATIONS.find((o) => o.id === "getresponse.newsletters.send")!;
@@ -200,6 +200,49 @@ describe("GetResponse adapter: newsletters", () => {
     const rec: ProviderContext = { ...ctx, fetch: async (u, init) => (seen.push(new Headers(init?.headers).get("x-domain") ?? ""), router.fetch(u, init)) };
     await getresponseAdapter.probe!(rec, { operation: "getresponse.newsletters.send", accountId: "acct-gr", externalAccountId: "acct-1" });
     expect(seen).toEqual(["example.test"]);
+  });
+});
+
+describe("GetResponse adapter: list membership and per-contact selection", () => {
+  const readAll = async () => {
+    const items: DiscoveryItem[] = [];
+    let cursor: Record<string, unknown> = {};
+    for (let i = 0; i < 10 && !cursor.done; i++) {
+      const r = await getresponseAdapter.read!(ctx, { operation: "getresponse.contacts.read", accountId: "acct-gr", externalAccountId: "acct-1", cursor, params: {} });
+      items.push(...(r.items as DiscoveryItem[]));
+      cursor = r.cursor;
+    }
+    return { items, cursor };
+  };
+
+  it("reads every contact on every list with its list and join date, oldest first, until done", async () => {
+    const other = gr.addCampaign("Legiit customers");
+    gr.addContacts(other, ["A@Example.test", "d@example.test"]);
+    const { items, cursor } = await readAll();
+    expect(cursor).toEqual({ done: true });
+    expect(items.map((i) => `${i.meta?.email}@${i.meta?.listRef}`)).toEqual([...["a", "b", "c"].map((x) => `${x}@example.test@campaign:${listId}`), `a@example.test@campaign:${other}`, `d@example.test@campaign:${other}`]);
+    expect(items.every((i) => i.kind === "contact" && typeof i.meta?.joinedAt === "string")).toBe(true);
+    const q = router.ledger.find((e) => e.method === "GET" && e.path.endsWith("/contacts"))!.query;
+    expect(q).toMatchObject({ "sort[createdOn]": "ASC", perPage: "1000", page: "1" });
+    expect(router.ledger.some((e) => e.method !== "GET")).toBe(false);
+  });
+
+  it("sends only to the chosen contacts, narrowed together with the list (AND logic)", async () => {
+    const r0 = await readAll();
+    const chosen = r0.items.filter((i) => i.meta?.email !== "b@example.test").map((i) => i.externalId);
+    const r = await exec("getresponse.newsletters.send", { ...PAYLOAD(), campaignIds: [listId], contactIds: chosen });
+    expect(r.outcome).toBe("submitted");
+    const body = router.effects(HOST, "POST", "/newsletters")[0]!.body;
+    expect(body.sendSettings).toMatchObject({ selectedCampaigns: [listId], selectedContacts: chosen });
+    const v = await reconcile("getresponse.newsletters.send", r.outcome === "submitted" ? r.externalId : "", {});
+    if (v.state === "verified") expect(v.evidence).toMatchObject({ sent: 2, total: 2 });
+    else throw new Error(`expected verified, got ${v.state}`);
+  });
+
+  it("refuses an issue with no chosen recipient before any write", async () => {
+    const r = await exec("getresponse.newsletters.send", { ...PAYLOAD(), campaignIds: [listId], contactIds: [] });
+    expect(r).toMatchObject({ outcome: "failed", failure: { class: "content_defect" } });
+    expect(router.effects(HOST, "POST", "/newsletters")).toHaveLength(0);
   });
 });
 

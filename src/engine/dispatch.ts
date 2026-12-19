@@ -20,6 +20,8 @@ import { nextStep } from "../core/recovery";
 import { requireChoice, NoOperatingChoice } from "../core/operating-choices";
 import { openException } from "./exceptions";
 import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
+import { BULK_EMAIL_KINDS } from "./pipeline/contacts-sync";
+import { offerDefects } from "../families/claims";
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up", "newsletter", "return_campaign"]);
 
@@ -44,6 +46,10 @@ export const dispatchHandler: Handler = async (ctx) => {
     if (ctx.job.payload.seq !== undefined && Number(ctx.job.payload.seq) !== a.dispatch_seq) return { stop: "stale dispatch job" as const };
     if (a.wake_at && new Date(a.wake_at).getTime() > now.getTime()) return { stop: "not yet due" as const };
     await c.query(`update ov.actions set dispatch_seq = dispatch_seq + 1 where id = $1`, [a.id]);
+    // A coupon that expired after this copy was written is removed before sending: the action is voided and its work
+    // order written again (writers never receive an expired coupon, and the offer check repairs one stated anyway).
+    const expired = await expiredOffersIn(c, a, now);
+    if (expired.length) return rewrite(c, a, `coupon offer expired before sending: ${expired.join(", ")}`, now);
     const choices = await loadChoices(c);
     const controls = await loadControls(c);
     const { facts, gate } = await gatherFacts(c, ctx, a, choices);
@@ -72,9 +78,24 @@ export const dispatchHandler: Handler = async (ctx) => {
     await ctx.tx("ov_app", (c) => c.query(`update ov.actions set state = 'retired', state_reason = 'operation not implemented' where id = $1`, [a.id]));
     return { kind: "done", result: { retired: "no adapter" } };
   }
+  // An issue goes only to its chosen contacts still eligible now: an address suppressed since it was produced (an
+  // opt-out or complaint from any channel) is dropped here, and an issue left with nobody is not sent.
+  let request = a.payload?.request ?? {};
+  let dropped = 0;
+  if (BULK_EMAIL_KINDS.has(a.kind) && Array.isArray(a.payload?.members)) {
+    const members = a.payload.members as Array<{ contactId: string; address: string }>;
+    const gone = new Set((await deps.db.tx("ov_app", (c) => all(c, `select address from ov_contacts.suppressions where address = any($1)`, [members.map((m) => m.address.toLowerCase())]))).map((r) => String(r.address)));
+    const keep = members.filter((m) => !gone.has(m.address.toLowerCase()));
+    dropped = members.length - keep.length;
+    if (!keep.length) {
+      await ctx.tx("ov_app", (c) => c.query(`update ov.actions set state = 'retired', state_reason = 'every chosen recipient was suppressed before sending' where id = $1 and state = 'dispatching'`, [a.id]));
+      return { kind: "done", result: { retired: "no eligible recipient at send time" } };
+    }
+    if (dropped) request = { ...request, contactIds: keep.map((m) => m.contactId) };
+  }
   ctx.usage.providerCalls++;
   const acct = await deps.db.tx("ov_app", (c) => one(c, `select external_id from ov.accounts where id = $1`, [a.account_id]));
-  const result = await reg.adapter.execute(deps.providerCtx, { operation: a.operation, accountId: a.account_id ?? "", externalAccountId: acct?.external_id ?? "", actionKey: a.action_key, payload: a.payload?.request ?? {} });
+  const result = await reg.adapter.execute(deps.providerCtx, { operation: a.operation, accountId: a.account_id ?? "", externalAccountId: acct?.external_id ?? "", actionKey: a.action_key, payload: request });
 
   // Phase 3: record the outcome.
   return ctx.tx("ov_app", async (c) => {
@@ -83,7 +104,7 @@ export const dispatchHandler: Handler = async (ctx) => {
     const probeAt = new Date(deps.clock.now().getTime() + probeMin * 60_000);
     if (result.outcome === "submitted") {
       await c.query(`update ov.actions set state = 'submitted', external_id = $2, public_url = $3, submitted_at = $4 where id = $1`, [a.id, result.externalId, result.publicUrl ?? null, deps.clock.now()]);
-      await c.query(`insert into ov.receipts (action_id, kind, evidence, external_id, evidence_class) values ($1, 'submitted', $2, $3, $4)`, [a.id, { publicUrl: result.publicUrl ?? null }, result.externalId, a.evidence_class]);
+      await c.query(`insert into ov.receipts (action_id, kind, evidence, external_id, evidence_class) values ($1, 'submitted', $2, $3, $4)`, [a.id, { publicUrl: result.publicUrl ?? null, ...(dropped ? { droppedAtSend: dropped } : {}) }, result.externalId, a.evidence_class]);
       await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id }, dueAt: probeAt, fairnessKey: `reconcile:${a.channel}` });
       return { kind: "done", result: { submitted: result.externalId } };
     }
@@ -103,6 +124,13 @@ export const dispatchHandler: Handler = async (ctx) => {
     if (a.kind === "modify_published" && f.class === "policy_denial" && f.liveStateHash) {
       await prepareAgain(c, { actionId: a.id, workOrderId: a.work_order_id, stateHash: f.liveStateHash, before: null, voidFrom: ["dispatching"] }, now);
       return { kind: "done", result: { preparedAgain: a.id } };
+    }
+    // An import refused because it would cross the provider's plan tier never ran: it is retired and reported once,
+    // and never offered for approval (plan changes are Chris's, outside Overvoid; OD-26).
+    if (a.kind === "internal" && f.class === "plan_limit") {
+      await c.query(`update ov.actions set state = 'retired', state_reason = $2 where id = $1`, [a.id, `plan_limit: ${f.message}`.slice(0, 500)]);
+      await openException(c, { kind: "plan_limit", scope: `operation:${a.operation}:${a.account_id ?? "*"}`, summary: `Blocked before it ran: ${f.message}`, tried: [a.operation], ifNoAnswer: "The blocked import stays blocked; all other work continues. Plan changes are yours, outside Overvoid.", smallestFix: null });
+      return { kind: "done", result: { blocked: "plan_limit" } };
     }
     switch (step.kind) {
       case "retry":
@@ -235,6 +263,29 @@ async function rateCheck(c: pg.PoolClient, a: ActionRow, choices: Awaited<Return
   if (rows.length < ceiling) return { ok: true };
   const until = new Date(new Date(rows[0].submitted_at).getTime() + rl.windowHours * 3600_000 + 1000);
   return { ok: false, until, why: `${rl.key} ceiling ${ceiling} reached` };
+}
+
+/** Coupon codes in the action's copy whose offer has expired by now. */
+async function expiredOffersIn(c: pg.PoolClient, a: ActionRow, now: Date): Promise<string[]> {
+  const p = a.payload ?? {};
+  const rows = await all(c, `select key, value from ov.facts where key like 'coupon.%' and status = 'verified'`);
+  if (!rows.length) return [];
+  const fields = Object.fromEntries(
+    [["text", p.text], ["title", p.title], ["subject", p.subject], ["html", p.html], ["requestText", p.request?.text], ["requestSubject", p.request?.subject], ...(Array.isArray(p.imageText) ? p.imageText.map((t: unknown, i: number) => [`imageText.${i}`, t]) : [])]
+      .filter((x): x is [string, string] => typeof x[1] === "string" && x[1].length > 0),
+  );
+  return [...new Set(offerDefects(fields, new Map(rows.map((r) => [String(r.key), r.value])), now).map((d) => /"([^"]+)"/.exec(d.detail)?.[1] ?? d.detail))];
+}
+
+/** Void an unsent action whose copy is no longer usable and queue its work order to be written again (once). */
+async function rewrite(c: pg.PoolClient, a: ActionRow, reason: string, now: Date): Promise<{ stop: "rewrite" }> {
+  await c.query(`update ov.actions set state = 'voided', state_reason = $2 where id = $1`, [a.id, reason.slice(0, 1000)]);
+  if (a.decision_item_id) await c.query(`update ov.decision_items set state = 'expired', resolved_at = $2 where id = $1 and state = 'waiting'`, [a.decision_item_id, now]);
+  if (a.work_order_id) {
+    const w = await one(c, `update ov.work_orders set state = 'queued', updated_at = $2, meta = jsonb_set(meta, '{revision}', to_jsonb(coalesce((meta->>'revision')::int, 1) + 1), true) where id = $1 and state in ('scheduled', 'eligible') returning id, channel, account_id, family, (meta->>'revision')::int as revision`, [a.work_order_id, now]);
+    if (w) await enqueue(c, { key: `produce:${w.id}:r${w.revision}`, class: "produce", payload: { workOrderId: w.id, channel: w.channel, accountId: w.account_id, family: w.family }, dueAt: now, fairnessKey: `produce:${w.channel}` });
+  }
+  return { stop: "rewrite" };
 }
 
 async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices: Awaited<ReturnType<typeof loadChoices>>): Promise<{ facts: DispatchFacts; gate: (GateResult & { id: string }) | null }> {

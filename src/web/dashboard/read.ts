@@ -8,6 +8,7 @@ import { all, one } from "../../db/pool";
 import { hasAuthority, rolesWithAuthority } from "../../core/policy/approvals";
 import type { RequirementKind, Role } from "../../core/types";
 import { exclusionLine, parseExclusions } from "../../core/policy/exclusions";
+import { audienceLine } from "../../core/email-audience";
 import { periodSummary, humanTouch } from "../../engine/pipeline/reports";
 import type { WebSession } from "../session";
 import type { SitePreview } from "../../site/preview";
@@ -209,10 +210,12 @@ export async function connections(c: pg.PoolClient) {
             g.id as grant_id, g.operations, g.exclusions, g.granted_at, g.expires_at, (select display_name from ov.users u where u.id = g.granted_by) as granted_by
        from ov.accounts a left join ov.grants g on g.account_id = a.id and g.revoked_at is null order by a.identity, a.channel, a.display_name`,
   );
+  const auds = await all(c, `select id, name, account_id, lists, intents, verification from ov.audiences where account_id is not null and cardinality(lists) > 0 order by id`);
+  const audiencesOf = (accountId: string) => auds.filter((x) => x.account_id === accountId).map((x) => audienceLine({ id: x.id, name: x.name, lists: x.lists, intents: x.intents, record: x.verification?.source ?? null, complete: x.verification?.complete === true }));
   const conns = await all(c, `select id, provider, identity, status, auth_kind, products, scopes, expires_at, last_checked_at, last_error from ov.connections order by provider, identity`);
   const caps = await all(c, `select operation, account_id, status, last_check_at, fix, restriction from ov.capability_status order by operation, account_id`);
   return {
-    accounts: accounts.map((a) => ({ id: a.id, identity: a.identity, channel: a.channel, provider: a.provider, name: a.display_name, externalId: a.external_id, grant: a.grant_id ? { id: a.grant_id, operations: a.operations as string[], exclusions: parseExclusions(a.exclusions).list.map(exclusionLine), exclusionsUnreadable: parseExclusions(a.exclusions).invalid, grantedAt: new Date(a.granted_at).toISOString(), expiresAt: a.expires_at ? new Date(a.expires_at).toISOString() : null, by: a.granted_by } : null })),
+    accounts: accounts.map((a) => ({ id: a.id, identity: a.identity, channel: a.channel, provider: a.provider, name: a.display_name, externalId: a.external_id, grant: a.grant_id ? { id: a.grant_id, operations: a.operations as string[], exclusions: parseExclusions(a.exclusions).list.map(exclusionLine), exclusionsUnreadable: parseExclusions(a.exclusions).invalid, audiences: audiencesOf(a.id), grantedAt: new Date(a.granted_at).toISOString(), expiresAt: a.expires_at ? new Date(a.expires_at).toISOString() : null, by: a.granted_by } : null })),
     connections: conns.map((x) => ({ id: x.id, provider: x.provider, identity: x.identity, status: x.status, authKind: x.auth_kind as string, products: (x.products ?? []) as string[], scopes: x.scopes, expiresAt: x.expires_at ? new Date(x.expires_at).toISOString() : null, lastCheckedAt: x.last_checked_at ? new Date(x.last_checked_at).toISOString() : null, lastError: x.last_error })),
     capabilities: caps.map((x) => ({ operation: x.operation, accountId: x.account_id, status: x.status, lastCheckAt: x.last_check_at ? new Date(x.last_check_at).toISOString() : null, fix: x.fix, restriction: x.restriction })),
   };

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
-import { bindAction, decideAction, directionAction, disconnectAction, grantAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, reviewControlAction, storeKeyAction } from "../actions";
+import { bindAction, decideAction, directionAction, disconnectAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, reviewControlAction, storeKeyAction } from "../actions";
 import type { ConnectOptions } from "../../web/dashboard/connect-options";
 import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, money, pct, plain, when } from "./format";
 
@@ -519,12 +519,16 @@ export function Connections({ c, s, now, connect }: { c: R<typeof read.connectio
             <strong>{a.name}</strong> · {a.channel} · {a.identity === "chris_personal" ? "Chris personal" : "Legiit"}
             <p>{a.grant ? `Granted: ${a.grant.operations.join(", ")} (by ${a.grant.by ?? "unknown"}, ${when(a.grant.grantedAt, now)})` : "Not granted: nothing runs on this account."}</p>
             {a.grant && <p className="muted">{a.grant.exclusions.length ? `Excluded on this account: ${a.grant.exclusions.join("; ")}` : "Nothing excluded on this account beyond each platform's own rules."}</p>}
+            {a.grant && a.channel === "email" && <p className="muted">{a.grant.audiences.length ? `Audiences: ${a.grant.audiences.join(" · ")}` : "No audience recorded: issues wait until one is."}</p>}
             {a.grant && a.grant.exclusionsUnreadable > 0 && <p role="alert">{a.grant.exclusionsUnreadable} exclusion(s) cannot be read: this account's work waits until the grant is updated.</p>}
             {can(s, "operator") && (a.identity !== "chris_personal" || s.isOwner) && (
               <form action={grantAction} className="row">
                 <input type="hidden" name="accountId" value={a.id} />
                 <input name="operations" defaultValue={a.grant?.operations.join(" ") ?? ""} aria-label={`Operations granted for ${a.name}`} placeholder="operations, e.g. x.post" />
                 <textarea name="exclusions" rows={2} defaultValue={a.grant?.exclusions.join("\n") ?? ""} aria-label={`Exclusions for ${a.name}, one per line`} placeholder={"exclusions, one per line: topic: …, destination: https://…, country: DE, product: legiit_leads"} />
+                {a.channel === "email" && (
+                  <textarea name="audiences" rows={3} defaultValue={a.grant?.audiences.join("\n") ?? ""} aria-label={`Audiences for ${a.name}, one per line`} placeholder={"audiences, one per line: customers: name Customers; lists campaign:abc; intents existing_customers; record customer; complete yes"} />
+                )}
                 <button type="submit" name="op" value="grant">
                   {a.grant ? "Update grant" : "Grant"}
                 </button>
@@ -533,6 +537,15 @@ export function Connections({ c, s, now, connect }: { c: R<typeof read.connectio
                     Revoke
                   </button>
                 )}
+              </form>
+            )}
+            {a.channel === "email" && a.grant?.operations.some((o) => o.endsWith(".contacts.import")) && mayChange(a.identity) && (
+              <form action={importContactsAction} className="row">
+                <input type="hidden" name="accountId" value={a.id} />
+                <input name="listRef" aria-label={`List to import into for ${a.name}`} placeholder="list, e.g. campaign:abc" required />
+                <textarea name="contacts" rows={3} aria-label={`Contacts to import for ${a.name}, one per line`} placeholder={"one per line: email, name"} required />
+                <input name="consent" aria-label={`How the people imported for ${a.name} agreed to receive email`} placeholder="consent basis, e.g. signed up at the March webinar" required />
+                <button type="submit">Import contacts</button>
               </form>
             )}
           </li>

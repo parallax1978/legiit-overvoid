@@ -3,7 +3,7 @@
  * opportunities, plans work on granted operations only, and validates its network outputs. The engine applies
  * Chris's priorities, the seller gates, the review holds and every other rule; nothing here can weaken them.
  */
-import type { Product } from "../core/types";
+import { SELLER_ONLY_PRODUCTS, type Product } from "../core/types";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyModule, FindingRow, OpportunityDraft, OpportunityRow, TicketDraft, WorkOrderDraft } from "./types";
 import { destinationFor, networkDefects, objectiveFor, opportunityFromFinding, planChange, planOn, productsFrom, serviceDestination, SOCIAL } from "./kit";
 import * as S from "./sources";
@@ -377,12 +377,17 @@ const F14 = fam({
     ...by(fs, "newsletter_material").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "14-email", origin: "newsletter", workKind: "newsletter", windowHours: 24 * 7, angle: (x) => x.summary }), meta: { segment: f.meta?.segment, items: f.meta?.items } })),
     ...by(fs, "return_due").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "14-email", origin: "return", workKind: "return_campaign", windowHours: 24 * 7, objective: "buyer_return", intents: ["existing_customers"], angle: (x) => x.summary }), meta: { segment: f.meta?.segment } })),
   ],
-  plan: (ctx, opp) => planOn(ctx, opp, { channels: ["email"], actionKind: opp.work_kind === "return_campaign" ? "return_campaign" : "newsletter", metrics: ["clicks", "qualified_visits", "complaints", "unsubscribes"], segment: String(opp.meta?.segment ?? "all"), meta: { items: opp.meta?.items ?? [] } }),
-  validate: (c, wo, facts) => {
-    const d = validate(c, wo, facts);
-    if (/\b(coupon|code)\b[^.]*\b(expired|expires (yesterday|last))/i.test(c.text)) d.push({ code: "expired_offer", detail: "an expired coupon is removed before sending" });
-    return d;
+  // A return campaign is judged first on the returning visits it brings (classed per visit from evidence); where no
+  // visit's status is known, on qualified visits.
+  // An issue about a seller-only product (Seller Plus, seller advertising) is planned for existing sellers only: never
+  // widened; whether its audience is the first-party seller record is judged at the audience gate (skipped if not).
+  plan: (ctx, opp) => {
+    const sellerOnly = ((opp.products ?? []) as Product[]).some((p) => SELLER_ONLY_PRODUCTS.has(p)) || opp.objective === "existing_seller_monetization";
+    const drafts = planOn(ctx, opp, { channels: ["email"], actionKind: opp.work_kind === "return_campaign" ? "return_campaign" : "newsletter", metrics: opp.work_kind === "return_campaign" ? ["qualified_visits_returning", "qualified_visits", "clicks", "complaints", "unsubscribes"] : ["clicks", "qualified_visits", "complaints", "unsubscribes"], segment: String(opp.meta?.segment ?? "all"), sellerOnly, meta: { items: opp.meta?.items ?? [] } });
+    return sellerOnly ? drafts.map((d) => ({ ...d, audience: { ...d.audience, intents: ["existing_sellers"] } })) : drafts;
   },
+  // An expired coupon is removed before sending by the offer check every creative passes (claims.ts offerDefects).
+  validate,
 });
 
 // 15–17, 19: outreach families share the prospect source and plan cold outreach on the sending account.

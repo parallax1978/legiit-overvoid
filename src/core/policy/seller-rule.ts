@@ -348,7 +348,7 @@ function checkCreative(c: Creative | undefined, v: Violation[]) {
   for (const l of c.links) if (isRecruitmentUrl(l)) v.push({ code: "recruitment_destination", detail: l });
 }
 
-function checkTargeting(s: SellerRuleSubject, v: Violation[]): "ok" | "skip" {
+function checkTargeting(s: SellerRuleSubject, v: Violation[], gate: Gate): "ok" | "skip" {
   const t = s.targeting;
   if (!t) return isSellerOnly(s) ? "skip" : "ok";
   for (const i of t.intents) {
@@ -364,7 +364,9 @@ function checkTargeting(s: SellerRuleSubject, v: Violation[]): "ok" | "skip" {
   }
   if (isSellerOnly(s)) {
     const ver = t.sellerVerification;
-    if (!ver || ver.source !== "first_party_seller_record" || !ver.allMembersVerified) {
+    // Whether every member is a verified existing seller is known once the audience is chosen: it is judged at the
+    // audience and send gates. A work order is planned before that, so only widening is judged there.
+    if (gate !== "work_order" && (!ver || ver.source !== "first_party_seller_record" || !ver.allMembersVerified)) {
       v.push({ code: "seller_only_unverified_audience", detail: "seller status cannot be verified from a first-party Legiit record" });
       return "skip";
     }
@@ -407,7 +409,7 @@ export function evaluateSellerRule(gate: Gate, s: SellerRuleSubject): GateResult
   }
   let skip = false;
   if (gate === "audience" || gate === "send" || gate === "work_order") {
-    if (checkTargeting(s, v) === "skip" && (gate === "audience" || gate === "send")) skip = true;
+    if (checkTargeting(s, v, gate) === "skip") skip = true;
     if (checkRecipients(s, v) === "skip") skip = true;
   }
   const recruitment = v.some((x) =>

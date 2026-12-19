@@ -14,6 +14,7 @@ import { ConnectNotConfigured } from "../connections/config";
 import { BindRefused, ConnectInputError, StateRejected, bindCandidate, disconnect, rediscover, storeApiKey, storeAppKey } from "../connections/service";
 import { API_KEY_PROVIDERS, APP_KEYS } from "../connections/catalog";
 import { parseExclusionLines } from "../core/policy/exclusions";
+import { parseAudienceLines } from "../core/email-audience";
 
 type Done = { notice: string; anchor?: string };
 const label = (k: string) => ({ review_a: "review A", review_b: "review B", rule_c: "Chris (rule C)", purchase: "a purchase approval" })[k] ?? k;
@@ -158,6 +159,21 @@ export async function personAction(form: FormData) {
   });
 }
 
+export async function importContactsAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const contacts = str(form, "contacts")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#"))
+      .map((l) => {
+        const [email, ...rest] = l.split(",");
+        return { email: (email ?? "").trim(), name: rest.join(",").trim() || null };
+      });
+    await w.requestContactsImport(db, s, { accountId: str(form, "accountId"), listRef: str(form, "listRef"), contacts, consent: str(form, "consent") }, now);
+    return { notice: "Import requested. Only new, unsuppressed addresses are sent; an import that would cross the plan's contact tier is blocked and reported.", anchor: "connections" };
+  });
+}
+
 export async function grantAction(form: FormData) {
   return run(form, async ({ db, now, s }) => {
     const accountId = str(form, "accountId");
@@ -168,7 +184,10 @@ export async function grantAction(form: FormData) {
     const operations = str(form, "operations").split(/[\s,]+/).filter(Boolean);
     const ex = parseExclusionLines(str(form, "exclusions"));
     if (ex.errors.length) throw new w.InvalidInput(`Exclusions not recorded: ${ex.errors.join("; ")}`);
-    await w.grantAccount(db, s, { accountId, operations, expiresAt: str(form, "expiresAt") ? new Date(str(form, "expiresAt")).toISOString() : undefined, exclusions: ex.list }, now);
+    // Email accounts carry their audiences (lists, intents, first-party records); other accounts have no such field.
+    const au = form.has("audiences") ? parseAudienceLines(str(form, "audiences")) : null;
+    if (au?.errors.length) throw new w.InvalidInput(`Audiences not recorded: ${au.errors.join("; ")}`);
+    await w.grantAccount(db, s, { accountId, operations, expiresAt: str(form, "expiresAt") ? new Date(str(form, "expiresAt")).toISOString() : undefined, exclusions: ex.list, ...(au ? { audiences: au.list } : {}) }, now);
     return { notice: "Grant recorded. Eligible work starts once each operation's checks pass.", anchor: "connections" };
   });
 }

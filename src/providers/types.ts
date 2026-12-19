@@ -42,7 +42,7 @@ export interface OperationSpec {
   textLimit?: { maxChars: number; source: { url: string; readAt: string } };
   /** For reads: what the read is for. Discovery feeds findings; inbound feeds conversations; history feeds
    * calibration of operating choices; metrics feed measurement; visits feed the visit ledger. */
-  readKind?: "discovery" | "inbound" | "history" | "metrics" | "visits";
+  readKind?: "discovery" | "inbound" | "history" | "metrics" | "visits" | "contacts";
   /** Documented delay before the provider reports metrics for a new object (a provider fact). */
   metricsDelayHours?: { value: number; source: { url: string; readAt: string } };
   /** Ad creative the platform requires for this operation (a provider fact): counts and lengths, never truncated. */

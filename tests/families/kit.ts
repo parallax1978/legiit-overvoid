@@ -90,6 +90,10 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
   const refused: Array<{ op: string; key: string; reason: string; at: string }> = [];
   /** What the provider's reporting read returns per external id (ads spend and clicks, post metrics). */
   const metrics = new Map<string, Record<string, number | null>>();
+  /** Current list membership per contacts-read operation: every full read returns all of it (removals included). */
+  const members = new Map<string, DiscoveryItem[]>();
+  /** A provider plan's contact tier per import operation: an import crossing it is refused before it runs, as the real adapter does. */
+  const planTier = new Map<string, { listSize: number; contacts: number }>();
   // A spec given here replaces the real declaration with the same id (an operation whose platform rules a case
   // assumes confirmed), and only inside this double.
   const specs = [...new Map([...REAL_SPECS.values(), ...extraSpecs].map((s) => [s.id, s] as const)).values()];
@@ -112,6 +116,12 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
         const current = live.get(target.url)!;
         refused.push({ op: input.operation, key: input.actionKey, reason: `live ${current}, approved ${target.stateHash}`, at: now().toISOString() });
         return { outcome: "failed", failure: { class: "policy_denial", message: `the live asset changed since approval (now ${current}); nothing was written`, liveStateHash: current } };
+      }
+      const tier = planTier.get(input.operation);
+      const rows = Array.isArray((input.payload as any)?.contacts) ? ((input.payload as any).contacts as unknown[]).length : 0;
+      if (tier && tier.contacts + rows > tier.listSize) {
+        refused.push({ op: input.operation, key: input.actionKey, reason: `plan list size ${tier.listSize}, ${tier.contacts} + ${rows}`, at: now().toISOString() });
+        return { outcome: "failed", failure: { class: "plan_limit", message: `importing ${rows} contact(s) to ${tier.contacts} would exceed the plan's list size of ${tier.listSize}; plan changes are Chris's, outside Overvoid` } };
       }
       const externalId = `${input.operation}:${writes.length + 1}`;
       if (target?.url && live.has(target.url)) live.set(target.url, `after:${externalId}`);
@@ -137,12 +147,13 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
         const urls = (input.params.urls as string[]) ?? [];
         return { items: urls.filter((u) => pages.has(u)).map((u) => ({ externalId: u, observedAt: now().toISOString(), url: u, text: String(pages.get(u)!.title ?? ""), kind: "page" as const, meta: pages.get(u) })), cursor: {}, usage: { reads: 1 } };
       }
+      if (byId.get(input.operation)?.readKind === "contacts") return { items: members.get(input.operation) ?? [], cursor: { done: true }, usage: { reads: 1 } };
       const items = inbound.get(input.operation) ?? [];
       inbound.set(input.operation, []);
       return { items, cursor: { ...input.cursor, n: Number(input.cursor?.n ?? 0) + items.length }, usage: { reads: 1 } };
     },
   };
-  return { adapter, writes, pages, live, refused, metrics, push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
+  return { adapter, writes, pages, live, refused, metrics, members, planTier, push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
 }
 
 export interface FamilyWorld {
@@ -157,6 +168,10 @@ export interface FamilyWorld {
   /** What the provider's reporting read returns per external id. */
   metrics: Map<string, Record<string, number | null>>;
   pushInbound(op: string, item: DiscoveryItem): void;
+  /** The email provider's current list membership, as its contacts read returns it on every full pass. */
+  listMembers(op: string, rows: Array<{ id: string; email: string; list: string; joinedAt?: string }>): void;
+  /** The provider plan's contact tier for an import operation (the adapter refuses an import that would cross it). */
+  planTier(op: string, tier: { listSize: number; contacts: number }): void;
   /** A visit to Overvoid's marketing host (cases with `site: true`), as a browser would make it. */
   visit(path: string, userAgent?: string): Promise<Response>;
   account(id: string, channel: string, ops: string[], identity?: "legiit" | "chris_personal"): Promise<void>;
@@ -240,6 +255,8 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     refused: dbl.refused,
     metrics: dbl.metrics,
     pushInbound: dbl.push,
+    listMembers: (op, rows) => dbl.members.set(op, rows.map((r) => ({ externalId: r.id, observedAt: r.joinedAt ?? clock().toISOString(), url: "", text: "", kind: "contact" as const, author: null, meta: { email: r.email.toLowerCase(), listRef: r.list, joinedAt: r.joinedAt ?? null } }))),
+    planTier: (op, tier) => dbl.planTier.set(op, tier),
     visit: (path, userAgent = BROWSER) => siteNetwork(`${SITE_ORIGIN}${path}`, { headers: { "user-agent": userAgent, accept: "text/html" } }),
     async account(id, channel, ops, identity = "legiit") {
       if (channel === "overvoid_site") siteKeys.set(id, randomBytes(24).toString("hex"));
