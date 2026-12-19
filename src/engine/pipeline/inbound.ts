@@ -20,6 +20,7 @@ import { loadChoices, numOrNull } from "../choices";
 import type { DiscoveryItem } from "../../providers/types";
 import type { FamilyId, OpportunityRow, WorkOrderDraft } from "../../families/types";
 import type { ChannelId } from "../../core/types";
+import { enqueue } from "../jobs";
 
 const FAMILY_BY_SEQUENCE: Record<string, FamilyId> = { cold_outreach: "15-outreach", pr: "16-digital-pr", partner: "17-partnerships", creator: "19-creators", podcast_pitch: "10-video-podcasts", event: "20-events", affiliate: "18-affiliate-existing-sellers" };
 const FAMILY_BY_CHANNEL: Partial<Record<ChannelId, FamilyId>> = { email: "14-email", forum: "12-community", reddit: "12-community", discord: "12-community" };
@@ -62,7 +63,7 @@ export async function handleInbound(ctx: JobCtx, input: { accountId: string; cha
     const msg = await one(c, `insert into ov.inbound_messages (conversation_id, external_id, received_at, body, evidence_class) values ($1,$2,$3,$4,$5) on conflict (external_id) do nothing returning id`, [conv!.id, it.externalId, new Date(it.observedAt), it.text, input.evidenceClass]);
     if (!msg) return null; // already handled
     const stopped = await stopSequences(c, conv!.id, contact?.id ?? null, "reply received", now);
-    const seq = await one(c, `select s.*, o.family as opp_family, o.products as opp_products, o.objective as opp_objective from ov.sequences s left join ov.opportunities o on o.id = s.opportunity_id where s.conversation_id = $1 or ($2::uuid is not null and s.contact_id = $2) order by s.created_at desc limit 1`, [conv!.id, contact?.id ?? null]);
+    const seq = await one(c, `select s.*, o.family as opp_family, o.products as opp_products, o.objective as opp_objective, o.meta->>'pageUrl' as opp_page_url from ov.sequences s left join ov.opportunities o on o.id = s.opportunity_id where s.conversation_id = $1 or ($2::uuid is not null and s.contact_id = $2) order by s.created_at desc limit 1`, [conv!.id, contact?.id ?? null]);
     const ourLast = await one(c, `select payload->>'text' as text, work_order_id from ov.actions where conversation_id = $1 and state in ('verified', 'submitted') order by created_at desc limit 1`, [conv!.id]);
     // A sender on a synced email list with no outreach sequence is answering an issue (family 14).
     const listMember = address && !seq ? await one(c, `select 1 from ov_contacts.list_members where email_norm = $1 and removed_at is null limit 1`, [address]) : null;
@@ -90,6 +91,19 @@ export async function handleInbound(ctx: JobCtx, input: { accountId: string; cha
   return ctx.tx("ov_app", async (c) => {
     await c.query(`update ov.inbound_messages set classification = $2 where id = $1`, [rec.msgId, cls]);
     const out: InboundOutcome = { messageId: rec.msgId, conversationId: rec.conv.id, classification: cls.class, suppressed: false, routedTo: null, workOrderId: null };
+    // A person pointing at a page ("it's live: <url>") is evidence to check now, not at the next scheduled reading:
+    // each delivered outreach touch to them that tracks a placement is read again (the read itself checks the host).
+    if (cls.class !== "opt_out" && cls.class !== "complaint" && /\bhttps?:\/\//i.test(it.text)) {
+      const tracked = await all(
+        c,
+        `select a.id, a.channel, a.account_id from ov.actions a join ov.work_orders w on w.id = a.work_order_id
+          where a.state = 'verified' and a.account_id = $1 and (a.conversation_id = $2 or ($3::text is not null and a.recipients @> $4::jsonb))
+            and coalesce(w.measurement->'metrics', '[]'::jsonb) ? 'placement_found'
+          order by a.verified_at desc limit 5`,
+        [input.accountId, rec.conv.id, address, JSON.stringify([{ address }])],
+      );
+      for (const t of tracked) await enqueue(c, { key: `measure:${t.id}:inbound:${rec.msgId}`, class: "measure", payload: { actionId: t.id, channel: t.channel, accountId: t.account_id, trigger: rec.msgId }, dueAt: now, fairnessKey: `measure:${t.channel}` });
+    }
     // 3. Opt-outs and complaints: suppressed now, no review, no reply.
     if (cls.class === "opt_out" || cls.class === "complaint") {
       if (address) await c.query(`insert into ov_contacts.suppressions (address, reason, source, at) values ($1, $2, $3, $4) on conflict (address) do nothing`, [address, cls.class === "opt_out" ? "opt_out" : "complaint", `${input.channel}:${it.externalId}`, now]);
@@ -135,7 +149,7 @@ export async function handleInbound(ctx: JobCtx, input: { accountId: string; cha
       audience: { intents: ["conversation_participants"], descriptors: [], sellerOnly: false }, destinationUrl: null, mentionTarget: null,
       measurement: { metrics: ["placement_found", "reply"], dependsOn: [] }, role: "responder",
       recipients: address ? [{ id: rec.contact?.id ?? address, address }] : [], conversationId: rec.conv.id, liveTarget: null,
-      meta: { classification: cls, inReplyTo: it.externalId, threadId, requestedItem: cls.requestedItem ?? null, requestedTopic: cls.requestedTopic ?? null, proposesChris: cls.proposesChris === true, financial: cls.class === "fee_quote" && cls.fee ? { commits: false, description: `fee quoted: ${cls.fee.amountMinor} ${cls.fee.currency} (acknowledgement only)` } : undefined, counterpartName: rec.contact?.name ?? null, ourPitchSummary: (rec.ourLast?.text ?? "").slice(0, 600), decisionItemKey: `conversation:${rec.conv.id}` },
+      meta: { classification: cls, inReplyTo: it.externalId, threadId, requestedItem: cls.requestedItem ?? null, requestedTopic: cls.requestedTopic ?? null, proposesChris: cls.proposesChris === true, financial: cls.class === "fee_quote" && cls.fee ? { commits: false, description: `fee quoted: ${cls.fee.amountMinor} ${cls.fee.currency} (acknowledgement only)` } : undefined, counterpartName: rec.contact?.name ?? null, pageUrl: rec.seq?.opp_page_url ?? null, ourPitchSummary: (rec.ourLast?.text ?? "").slice(0, 600), decisionItemKey: `conversation:${rec.conv.id}` },
     };
     await createWorkOrders(c, opp, [draft], false, now);
     out.workOrderId = (await one(c, `select id from ov.work_orders where opportunity_id = $1 order by created_at desc limit 1`, [opp.id]))?.id ?? null;

@@ -109,6 +109,7 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
             {pitches.map((p) => (
               <label key={p.id} className="check">
                 <input type="checkbox" name="itemId" value={p.id} /> {p.title}: {p.preview.recipients.map((r) => r.name ?? r.address ?? r.id).join(", ")}
+                {p.action ? <input type="hidden" name="shown" value={`${p.id}:${p.action.id}`} /> : null}
               </label>
             ))}
           </fieldset>
@@ -141,6 +142,7 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
               {mine.length > 0 ? (
                 <form action={decideAction} className="row">
                   <input type="hidden" name="itemId" value={i.id} />
+                  {i.action ? <input type="hidden" name="shown" value={`${i.id}:${i.action.id}`} /> : null}
                   {mine.map((r) => (
                     <input key={r.kind} type="hidden" name="kind" value={r.kind} />
                   ))}

@@ -185,13 +185,18 @@ export interface ApprovalScope {
   operation: string;
   accountId: string;
   contentHash: string;
-  recipients: string[]; // sorted recipient ids
+  recipients: string[]; // sorted "id|address" pairs: a changed address voids an approval as a changed id does
   attachments: string[]; // sorted attachment hashes
   liveTarget: { assetId: string; stateHash: string } | null;
   /** Rule C: the exact pitch. A list approval covers any subset of `recipients` with this pitch. */
   pitchHash?: string;
   /** Purchase: the exact amount and currency committed. */
   amount?: { amountMinor: number; currency: string } | null;
+}
+
+/** One recipient as an approval covers it: the stable id and the exact address the message goes to. */
+export function recipientKey(r: Recipient): string {
+  return `${r.id}|${String(r.address ?? "").trim().toLowerCase()}`;
 }
 
 export function sha256(s: string): string {
@@ -205,7 +210,7 @@ export function scopeFor(kind: RequirementKind, a: ActionForPolicy): ApprovalSco
     operation: a.operation,
     accountId: a.accountId,
     contentHash: a.contentHash,
-    recipients: a.recipients.map((r) => r.id).sort(),
+    recipients: a.recipients.map(recipientKey).sort(),
     attachments: a.attachments.map((x) => x.hash).sort(),
     liveTarget: a.liveTarget ? { assetId: a.liveTarget.assetId, stateHash: a.liveTarget.stateHash } : null,
   };

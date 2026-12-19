@@ -80,7 +80,9 @@ export const dispatchHandler: Handler = async (ctx) => {
   }
   // An issue goes only to its chosen contacts still eligible now: an address suppressed since it was produced (an
   // opt-out or complaint from any channel) is dropped here, and an issue left with nobody is not sent.
-  let request = a.payload?.request ?? {};
+  // The send carries exactly what every approval scope was computed from: the action's own recipients and live
+  // target (the columns the requirements hash), never the copy taken into the request when the draft was made.
+  let request = bindToScope(a.payload?.request ?? {}, a);
   let dropped = 0;
   if (BULK_EMAIL_KINDS.has(a.kind) && Array.isArray(a.payload?.members)) {
     const members = a.payload.members as Array<{ contactId: string; address: string }>;
@@ -397,3 +399,10 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
   };
 }
 
+/** Overwrite the request's recipients and live target with the action's own (approved, rechecked) values. */
+export function bindToScope(request: Record<string, any>, a: { recipients?: Array<{ id: string; address: string }> | null; live_target?: unknown }): Record<string, any> {
+  const out = { ...request };
+  if ("recipients" in out) out.recipients = (a.recipients ?? []).map((r) => ({ ...r }));
+  if ("liveTarget" in out) out.liveTarget = a.live_target ?? null;
+  return out;
+}

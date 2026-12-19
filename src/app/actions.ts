@@ -55,7 +55,11 @@ const optInt = (f: FormData, k: string) => (str(f, k) ? Number(str(f, k)) : unde
 export async function decideAction(form: FormData) {
   return run(form, async ({ db, now, s }) => {
     const verdict = str(form, "verdict");
-    const r = await w.decide(db, s, { itemIds: list(form, "itemId"), verdict, kinds: list(form, "kind").length ? list(form, "kind") : undefined, note: str(form, "note") || undefined }, now);
+    // Every form names the draft it showed for each entry ("<entry id>:<action id>"): a decision covers exactly it.
+    const itemIds = list(form, "itemId");
+    const shown = Object.fromEntries(list(form, "shown").map((x) => x.split(":") as [string, string]).filter((x) => x.length === 2));
+    if (itemIds.some((id) => !shown[id])) throw new w.InvalidInput("the decision does not name the draft it was made on; reload the page and decide again");
+    const r = await w.decide(db, s, { itemIds, verdict, kinds: list(form, "kind").length ? list(form, "kind") : undefined, note: str(form, "note") || undefined, shown }, now);
     const open = r.flatMap((x) => x.stillOpen);
     const what = verdict === "approve" ? "Approved" : "Rejected";
     return { notice: open.length ? `${what}. Still waiting for: ${[...new Set(open)].map(label).join(", ")}.` : `${what}.`, anchor: "decisions" };

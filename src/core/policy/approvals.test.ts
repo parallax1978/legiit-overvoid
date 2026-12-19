@@ -97,6 +97,8 @@ describe("approval scope is rechecked at dispatch and retry (OD-18)", () => {
   const check = (a: ActionForPolicy) => evaluateRequirements(a, ["review_a"], approved, rolesOf)[0]!.state;
   it("satisfied for the exact scope", () => expect(check(reply)).toBe("satisfied"));
   it("void for a changed recipient", () => expect(check({ ...reply, recipients: [{ id: "p2", address: "p2@x" }] })).toBe("void"));
+  it("void for a changed address under the same recipient id", () => expect(check({ ...reply, recipients: [{ id: "p1", address: "other@x" }] })).toBe("void"));
+  it("satisfied when only the address's letter case differs", () => expect(check({ ...reply, recipients: [{ id: "p1", address: "P1@X" }] })).toBe("satisfied"));
   it("void for a changed attachment", () => expect(check({ ...reply, attachments: [{ id: "f", hash: "fh2" }] })).toBe("void"));
   it("void for a new content version", () => expect(check({ ...reply, contentHash: "h2" })).toBe("void"));
   it("void for a changed account", () => expect(check({ ...reply, accountId: "other" })).toBe("void"));

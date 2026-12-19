@@ -42,6 +42,9 @@ const DecideInput = z.object({
   /** The requirements shown on screen that this person decides. Omitted: every open one they have authority for. */
   kinds: z.array(z.string()).optional(),
   note: z.string().max(2000).optional(),
+  /** The draft shown on screen for each entry (entry id → action id). An approval covers exactly that draft: when a
+   * newer draft has replaced it in the entry since, the decision is refused and the person decides on the new one. */
+  shown: z.record(z.string().uuid(), z.string().uuid()).optional(),
 });
 
 export interface DecideResult {
@@ -65,6 +68,8 @@ export async function decide(db: Db, s0: WebSession | null, input: unknown, now:
     for (const itemId of v.itemIds) {
       const item = await one(c, `select d.id, d.current_action_id from ov.decision_items d where d.id = $1 and d.state = 'waiting'`, [itemId]);
       if (!item) throw new InvalidInput(`entry ${itemId} is no longer waiting`);
+      const seen = v.shown?.[itemId];
+      if (seen && seen !== item.current_action_id) throw new InvalidInput("a newer draft replaced the one you saw in this entry; decide on the current version");
       const open = (await all(c, `select kind from ov.action_requirements where action_id = $1 and state in ('open', 'void')`, [item.current_action_id])).map((r) => r.kind as RequirementKind);
       const asked = v.kinds ? open.filter((k) => v.kinds!.includes(k)) : open;
       const mine = asked.filter((k) => hasAuthority(roles, k));

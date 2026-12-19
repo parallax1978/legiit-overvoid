@@ -9,6 +9,7 @@ import { envClass } from "../deps";
 import { one } from "../../db/pool";
 import { loadChoices, numOrNull } from "../choices";
 import { enqueue } from "../jobs";
+import { outreachReadings } from "./outreach-results";
 
 const HOUR = 3600_000;
 
@@ -26,7 +27,7 @@ export const measureHandler: Handler = async (ctx) => {
   const env = envClass(deps);
   const actionId = String(ctx.job.payload.actionId);
   const round = Number(ctx.job.payload.round ?? 0);
-  const a = await ctx.tx("ov_reconciler", (c) => one(c, `select a.*, w.measurement, w.family, w.id as wo_id, acc.external_id as ext_account from ov.actions a left join ov.work_orders w on w.id = a.work_order_id left join ov.accounts acc on acc.id = a.account_id where a.id = $1`, [actionId]));
+  const a = await ctx.tx("ov_reconciler", (c) => one(c, `select a.*, w.measurement, w.family, w.id as wo_id, w.meta as wo_meta, acc.external_id as ext_account, av.inputs->'attachments'->0 as item from ov.actions a left join ov.work_orders w on w.id = a.work_order_id left join ov.accounts acc on acc.id = a.account_id left join ov.asset_versions av on av.id = a.asset_version_id where a.id = $1`, [actionId]));
   if (!a || a.state !== "verified") return { kind: "done", result: { skip: a?.state ?? "missing" } };
   const verifiedAt = new Date(a.verified_at ?? now);
   const ageHours = (now.getTime() - verifiedAt.getTime()) / HOUR;
@@ -51,6 +52,18 @@ export const measureHandler: Handler = async (ctx) => {
     }
   }
 
+  // Outreach outcomes: replies to this touch and whether the placement is live (outreach-results.ts).
+  const own = await outreachReadings(ctx, a);
+  if (own.length) {
+    await ctx.tx("ov_reconciler", async (c) => {
+      for (const m of own) {
+        await c.query(`insert into ov.action_metrics (action_id, metric, observed_at, age_hours, value, source, evidence_class) values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`, [a.id, m.metric, now, ageHours, m.value, m.source, a.evidence_class]);
+        if (m.value === null) unknown++;
+        else read++;
+      }
+    });
+  }
+
   return ctx.tx("ov_reconciler", async (c) => {
     const choices = await loadChoices(c);
     const scopes = [`account:${a.account_id}`, `channel:${a.channel}`];
@@ -59,6 +72,8 @@ export const measureHandler: Handler = async (ctx) => {
     if (evaluate === null) return { kind: "done" as const, result: { read, unknown, stopped: "no recorded measurement period" } };
     const ages = measurementAges(evaluate, fast);
     const nextAge = ages.find((x) => x > ageHours + 1e-6);
+    // A reading prompted by a reply (inbound.ts) is extra: the scheduled rounds carry on as they were.
+    if (ctx.job.payload.trigger) return { kind: "done" as const, result: { read, unknown, ageHours: Math.round(ageHours * 10) / 10, trigger: String(ctx.job.payload.trigger) } };
     if (nextAge !== undefined) {
       const due = new Date(verifiedAt.getTime() + nextAge * HOUR);
       await enqueue(c, { key: `measure:${a.id}:${round + 1}`, class: "measure", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id, round: round + 1 }, dueAt: due, fairnessKey: `measure:${a.channel}` });

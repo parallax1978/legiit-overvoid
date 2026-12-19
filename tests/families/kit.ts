@@ -94,6 +94,8 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
   const members = new Map<string, DiscoveryItem[]>();
   /** A provider plan's contact tier per import operation: an import crossing it is refused before it runs, as the real adapter does. */
   const planTier = new Map<string, { listSize: number; contacts: number }>();
+  /** Public web pages as a signed-out fetch reads them now, by URL (a placement check reads these). */
+  const web = new Map<string, DiscoveryItem>();
   // A spec given here replaces the real declaration with the same id (an operation whose platform rules a case
   // assumes confirmed), and only inside this double.
   const specs = [...new Map([...REAL_SPECS.values(), ...extraSpecs].map((s) => [s.id, s] as const)).values()];
@@ -147,13 +149,16 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
         const urls = (input.params.urls as string[]) ?? [];
         return { items: urls.filter((u) => pages.has(u)).map((u) => ({ externalId: u, observedAt: now().toISOString(), url: u, text: String(pages.get(u)!.title ?? ""), kind: "page" as const, meta: pages.get(u) })), cursor: {}, usage: { reads: 1 } };
       }
+      if (input.operation === "web.page.fetch" && Array.isArray(input.params.urls) && (input.params.urls as string[]).some((u) => web.has(u))) {
+        return { items: (input.params.urls as string[]).filter((u) => web.has(u)).map((u) => ({ ...web.get(u)!, observedAt: now().toISOString() })), cursor: {}, usage: { reads: 1 } };
+      }
       if (byId.get(input.operation)?.readKind === "contacts") return { items: members.get(input.operation) ?? [], cursor: { done: true }, usage: { reads: 1 } };
       const items = inbound.get(input.operation) ?? [];
       inbound.set(input.operation, []);
       return { items, cursor: { ...input.cursor, n: Number(input.cursor?.n ?? 0) + items.length }, usage: { reads: 1 } };
     },
   };
-  return { adapter, writes, pages, live, refused, metrics, members, planTier, push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
+  return { adapter, writes, pages, live, refused, metrics, members, planTier, web, push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
 }
 
 export interface FamilyWorld {
@@ -172,6 +177,8 @@ export interface FamilyWorld {
   listMembers(op: string, rows: Array<{ id: string; email: string; list: string; joinedAt?: string }>): void;
   /** The provider plan's contact tier for an import operation (the adapter refuses an import that would cross it). */
   planTier(op: string, tier: { listSize: number; contacts: number }): void;
+  /** A public page as a signed-out fetch reads it from now on (links and text). */
+  webPage(url: string, page: { text: string; links: string[]; title?: string }): void;
   /** A visit to Overvoid's marketing host (cases with `site: true`), as a browser would make it. */
   visit(path: string, userAgent?: string): Promise<Response>;
   account(id: string, channel: string, ops: string[], identity?: "legiit" | "chris_personal"): Promise<void>;
@@ -192,7 +199,8 @@ export interface FamilyWorld {
   session(role: "owner" | "reviewer" | "purchase_approver", stepUp?: boolean): Promise<WebSession>;
   /** Waiting decision items (optionally only those whose current action is on this channel). */
   waiting(channel?: string): Promise<Array<{ id: string; item_key: string; action_id: string; kind: string; requirements: string[] }>>;
-  decide(itemIds: string[], verdict: "approve" | "reject", role?: "owner" | "reviewer" | "purchase_approver"): Promise<unknown>;
+  /** A decision on the drafts now shown for these entries (or, with `shown`, on the drafts a person saw earlier). */
+  decide(itemIds: string[], verdict: "approve" | "reject", role?: "owner" | "reviewer" | "purchase_approver", shown?: Record<string, string>): Promise<unknown>;
 }
 
 const open: FamilyWorld[] = [];
@@ -257,6 +265,7 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     pushInbound: dbl.push,
     listMembers: (op, rows) => dbl.members.set(op, rows.map((r) => ({ externalId: r.id, observedAt: r.joinedAt ?? clock().toISOString(), url: "", text: "", kind: "contact" as const, author: null, meta: { email: r.email.toLowerCase(), listRef: r.list, joinedAt: r.joinedAt ?? null } }))),
     planTier: (op, tier) => dbl.planTier.set(op, tier),
+    webPage: (url, page) => dbl.web.set(url, { externalId: url, observedAt: clock().toISOString(), url, text: page.text, kind: "page", author: null, meta: { title: page.title ?? null, finalUrl: url, links: page.links } }),
     visit: (path, userAgent = BROWSER) => siteNetwork(`${SITE_ORIGIN}${path}`, { headers: { "user-agent": userAgent, accept: "text/html" } }),
     async account(id, channel, ops, identity = "legiit") {
       if (channel === "overvoid_site") siteKeys.set(id, randomBytes(24).toString("hex"));
@@ -329,9 +338,10 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
         [channel ?? null],
       );
     },
-    async decide(itemIds, verdict, role = "reviewer") {
+    async decide(itemIds, verdict, role = "reviewer", shown) {
       const s = await w.session(role, role === "purchase_approver");
-      return write.decide(h.t.db, s, { itemIds, verdict }, h.clock.now());
+      const current = Object.fromEntries((await h.su(`select id, current_action_id from ov.decision_items where id = any($1)`, [itemIds])).map((r) => [r.id, r.current_action_id]));
+      return write.decide(h.t.db, s, { itemIds, verdict, shown: shown ?? current }, h.clock.now());
     },
   };
   open.push(w);

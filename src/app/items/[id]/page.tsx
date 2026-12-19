@@ -154,6 +154,7 @@ export default async function Item({ params, searchParams }: { params: Promise<{
           {d.item.requirements.some((r) => r.youCanDecide) && (
             <form action={decideAction} className="row">
               <input type="hidden" name="itemId" value={d.item.id} />
+              {d.item.action ? <input type="hidden" name="shown" value={`${d.item.id}:${d.item.action.id}`} /> : null}
               <input type="hidden" name="returnTo" value={`/items/${d.item.id}`} />
               {d.item.requirements
                 .filter((r) => r.youCanDecide)

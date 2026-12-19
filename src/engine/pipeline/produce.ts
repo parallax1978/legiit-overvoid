@@ -133,7 +133,7 @@ export const produceHandler: Handler = async (ctx) => {
     let variant: Record<string, unknown> = { ...wo.variant };
     let applied: typeof lessons = [];
     let destination: string | null = null;
-    let attachments: Array<{ id: string; hash: string; kind: string; title: string }> = [];
+    let attachments: Array<{ id: string; hash: string; kind: string; title: string; body?: string }> = [];
     let responderFlags = { proposesChris: false, acceptsFee: false };
     let media: Pick<ImageStepResult, "rights" | "designerRuns"> = { rights: [], designerRuns: [] };
 
@@ -145,7 +145,8 @@ export const produceHandler: Handler = async (ctx) => {
         const itemBrief = { angle: wo.meta?.requestedTopic ?? wo.angle, channel: wo.channel, form: String(wo.meta.requestedItem), language: (cls.language ?? "en").slice(0, 2), locale: null, facts, destinationUrl: null, cta: "none" as const, maxChars: null, voice, recipientName: wo.meta?.counterpartName ?? null, requestedItem: String(wo.meta.requestedItem), hook: null };
         const itemRun = await runRole(deps, "copywriter", { brief: itemBrief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
         item = { kind: String(wo.meta.requestedItem), title: itemRun.output.title ?? String(wo.meta.requestedTopic ?? wo.meta.requestedItem), body: itemRun.output.text };
-        attachments = [{ id: `item:${wo.id}`, hash: contentHashOf({ title: item.title, body: item.body }), kind: item.kind, title: item.title }];
+        // The item's text is kept with the version, so a later read can recognise it where the recipient publishes it.
+        attachments = [{ id: `item:${wo.id}`, hash: contentHashOf({ title: item.title, body: item.body }), kind: item.kind, title: item.title, body: item.body }];
       }
       // A reply links a buyer destination only when its work order planned one (a community that bans promotion has none).
       destination = wo.variant?.link === false ? null : wo.destination_url ? trackedUrl(wo.destination_url, wo) : null;
@@ -292,7 +293,7 @@ export const produceHandler: Handler = async (ctx) => {
         pitch,
         financial: responderFlags.acceptsFee ? { commits: true, description: "drafted reply accepts a fee" } : (wo.meta?.financial ?? undefined),
         classifier: { proposesChris: responderFlags.proposesChris, commitsMoney: responderFlags.acceptsFee },
-        attachments,
+        attachments: attachments.map((x) => ({ id: x.id, hash: x.hash, kind: x.kind, title: x.title })),
         conversationId: draft.conversationId ?? null,
         sequenceId: seq?.id ?? wo.meta?.sequenceId ?? undefined,
         sendAt: sendAt.toISOString(),
