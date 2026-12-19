@@ -1,0 +1,87 @@
+/**
+ * Discovery sources follow the families' source kinds and the standing grants (OD-24: listening runs wherever an API
+ * or public source gives access).
+ * - Computed sources (Overvoid's own tables) and public reads exist from install.
+ * - Account-backed sources exist while the account's grant includes their read operation and the operation's
+ *   capability is usable. A revoked grant deactivates them (cursor kept, nothing deleted).
+ * - Search-style listening sources get one source per query. Queries come from Legiit's verified directory (category
+ *   facts recorded by the crawler) and from queries staff add to shared settings; none are invented here.
+ */
+import type pg from "pg";
+import type { Handler } from "../runner";
+import { all } from "../../db/pool";
+import { allFamilies } from "../../families/registry";
+import { USABLE_CAPABILITY } from "./context";
+import { findRecruitmentWording } from "../../core/policy/seller-rule";
+
+const QUERY_KINDS = new Set(["x.search", "bluesky.search", "reddit.search"]);
+
+/** Buyer-intent listening queries from verified directory categories and staff-added queries. */
+export async function listeningQueries(c: pg.PoolClient): Promise<string[]> {
+  const cats = await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified'`);
+  const names = cats.map((r) => String(r.value?.name ?? r.value?.statement ?? "").trim()).filter((n) => n && n.length <= 60);
+  const staff = await all(c, `select value from ov.settings where key = 'listening.queries'`);
+  const added: string[] = Array.isArray(staff[0]?.value) ? staff[0]!.value.map(String) : [];
+  // Buyer phrasing only: people looking to hire or buy, never people looking for freelance work (OD-09).
+  const derived = names.map((n) => `"hire ${n.toLowerCase()}" OR "need ${n.toLowerCase()}" OR "${n.toLowerCase()} recommendations"`);
+  // A query worded to find people seeking freelance or seller work is never listened for, whoever added it.
+  return [...new Set([...added, ...derived])].filter((q) => findRecruitmentWording({ query: q }).length === 0);
+}
+
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+
+export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ created: number; activated: number; deactivated: number }> {
+  const grants = await all(c, `select g.account_id, g.operations, a.channel from ov.grants g join ov.accounts a on a.id = g.account_id where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1)`, [now]);
+  const caps = await all(c, `select operation, account_id, status from ov.capability_status`);
+  const usable = (op: string, acct: string) => caps.some((x) => x.operation === op && (x.account_id === acct || x.account_id === "*") && USABLE_CAPABILITY.includes(x.status));
+  const queries = await listeningQueries(c);
+  const wanted = new Map<string, { family: string; kind: string; channel: string | null; account: string | null; config: Record<string, unknown> }>();
+  for (const fam of allFamilies()) {
+    for (const k of fam.sourceKinds) {
+      if (!k.needsAccount) {
+        wanted.set(`${fam.id}:${k.id}`, { family: fam.id, kind: k.id, channel: null, account: null, config: {} });
+        continue;
+      }
+      for (const g of grants) {
+        if (!k.operation || !(g.operations as string[]).some((op) => op === k.operation || op === "*") || !usable(k.operation, g.account_id)) continue;
+        if (QUERY_KINDS.has(k.id)) {
+          for (const q of queries) wanted.set(`${fam.id}:${k.id}:${g.account_id}:${slug(q)}`, { family: fam.id, kind: k.id, channel: g.channel, account: g.account_id, config: { query: q } });
+        } else {
+          wanted.set(`${fam.id}:${k.id}:${g.account_id}`, { family: fam.id, kind: k.id, channel: g.channel, account: g.account_id, config: {} });
+        }
+      }
+    }
+  }
+  let created = 0;
+  for (const [id, w] of wanted) {
+    const r = await c.query(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing`, [id, w.family, w.kind, w.channel, w.account, w.config, now]);
+    if (r.rowCount) created++;
+  }
+  // Every account-backed source, generated here or configured by staff, runs exactly while its own read operation
+  // is granted and usable on its account. Stopping keeps the cursor; a re-grant resumes it.
+  const opOf = new Map<string, string | null>();
+  for (const fam of allFamilies()) for (const k of fam.sourceKinds) opOf.set(k.id, k.operation ?? null);
+  const granted = (op: string, acct: string) => grants.some((g) => g.account_id === acct && (g.operations as string[]).some((o) => o === op || o === "*")) && usable(op, acct);
+  const backed = await all(c, `select id, kind, account_id, active, last_error from ov.sources where account_id is not null`);
+  let activated = 0;
+  let deactivated = 0;
+  for (const s of backed) {
+    const op = opOf.get(s.kind);
+    const ok = !!op && granted(op, s.account_id);
+    if (s.active && !ok) {
+      await c.query(`update ov.sources set active = false, last_error = 'grant: read operation no longer granted or usable' where id = $1`, [s.id]);
+      deactivated++;
+    } else if (!s.active && ok && String(s.last_error ?? "").startsWith("grant:")) {
+      await c.query(`update ov.sources set active = true, last_error = null, next_run_at = coalesce(next_run_at, $2) where id = $1`, [s.id, now]);
+      activated++;
+    }
+  }
+  return { created, activated, deactivated };
+}
+
+/** Job class `sources_sync`: run after grants change and nightly from the calendar roll. */
+export const sourcesSyncHandler: Handler = async (ctx) => {
+  const now = ctx.deps.clock.now();
+  const r = await ctx.tx("ov_app", (c) => syncSources(c, now));
+  return { kind: "done", result: r };
+};

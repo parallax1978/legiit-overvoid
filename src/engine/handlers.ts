@@ -13,6 +13,8 @@ import { sequenceStepHandler } from "./pipeline/sequences";
 import { visitsCollectHandler } from "./pipeline/visits";
 import { alertDeliverHandler, costCollectHandler, destinationCheckHandler } from "./pipeline/ops";
 import { reportDailyHandler, reportWeeklyHandler } from "./pipeline/reports";
+import { paidMonitorHandler, paidVersionHandler } from "./pipeline/paid";
+import { sourcesSyncHandler } from "./pipeline/sources-sync";
 
 /** Job class → handler. Every job class the engine or a schedule creates has exactly one handler here. */
 export const coreHandlers: Record<string, Handler> = {
@@ -35,6 +37,9 @@ export const coreHandlers: Record<string, Handler> = {
   alert_deliver: alertDeliverHandler,
   report_daily: reportDailyHandler,
   report_weekly: reportWeeklyHandler,
+  paid_monitor: paidMonitorHandler,
+  paid_version: paidVersionHandler,
+  sources_sync: sourcesSyncHandler,
 };
 
 /** Every schedule installed by bootstrap has a handler (checked by tests). */

@@ -21,6 +21,7 @@ import { untrusted } from "../../roles/specs";
 import { chooseVariant, DIMENSIONS } from "./variants";
 import { nextSendTime } from "./timing";
 import { openSequence } from "./sequences";
+import { draftPaidProposal, paidCapacity } from "./paid";
 
 export const produceHandler: Handler = async (ctx) => {
   const { deps } = ctx;
@@ -50,6 +51,14 @@ export const produceHandler: Handler = async (ctx) => {
     return { opp, findings, facts, lessons, account, audienceRow, choices };
   });
   const { opp, findings, facts, lessons, account, audienceRow, choices } = loaded;
+  // Paid drafts: the open-proposal list is sized by its operating choice; a full list spends no model call.
+  if (wo.action_kind === "paid_launch") {
+    const cap = await ctx.tx("ov_app", (c) => paidCapacity(c, choices, now, env));
+    if (!cap.ok) {
+      await ctx.tx("ov_app", (c) => c.query(`update ov.work_orders set state = 'retired', meta = meta || $2, updated_at = $3 where id = $1`, [wo.id, { retired: `open paid proposals ${cap.open} of ${cap.max ?? "no recorded limit"}` }, now]));
+      return { kind: "done", result: { retired: "paid proposal list full" } };
+    }
+  }
   const draft: WorkOrderDraft = { channel: wo.channel, accountId: wo.account_id, operation: wo.operation, form: wo.form, actionKind: wo.action_kind, audience: wo.audience, destinationUrl: wo.destination_url, mentionTarget: wo.mention_target, measurement: wo.measurement, role: wo.role, recipients: wo.meta?.recipients ?? [], conversationId: wo.meta?.conversationId ?? null, liveTarget: wo.meta?.liveTarget ?? null, variant: wo.variant, meta: wo.meta };
 
   try {
@@ -200,6 +209,14 @@ export const produceHandler: Handler = async (ctx) => {
         sendAt: sendAt.toISOString(),
         decisionItemKey: wo.meta?.decisionItemKey ?? undefined,
       };
+      if (actionKind === "paid_launch") {
+        // A proposal version, not a send: it waits for its own purchase approval (policy engine) once it exists.
+        const r = await draftPaidProposal(c, { wo, payload, assetVersionId: av!.id, sendAt, spendEffect: reg?.spec.spendEffect ?? "may_commit_or_increase", choices, now, env });
+        const state = r.kind === "action" ? "scheduled" : r.kind === "needs" ? "eligible" : "retired";
+        await c.query(`update ov.work_orders set state = $2, variant = $3, audience_gate_id = $4, meta = meta || $5, updated_at = $6 where id = $1`, [wo.id, state, variant, g!.id, { paid: r }, now]);
+        if (wo.opportunity_id) await c.query(`update ov.opportunities set state = 'acted', updated_at = $2 where id = $1 and state = 'selected'`, [wo.opportunity_id, now]);
+        return { kind: "done" as const, result: { paid: r } };
+      }
       const res = await createAction(c, {
         actionKey: `wo:${wo.id}:1`,
         workOrderId: wo.id,

@@ -14,6 +14,7 @@ import {
   evaluateRequirements,
 } from "./approvals";
 import type { GateResult } from "./seller-rule";
+import { isSafeReduction } from "../money";
 
 export type CapabilityStatus =
   | "unsupported"
@@ -46,6 +47,8 @@ export interface DispatchFacts {
   planImpact: { wouldUpgradePlan: boolean; detail?: string };
   monitorRunning: boolean;
   deliveryVerifiable: boolean;
+  /** Paid path facts (OD-27): a launch is the current version of an open proposal; a stop names one managed campaign. */
+  paid?: { kind: "launch"; currentVersion: boolean; proposalOpen: boolean } | { kind: "stop"; managed: boolean; sharedBudget: boolean; portfolioBidding: boolean; targetMatches: boolean } | null;
 }
 
 export type Verdict = "allow" | "hold" | "reject" | "defer" | "block" | "skip" | "refuse";
@@ -95,6 +98,16 @@ export function evaluatePolicy(i: EvaluateInput): PolicyResult {
     else if (g.outcome === "retire") refusals.push({ code: "seller_rule", detail: g.violations.map((v) => `${v.code}: ${v.detail}`).join("; ") });
     else if (g.outcome === "skip") refusals.push({ code: "seller_only_unverifiable", detail: g.violations.map((v) => v.detail).join("; ") });
     else if (g.outcome === "defer") deferrals.push({ code: "seller_second_check_unavailable", detail: "the second seller-rule check is unavailable" });
+  }
+
+  if (a.kind === "paid_launch") {
+    const pf = f.paid;
+    if (!pf || pf.kind !== "launch" || !pf.currentVersion || !pf.proposalOpen) refusals.push({ code: "proposal_version", detail: "a launch must carry the current version of an open proposal; an edited or closed proposal needs a new version and approval" });
+  }
+  if (a.kind === "paid_pause" || a.kind === "paid_reduce") {
+    const pf = f.paid;
+    const ok = !!pf && pf.kind === "stop" && pf.targetMatches && isSafeReduction({ kind: a.kind === "paid_pause" ? "pause" : "reduce_budget", sharedBudget: pf.sharedBudget, portfolioBidding: pf.portfolioBidding, managed: pf.managed });
+    if (!ok) refusals.push({ code: "unsafe_spend_change", detail: "only a managed campaign named alone, without a shared budget or portfolio bidding, can be paused or reduced without approval" });
   }
 
   if (f.planImpact.wouldUpgradePlan) refusals.push({ code: "would_upgrade_plan", detail: f.planImpact.detail ?? "would raise the provider's plan tier: plan changes are Chris's alone, outside Overvoid (OD-26)" });

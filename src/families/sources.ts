@@ -187,22 +187,50 @@ export const WEB_PROSPECTS: SourceKindDef = {
 // Computed from Overvoid's own tables (read-only)
 type C = pg.PoolClient;
 
+/**
+ * Verified original work whose primary metric is a robust outlier against the same account's own recent results
+ * (median + 3 scaled MAD). Lookback 30 days, results at least 2 days old: labelled windows (docs/DECISIONS.md).
+ */
+export async function provenOrganic(c: C, now: Date): Promise<any[]> {
+  const rows = (await c.query(
+    `select a.id, a.account_id, a.channel, a.public_url, a.payload->>'text' as text, w.family, w.products, w.angle, w.destination_url, w.meta as wo_meta, w.audience,
+            (select value from ov.action_metrics m where m.action_id = a.id and m.metric = (w.measurement->'metrics'->>0) and m.value is not null order by observed_at desc limit 1) as v
+       from ov.actions a join ov.work_orders w on w.id = a.work_order_id
+      where a.state = 'verified' and a.kind = 'original' and a.verified_at between $1 and $2`,
+    [new Date(now.getTime() - 30 * DAY), new Date(now.getTime() - 2 * DAY)],
+  )).rows.filter((r) => r.v !== null);
+  const out: any[] = [];
+  for (const r of rows) {
+    const own = rows.filter((x) => x.account_id === r.account_id && x.id !== r.id).map((x) => Number(x.v));
+    const o = robustOutlier(Number(r.v), own);
+    if (o.outlier) out.push({ ...r, v: Number(r.v), med: median(own), n: own.length + 1, ratio: o.ratio });
+  }
+  return out;
+}
+
 export const RESULTS_REVIEW: SourceKindDef = {
   id: "results.review", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, src, now) =>
+    (await provenOrganic(c, now)).map((r) => f({ kind: "result_above_baseline", summary: `Worked on ${r.channel}: ${String(r.angle).slice(0, 140)}`, quote: String(r.text ?? "").slice(0, 300), url: r.public_url ?? "", observedAt: now, products: r.products ?? [], evidenceStrength: 0.85, freshHours: 24 * 7, baseline: { accountMedian: r.med, n: r.n, ratio: r.ratio }, meta: { actionId: r.id, accountId: r.account_id, channel: r.channel, family: r.family, value: r.v, destination: r.destination_url, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.id}` })),
+};
+
+/**
+ * Proven organic angles as candidates for a paid test (family 13), only while an ads account holds a granted launch
+ * operation. The paid proposal still needs its own purchase approval.
+ */
+export const PAID_ANGLES: SourceKindDef = {
+  id: "paid.angles", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, src, now) => {
-    const rows = (await c.query(
-      `with r as (
-         select a.id, a.account_id, a.channel, a.public_url, a.payload->>'text' as text, w.family, w.products, w.angle, w.destination_url,
-                (select value from ov.action_metrics m where m.action_id = a.id and m.metric = (w.measurement->'metrics'->>0) and m.value is not null order by observed_at desc limit 1) as v
-           from ov.actions a join ov.work_orders w on w.id = a.work_order_id
-          where a.state = 'verified' and a.kind = 'original' and a.verified_at between $1 and $2)
-       select r.*, (select percentile_cont(0.5) within group (order by v) from r r2 where r2.account_id = r.account_id) as med,
-              (select percentile_cont(0.75) within group (order by v) from r r2 where r2.account_id = r.account_id) as p75,
-              (select count(*) from r r2 where r2.account_id = r.account_id and r2.v is not null) as n
-         from r where v is not null`,
-      [new Date(now.getTime() - 30 * DAY), new Date(now.getTime() - 2 * DAY)],
-    )).rows;
-    return rows.filter((r) => Number(r.n) >= 4 && Number(r.v) > Number(r.p75)).map((r) => f({ kind: "result_above_baseline", summary: `Worked on ${r.channel}: ${String(r.angle).slice(0, 140)}`, quote: String(r.text ?? "").slice(0, 300), url: r.public_url ?? "", observedAt: now, products: r.products ?? [], evidenceStrength: 0.85, freshHours: 24 * 7, baseline: { accountMedian: Number(r.med), p75: Number(r.p75), n: Number(r.n) }, meta: { actionId: r.id, accountId: r.account_id, channel: r.channel, family: r.family, value: Number(r.v), destination: r.destination_url, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.id}` }));
+    const g = await c.query(
+      `select 1 from ov.grants g join ov.accounts a on a.id = g.account_id
+        where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1) and a.channel = any($2)
+          and exists (select 1 from unnest(g.operations) op where op like '%.campaigns.create') limit 1`,
+      [now, ["google_ads", "meta_ads"]],
+    );
+    if (!g.rowCount) return [];
+    return (await provenOrganic(c, now))
+      .filter((r) => !!r.destination_url)
+      .map((r) => f({ kind: "proven_angle", summary: `Proven on ${r.channel}: ${String(r.angle).slice(0, 140)}`, quote: String(r.text ?? "").slice(0, 300), url: r.public_url ?? "", observedAt: now, products: r.products ?? [], evidenceStrength: 0.85, freshHours: 24 * 7, baseline: { accountMedian: r.med, n: r.n, ratio: r.ratio }, meta: { actionId: r.id, accountId: r.account_id, organicChannel: r.channel, value: r.v, destination: r.destination_url, intents: r.audience?.intents ?? [], keywords: Array.isArray(r.wo_meta?.keywords) ? r.wo_meta.keywords : [], country: r.wo_meta?.country ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.id}` }));
   },
 };
 

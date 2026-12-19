@@ -1,0 +1,227 @@
+/**
+ * Paid path (family 13, OD-27, plan section 4 "Paid marketing and other purchases").
+ * A paid test of a proven angle goes through the ordinary pipeline, waits for an amount when no evidence sizes it,
+ * becomes an exact version that waits for its own purchase approval (second sign-in step, purchase authority), is
+ * launched once, registered as managed, monitored, and paused on evidenced waste. A staff reviewer cannot approve
+ * it; an edit voids the approval; a pause that could move spend elsewhere is refused.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { coreHandlers } from "../../src/engine/handlers";
+import { createModelDouble } from "../../packages/emulators/src/model-double";
+import { recordDecision } from "../../src/engine/decisions";
+import { insertOpportunity } from "../../src/engine/pipeline/discover";
+import { wasteVerdict, wilson } from "../../src/engine/pipeline/paid";
+import { writeChoiceVersion } from "../../src/engine/choices";
+import type { ChoiceKey } from "../../src/core/operating-choices";
+import type { OperationSpec, ProviderAdapter } from "../../src/providers/types";
+
+let h: Harness | undefined;
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+const DEST = "https://legiit.com/categories/seo";
+const R = { summary: "test double", automated: "allowed" as const, conditions: [], sources: [] };
+
+/** A deterministic ads double at the external boundary, with a ledger of every write. */
+function adsDouble() {
+  const writes: Array<{ op: string; key: string; payload: any; id: string }> = [];
+  const metrics = new Map<string, Record<string, number | null>>();
+  const ops: OperationSpec[] = [
+    { id: "googleads.campaigns.create", provider: "simads", channel: "google_ads", title: "create", spendEffect: "may_commit_or_increase", actionKinds: ["paid_launch"], verification: "provider_read", isRead: false, restriction: R, endpoint: { method: "POST", url: "https://simads/create", docs: "test double" } },
+    { id: "googleads.campaigns.pause", provider: "simads", channel: "google_ads", title: "pause", spendEffect: "reduce_or_stop", actionKinds: ["paid_pause"], verification: "provider_read", isRead: false, restriction: R, endpoint: { method: "POST", url: "https://simads/pause", docs: "test double" } },
+    { id: "googleads.reporting.read", provider: "simads", channel: "google_ads", title: "report", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "metrics", restriction: R, endpoint: { method: "GET", url: "https://simads/report", docs: "test double" } },
+  ];
+  const adapter: ProviderAdapter = {
+    id: "simads", hostKeys: ["simads"], operations: ops,
+    async execute(_ctx, input) {
+      const prior = writes.find((w) => w.key === input.actionKey);
+      if (prior) return { outcome: "submitted", externalId: prior.id };
+      const id = input.operation.endsWith("create") ? `cmp-${writes.length + 1}` : String(input.payload.campaignId);
+      writes.push({ op: input.operation, key: input.actionKey, payload: input.payload, id });
+      return { outcome: "submitted", externalId: id };
+    },
+    async reconcile(_ctx, input) {
+      const w = writes.find((x) => x.key === input.actionKey);
+      if (!w) return { state: "not_found", evidence: {} };
+      return { state: "verified", evidence: { readBack: { sharedBudget: false, portfolioBidding: false, totalBudgetMinor: w.payload.approved?.totalBudgetMinor ?? null } }, externalId: w.id };
+    },
+    async metrics(_ctx, input) {
+      return { items: input.externalIds.flatMap((id) => Object.entries(metrics.get(id) ?? {}).map(([metric, value]) => ({ externalId: id, metric, value, observedAt: new Date().toISOString() }))) };
+    },
+    async probe() {
+      return { ok: true, detail: "ok" };
+    },
+  };
+  return { adapter, writes, metrics };
+}
+
+async function choice(key: ChoiceKey, scope: string, value: unknown) {
+  await h!.deps.db.tx("ov_learning", (c) =>
+    writeChoiceVersion(c, { key, scope, value, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] }, method: "test fixture", changeTrigger: "test fixture", rationale: "fixture", uncertainty: "fixture", applicability: scope, trial: null, evidenceClass: "simulated", createdBy: "test", now: h!.clock.now() }),
+  );
+}
+
+async function setup() {
+  const ads = adsDouble();
+  h = await harness({ adapters: [ads.adapter], handlers: coreHandlers, model: createModelDouble(), certify: true });
+  const owner = await fixtureAccount(h.t.su, "gads", "legiit", "google_ads", "simads", ["googleads.campaigns.create", "googleads.campaigns.pause", "googleads.reporting.read"]);
+  await h.su(`update ov.accounts set meta = '{"currency":"USD"}' where id = 'gads'`);
+  await h.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', 'legiit_com', 'marketplace', 'healthy', 'Hire SEO freelancers', 'SEO services you can order today', $2)`, [DEST, h.clock.now()]);
+  await choice("learning.min_sample", "account:gads", 20);
+  await choice("measurement.evaluate_after_hours", "account:gads", 12);
+  const approver = (await h.su(`insert into ov.users (email, display_name) values ('buyer@example.test', 'Approver') returning id`))[0].id;
+  await h.su(`insert into ov.user_roles (user_id, role) values ($1, 'purchase_approver')`, [approver]);
+  const reviewer = (await h.su(`insert into ov.users (email, display_name) values ('rev@example.test', 'Reviewer') returning id`))[0].id;
+  await h.su(`insert into ov.user_roles (user_id, role) values ($1, 'reviewer')`, [reviewer]);
+  // A proven organic angle arrives as a family 13 opportunity (the intake seller gate runs on insert).
+  await h.deps.db.tx("ov_app", (c) =>
+    insertOpportunity(c, {
+      family: "13-paid", origin: "paid", findingIds: [], products: ["marketplace"], objective: "buyer_acquisition", audienceIntents: ["buyers_of_services"],
+      angle: "Paid test of a proven angle: how to vet an SEO freelancer before you hire", workKind: "paid_launch", channel: null, accountId: null, destinationUrl: DEST,
+      mentionTarget: null, locale: null, deadline: new Date(h!.clock.now().getTime() + 7 * 86400_000), nextCheckAt: h!.clock.now(), ownerRole: "strategist", dedupeKey: "paid-test-1",
+      components: { evidenceStrength: 0.85, audienceRelevance: 0.8 }, meta: { basedOn: "organic-1", keywords: ["hire seo freelancer"], country: "US" },
+    }, "simulated"),
+  );
+  return { ads, owner, approver, reviewer };
+}
+
+const run = async (ticks: number, seconds = 600) => {
+  for (let i = 0; i < ticks; i++) {
+    await h!.tick();
+    h!.clock.advance(seconds);
+  }
+};
+
+describe("paid path (OD-27)", () => {
+  it("waste rule: decided from evidence only, and waits when visits are not measured", () => {
+    expect(wasteVerdict({ clicks: 10, qualified: 0, measuredVisits: 10, minSample: 20, baseline: null }).waits).toBe("sample");
+    expect(wasteVerdict({ clicks: 40, qualified: 0, measuredVisits: 0, minSample: 20, baseline: null }).waits).toBe("visit measurement");
+    expect(wasteVerdict({ clicks: 40, qualified: 0, measuredVisits: 30, minSample: 20, baseline: null }).waste).toBe(true);
+    expect(wasteVerdict({ clicks: 40, qualified: 6, measuredVisits: 30, minSample: 20, baseline: null }).waste).toBe(false);
+    expect(wasteVerdict({ clicks: 200, qualified: 2, measuredVisits: 150, minSample: 20, baseline: { qualified: 60, clicks: 200 } }).waste).toBe(true);
+    expect(wasteVerdict({ clicks: 200, qualified: 50, measuredVisits: 150, minSample: 20, baseline: { qualified: 60, clicks: 200 } }).waste).toBe(false);
+    const w = wilson(0, 30);
+    expect(w.upper).toBeGreaterThan(0.09);
+    expect(w.upper).toBeLessThan(0.13);
+  });
+
+  it("drafts, waits for an amount, holds for its own purchase approval, launches once, registers, monitors and pauses on waste", async () => {
+    const { ads, approver, reviewer } = await setup();
+    await run(6);
+    // No cost-per-click evidence on this account yet: the proposal waits for a person to state the amount.
+    const p = (await h!.su(`select * from ov.paid_proposals where kind = 'campaign'`))[0];
+    expect(p).toBeDefined();
+    expect(p.needs).toEqual(["amount"]);
+    expect(p.current_version_id).toBeNull();
+    expect(ads.writes).toHaveLength(0);
+    const seller = await h!.su(`select gate, passed from ov.seller_gate_records where gate in ('intake', 'work_order', 'audience')`);
+    expect(new Set(seller.filter((g) => g.passed).map((g) => g.gate))).toEqual(new Set(["intake", "work_order", "audience"]));
+
+    // The approver states an amount in the dashboard (web role writes the requested values only).
+    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [p.id, { amountMinor: 50_000 }, approver]), { "ov.actor_user_id": approver });
+    await expect(h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set state = 'approved' where id = $1`, [p.id]), { "ov.actor_user_id": approver })).rejects.toThrow(/permission denied/);
+    await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${p.id}:1`, { proposalId: p.id }, h!.clock.now()]));
+    await run(3);
+    const v1 = (await h!.su(`select * from ov.paid_proposal_versions where proposal_id = $1`, [p.id]))[0];
+    expect(Number(v1.max_total_minor)).toBe(50_000);
+    expect(v1.currency).toBe("USD");
+    const launch1 = (await h!.su(`select * from ov.actions where kind = 'paid_launch'`))[0];
+    expect(launch1.state).toBe("pending_review");
+    expect(launch1.payload.proposal.spec.targeting.locations).toEqual(["US"]);
+    expect(launch1.payload.request.approved.sharedBudget).toBe(false);
+    const item = (await h!.su(`select * from ov.decision_items where id = $1`, [launch1.decision_item_id]))[0];
+    expect(item.title).toMatch(/^Purchase/);
+    expect((await h!.su(`select state from ov.paid_proposals where id = $1`, [p.id]))[0].state).toBe("draft");
+    // The monitor's next cycle mirrors the held launch onto the proposal.
+    await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ('paid_monitor:sync', 'paid_monitor', '{}', $1)`, [h!.clock.now()]));
+    await run(1);
+    expect((await h!.su(`select state from ov.paid_proposals where id = $1`, [p.id]))[0].state).toBe("waiting");
+
+    // A staff reviewer has no purchase authority; without the second sign-in step the approver's decision is void.
+    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: reviewer, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }), { "ov.actor_user_id": reviewer });
+    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: false, now: h!.clock.now() }), { "ov.actor_user_id": approver });
+    await run(3);
+    expect(ads.writes).toHaveLength(0);
+    expect((await h!.su(`select state from ov.actions where id = $1`, [launch1.id]))[0].state).toBe("pending_review");
+
+    // An edit before approval makes a new version; the first is voided and can never launch.
+    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [p.id, { amountMinor: 40_000 }, approver]), { "ov.actor_user_id": approver });
+    await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${p.id}:2`, { proposalId: p.id }, h!.clock.now()]));
+    await run(3);
+    expect((await h!.su(`select state from ov.actions where id = $1`, [launch1.id]))[0].state).toBe("voided");
+    const launch2 = (await h!.su(`select * from ov.actions where kind = 'paid_launch' and id <> $1`, [launch1.id]))[0];
+    expect(launch2.state).toBe("pending_review");
+    expect(launch2.decision_item_id).toBe(launch1.decision_item_id); // the same entry, requested once
+    expect((await h!.su(`select request_count from ov.decision_items where id = $1`, [item.id]))[0].request_count).toBe(1);
+
+    // The approver approves the exact version with the second sign-in step: launched exactly once.
+    await h!.deps.db.tx("ov_web", (c) => recordDecision(c, { itemId: item.id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }), { "ov.actor_user_id": approver });
+    await run(4);
+    expect(ads.writes.filter((w) => w.op === "googleads.campaigns.create")).toHaveLength(1);
+    const sent = ads.writes[0]!;
+    expect(sent.payload.approved.totalBudgetMinor).toBe(40_000); // no reserve recorded: cap equals the approved maximum
+    expect(sent.payload.approved.maxTotalMinor).toBe(40_000);
+    expect(await h!.su(`select count(*)::int n from ov.spend_reservations`)).toEqual([{ n: 1 }]);
+    const mc = (await h!.su(`select * from ov.managed_campaigns`))[0];
+    expect(mc).toMatchObject({ origin: "created", state: "active", shared_budget: false, portfolio_bidding: false, currency: "USD" });
+    expect(Number(mc.enforced_cap_minor)).toBe(40_000);
+    expect((await h!.su(`select state from ov.paid_proposals where id = $1`, [p.id]))[0].state).toBe("launched");
+    // A launched proposal cannot be re-versioned: a restart or increase is a new proposal.
+    await h!.deps.db.tx("ov_web", (c) => c.query(`update ov.paid_proposals set requested = $2 where id = $1`, [p.id, { amountMinor: 90_000 }]), { "ov.actor_user_id": approver });
+    await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${p.id}:3`, { proposalId: p.id }, h!.clock.now()]));
+    await run(2);
+    expect(await h!.su(`select count(*)::int n from ov.paid_proposal_versions where proposal_id = $1`, [p.id])).toEqual([{ n: 2 }]);
+
+    // Results arrive: 40 clicks, measured visits, none qualified. Evidenced waste: the monitor pauses the campaign.
+    ads.metrics.set(mc.external_campaign_id, { spend_minor: 12_000, clicks: 40, impressions: 3000 });
+    for (let i = 0; i < 25; i++) {
+      await h!.su(`insert into ov.events_raw (event_id, source, payload) values ($1, 'test', '{}')`, [`ev-${i}`]);
+      await h!.su(`insert into ov.visits (event_id, occurred_at, measurable, qualified, destination_group, visitor_status, action_id, metric_version, evidence_class) values ($1, $2, true, false, 'legiit_com', 'unknown', $3, 1, 'simulated')`, [`ev-${i}`, h!.clock.now(), launch2.id]);
+    }
+    await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ('paid_monitor:test', 'paid_monitor', '{}', $1)`, [h!.clock.now()]));
+    await run(4);
+    const pauses = ads.writes.filter((w) => w.op === "googleads.campaigns.pause");
+    expect(pauses).toHaveLength(1);
+    expect(pauses[0]!.payload).toEqual({ campaignId: mc.external_campaign_id, managedCampaignIds: [mc.external_campaign_id] });
+    const after = (await h!.su(`select * from ov.managed_campaigns where id = $1`, [mc.id]))[0];
+    expect(after.state).toBe("paused_by_system");
+    expect(Number(after.spend_minor)).toBe(12_000);
+    // Only the managed campaign was touched; no further create happened.
+    expect(ads.writes.filter((w) => w.op === "googleads.campaigns.create")).toHaveLength(1);
+  }, 120_000);
+
+  it("refuses a pause that could move spend elsewhere, and a pause naming another campaign", async () => {
+    const { ads } = await setup();
+    const now = h!.clock.now();
+    const shared = (await h!.su(`insert into ov.managed_campaigns (platform, account_id, external_campaign_id, origin, shared_budget, portfolio_bidding, state) values ('google_ads', 'gads', 'cmp-shared', 'handed_over', true, false, 'active') returning id`))[0].id;
+    const own = (await h!.su(`insert into ov.managed_campaigns (platform, account_id, external_campaign_id, origin, shared_budget, portfolio_bidding, state) values ('google_ads', 'gads', 'cmp-own', 'handed_over', false, false, 'active') returning id`))[0].id;
+    const mk = (key: string, mcId: string, campaignId: string) =>
+      h!.su(`insert into ov.actions (action_key, channel, operation, spend_effect, account_id, kind, payload, content_hash, state, wake_at, evidence_class) values ($1, 'google_ads', 'googleads.campaigns.pause', 'reduce_or_stop', 'gads', 'paid_pause', $2, 'h', 'eligible', $3, 'simulated') returning id`, [key, { managedCampaignId: mcId, request: { campaignId, managedCampaignIds: [campaignId] }, requiredChoices: [] }, now]);
+    const [a1] = await mk("pause-shared", shared, "cmp-shared");
+    const [a2] = await mk("pause-other", own, "cmp-unrelated");
+    const [a3] = await mk("pause-own", own, "cmp-own");
+    await run(3);
+    const st = async (id: string) => (await h!.su(`select state, last_policy from ov.actions where id = $1`, [id]))[0];
+    expect((await st(a1.id)).state).toBe("retired");
+    expect((await st(a1.id)).last_policy.refusals.map((r: any) => r.code)).toContain("unsafe_spend_change");
+    expect((await st(a2.id)).state).toBe("retired");
+    expect(["submitted", "verified"]).toContain((await st(a3.id)).state);
+    expect(ads.writes.map((w) => w.payload.campaignId)).toEqual(["cmp-own"]);
+  }, 60_000);
+
+  it("a quoted fee is recorded as an exact fee proposal; no purchase path exists for billing", async () => {
+    await setup();
+    const { recordFeeQuote } = await import("../../src/engine/pipeline/paid");
+    const conv = (await h!.su(`insert into ov.conversations (channel, account_id, handle, state) values ('outreach', 'gads', 'editor@example.test', 'stopped') returning id`))[0].id;
+    const id = await h!.deps.db.tx("ov_app", (c) => recordFeeQuote(c, { channel: "outreach", accountId: "gads", conversationId: conv, amountMinor: 50_000, currency: "USD", summary: "A swap costs $500", messageId: null, validUntil: new Date(h!.clock.now().getTime() + 86400_000), now: h!.clock.now() }));
+    const v = (await h!.su(`select v.* from ov.paid_proposals p join ov.paid_proposal_versions v on v.id = p.current_version_id where p.id = $1`, [id]))[0];
+    expect(Number(v.max_total_minor)).toBe(50_000);
+    expect(v.spec.kind).toBe("fee");
+    // Provider billing has no operation, proposal or approval path anywhere.
+    const billing = await h!.su(`select count(*)::int n from ov.paid_proposals where platform ilike '%billing%' or platform ilike '%credit%'`);
+    expect(billing[0].n).toBe(0);
+  }, 60_000);
+});

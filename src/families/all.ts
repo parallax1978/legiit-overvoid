@@ -214,11 +214,30 @@ const F12 = fam({
 // 13 ---------------------------------------------------------------------------------------------
 const F13 = fam({
   id: "13-paid", name: "Paid",
-  sourceKinds: [],
+  sourceKinds: [S.PAID_ANGLES],
   triggers: ["a proven organic angle (draft)", "a breach on a managed campaign (reduce)", "a recorded approval (launch)", "spend drift (reconcile)"],
   successEvent: "the approved run delivered inside its cap and dates, spend reconciled",
-  fromFindings: () => [],
-  plan: () => [],
+  // A paid test of a proven organic angle: one proposal per angle and ads platform, to the same verified buyer
+  // destination. The seller rule runs at intake, at the work order, at audience selection and at launch.
+  fromFindings: (ctx, fs) =>
+    by(fs, "proven_angle")
+      .filter((f) => !!f.meta?.destination)
+      .map((f) => ({
+        ...opportunityFromFinding(ctx, f, { family: "13-paid", origin: "paid", workKind: "paid_launch", angle: (x) => `Paid test of a proven angle: ${x.summary.replace(/^Proven on [a-z_]+: /, "")}`, intents: (f.meta?.intents as string[] | undefined)?.length ? (f.meta.intents as string[]) : undefined }),
+        destinationUrl: String(f.meta.destination),
+        meta: { basedOn: f.meta.actionId, organic: { channel: f.meta.organicChannel, value: f.meta.value, baseline: f.baseline, url: f.url }, keywords: f.meta.keywords ?? [], country: f.meta.country ?? null },
+      })),
+  plan: (ctx, opp) => {
+    // Search ads need keywords from evidence (search queries); without them only social placements are planned.
+    const channels = (["google_ads", "meta_ads"] as const).filter((ch) => ch !== "google_ads" || (Array.isArray(opp.meta?.keywords) && opp.meta.keywords.length > 0));
+    return planOn(ctx, opp, { channels, actionKind: "paid_launch", metrics: ["qualified_visits", "clicks", "spend_minor"], meta: { basedOn: opp.meta?.basedOn, organic: opp.meta?.organic, keywords: opp.meta?.keywords ?? [], country: opp.meta?.country ?? null } });
+  },
+  validate: (c, wo) => {
+    const d = validate(c, wo);
+    if (!c.title) d.push({ code: "no_headline", detail: "an ad needs a headline" });
+    if (!wo.destinationUrl) d.push({ code: "no_destination", detail: "a paid test needs a verified buyer destination" });
+    return d;
+  },
 });
 
 // 14 ---------------------------------------------------------------------------------------------

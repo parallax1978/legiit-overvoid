@@ -268,6 +268,17 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
     const row = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('send', 'asset_version', $1, $2, $3, $4, $5, $6) returning id`, [av.id, final.subjectHash, final.ruleVersion, final.passed, final.outcome, JSON.stringify(final.violations)]);
     gate = { ...final, id: row.id };
   }
+  // Paid path: a launch must be the current version of an open proposal; a pause or reduction must name exactly one
+  // managed campaign where it cannot move spend elsewhere (OD-27).
+  let paid: DispatchFacts["paid"] = null;
+  if (a.kind === "paid_launch") {
+    const v = p.proposalVersionId ? await one(c, `select p.state, p.current_version_id = v.id as current from ov.paid_proposal_versions v join ov.paid_proposals p on p.id = v.proposal_id where v.id = $1`, [p.proposalVersionId]) : null;
+    paid = { kind: "launch", currentVersion: !!v?.current, proposalOpen: !!v && ["draft", "waiting", "approved"].includes(v.state) };
+  } else if (a.kind === "paid_pause" || a.kind === "paid_reduce") {
+    const m = p.managedCampaignId ? await one(c, `select * from ov.managed_campaigns where id = $1`, [p.managedCampaignId]) : null;
+    const target = p.request?.campaignId ?? null;
+    paid = { kind: "stop", managed: !!m && m.account_id === a.account_id && m.platform === a.channel && ["active", "paused_created"].includes(m.state), sharedBudget: !!m?.shared_budget, portfolioBidding: !!m?.portfolio_bidding, targetMatches: !!m && target === m.external_campaign_id && Array.isArray(p.request?.managedCampaignIds) && p.request.managedCampaignIds.length === 1 && p.request.managedCampaignIds[0] === target };
+  }
   const monAfter = numOrNull(choices, "monitor.incident_after_seconds", [], now, env);
   const mon = await one(c, `select at from ov.heartbeats where name = 'monitor'`);
   const monitorRunning = monAfter !== null && !!mon && now.getTime() - new Date(mon.at).getTime() <= monAfter * 1000;
@@ -291,6 +302,7 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
       planImpact: p.planImpact ?? { wouldUpgradePlan: false },
       monitorRunning,
       deliveryVerifiable: !!reg && (reg.spec.verification !== "none" || a.kind === "read" || a.kind === "internal"),
+      paid,
     },
   };
 }

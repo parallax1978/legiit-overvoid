@@ -3,6 +3,7 @@
  * submitted → confirmed by a provider read → verified (public: signed-out fetch; private: provider evidence).
  * An action that cannot be confirmed becomes `unverified`: never retried automatically, never counted.
  */
+import { afterPaidVerified } from "./pipeline/paid";
 import type { Handler } from "./runner";
 import { envClass } from "./deps";
 import { one } from "../db/pool";
@@ -44,6 +45,7 @@ export const reconcileHandler: Handler = async (ctx) => {
         await c.query(`insert into ov.receipts (action_id, kind, evidence, external_id, evidence_class) values ($1, $2, $3, $4, $5)`, [a.id, kind, r.evidence, r.externalId ?? a.external_id, a.evidence_class]);
         if (a.decision_item_id) await c.query(`update ov.decision_items set state = 'sent' where id = $1 and state = 'approved'`, [a.decision_item_id]);
         await enqueue(c, { key: `measure:${a.id}:0`, class: "measure", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id, round: 0 }, dueAt: now, fairnessKey: `measure:${a.channel}` });
+        await afterPaidVerified(c, a, now);
         return { kind: "done", result: { verified: true } };
       }
       case "delivered_not_public":

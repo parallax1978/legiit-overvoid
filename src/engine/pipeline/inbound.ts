@@ -15,6 +15,8 @@ import { openException } from "../exceptions";
 import { insertOpportunity } from "./discover";
 import { createWorkOrders } from "./select";
 import { USABLE_CAPABILITY } from "./context";
+import { recordFeeQuote } from "./paid";
+import { loadChoices, numOrNull } from "../choices";
 import type { DiscoveryItem } from "../../providers/types";
 import type { FamilyId, OpportunityRow, WorkOrderDraft } from "../../families/types";
 import type { ChannelId } from "../../core/types";
@@ -107,7 +109,8 @@ export async function handleInbound(ctx: JobCtx, input: { accountId: string; cha
     }
     // 5. A quoted fee: a purchase proposal opens; the neutral acknowledgement is drafted and held like any reply.
     if (cls.class === "fee_quote" && cls.fee) {
-      await c.query(`insert into ov.paid_proposals (platform, account_id, state) values ($1, $2, 'draft')`, [`fee:${input.channel}`, input.accountId]);
+      const hours = numOrNull(await loadChoices(c), "review.draft_expiry_hours", [`channel:${input.channel}`, "global"], now, deps.env.name === "production" ? "production" : "other");
+      await recordFeeQuote(c, { channel: input.channel, accountId: input.accountId, conversationId: rec.conv.id, amountMinor: cls.fee.amountMinor, currency: cls.fee.currency.toUpperCase(), summary: cls.summary, messageId: rec.msgId ?? null, validUntil: new Date(now.getTime() + (hours ?? 0) * 3600_000), now });
     }
     // 6. Draft the response: an opportunity (intake gate) and a work order (work-order gate), produced by the responder.
     const family: FamilyId = (rec.seq?.opp_family as FamilyId) ?? FAMILY_BY_SEQUENCE[rec.seq?.kind ?? ""] ?? FAMILY_BY_CHANNEL[input.channel] ?? "09-organic-social";

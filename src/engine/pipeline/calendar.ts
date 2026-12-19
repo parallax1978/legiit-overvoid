@@ -7,6 +7,7 @@ import type { Handler } from "../runner";
 import { all, one } from "../../db/pool";
 import { enqueue } from "../jobs";
 import { expireOpportunities } from "./select";
+import { syncSources } from "./sources-sync";
 
 const DAY = 24 * 3600_000;
 
@@ -15,6 +16,7 @@ export const calendarRollHandler: Handler = async (ctx) => {
   const horizon = new Date(now.getTime() + 30 * DAY);
   return ctx.tx("ov_app", async (c) => {
     await expireOpportunities(c, now);
+    await syncSources(c, now);
     const scheduled = await all(c, `select a.id, a.channel, a.account_id, a.kind, a.wake_at, w.family from ov.actions a left join ov.work_orders w on w.id = a.work_order_id where a.state in ('eligible', 'scheduled', 'deferred') and a.wake_at <= $1 order by a.wake_at`, [horizon]);
     const waiting = await all(c, `select id, item_key, title, requested_at, expires_at from ov.decision_items where state = 'waiting' order by requested_at`);
     const checks = await all(c, `select id, family, products, angle, deadline, next_check_at, state from ov.opportunities where state in ('detected', 'scored', 'selected') and (deadline is null or deadline <= $1) order by coalesce(deadline, next_check_at)`, [horizon]);

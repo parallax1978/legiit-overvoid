@@ -122,6 +122,7 @@ function hoursLeft(c: Candidate): number {
 function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
   if (d.actionKind === "newsletter" || d.actionKind === "return_campaign") return `newsletter:${d.accountId}:${d.audience.segment ?? "all"}`;
   if (d.actionKind === "cold_outreach") return `outreach:${d.accountId}`;
+  if (d.actionKind === "paid_launch") return `paid:${d.accountId}`;
   if (d.actionKind === "internal" || o.work_kind === "ticket") return `internal:${o.family}`;
   return `post:${d.accountId}:${d.channel}`;
 }
@@ -142,6 +143,14 @@ async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<Retur
     if (ceiling === null) return { slots: 0, reason: `no recorded outreach volume for ${account}` };
     const used = Number((await one(c, `select count(*)::int n from ov.sequences where account_id = $1 and created_at > $2`, [account, new Date(now.getTime() - 24 * HOUR)]))!.n);
     return { slots: Math.max(0, ceiling - used) };
+  }
+  if (kind === "paid") {
+    // Paid proposals: the open list is sized by its operating choice (decided proposals, not a quota).
+    const max = numOrNull(choices, "paid.max_open_proposals", ["global"], now, env);
+    if (max === null) return { slots: 0, reason: "no recorded limit for open paid proposals" };
+    const open = Number((await one(c, `select count(*)::int n from ov.paid_proposals where kind = 'campaign' and state in ('draft', 'waiting')`))!.n);
+    const wo = Number((await one(c, `select count(*)::int n from ov.work_orders where action_kind = 'paid_launch' and state in ('queued', 'producing', 'checking', 'repairing')`))!.n);
+    return { slots: Math.max(0, max - open - wo), reason: open + wo >= max ? `${open} open paid proposals of ${max}` : undefined };
   }
   if (kind === "newsletter") {
     const days = numOrNull(choices, "newsletter.min_days_between_issues", [`segment:${rest}`, `account:${account}`], now, env);

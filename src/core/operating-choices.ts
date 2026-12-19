@@ -37,6 +37,8 @@ export const CHOICE_KEYS = [
   "measurement.evaluate_after_hours", // per channel+format
   "measurement.fast_check_minutes",
   "paid.max_open_proposals",
+  "paid.run_days", // per ads channel: length of a proposed run (end date = start + days)
+  "paid.reserve_share", // per ads channel: declared reserve for fees and overdelivery, as a share of the approved maximum
   "retention.raw_events_days",
   "retention.raw_text_days",
   "learning.min_sample", // per account+metric

@@ -161,7 +161,7 @@ const RESPONDERS: Record<string, (input: any) => unknown> = {
     if (b.maxChars !== null && b.destinationUrl && !text.includes(b.destinationUrl) && b.maxChars > b.destinationUrl.length + 10) {
       text = text.slice(0, b.maxChars - b.destinationUrl.length - 1).replace(/\s+\S*$/, "") + " " + b.destinationUrl;
     }
-    return { title: b.form === "article" || b.form === "video" ? b.angle.slice(0, 120) : null, text, altText: b.form === "image_post" ? b.angle.slice(0, 200) : null, factIds: facts.map((f) => f.id), hashtags: [] };
+    return { title: b.form === "article" || b.form === "video" ? b.angle.slice(0, 120) : b.form === "search_campaign" || b.form === "social_campaign" ? b.angle.replace(/^Paid test of a proven angle: /, "").slice(0, 30).replace(/\s+\S*$/, "") : null, text, altText: b.form === "image_post" ? b.angle.slice(0, 200) : null, factIds: facts.map((f) => f.id), hashtags: [] };
   },
   designer(i) {
     return { layout: "list", headline: String(i.headline).slice(0, 90), sub: null, bullets: (i.facts as Array<{ statement: string }>).slice(0, 3).map((f) => f.statement.slice(0, 80)), factIds: (i.facts as Array<{ id: string }>).slice(0, 3).map((f) => f.id) };

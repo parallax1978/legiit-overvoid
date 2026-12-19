@@ -8,6 +8,7 @@
  * Runs under the learning role, the only role that writes operating choices. Source scheduling (reactivating a
  * source once its cadence exists) is done under the application role.
  */
+import { syncSources } from "./sources-sync";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
@@ -245,6 +246,8 @@ export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
   const accounts = [...new Set(rows.map((r) => r.account_id as string))];
   await ctx.tx("ov_app", async (c) => {
     for (const a of accounts) await enqueue(c, { key: `calibrate:${a}:${Math.floor(now.getTime() / DAY)}`, class: "calibrate", payload: { accountId: a }, dueAt: now, fairnessKey: "calibrate" });
+    // Capability changes can add or remove listening sources.
+    await syncSources(c, now);
   });
   return { kind: "done", result: { probed: ok + degraded, ok, degraded, calibrations: accounts.length } };
 };

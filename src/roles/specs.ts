@@ -115,6 +115,8 @@ const CopyIn = z.object({
   }),
   repair: z.array(z.object({ code: z.string(), detail: z.string() })).optional(),
 });
+/** Forms whose asset carries a title (for an ad, its headline). */
+export const TITLED_FORMS: readonly string[] = ["article", "video", "search_campaign", "social_campaign"];
 const CopyOut = z.object({
   title: z.string().max(200).nullable(),
   text: z.string().min(1),
@@ -212,11 +214,13 @@ export const ROLE_SPECS = {
       "No invented results, statistics, testimonials, scarcity or endorsements. Nothing that invites anyone to sell or freelance on Legiit.",
       "In Chris's personal voice, state nothing he has not verifiably said or done. Respect maxChars when it is set.",
       "When repair defects are given, fix exactly those and keep the valid parts.",
+      "Articles, videos and ad campaigns (forms article, video, search_campaign, social_campaign) need a title; for an ad it is the headline.",
     ].join("\n"),
-    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/1", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
+    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/2", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
     validate: (o: z.infer<typeof CopyOut>, i: z.infer<typeof CopyIn>) => {
       const d: Array<{ code: string; detail: string }> = [];
       if (i.brief.maxChars !== null && o.text.length > i.brief.maxChars) d.push({ code: "too_long", detail: `${o.text.length} > ${i.brief.maxChars}` });
+      if (TITLED_FORMS.includes(i.brief.form) && !o.title?.trim()) d.push({ code: "no_title", detail: `a ${i.brief.form} needs a title` });
       d.push(...claimsOnlyFromFacts(`${o.title ?? ""} ${o.text}`, i.brief.facts));
       const unknownFacts = o.factIds.filter((f) => !i.brief.facts.some((x) => x.id === f));
       if (unknownFacts.length) d.push({ code: "unknown_fact_ids", detail: unknownFacts.join(",") });
