@@ -146,6 +146,9 @@ export interface AssetDraftContent {
   /** Ad headlines and descriptions, where the operation's platform requires them. */
   headlines?: string[];
   descriptions?: string[];
+  /** Rendered media attached to the asset (src/media), and the captions burned into a video. */
+  media?: import("../media/entry").MediaEntry[];
+  captions?: string;
 }
 
 export interface FamilyContext {

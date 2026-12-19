@@ -16,6 +16,7 @@ import { reportDailyHandler, reportWeeklyHandler } from "./pipeline/reports";
 import { paidMonitorHandler, paidVersionHandler } from "./pipeline/paid";
 import { sourcesSyncHandler } from "./pipeline/sources-sync";
 import { tagVisitsHandler } from "./pipeline/tag-visits";
+import { mediaRenderHandler } from "../media/pipeline";
 
 /** Job class → handler. Every job class the engine or a schedule creates has exactly one handler here. */
 export const coreHandlers: Record<string, Handler> = {
@@ -42,6 +43,7 @@ export const coreHandlers: Record<string, Handler> = {
   paid_version: paidVersionHandler,
   sources_sync: sourcesSyncHandler,
   tag_visits: tagVisitsHandler,
+  media_render: mediaRenderHandler,
 };
 
 /** Every schedule installed by bootstrap has a handler (checked by tests). */

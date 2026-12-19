@@ -23,6 +23,7 @@ import { nextSendTime } from "./timing";
 import { openSequence } from "./sequences";
 import { draftPaidProposal, paidCapacity, preflightFrom } from "./paid";
 import { complianceFooter, type Requirement, type SenderIdentity } from "../../core/policy/contact-eligibility";
+import { attachMedia, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
 
 export const produceHandler: Handler = async (ctx) => {
   const { deps } = ctx;
@@ -78,6 +79,9 @@ export const produceHandler: Handler = async (ctx) => {
       return { kind: "done", result: { retired: "paid proposal list full" } };
     }
   }
+  // Media the form needs: setup checks, and for video the isolated media_render job, before any model call.
+  const mediaWait = await mediaPreflight(ctx, wo);
+  if (mediaWait) return mediaWait;
   const draft: WorkOrderDraft = { channel: wo.channel, accountId: wo.account_id, operation: wo.operation, form: wo.form, actionKind: wo.action_kind, audience: wo.audience, destinationUrl: wo.destination_url, mentionTarget: wo.mention_target, measurement: wo.measurement, role: wo.role, recipients: wo.meta?.recipients ?? [], conversationId: wo.meta?.conversationId ?? null, liveTarget: wo.meta?.liveTarget ?? null, variant: wo.variant, meta: wo.meta };
 
   try {
@@ -97,6 +101,7 @@ export const produceHandler: Handler = async (ctx) => {
     let destination: string | null = null;
     let attachments: Array<{ id: string; hash: string; kind: string; title: string }> = [];
     let responderFlags = { proposesChris: false, acceptsFee: false };
+    let media: Pick<ImageStepResult, "rights" | "designerRuns"> = { rights: [], designerRuns: [] };
 
     if (wo.role === "responder") {
       // A reply or requested item: drafted from the typed classification (never the raw reply), held at dispatch.
@@ -170,8 +175,13 @@ export const produceHandler: Handler = async (ctx) => {
         content = { ...content, text: `${content.text}\n\n${wo.meta.pitch.split("\n").map((l: string) => `> ${l}`).join("\n")}` };
       }
       if (footer.length) content = { ...content, text: `${content.text}\n\n${footer.join("\n")}` };
+      // Rendered media (src/media), attached before the quality passes so they read the text on it.
+      const m = await attachMedia(ctx, { wo, content, facts, voice, maxRepairs });
+      media = m;
+      content = m.content;
+      defects = [...defects, ...m.defects];
     }
-    const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? [])].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+    const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? []), content.captions ?? ""].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     const review = await runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: content.title, text: content.text }, brief: { angle: strat.output.angle, audience: (wo.audience?.intents ?? []).join(","), cta: strat.output.cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     const qualityPassed = defects.length === 0 && review.output.pass && !classifier.output.recruits;
 
@@ -180,8 +190,8 @@ export const produceHandler: Handler = async (ctx) => {
       const certs = [strat, copy, classifier, review].map((r) => r.certHash).filter(Boolean);
       const av = await one(
         c,
-        `insert into ov.asset_versions (asset_id, version, content, content_hash, inputs, quality, quality_passed, model_cert_hash, claims) values ($1, 1, $2, $3, $4, $5, $6, $7, $8) returning id`,
-        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), facts: copy.output.factIds ?? [], certs, attachments }, { defects, repairs, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? []],
+        `insert into ov.asset_versions (asset_id, version, content, content_hash, inputs, quality, quality_passed, model_cert_hash, claims, rights) values ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), facts: copy.output.factIds ?? [], certs, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}) }, { defects, repairs, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
       );
       for (const l of applied) {
         await c.query(`insert into ov.lesson_applications (lesson_id, work_order_id, applied_at) values ($1, $2, $3) on conflict do nothing`, [l.id, wo.id, now]);
@@ -195,7 +205,7 @@ export const produceHandler: Handler = async (ctx) => {
       const sellerVerification = audienceRow?.seller_only ? { source: (audienceRow.verification?.source ?? "none") as "first_party_seller_record" | "none", verifiedAt: audienceRow.verification?.verifiedAt, allMembersVerified: !!audienceRow.verification?.allMembersVerified } : undefined;
       const recipients = (draft.recipients ?? []).map((r) => ({ id: r.id, sellerStatus: (r.sellerStatus ?? "unknown") as any }));
       const targeting = { intents: wo.audience?.intents ?? [], descriptors: wo.audience?.descriptors ?? [], sellerOnly: !!wo.audience?.sellerOnly, sellerVerification, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } };
-      const gate = evaluateSellerRule("audience", { objective: wo.objective ?? strat.output.objective, products: (wo.products ?? []) as Product[], targeting, recipients: wo.audience?.sellerOnly ? recipients : undefined, creative: { text: content.text, title: content.title ?? undefined, ctas: [{ type: strat.output.cta, text: strat.output.cta }], links: content.links } });
+      const gate = evaluateSellerRule("audience", { objective: wo.objective ?? strat.output.objective, products: (wo.products ?? []) as Product[], targeting, recipients: wo.audience?.sellerOnly ? recipients : undefined, creative: { text: content.text, title: content.title ?? undefined, imageText: content.imageText, captions: content.captions, ctas: [{ type: strat.output.cta, text: strat.output.cta }], links: content.links } });
       const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('audience', 'work_order', $1, $2, $3, $4, $5, $6) returning id`, [wo.id, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);
       if (!gate.passed) {
         await c.query(`update ov.work_orders set state = 'retired', audience_gate_id = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, g!.id, { retired: gate.outcome === "skip" ? "seller-only audience not verifiable: skipped" : "seller rule" }, now]);
@@ -212,6 +222,8 @@ export const produceHandler: Handler = async (ctx) => {
         title: content.title,
         links: content.links,
         imageText: content.imageText ?? [],
+        ...(content.captions ? { captions: content.captions } : {}),
+        media: content.media ?? [],
         ...(content.headlines ? { ad: { headlines: content.headlines, descriptions: content.descriptions ?? [] } } : {}),
         ctas: [{ type: strat.output.cta, text: strat.output.cta, href: destination ?? undefined }],
         destinations: wo.destination_url && destination ? [wo.destination_url] : [],
@@ -326,7 +338,8 @@ function providerRequest(wo: any, content: AssetDraftContent, draft: WorkOrderDr
     liveTarget: draft.liveTarget ?? null,
     segment: wo.audience?.segment ?? null,
     form: wo.form,
-    media: wo.meta?.media ?? [],
+    media: content.media ?? wo.meta?.media ?? [],
+    ...mediaRequestFields(wo.operation, content.media ?? []),
     ...wo.meta?.request,
   };
 }
