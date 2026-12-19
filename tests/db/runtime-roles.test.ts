@@ -42,7 +42,7 @@ describe("runtime roles on a non-superuser connection", () => {
       } finally {
         await c.end();
       }
-      for (const r of DB_ROLES) expect((await db.tx(r, (c) => c.query("select current_user u"))).rows[0].u).toBe(r);
+      for (const r of DB_ROLES) expect((await db.tx(r, (cx) => cx.query("select current_user u"))).rows[0].u).toBe(r);
     } finally {
       await db.close();
     }

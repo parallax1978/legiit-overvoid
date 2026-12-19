@@ -286,7 +286,14 @@ export async function stages(c: pg.PoolClient): Promise<Stage[]> {
   const beat = await one(c, `select (select at from ov.heartbeats where name = 'tick') as tick, (select at from ov.heartbeats where name = 'monitor') as monitor`);
   const cycles = (await one(c, `select count(*)::int n from ov.jobs where state = 'succeeded' and class in ('discover', 'select', 'calendar_roll')`))!.n;
   const live = await one(c, `select a.id, a.verified_at, a.channel from ov.actions a where a.state in ('verified', 'delivered_not_public') and a.evidence_class = 'live' order by a.verified_at limit 1`);
-  const measured = await one(c, `select m.day from ov.metrics_daily m where m.evidence_class = 'live' order by m.day limit 1`);
+  // Measured: a live delivered action has a reported result (a null value means not reported) or a live visit.
+  const measured = await one(
+    c,
+    `select min(at) as at from (
+       select min(m.observed_at) at from ov.action_metrics m join ov.actions a on a.id = m.action_id
+        where m.evidence_class = 'live' and m.value is not null and a.state in ('verified', 'delivered_not_public')
+       union all select min(v.occurred_at) from ov.visits v where v.evidence_class = 'live' and v.filter_reason is null) x`,
+  );
   const adapted = await one(
     c,
     `select la.applied_at from ov.lesson_applications la join ov.actions a on a.work_order_id = la.work_order_id
@@ -300,7 +307,7 @@ export async function stages(c: pg.PoolClient): Promise<Stage[]> {
     st("activated", "Activated", grants > 0 && ready > 0, `${grants} account grants, ${ready} operations checked`, grants === 0 ? "an account grant" : "a passing per-operation check"),
     st("unattended", "Unattended operation verified", !!beat?.tick && !!beat?.monitor && cycles >= 2, `pulse ${iso(beat?.tick)}, monitor ${iso(beat?.monitor)}, ${cycles} completed cycles`, "two scheduled cycles and a monitor check"),
     st("delivery", "Real delivery verified", !!live, live ? `${live.channel} verified ${iso(live.verified_at)}` : null, "the first real delivery confirmed independently"),
-    st("measurement", "Measurement", !!measured, measured ? `first measured results ${String(measured.day).slice(0, 10)}` : null, "results maturing on a delivered item"),
+    st("measurement", "Measurement", !!measured?.at, measured?.at ? `first measured results ${iso(measured.at)}` : null, "results maturing on a delivered item"),
     st("adaptation", "Adaptation verified", !!adapted, adapted ? `a lesson applied to delivered work ${iso(adapted.applied_at)}` : null, "a lesson from verified results applied to later work"),
     st("improvement", "Improvement measured", !!improved, improved ? `first decided comparison ${iso(improved.decision_at)}` : null, "a comparison reaching the sample its own data requires"),
   ];

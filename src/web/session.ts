@@ -33,6 +33,11 @@ export interface WebSession {
   /** A second sign-in step was completed in this session (required for purchase approvals). */
   stepUp: boolean;
   authUserId: string;
+  /**
+   * Where the person is acting: the dashboard (default) or the CMO chat. The database accepts chat writes only for
+   * pause controls, shared instructions and directions; every decision, review switch and grant needs the dashboard.
+   */
+  via?: "dashboard" | "chat";
 }
 
 export class AuthRequired extends Error {
@@ -71,9 +76,9 @@ export async function resolveSession(db: Db, id: AuthIdentity | null): Promise<W
   return session;
 }
 
-/** Transaction settings that identify a person acting on the dashboard. */
+/** Transaction settings that identify a person and where they are acting (dashboard or chat). */
 export function actorSettings(s: WebSession): Record<string, string> {
-  return { "ov.actor_user_id": s.userId, "ov.actor_via": "dashboard" };
+  return { "ov.actor_user_id": s.userId, "ov.actor_via": s.via ?? "dashboard" };
 }
 
 /** Run a dashboard read or write as this person. */

@@ -237,12 +237,12 @@ export async function setSharedInstructionActive(db: Db, s0: WebSession | null, 
 }
 
 /** A direction for the CMO, written as a row workers read (never chat history). */
-export async function addDirection(db: Db, s0: WebSession | null, text: unknown) {
+export async function addDirection(db: Db, s0: WebSession | null, text: unknown, structured?: Record<string, unknown>) {
   const s = requireRole(requireSession(s0), ["instruction_editor"]);
   const t = parse(z.string().min(1).max(4000), text);
   return webTx(db, s, async (c) => {
-    const r = await one(c, `insert into ov.cmo_directions (text, structured, created_by) values ($1, $2, $3) returning id`, [t, { source: "dashboard" }, s.userId]);
-    await audit(c, s, "direction.add", r.id, {});
+    const r = await one(c, `insert into ov.cmo_directions (text, structured, created_by) values ($1, $2, $3) returning id`, [t, { ...structured, source: s.via ?? "dashboard" }, s.userId]);
+    await audit(c, s, "direction.add", r.id, { via: s.via ?? "dashboard" });
     return r.id as string;
   });
 }
