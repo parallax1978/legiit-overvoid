@@ -11,6 +11,7 @@ export type FailureClass =
   | "policy_denial"
   | "auth_expired"
   | "missing_credential"
+  | "setup_required" // the provider says the app or account is not set up for this operation (scope, enrolment, access tier)
   | "credits_exhausted"
   | "plan_limit"
   | "not_found";
@@ -31,8 +32,9 @@ export type RecoveryStep =
   | { kind: "defer"; wake: string; reason: string; exception?: string }
   | { kind: "retire"; reason: string };
 
-export function classifyHttp(status: number, body: string, retryAfter: string | null): FailureInfo {
-  const ra = retryAfter ? Number(retryAfter) || Math.max(0, (Date.parse(retryAfter) - Date.now()) / 1000) : null;
+/** `nowMs` is the engine clock, so an HTTP-date Retry-After is measured against simulated time too. */
+export function classifyHttp(status: number, body: string, retryAfter: string | null, nowMs: number): FailureInfo {
+  const ra = retryAfter ? (Number.isFinite(Number(retryAfter)) ? Number(retryAfter) : Math.max(0, (Date.parse(retryAfter) - nowMs) / 1000)) : null;
   if (status === 429) return { class: "rate_limited", message: body.slice(0, 300), retryAfterSeconds: ra, status };
   if (status === 401) return { class: "auth_expired", message: body.slice(0, 300), status };
   if (status === 402) return { class: "credits_exhausted", message: body.slice(0, 300), status };
@@ -72,6 +74,8 @@ export function nextStep(f: FailureInfo, ctx: { attempt: number; sideEffect: boo
     case "auth_expired":
     case "missing_credential":
       return { kind: "degrade_channel", reason: f.class, exception: "Reconnect the account (smallest fix: sign in again on the Connections screen)." };
+    case "setup_required":
+      return { kind: "degrade_channel", reason: f.class, exception: `The provider says this account or app is not set up for this operation: ${f.message}` };
     case "credits_exhausted":
       return { kind: "defer", wake: "credits_restored", reason: "provider reports no credits", exception: "The provider reports no remaining credits. Topping up is your decision, outside Overvoid; affected jobs wait and everything else continues." };
     case "plan_limit":
