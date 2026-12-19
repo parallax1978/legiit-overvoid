@@ -120,3 +120,20 @@ grant delete on ov.user_roles to ov_web;
 create or replace function ov.now() returns timestamptz language sql stable as $$
   select coalesce(nullif(current_setting('ov.now', true), '')::timestamptz, pg_catalog.now())
 $$;
+
+-- A job class isolated for unusual usage is released by an operator on the dashboard, attributed to them. It can be
+-- isolated again later (the monitor re-isolates a released class whose usage again runs far outside its range).
+grant update on ov.job_class_isolation to ov_app;
+create trigger web_guard before update on ov.job_class_isolation for each row execute function ov.guard_web_write('operator', 'dashboard');
+create or replace function ov.stamp_web_release() returns trigger language plpgsql as $$
+begin
+  if current_user = 'ov_web' then
+    if new.job_class is distinct from old.job_class or new.isolated_at is distinct from old.isolated_at or new.reason is distinct from old.reason then
+      raise exception 'the dashboard can only release an isolated job class';
+    end if;
+    new.released_by := ov.actor_id();
+    new.released_at := coalesce(new.released_at, ov.now());
+  end if;
+  return new;
+end $$;
+create trigger web_stamp before update on ov.job_class_isolation for each row execute function ov.stamp_web_release();

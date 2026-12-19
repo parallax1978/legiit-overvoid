@@ -3,7 +3,7 @@ import { currentSession } from "../web/current";
 import { runtime } from "../runtime/wiring";
 import { webTx } from "../web/session";
 import * as read from "../web/dashboard/read";
-import { Activity, Connections, Controls, Costs, Decisions, Exceptions, Instructions, Learning, People, Results, Status } from "./_ui/sections";
+import { Activity, Connections, Controls, Costs, Decisions, Developers, Exceptions, Instructions, Learning, People, Results, Status } from "./_ui/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +19,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const now = deps.clock.now();
   const d = await webTx(deps.db, s, async (c) => ({
     status: await read.status(c, now),
+    stages: await read.stages(c),
+    isolated: await read.isolatedJobClasses(c),
+    purchases: await read.purchases(c),
+    tickets: await read.tickets(c),
     decisions: await read.decisionsWaiting(c, s),
     proposals: await read.proposalsNeedingValues(c),
     exceptions: await read.exceptions(c),
@@ -50,14 +54,15 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <main>
         {q.notice && <p role="status" className="notice">{q.notice}</p>}
         {q.error && <p role="alert" className="error">{q.error}</p>}
-        <Status st={d.status} s={s} now={now} />
+        <Status st={d.status} stages={d.stages} isolated={d.isolated} s={s} now={now} />
         <Decisions items={d.decisions} proposals={d.proposals} s={s} now={now} />
         <Exceptions list={d.exceptions} now={now} />
         <Activity a={d.activity} now={now} />
         <Results r={d.results} />
         <Learning l={d.learning} a={d.activity} now={now} />
-        <Costs c={d.costs} t={d.touches} />
+        <Costs c={d.costs} t={d.touches} p={d.purchases} now={now} />
         <Connections c={d.connections} s={s} now={now} />
+        <Developers list={d.tickets} now={now} />
         <Controls st={d.status} p={d.priorities} s={s} />
         <Instructions ins={d.instructions} s={s} now={now} />
         {d.people && <People list={d.people} />}

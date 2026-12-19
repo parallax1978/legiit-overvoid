@@ -291,3 +291,15 @@ export async function revokeGrant(db: Db, s0: WebSession | null, accountId: unkn
     await audit(c, s, "grant.revoke", id, {});
   });
 }
+
+/** Release a job class the system isolated for unusual usage; its exception closes. It can be isolated again later. */
+export async function releaseJobClass(db: Db, s0: WebSession | null, jobClass: unknown, now: Date) {
+  const s = requireRole(requireSession(s0), ["operator"]);
+  const jc = parse(z.string().min(1).max(100), jobClass);
+  return webTx(db, s, async (c) => {
+    const r = await one(c, `update ov.job_class_isolation set released_at = $2 where job_class = $1 and released_at is null returning job_class`, [jc, now]);
+    if (!r) throw new InvalidInput("that job class is not isolated");
+    await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'usage_outlier' and scope = $1 and state = 'open'`, [`job_class:${jc}`, now]);
+    await audit(c, s, "job_class.release", jc, {});
+  });
+}

@@ -167,7 +167,9 @@ export const costCollectHandler: Handler = async (ctx) => {
         const p99 = vals[Math.min(vals.length - 1, Math.floor(0.99 * vals.length))]!;
         const current = Number(u.events) + Number(u.calls);
         if (p99 > 0 && current > factor * p99) {
-          const ins = await one(c, `insert into ov.job_class_isolation (job_class, isolated_at, reason) values ($1, $2, $3) on conflict (job_class) do nothing returning job_class`, [u.class, now, `usage ${current} > ${factor} × p99 ${p99}`]);
+          const ins = await one(c, `insert into ov.job_class_isolation (job_class, isolated_at, reason) values ($1, $2, $3)
+             on conflict (job_class) do update set isolated_at = excluded.isolated_at, reason = excluded.reason, released_at = null, released_by = null
+             where ov.job_class_isolation.released_at is not null returning job_class`, [u.class, now, `usage ${current} > ${factor} × p99 ${p99}`]);
           if (ins) {
             isolated.push(u.class);
             await openException(c, { kind: "usage_outlier", scope: `job_class:${u.class}`, summary: `Job class ${u.class} used ${current} events and calls in the last period, more than ${factor} times its own measured p99 (${p99}). It is isolated; everything else continues.`, tried: ["compared with the trailing 28 days of its own usage"], ifNoAnswer: "The job class stays isolated; other work continues.", smallestFix: "An operator inspects the job class and releases it from the dashboard." });

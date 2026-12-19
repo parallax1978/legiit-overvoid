@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
-import { decideAction, directionAction, grantAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, reviewControlAction } from "../actions";
+import { decideAction, directionAction, grantAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, releaseJobClassAction, reviewControlAction } from "../actions";
 import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, money, pct, plain, when } from "./format";
 
 type R<F extends (...a: never[]) => unknown> = Awaited<ReturnType<F>>;
@@ -9,7 +9,7 @@ const can = (s: WebSession, role: string) => s.isOwner || s.roles.includes(role 
 const SHORT: Record<string, string> = { review_a: "review A", review_b: "review B", rule_c: "rule C", purchase: "purchase" };
 const short = (k: string) => SHORT[k] ?? k.replace(/^exception:/, "").replace(/_/g, " ");
 
-export function Status({ st, s, now }: { st: R<typeof read.status>; s: WebSession; now: Date }) {
+export function Status({ st, stages, isolated, s, now }: { st: R<typeof read.status>; stages: R<typeof read.stages>; isolated: R<typeof read.isolatedJobClasses>; s: WebSession; now: Date }) {
   const pulseLate = st.pulse.last && st.pulse.intervalSeconds ? st.pulse.last.ageSeconds > st.pulse.intervalSeconds * 3 : null;
   return (
     <section id="status" aria-labelledby="h-status" className="card">
@@ -40,6 +40,34 @@ export function Status({ st, s, now }: { st: R<typeof read.status>; s: WebSessio
           </li>
         ))}
       </ul>
+      <h3>Stages</h3>
+      <ol className="stages">
+        {stages.map((x) => (
+          <li key={x.key} className={x.state === "done" ? "ok" : "muted"}>
+            {x.label}: {x.state === "done" ? x.evidence : `pending, waiting on ${x.waitingOn}`}
+          </li>
+        ))}
+      </ol>
+      {isolated.length > 0 && (
+        <>
+          <h3>Isolated for unusual usage</h3>
+          <ul>
+            {isolated.map((j) => (
+              <li key={j.jobClass}>
+                {j.jobClass} since {when(j.isolatedAt, now)} · {j.reason}
+                {can(s, "operator") && (
+                  <form action={releaseJobClassAction} className="inline">
+                    <input type="hidden" name="jobClass" value={j.jobClass} />
+                    <button type="submit" className="secondary">
+                      Release
+                    </button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {can(s, "operator") ? (
         <form action={pauseAction} className="row">
           <input type="hidden" name="scopeKind" value="org" />
@@ -409,7 +437,7 @@ export function Learning({ l, a, now }: { l: R<typeof read.learning>; a: R<typeo
   );
 }
 
-export function Costs({ c, t }: { c: R<typeof read.costs>; t: R<typeof read.touches> }) {
+export function Costs({ c, t, p, now }: { c: R<typeof read.costs>; t: R<typeof read.touches>; p: R<typeof read.purchases>; now: Date }) {
   const ops = c.lines.filter((x) => x.category !== "ad_spend");
   const ads = c.lines.filter((x) => x.category === "ad_spend");
   return (
@@ -443,6 +471,21 @@ export function Costs({ c, t }: { c: R<typeof read.costs>; t: R<typeof read.touc
         </table>
       )}
       <p>Ad spend: {ads.length ? ads.map((x) => `${x.provider} ${money(x.amountMinor, x.currency)}`).join(" · ") : "none (every campaign needs its own approval)"}</p>
+      {p.length > 0 && (
+        <>
+          <h3>Approved purchases and managed campaigns</h3>
+          <ul>
+            {p.map((x) => (
+              <li key={x.id}>
+                {x.platform} · {x.state}
+                {x.reason ? ` (${x.reason})` : ""} · approved up to {money(x.approvedMaxMinor, x.currency)}, platform cap {money(x.enforcedCapMinor, x.currency)}, spent {money(x.spendMinor, x.currency)}
+                {x.spendReportedAt ? ` as of ${when(x.spendReportedAt, now)}` : ""}
+                {x.endsAt ? ` · ends ${when(x.endsAt, now)}` : ""}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <h3>How much it needed people, last 7 days</h3>
       <ul className="facts">
         <li>
@@ -710,6 +753,26 @@ export function People({ list }: { list: R<typeof read.people> }) {
         </fieldset>
         <button type="submit">Invite</button>
       </form>
+    </section>
+  );
+}
+
+export function Developers({ list, now }: { list: R<typeof read.tickets>; now: Date }) {
+  if (!list.length) return null;
+  return (
+    <section id="developers" aria-labelledby="h-developers" className="card">
+      <h2 id="h-developers">For Legiit's developers ({list.length})</h2>
+      <p className="muted">URL-level fixes found on legiit.com. Overvoid never changes legiit.com itself.</p>
+      <details>
+        <summary>Open tickets</summary>
+        <ul>
+          {list.map((x) => (
+            <li key={x.id}>
+              {x.kind.replace(/_/g, " ")} · <a href={x.url}>{x.url}</a> · {x.family} · {when(x.at, now)}
+            </li>
+          ))}
+        </ul>
+      </details>
     </section>
   );
 }

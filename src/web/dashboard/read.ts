@@ -265,3 +265,73 @@ async function decisionHistory(c: pg.PoolClient, itemId: string) {
   const rows = await all(c, `select d.verdict, d.covers, d.step_up, d.decided_at, d.note, u.display_name as by from ov.approval_decisions d join ov.users u on u.id = d.decider_user_id where d.decision_item_id = $1 order by d.decided_at`, [itemId]);
   return rows.map((r) => ({ verdict: r.verdict, kinds: (r.covers as Array<{ kind: string }>).map((x) => x.kind), stepUp: r.step_up, at: new Date(r.decided_at).toISOString(), note: r.note, by: r.by }));
 }
+
+export interface Stage {
+  key: string;
+  label: string;
+  state: "done" | "pending";
+  evidence: string | null;
+  waitingOn: string | null;
+}
+
+/**
+ * Operating stages (plan section 14, item 6), each from database evidence alone. A pending stage says what it is
+ * waiting on; none is shown as running before its evidence exists. "Built and tested" is recorded by the build and
+ * deploy reports, outside the database.
+ */
+export async function stages(c: pg.PoolClient): Promise<Stage[]> {
+  const env = await one(c, `select name, target_kind, created_at from ov.env_identity where id = 1`);
+  const grants = (await one(c, `select count(*)::int n from ov.grants where revoked_at is null and (expires_at is null or expires_at > ov.now())`))!.n;
+  const ready = (await one(c, `select count(*)::int n from ov.capability_status where status in ('tested_in_sandbox', 'verified_live')`))!.n;
+  const beat = await one(c, `select (select at from ov.heartbeats where name = 'tick') as tick, (select at from ov.heartbeats where name = 'monitor') as monitor`);
+  const cycles = (await one(c, `select count(*)::int n from ov.jobs where state = 'succeeded' and class in ('discover', 'select', 'calendar_roll')`))!.n;
+  const live = await one(c, `select a.id, a.verified_at, a.channel from ov.actions a where a.state in ('verified', 'delivered_not_public') and a.evidence_class = 'live' order by a.verified_at limit 1`);
+  const measured = await one(c, `select m.day from ov.metrics_daily m where m.evidence_class = 'live' order by m.day limit 1`);
+  const adapted = await one(
+    c,
+    `select la.applied_at from ov.lesson_applications la join ov.actions a on a.work_order_id = la.work_order_id
+      where a.state in ('verified', 'delivered_not_public') and a.evidence_class = 'live' order by la.applied_at limit 1`,
+  );
+  const improved = await one(c, `select decision_at from ov.experiments where state = 'decided' and result is not null order by decision_at limit 1`);
+  const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
+  const st = (key: string, label: string, done: boolean, evidence: string | null, waitingOn: string): Stage => ({ key, label, state: done ? "done" : "pending", evidence: done ? evidence : null, waitingOn: done ? null : waitingOn });
+  return [
+    st("deployed", "Deployed", !!env, env ? `${env.name} installed ${iso(env.created_at)} (${env.target_kind === "real" ? "real providers" : "emulators"})` : null, "the deploy command"),
+    st("activated", "Activated", grants > 0 && ready > 0, `${grants} account grants, ${ready} operations checked`, grants === 0 ? "an account grant" : "a passing per-operation check"),
+    st("unattended", "Unattended operation verified", !!beat?.tick && !!beat?.monitor && cycles >= 2, `pulse ${iso(beat?.tick)}, monitor ${iso(beat?.monitor)}, ${cycles} completed cycles`, "two scheduled cycles and a monitor check"),
+    st("delivery", "Real delivery verified", !!live, live ? `${live.channel} verified ${iso(live.verified_at)}` : null, "the first real delivery confirmed independently"),
+    st("measurement", "Measurement", !!measured, measured ? `first measured results ${String(measured.day).slice(0, 10)}` : null, "results maturing on a delivered item"),
+    st("adaptation", "Adaptation verified", !!adapted, adapted ? `a lesson applied to delivered work ${iso(adapted.applied_at)}` : null, "a lesson from verified results applied to later work"),
+    st("improvement", "Improvement measured", !!improved, improved ? `first decided comparison ${iso(improved.decision_at)}` : null, "a comparison reaching the sample its own data requires"),
+  ];
+}
+
+export async function isolatedJobClasses(c: pg.PoolClient) {
+  const rows = await all(c, `select job_class, isolated_at, reason from ov.job_class_isolation where released_at is null order by isolated_at`);
+  return rows.map((r) => ({ jobClass: r.job_class as string, isolatedAt: new Date(r.isolated_at).toISOString(), reason: r.reason as string }));
+}
+
+/** URL-level tickets for Legiit's developers (SEO defects, site fixes): Overvoid never edits legiit.com itself. */
+export async function tickets(c: pg.PoolClient) {
+  const rows = await all(c, `select id, family, url, kind, detail, created_at from ov.tickets where state = 'open' order by created_at desc limit 100`);
+  return rows.map((r) => ({ id: r.id, family: r.family, url: r.url, kind: r.kind, detail: r.detail, at: new Date(r.created_at).toISOString() }));
+}
+
+/** Approved and managed paid campaigns: the approved maximum, the cap the platform enforces, spend and end date. */
+export async function purchases(c: pg.PoolClient) {
+  const rows = await all(c, `select id, platform, account_id, origin, state, state_reason, currency, approved_max_minor, enforced_cap_minor, spend_minor, spend_reported_at, ends_at from ov.managed_campaigns order by created_at desc limit 50`);
+  return rows.map((r) => ({
+    id: r.id,
+    platform: r.platform,
+    accountId: r.account_id,
+    origin: r.origin,
+    state: r.state,
+    reason: r.state_reason,
+    currency: r.currency ?? "USD",
+    approvedMaxMinor: r.approved_max_minor === null ? null : Number(r.approved_max_minor),
+    enforcedCapMinor: r.enforced_cap_minor === null ? null : Number(r.enforced_cap_minor),
+    spendMinor: r.spend_minor === null ? null : Number(r.spend_minor),
+    spendReportedAt: r.spend_reported_at ? new Date(r.spend_reported_at).toISOString() : null,
+    endsAt: r.ends_at ? new Date(r.ends_at).toISOString() : null,
+  }));
+}

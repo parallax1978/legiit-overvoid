@@ -153,6 +153,34 @@ describe("controls", () => {
   });
 });
 
+describe("stages and isolation", () => {
+  const asViewer = <T>(fn: (c: import("pg").PoolClient) => Promise<T>) => t.db.tx("ov_web", fn, { "ov.actor_user_id": S.viewer!.userId, "ov.actor_via": "dashboard" });
+  it("stages come from evidence: deployed is done, nothing later is shown before its evidence exists", async () => {
+    const st = await asViewer((c) => read.stages(c));
+    expect(st.map((x) => [x.key, x.state])).toEqual([
+      ["deployed", "done"], ["activated", "pending"], ["unattended", "pending"], ["delivery", "pending"], ["measurement", "pending"], ["adaptation", "pending"], ["improvement", "pending"],
+    ]);
+    expect(st.find((x) => x.key === "delivery")!.waitingOn).toMatch(/first real delivery/);
+  });
+  it("an operator releases an isolated job class, its exception closes, and the class can be isolated again", async () => {
+    await t.su.query(`insert into ov.job_class_isolation (job_class, isolated_at, reason) values ('discover', $1, 'usage 900 > 5 × p99 100')`, [NOW]);
+    await t.su.query(`insert into ov.exceptions (kind, scope, summary, if_no_answer) values ('usage_outlier', 'job_class:discover', 'isolated', 'stays isolated')`);
+    expect((await asViewer((c) => read.isolatedJobClasses(c))).map((j) => j.jobClass)).toEqual(["discover"]);
+    await expect(write.releaseJobClass(t.db, S.viewer!, "discover", NOW)).rejects.toThrow(Forbidden);
+    await expect(t.db.tx("ov_web", (c) => c.query(`update ov.job_class_isolation set reason = 'edited' where job_class = 'discover'`), { "ov.actor_user_id": S.operator!.userId, "ov.actor_via": "dashboard" })).rejects.toThrow(/only release/);
+    await write.releaseJobClass(t.db, S.operator!, "discover", NOW);
+    const row = (await t.su.query(`select released_by from ov.job_class_isolation where job_class = 'discover'`)).rows[0];
+    expect(row.released_by).toBe(S.operator!.userId);
+    expect((await t.su.query(`select state from ov.exceptions where scope = 'job_class:discover'`)).rows[0].state).toBe("resolved");
+    // The monitor's insert re-isolates a released class (the same statement ops.ts runs as ov_app).
+    const again = await t.db.tx("ov_app", (c) => c.query(`insert into ov.job_class_isolation (job_class, isolated_at, reason) values ('discover', $1, 'again')
+       on conflict (job_class) do update set isolated_at = excluded.isolated_at, reason = excluded.reason, released_at = null, released_by = null
+       where ov.job_class_isolation.released_at is not null returning job_class`, [NOW]));
+    expect(again.rowCount).toBe(1);
+    expect((await asViewer((c) => read.isolatedJobClasses(c))).map((j) => j.reason)).toEqual(["again"]);
+  });
+});
+
 describe("every section reads on a fresh install, with unknown kept unknown", () => {
   it("renders status, activity, results, learning, costs, exceptions, connections, people and touches", async () => {
     const out = await t.db.tx(
@@ -167,6 +195,8 @@ describe("every section reads on a fresh install, with unknown kept unknown", ()
         people: await read.people(c),
         touches: await read.touches(c, NOW),
         proposals: await read.proposalsNeedingValues(c),
+        purchases: await read.purchases(c),
+        tickets: await read.tickets(c),
       }),
       { "ov.actor_user_id": S.viewer!.userId, "ov.actor_via": "dashboard" },
     );

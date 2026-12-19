@@ -164,3 +164,10 @@ export async function grantAction(form: FormData) {
     return { notice: "Grant recorded. Eligible work starts once each operation's checks pass.", anchor: "connections" };
   });
 }
+
+export async function releaseJobClassAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    await w.releaseJobClass(db, s, str(form, "jobClass"), now);
+    return { notice: "Released. The job class runs again and is isolated again if its usage runs far outside its range.", anchor: "status" };
+  });
+}
