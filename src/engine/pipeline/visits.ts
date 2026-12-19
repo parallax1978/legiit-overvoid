@@ -124,7 +124,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
         }
         const opts = { sourceConsentRecorded: typeof r.meta?.consentBasis === "string" && r.meta.consentBasis.trim().length > 0 };
         const pre = classifyVisit(item, def.definition, null, opts);
-        const action = pre.campaignId ? await one(c, `select a.id, a.evidence_class, a.asset_version_id, a.payload, w.destination_url from ov.actions a join ov.work_orders w on w.id = a.work_order_id where w.id::text = $1 and a.state in ('verified', 'delivered_not_public') order by a.verified_at desc limit 1`, [pre.campaignId]) : null;
+        const action = await campaignAction(c, pre.campaignId);
         const intended = action?.destination_url ? destinationGroup(action.destination_url) : null;
         const row = classifyVisit(item, def.definition, intended, opts);
         const raw = await one(c, `insert into ov.events_raw (event_id, source, received_at, payload) values ($1, $2, $3, $4) on conflict (event_id) do nothing returning id`, [row.eventId, r.operation, now, item]);
@@ -154,7 +154,13 @@ export const visitsCollectHandler: Handler = async (ctx) => {
   return { kind: "done", result: { sources, visits: inserted, corrected, outcomes } };
 };
 
-async function loadDefinition(c: pg.PoolClient): Promise<{ version: number; definition: QualifiedVisitDefinition } | null> {
+/** The delivered action a visit's campaign id (ov_c, the work order id) belongs to: attribution only. */
+export async function campaignAction(c: pg.PoolClient, campaignId: string | null): Promise<{ id: string; evidence_class: string; asset_version_id: string | null; payload: any; destination_url: string | null } | null> {
+  if (!campaignId) return null;
+  return (await one(c, `select a.id, a.evidence_class, a.asset_version_id, a.payload, w.destination_url from ov.actions a join ov.work_orders w on w.id = a.work_order_id where w.id::text = $1 and a.state in ('verified', 'delivered_not_public') order by a.verified_at desc limit 1`, [campaignId])) ?? null;
+}
+
+export async function loadDefinition(c: pg.PoolClient): Promise<{ version: number; definition: QualifiedVisitDefinition } | null> {
   const row = await one(c, `select version, definition from ov.metric_definitions where metric = 'qualified_visit' order by version desc limit 1`);
   return row ? { version: row.version, definition: row.definition.rule as QualifiedVisitDefinition } : null;
 }

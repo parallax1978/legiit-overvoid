@@ -10,7 +10,7 @@ import type { EvidenceClass } from "../core/types";
 import type { EnvironmentName } from "../core/policy/engine";
 import { seedRoles } from "../roles/harness";
 
-export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "learn", "missed_window_scan", "destination_check", "cost_collect", "health_probe", "alert_deliver", "inbound_poll", "sequence_step", "visits_collect", "paid_monitor"] as const;
+export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "learn", "missed_window_scan", "destination_check", "cost_collect", "health_probe", "alert_deliver", "inbound_poll", "sequence_step", "visits_collect", "paid_monitor", "tag_visits"] as const;
 
 export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: EnvironmentName; projectRef: string; host: HostFacts; now: Date }): Promise<void> {
   const targetKind = input.env === "production" ? "real" : "emulator";

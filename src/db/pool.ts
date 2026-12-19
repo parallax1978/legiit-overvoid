@@ -4,7 +4,7 @@
  */
 import pg from "pg";
 
-export type DbRole = "ov_app" | "ov_reconciler" | "ov_learning" | "ov_web" | "ov_monitor";
+export type DbRole = "ov_app" | "ov_reconciler" | "ov_learning" | "ov_web" | "ov_monitor" | "ov_ingest";
 
 export interface Db {
   pool: pg.Pool;
