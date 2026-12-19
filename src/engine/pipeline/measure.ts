@@ -10,6 +10,7 @@ import { one } from "../../db/pool";
 import { loadChoices, numOrNull } from "../choices";
 import { enqueue } from "../jobs";
 import { outreachReadings } from "./outreach-results";
+import { recordAwareness } from "../../measurement/awareness";
 
 const HOUR = 3600_000;
 
@@ -60,6 +61,8 @@ export const measureHandler: Handler = async (ctx) => {
         await c.query(`insert into ov.action_metrics (action_id, metric, observed_at, age_hours, value, source, evidence_class) values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`, [a.id, m.metric, now, ageHours, m.value, m.source, a.evidence_class]);
         if (m.value === null) unknown++;
         else read++;
+        // A placement that shows our item without a link is awareness, never a visit.
+        for (const p of m.awareness ?? []) await recordAwareness(c, { actionId: a.id, kind: "placement", url: p.url, outlet: p.outlet, now });
       }
     });
   }

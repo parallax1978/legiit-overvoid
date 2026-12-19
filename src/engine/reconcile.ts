@@ -10,6 +10,7 @@ import { one } from "../db/pool";
 import { enqueue } from "./jobs";
 import { loadChoices, num, numOrNull } from "./choices";
 import type { ActionRow } from "./action-model";
+import { linkFree, recordAwareness } from "../measurement/awareness";
 
 export const reconcileHandler: Handler = async (ctx) => {
   const { deps } = ctx;
@@ -43,6 +44,10 @@ export const reconcileHandler: Handler = async (ctx) => {
         await c.query(`update ov.actions set state = 'verified', verified_at = $2, external_id = coalesce($3, external_id), public_url = coalesce($4, public_url), submitted_at = coalesce(submitted_at, $2) where id = $1`, [a.id, now, r.externalId ?? null, r.publicUrl ?? null]);
         const kind = reg.spec.verification === "private_evidence" ? "private_evidence" : "public_verified";
         await c.query(`insert into ov.receipts (action_id, kind, evidence, external_id, evidence_class) values ($1, $2, $3, $4, $5)`, [a.id, kind, r.evidence, r.externalId ?? a.external_id, a.evidence_class]);
+        // A public original with no link is link-free awareness, never a visit (a linked post is measured by its visits).
+        if (kind === "public_verified" && a.kind === "original" && linkFree(a.payload?.request)) {
+          await recordAwareness(c, { actionId: a.id, kind: "own_post", url: r.publicUrl ?? a.public_url ?? `${a.operation}:${r.externalId ?? a.external_id}`, outlet: a.account_id ?? a.channel, now });
+        }
         if (a.decision_item_id) await c.query(`update ov.decision_items set state = 'sent' where id = $1 and state = 'approved'`, [a.decision_item_id]);
         await enqueue(c, { key: `measure:${a.id}:0`, class: "measure", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id, round: 0 }, dueAt: now, fairnessKey: `measure:${a.channel}` });
         await afterPaidVerified(c, a, now);

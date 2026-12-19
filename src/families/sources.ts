@@ -795,17 +795,35 @@ export const INTERNATIONAL_SIGNALS: SourceKindDef = {
   id: "international.signals", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, src, now) => {
     // Home market: the country most of the window's country-tagged findings come from (Legiit's own data, never an
-    // assumed country). Every other country with corroborated demand is an international opportunity.
+    // assumed country). Every other country with corroborated demand is an international opportunity. This source's
+    // own conclusions are not evidence: counting them would let a country's opportunities make it the home market.
     const rows = (await c.query(
-      `with w as (select * from ov.findings where observed_at > $1 and meta->>'country' is not null and meta->>'country' <> 'unknown'),
+      `with w as (select * from ov.findings where observed_at > $1 and meta->>'country' is not null and meta->>'country' <> 'unknown' and kind <> 'country_opportunity'),
             home as (select meta->>'country' as country from w group by 1 order by count(*) desc, 1 limit 1)
-       select meta->>'country' as country, count(distinct coalesce(source_id, url))::int sources, count(*)::int n, array_agg(id) ids, max(summary) summary
-         from w where (kind = 'country_signal' or meta->>'country' is distinct from (select country from home)) group by 1`,
+       select id, meta->>'country' as country, coalesce(source_id, url) as src, summary, quote, meta->>'buyerIntent' as intent
+         from w where (kind = 'country_signal' or meta->>'country' is distinct from (select country from home)) order by observed_at, id`,
       [new Date(now.getTime() - 14 * DAY)],
     )).rows;
+    // Demand means buyers: a finding about selling on Legiit (or one the extractor classed as not a buyer) is never
+    // demand from a country, however many there are, so a country whose only signal is seller interest opens nothing
+    // (OD-09, OD-11).
+    const byCountry = new Map<string, typeof rows>();
+    for (const r of rows) {
+      if (r.intent === "not_buyer" || findRecruitmentWording({ summary: r.summary, quote: r.quote }).length) continue;
+      byCountry.set(r.country, [...(byCountry.get(r.country) ?? []), r]);
+    }
     const week = Math.floor(now.getTime() / (7 * DAY));
-    // Evidence from two or more independent sources (the corroboration rule used for every recurring signal).
-    return rows.filter((r) => r.sources >= 2).map((r) => f({ kind: "country_opportunity", summary: `Demand from ${r.country} seen in ${r.n} findings across ${r.sources} sources`, quote: String(r.summary).slice(0, 300), url: "", observedAt: now, products: [], evidenceStrength: Math.min(0.9, 0.5 + r.sources * 0.1), freshHours: 24 * 14, meta: { country: r.country, findingIds: r.ids, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.country}:${week}` }));
+    const out: FindingDraft[] = [];
+    for (const [country, rs] of byCountry) {
+      const sources = new Set(rs.map((r) => String(r.src))).size;
+      // Evidence from two or more independent sources (the corroboration rule used for every recurring signal).
+      if (sources < 2) continue;
+      // The audience is what the findings show: buyers only when every counted finding was classed as a buyer's.
+      const buyerIntent = rs.every((r) => r.intent === "buyer") ? "buyer" : "unknown";
+      const quote = [...rs].sort((a, b) => String(b.summary).localeCompare(String(a.summary)))[0]!.summary;
+      out.push(f({ kind: "country_opportunity", summary: `Demand from ${country} seen in ${rs.length} findings across ${sources} sources`, quote: String(quote).slice(0, 300), url: "", observedAt: now, products: [], evidenceStrength: Math.min(0.9, 0.5 + sources * 0.1), freshHours: 24 * 14, meta: { country, findingIds: rs.map((r) => r.id), buyerIntent }, dedupeKey: `${src.id}:${country}:${week}` }));
+    }
+    return out;
   },
 };
 

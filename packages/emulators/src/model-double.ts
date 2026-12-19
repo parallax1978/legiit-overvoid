@@ -230,6 +230,8 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     if (!/^en-(GB|AU|NZ|IE)$/i.test(i.locale)) return { text: i.text };
     const map: Array<[RegExp, string]> = [[/\boptimiz/gi, "optimis"], [/\borganiz/gi, "organis"], [/\bcolor/gi, "colour"], [/\bcenter\b/g, "centre"], [/\bfavorite/gi, "favourite"], [/\banalyz/gi, "analys"]];
     let t: string = i.text;
+    // Words the caller names with their British forms are applied as given (a model following its glossary).
+    for (const g of (i.glossary ?? []) as Array<{ from: string; to: string }>) map.push([new RegExp(`\\b${g.from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "gi"), g.to]);
     for (const [re, to] of map) t = t.replace(re, (m: string) => (m[0] === m[0]!.toUpperCase() ? to[0]!.toUpperCase() + to.slice(1) : to));
     // Never change URLs.
     const urls = (i.text as string).match(/\bhttps?:\/\/[^\s)]+/g) ?? [];

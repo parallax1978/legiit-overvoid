@@ -97,7 +97,9 @@ async function common(c: pg.PoolClient, start: Date, end: Date) {
   const delivered = await all(c, `select a.channel, a.kind, w.family, a.public_url as url, a.verified_at, w.products from ov.actions a left join ov.work_orders w on w.id = a.work_order_id where a.state in ('verified', 'delivered_not_public') and a.verified_at > $1 and a.verified_at <= $2 order by a.verified_at desc limit 100`, [start, end]);
   const states = await all(c, `select state, count(*)::int n from ov.actions where updated_at > $1 and updated_at <= $2 and state in ('failed', 'unverified', 'delivered_not_public', 'retired', 'expired') group by state`, [start, end]);
   const waiting = await all(c, `select title, count(*)::int n from ov.decision_items where state = 'waiting' group by title`);
-  const awareness = (await one(c, `select count(*)::int n from ov.awareness where verified_at > $1 and verified_at <= $2`, [start, end]))!.n;
+  const aware = await all(c, `select kind, coalesce(locale, 'unknown') as locale, count(*)::int n from ov.awareness where verified_at > $1 and verified_at <= $2 group by 1, 2 order by 1, 2`, [start, end]);
+  const awareness = aware.reduce((s, r) => s + r.n, 0);
+  const tally = (k: "kind" | "locale") => aware.reduce<Record<string, number>>((m, r) => ({ ...m, [r[k]]: (m[r[k]] ?? 0) + r.n }), {});
   const excluded = (await one(c, `select count(*)::int n from ov.outcomes where excluded and occurred_at > $1 and occurred_at <= $2`, [start, end]))!.n;
   const lessons = await all(c, `select status, count(*)::int n from ov.lessons where created_at > $1 and created_at <= $2 group by status`, [start, end]);
   const choices = await all(c, `select key, scope, version, value, status from ov.operating_choices where created_at > $1 and created_at <= $2 and version > 1 order by created_at`, [start, end]);
@@ -110,7 +112,7 @@ async function common(c: pg.PoolClient, start: Date, end: Date) {
     delivered: { count: delivered.length, items: delivered.map((d) => ({ channel: d.channel, kind: d.kind, family: d.family, url: d.url, verifiedAt: d.verified_at, products: d.products })) },
     notDelivered: Object.fromEntries(states.map((s) => [s.state, s.n])),
     visits: await visitsBlock(c, start, end),
-    awareness: { verifiedMentions: awareness, note: "link-free awareness is never counted as visits" },
+    awareness: { verifiedMentions: awareness, byKind: tally("kind"), byLocale: tally("locale"), note: "link-free awareness (our verified link-free posts and placements without a link) is never counted as visits" },
     excludedOutcomes: { count: excluded, note: "seller registrations, recruitment leads, first listings and unclear registrations earn no credit" },
     decisionsWaiting: { count: waiting.reduce((s, w) => s + w.n, 0), byKind: waiting },
     learning: { lessons: Object.fromEntries(lessons.map((l) => [l.status, l.n])), operatingChoicesChanged: choices },
@@ -120,13 +122,13 @@ async function common(c: pg.PoolClient, start: Date, end: Date) {
   };
 }
 
-function summaryText(kind: string, b: Awaited<ReturnType<typeof common>>): string {
+export function summaryText(kind: string, b: Awaited<ReturnType<typeof common>>): string {
   const v = b.visits as any;
   const visits = v.status === "measured" ? Object.entries(v.byDestination as Record<string, any>).map(([g, x]) => `${g}: ${x.new} new / ${x.returning} returning / ${x.unknown} unknown (${x.qualified} qualified)`).join("; ") : "visits unknown (no analytics source)";
   return [
     `${kind === "daily" ? "Daily summary" : "Weekly strategy review"} ${b.period.start.slice(0, 10)} to ${b.period.end.slice(0, 10)}`,
     `Found ${b.discovery.findings} findings; delivered and verified ${b.delivered.count}.`,
-    `Visits: ${visits}. Awareness mentions: ${b.awareness.verifiedMentions}.`,
+    `Visits: ${visits}. Link-free awareness (not visits): ${b.awareness.verifiedMentions}${b.awareness.verifiedMentions ? ` (by locale: ${Object.entries(b.awareness.byLocale).map(([l, n]) => `${l} ${n}`).join(", ")})` : ""}.`,
     `Decisions waiting: ${b.decisionsWaiting.count}.`,
     b.incidents.length ? `Incidents: ${b.incidents.map((i) => `${i.kind}${i.closed_at ? " (closed)" : ""}`).join(", ")}.` : "",
   ].filter(Boolean).join("\n");

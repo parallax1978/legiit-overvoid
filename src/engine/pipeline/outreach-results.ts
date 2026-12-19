@@ -29,6 +29,8 @@ export interface Reading {
   metric: string;
   value: number | null;
   source: string;
+  /** Pages where the placement shows the item without linking to Legiit: link-free awareness. */
+  awareness?: Array<{ url: string; outlet: string }>;
 }
 
 const hostOf = (u: string): string | null => {
@@ -51,14 +53,18 @@ export function distinctiveSentences(body: string | null | undefined): string[] 
 }
 
 /** The pages read that carry the placement; null when none of the pages could be read. */
+function linksLegiit(it: DiscoveryItem): boolean {
+  const links = Array.isArray(it.meta?.links) ? (it.meta!.links as unknown[]).filter((x): x is string => typeof x === "string") : [];
+  return links.some((l) => LEGIIT_HOST.test(hostOf(l) ?? ""));
+}
+
 export function placementPages(items: DiscoveryItem[], urls: string[], item: { title?: string | null; body?: string | null } | null): DiscoveryItem[] | null {
   const read = items.filter((it) => urls.includes(it.url) || urls.includes(String(it.meta?.finalUrl ?? "")));
   if (!read.length) return null;
   const title = norm(String(item?.title ?? ""));
   const sentences = distinctiveSentences(item?.body);
   return read.filter((it) => {
-    const links = Array.isArray(it.meta?.links) ? (it.meta!.links as unknown[]).filter((x): x is string => typeof x === "string") : [];
-    if (links.some((l) => LEGIIT_HOST.test(hostOf(l) ?? ""))) return true;
+    if (linksLegiit(it)) return true;
     const text = norm(it.text);
     return (title.length >= 12 && text.includes(title)) || sentences.some((x) => text.includes(x));
   });
@@ -120,18 +126,20 @@ export async function outreachReadings(ctx: JobCtx, a: { id: string; kind: strin
     const fetch = deps.providers.op("web.page.fetch");
     let value: number | null = null;
     let disclosed: number | null = null;
+    let awareness: Array<{ url: string; outlet: string }> = [];
     if (urls.length && fetch?.adapter.read) {
       ctx.usage.providerCalls++;
       try {
         const r = await fetch.adapter.read(deps.providerCtx, { operation: "web.page.fetch", accountId: null, externalAccountId: null, cursor: {}, params: { urls } });
         const pages = placementPages(r.items as DiscoveryItem[], urls, a.item ?? null);
         value = pages === null ? null : pages.length ? 1 : 0;
+        awareness = (pages ?? []).filter((it) => !linksLegiit(it)).map((it) => ({ url: String(it.meta?.finalUrl ?? it.url), outlet: hostOf(String(it.meta?.finalUrl ?? it.url)) ?? "unknown" }));
         if (declared.has("disclosure_found") && pages?.length) disclosed = pages.some((it) => DISCLOSURE.test(it.text)) ? 1 : 0;
       } catch (e) {
         deps.log("placement_read_failed", { action: a.id, error: (e as Error).message });
       }
     }
-    out.push({ metric: "placement_found", value, source: "web.page.fetch" });
+    out.push({ metric: "placement_found", value, source: "web.page.fetch", ...(awareness.length ? { awareness } : {}) });
     if (declared.has("disclosure_found")) out.push({ metric: "disclosure_found", value: disclosed, source: "web.page.fetch" });
   }
   return out;

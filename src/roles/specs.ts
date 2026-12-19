@@ -7,6 +7,7 @@
  * extraction and classifier roles, whose output is schema data. Roles that could act receive typed fields only.
  */
 import { z } from "zod";
+import { americanSpellings, BRITISH_LOCALES, britishForm } from "../core/spelling";
 import { CTA_TYPES, OBJECTIVES } from "../core/policy/seller-rule";
 
 export type RoleKind = "lead" | "specialist" | "reviewer" | "extractor" | "classifier";
@@ -279,7 +280,9 @@ export const ROLE_SPECS = {
     input: LocalIn, output: LocalOut, validatorsVersion: "localiser/1", timeLimitSeconds: 60, qualityBar: {},
     validate: (o: z.infer<typeof LocalOut>, i: z.infer<typeof LocalIn>) => {
       const urls = (s: string) => (s.match(urlRe) ?? []).sort().join(" ");
-      return urls(o.text) === urls(i.text) ? [] : [{ code: "urls_changed", detail: "localisation changed a URL" }];
+      const out = urls(o.text) === urls(i.text) ? [] : [{ code: "urls_changed", detail: "localisation changed a URL" }];
+      const american = BRITISH_LOCALES.test(i.locale) ? americanSpellings(o.text) : [];
+      return american.length ? [...out, { code: "american_spelling", detail: `${i.locale} copy still spells ${american.map((w) => `${w} (${britishForm(w)})`).join(", ")}` }] : out;
     },
   },
   analyst: {

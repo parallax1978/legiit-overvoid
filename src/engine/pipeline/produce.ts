@@ -24,6 +24,7 @@ import { openSequence } from "./sequences";
 import { draftPaidProposal, paidCapacity, preflightFrom } from "./paid";
 import { complianceFooter, type Requirement, type SenderIdentity } from "../../core/policy/contact-eligibility";
 import { attachMedia, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
+import { americanSpellings, BRITISH_LOCALES, britishForm } from "../../core/spelling";
 import { claimDefects, creativeFields, eventSummary, factStatement, materialFact, offerDefects, offerExpired } from "../../families/claims";
 import { disclosureLine } from "../../families/kit";
 import { BULK_EMAIL_KINDS, chooseRecipients, type RecipientChoice } from "./contacts-sync";
@@ -241,9 +242,16 @@ export const produceHandler: Handler = async (ctx) => {
         if (defects.length >= before) break; // no progress: stop repairing
       }
       // Locale adaptation (for example British spelling for a UK audience), with URL preservation checked.
-      if (wo.meta?.locale && /^en-(GB|AU|NZ|IE)$/i.test(wo.meta.locale)) {
-        const loc = await runRole(deps, "localiser", { text: content.text, locale: wo.meta.locale, glossary: [] }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      // The adaptation is confirmed in code: words still in American spelling get one more pass with their British
+      // forms named; any left after it make a content defect, so the copy is never sent with American spelling.
+      if (wo.meta?.locale && BRITISH_LOCALES.test(wo.meta.locale)) {
+        let loc = await runRole(deps, "localiser", { text: content.text, locale: wo.meta.locale, glossary: [] }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        const left = americanSpellings(loc.output?.text ?? content.text);
+        if (left.length && !loc.defects.some((d) => d.code === "urls_changed")) {
+          loc = await runRole(deps, "localiser", { text: loc.output?.text ?? content.text, locale: wo.meta.locale, glossary: left.map((w) => ({ from: w, to: britishForm(w) })) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        }
         if (!loc.defects.length) content = { ...content, text: loc.output.text };
+        else defects = [...defects, ...loc.defects.map((d) => ({ ...d, code: d.code === "american_spelling" ? "locale_spelling" : `localiser_${d.code}` }))];
       }
       // A follow-up to a pitch proposing Chris keeps that pitch verbatim (rule C: an approved pitch covers its
       // follow-ups only while it is unchanged).

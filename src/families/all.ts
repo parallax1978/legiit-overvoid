@@ -591,8 +591,9 @@ const F21 = fam({
   fromFindings: (ctx, fs) =>
     by(fs, "country_opportunity").map((f) => {
       const locale = LOCALE[String(f.meta?.country)] ?? null;
-      // A localized link-free awareness campaign needs no landing page; it is reported as awareness, not visits.
-      return { ...opportunityFromFinding(ctx, f, { family: "21-international-experiments", origin: "international", linkFree: true, locale, windowHours: 24 * 14, angle: (x) => `For buyers in ${x.meta?.country}: ${x.summary}` }), meta: { country: f.meta?.country, linkFree: true } };
+      // A localized link-free awareness campaign needs no landing page; it is reported as awareness, not visits. Its
+      // angle is what the country's buyers asked for (the signal's representative buyer finding), never seller interest.
+      return { ...opportunityFromFinding(ctx, f, { family: "21-international-experiments", origin: "international", linkFree: true, locale, windowHours: 24 * 14, angle: (x) => `For buyers in ${x.meta?.country}: ${x.quote || x.summary}` }), meta: { country: f.meta?.country, linkFree: true } };
     }),
   plan: (ctx, opp) => planOn(ctx, opp, { channels: SOCIAL, actionKind: "original", metrics: ["engagements", "awareness"], linkFree: true }),
 });

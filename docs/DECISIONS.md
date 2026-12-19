@@ -93,3 +93,26 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
   - A page that cannot be read leaves the status as it is, and the read is retried with job backoff.
 - **Who can set verified.** Only the job role or the superuser can set it. The database trigger on `ov.facts` refuses a dashboard write of any status but unverified, stamps `recordedBy`, `recordedAt` and `valueSince` from the session and clock, and refuses writing over a fact another source owns.
 - **Re-reading is an operating choice.** `facts.reverify_hours` is a labelled assumption of 24 hours, overridable per source host. It changes when re-reads find facts changed.
+
+## D-017 Link-free awareness (OD-06)
+
+- **What counts.** Awareness is our own verified public post that carries no link (kind `own_post`), and a placement that shows our item without linking to Legiit (kind `placement`). Each is recorded once per public URL in `ov.awareness` with the opportunity's scored audience relevance (unknown when none was scored), the work's locale and channel.
+- **Never visits.** Awareness rows never create visits, conversions or learning credit for visits. The daily report and the dashboard show "link-free awareness (not visits)" with its split by kind and by locale; a work order without a locale is shown as "not localized".
+- **Where it is recorded.** The reconciler records an own post when it verifies a link-free original from its signed-out view. Measurement records a placement found by the placement check that has no link to a Legiit host.
+
+## D-018 Spelling for localized work
+
+- **Rule.** Work for a British-English locale (en-GB, en-AU, en-NZ, en-IE) is checked for American forms after the localiser runs (`src/core/spelling.ts`). The list covers the common -ize/-yze stems, -or/-our, -er/-re, catalog, defense, the doubled-l forms and fulfill. URLs are not checked.
+- **Repair, then hold.** When American forms remain, the localiser runs once more with a glossary naming each word and its British form. Anything still American becomes a content defect, so the quality check fails and nothing is sent with American spelling.
+- **Trigger to revisit.** A reviewer edit or a rejection that corrects a spelling the list missed.
+
+## D-019 Bounded country trials (family 21; OD-04, OD-20, OD-22, OD-23)
+
+- **When.** Country demand is an international opportunity only when two or more independent sources show buyers in that country. A finding about selling on Legiit, or one classed as not a buyer, is never demand. The country signal's own conclusions are not counted toward the home market. The audience is buyers only when every counted finding was a buyer's; otherwise it stays unknown.
+- **One trial per country, bounded and labelled.** Legiit has no verified results in a new country, so selection opens one experiment (`ov.experiments`, subject `country:<code>`). It is labelled as an assumption on the experiment and on every work order in it. It is limited to `learning.min_sample` items, the sample its decision needs. More work for that country is held, with the reason, until the decision. Without a recorded minimum sample no trial starts.
+- **Decided by learning on verified outcomes only.** The trial's matured verified outcomes are compared with the same accounts' other verified work on the trial's metric, falling back to the same channels' work (`concludeTrial`, the rule used for operating-choice trials).
+  - Held up: the country scales, and later work is planned like any other.
+  - Fell, or fatigue signals rose: the country does not scale. A new trial may start once the decision expires (the lesson horizon).
+  - Too few verified outcomes by the decision date (the country signal's evidence window): the trial is extended unchanged and still not scaled.
+- **Separation of roles.** The application role may only open a trial; only the learning role decides one. Simulated results never decide a production trial (learnable evidence classes).
+- **Seller rule.** A country item worded to recruit sellers stops at the intake gate, so no trial opens for it.

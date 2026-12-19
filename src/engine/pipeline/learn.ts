@@ -17,6 +17,7 @@ import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull, valueOrNull, writeChoiceVersion } from "../choices";
 import { accrualAgeHours, compareArms, concludeTrial, frequencyStep, guardrailVeto, shouldRollBack } from "../../core/learning";
+import { decideCountryTrials } from "./country-trials";
 import { DIMENSIONS } from "./variants";
 import { USABLE_CAPABILITY } from "./context";
 
@@ -126,7 +127,7 @@ export const learnHandler: Handler = async (ctx) => {
     const visitsAvailable = await visitSourceAvailable(c);
     const evaluateFor = (acct: string, ch: string) => numOrNull(choices, "measurement.evaluate_after_hours", [`account:${acct}`, `channel:${ch}`], now, env);
     const results = await loadResults(c, now, classes, evaluateFor, visitsAvailable);
-    const summary = { results: results.length, lessons: 0, rolledBack: 0, promoted: 0, expired: 0, heldBack: [] as string[], periods: 0, ceilings: 0, trials: [] as Array<{ key: string; scope: string; action: string }>, comparisons: [] as any[] };
+    const summary = { results: results.length, lessons: 0, rolledBack: 0, promoted: 0, expired: 0, heldBack: [] as string[], periods: 0, ceilings: 0, trials: [] as Array<{ key: string; scope: string; action: string }>, countryTrials: [] as Array<{ subject: string; action: string; why: string }>, comparisons: [] as any[] };
 
     const expired = await all(c, `update ov.lessons set status = 'expired' where status = 'active' and expires_at <= $1 returning id`, [now]);
     summary.expired = expired.length;
@@ -158,6 +159,10 @@ export const learnHandler: Handler = async (ctx) => {
             : await writeChoiceVersion(c, { ...common, value: t.value, status: "trial", trial: { ...t.trial, expiresAt: new Date(new Date(t.trial.expiresAt).getTime() + span).toISOString(), extendedAt: now.toISOString() }, method: t.method, rationale: `${t.rationale} Extended: ${verdict.why}.`, uncertainty: t.uncertainty });
       if (w.written) summary.trials.push({ key: t.key, scope: t.scope, action: verdict.action });
     }
+
+    // 0b. Country trials (family 21): each is decided on its own matured verified outcomes against the same accounts'
+    //     other verified work; until then it stays bounded and labelled, and a country scales only on that decision.
+    summary.countryTrials = await decideCountryTrials(c, results, now, HORIZON_DAYS, (r) => GUARDRAILS.reduce((a, k) => a + (typeof r.metrics[k] === "number" ? (r.metrics[k] as number) : 0), 0));
 
     // 1. Variant preferences per account.
     const byAccount = new Map<string, ActionResult[]>();

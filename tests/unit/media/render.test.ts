@@ -50,7 +50,7 @@ describe("image forms", () => {
     expect(r.slides).toHaveLength(1 + DESIGN.bullets.length);
     for (const s of r.slides) expect(imageInfo(s.bytes)).toMatchObject({ width: 1440, height: 1800, contentType: "image/jpeg" });
     expect(r.slides[2]!.imageText).toEqual(expect.arrayContaining([DESIGN.bullets[1], `3/${1 + DESIGN.bullets.length}`]));
-  });
+  }, 30_000); // several full-size JPEG renders: seconds of CPU, more when other suites share the machine
 
   it("renders are byte-stable (PNG and JPEG)", () => {
     for (const id of ["facebook.photo", "instagram.feed_image"] as MediaFormId[]) {

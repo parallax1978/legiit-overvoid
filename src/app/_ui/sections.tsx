@@ -358,7 +358,16 @@ export function Results({ r }: { r: R<typeof read.results> }) {
           <div key={k}>
             <h3>{k === "day" ? "Last 24 hours" : "Last 7 days"}</h3>
             <p>
-              Found {b.discovery.findings} signals · delivered and verified {b.delivered.count} · relevant link-free mentions {b.awareness.verifiedMentions} (awareness, not visits)
+              Found {b.discovery.findings} signals · delivered and verified {b.delivered.count} · link-free awareness {b.awareness.verifiedMentions} (not visits)
+              {b.awareness.verifiedMentions > 0 && (
+                <>
+                  {" "}
+                  · by locale{" "}
+                  {Object.entries(b.awareness.byLocale as Record<string, number>)
+                    .map(([l, n]) => `${l === "unknown" ? "not localized" : l} ${n}`)
+                    .join(", ")}
+                </>
+              )}
             </p>
             <Visits v={b.visits} />
             {b.excludedOutcomes.count > 0 && <p className="muted">{b.excludedOutcomes.count} seller registrations or unclear registrations were excluded and earn no credit.</p>}
@@ -393,6 +402,24 @@ export function Learning({ l, a, now }: { l: R<typeof read.learning>; a: R<typeo
               <li key={n}>
                 {p.family} · {p.name} v{p.version} · {p.status}
                 {p.rolloutShare !== null ? ` · ${pct(p.rolloutShare)} of new work` : ""}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {l.experiments.length > 0 && (
+        <>
+          <h3>Trials</h3>
+          <ul>
+            {l.experiments.map((e) => (
+              <li key={e.id}>
+                {e.hypothesis} ·{" "}
+                {e.state === "running"
+                  ? `running: a labelled assumption, limited to ${e.result?.bound ?? "?"} item(s) until verified results decide it`
+                  : e.state === "decided"
+                    ? `${e.result?.scale ? "scaled" : "not scaled"} on ${e.result?.n ?? 0} verified outcome(s): ${e.result?.why ?? ""}`
+                    : e.state}
+                {e.decisionAt && <span className="muted"> ({e.state === "running" ? "decision due" : "decided"} {when(e.decisionAt, now)})</span>}
               </li>
             ))}
           </ul>

@@ -17,6 +17,7 @@ import { familyById } from "../../families/registry";
 import type { FamilyContext, OpportunityRow, WorkOrderDraft } from "../../families/types";
 import { familyContext } from "./context";
 import { learnableClasses, visitSourceAvailable } from "./learn";
+import { countryTrialGate } from "./country-trials";
 import type { Product } from "../../core/types";
 
 const HOUR = 3600_000;
@@ -77,9 +78,22 @@ export const selectHandler: Handler = async (ctx) => {
     let created = 0;
     for (const id of selected) {
       const o = opps.find((x) => x.id === id)!;
-      const n = await createWorkOrders(c, o, plans.get(id)!, comps.get(id)!.trial, now);
+      let drafts = plans.get(id)!;
+      let trial = comps.get(id)!.trial;
+      // Work for a country with no verified results yet is one bounded, labelled trial; more waits for its decision.
+      const country = await countryTrialGate(c, o, drafts, choices, now, env);
+      if (country.kind === "hold") {
+        const cand = candidates.find((x) => x.id === id)!;
+        await c.query(`update ov.opportunities set next_check_at = $2, decision = $3, updated_at = $4 where id = $1`, [id, new Date(now.getTime() + Math.min(recheck, hoursLeft(cand) * 3600 / 2 || recheck) * 1000), { reason: country.reason, ...(country.pool ? { pool: country.pool } : {}) }, now]);
+        continue;
+      }
+      if (country.kind === "go") {
+        drafts = country.drafts.map((d) => ({ ...d, meta: { ...d.meta, experiment: country.label } }));
+        trial = trial || !country.label.scaled;
+      }
+      const n = await createWorkOrders(c, o, drafts, trial, now);
       created += n;
-      await c.query(`update ov.opportunities set state = $2, decision = $3, updated_at = $4 where id = $1`, [id, n ? "selected" : "scored", { selected: !!n, at: now.toISOString(), overrides: decision.overrides.filter((x) => x.lower === id) }, now]);
+      await c.query(`update ov.opportunities set state = $2, decision = $3, updated_at = $4 where id = $1`, [id, n ? "selected" : "scored", { selected: !!n, at: now.toISOString(), overrides: decision.overrides.filter((x) => x.lower === id), ...(country.kind === "go" ? { experiment: country.label } : {}) }, now]);
     }
     for (const d of decision.declined) {
       const cand = candidates.find((x) => x.id === d.id)!;
