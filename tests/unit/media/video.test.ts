@@ -52,7 +52,8 @@ describe("video helpers (no ffmpeg needed)", () => {
   });
 });
 
-describe.skipIf(!haveFfmpeg)("video jobs with ffmpeg", () => {
+// Encoding is CPU-bound and shares the machine with the other suites, so these jobs get more than the default 5 s.
+describe.skipIf(!haveFfmpeg)("video jobs with ffmpeg", { timeout: 60_000 }, () => {
   let dir: string;
   let source: string;
   beforeAll(() => {

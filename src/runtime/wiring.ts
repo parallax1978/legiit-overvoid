@@ -5,6 +5,7 @@
 import type { Deps, Executor } from "../engine/deps";
 import { productionDeps } from "./production";
 import type { CredentialResolver } from "../connections/types";
+import { connectionsCredentialFactory } from "../connections/runtime";
 
 /** Inside a durable step nothing starts another job: jobs start only from the pulse or the recovery route. */
 export const noNestedStarts: Executor = {
@@ -13,10 +14,12 @@ export const noNestedStarts: Executor = {
   },
 };
 
-let credentialFactory: ((d: Pick<Deps, "db" | "clock">) => CredentialResolver) | null = null;
+type CredentialDeps = Pick<Deps, "db" | "clock" | "env" | "log" | "providerCtx">;
+
+let credentialFactory: ((d: CredentialDeps) => CredentialResolver) | null = null;
 
 /** Connections register their resolver here (src/connections). Until then every credential resolves to null. */
-export function registerCredentialResolver(f: (d: Pick<Deps, "db" | "clock">) => CredentialResolver): void {
+export function registerCredentialResolver(f: (d: CredentialDeps) => CredentialResolver): void {
   credentialFactory = f;
 }
 
@@ -26,3 +29,6 @@ export async function runtime(executor: Executor = noNestedStarts): Promise<Deps
   if (credentialFactory) deps.providerCtx = { ...base.providerCtx, credential: credentialFactory(base) };
   return deps;
 }
+
+// Credentials resolve from the vault-backed connections layer (src/connections).
+registerCredentialResolver(connectionsCredentialFactory);

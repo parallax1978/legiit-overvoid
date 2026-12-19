@@ -76,7 +76,35 @@ export function seedChoices(host: HostFacts, evidenceClass: EvidenceClass, creat
     la("paid.run_days", "global", 14, "days", "A paid test of a proven organic angle needs enough days for delivery to settle and for clicks to reach the learning sample. With no Legiit paid history, two weeks keeps the test bounded and the decision timely. No provider guidance on delivery learning periods has been read for this value yet.", "End date = start + this many days. A longer run needs a new proposal and approval.", "Measured days to reach the learning sample on the account's own campaigns.", "high"),
     la("schedule.cadence_seconds", "source_kind:ai.panel", 604800, "seconds", "Each panel question is a billed search on the answer engine (Anthropic: $10 per 1,000 searches plus tokens; Perplexity: $0.0025 per standard web search; read 2026-12-19). No research on how quickly answer engines' answers change has been read, so the panel starts weekly as a labelled assumption.", "Every source of kind ai.panel asks the whole panel once per interval.", "The retest record: answers unchanged across consecutive runs lengthen the interval; changed citations shorten it.", "high"),
     la("search.compare_period_days", "global", 28, "days", "Search clicks follow a weekly pattern, so a whole number of weeks compares like with like. Search Console reports final data two to three days late (developers.google.com/webmaster-tools/v1/how-tos/all-your-data, read 2026-12-19), so a window shorter than a few weeks is dominated by noise for pages with modest traffic. Four weeks is a starting assumption, not a measured value for Legiit.", "The latest window of this many final days is compared with the window before it, per page, query and country.", "The property's own click volume: the window is shortened when most compared pages reach the learning sample in fewer weeks, and lengthened when they do not.", "high"),
+    ...connectionSeeds(),
     la("paid.max_open_proposals", "global", 5, "proposals", "Until reviewers' decision rate is measured, a short list keeps proposals decidable; duplicates are merged and undecided ones lapse.", "Sized to proposals actually decided per week once measured.", "Measured decision rate.", "high"),
   ];
   return seeds.map((s) => ({ ...s, version: 1, createdAt: now.toISOString(), createdBy, evidenceClass }));
+}
+
+/** Token lifetimes that bound when a person has to reconnect (read 2026-12-19). */
+const TOKEN_LIFETIMES: SourceRef[] = [
+  { url: "https://developers.facebook.com/docs/facebook-login/guides/access-tokens/get-long-lived", title: "Meta: Long-Lived Access Tokens", readAt: READ, applicability: "Meta user tokens last about 60 days and have no refresh API" },
+  { url: "https://developers.facebook.com/documentation/threads/get-started/long-lived-tokens.md", title: "Threads: Long-lived tokens", readAt: READ, applicability: "60-day tokens, renewable once at least 24 hours old" },
+  { url: "https://learn.microsoft.com/en-us/linkedin/shared/authentication/programmatic-refresh-tokens", title: "LinkedIn: Programmatic refresh tokens", readAt: READ, applicability: "60-day access tokens; refresh tokens end 365 days after issue and are not extended" },
+  { url: "https://developers.tiktok.com/docs/en/oauth-get-a-user-access-token", title: "TikTok: Get a user access token", readAt: READ, applicability: "refresh_expires_in on every token response" },
+  { url: "https://developers.pinterest.com/docs/getting-started/set-up-authentication-and-authorization/", title: "Pinterest: Set up authentication and authorization", readAt: READ, applicability: "continuous refresh tokens valid 60 days, renewed by each refresh" },
+];
+
+function connectionSeeds(): Seed[] {
+  return [
+    la("schedule.cadence_seconds", "schedule:connection_watch", 86400, "seconds",
+      "The shortest documented end of a renewable authorization is 60 days (Meta user tokens, Threads tokens, Pinterest refresh tokens); a daily check runs several times inside any warning lead measured in days, and gives a Threads token the 24 hours it must reach before it can be renewed.",
+      "Daily check of every connection's expiry: renew where a renewal extends it, otherwise one exception per connection ahead of the end.",
+      "A connection seen expired before its warning, or a provider documenting a lifetime shorter than a few days.", "low: derived from documented lifetimes", TOKEN_LIFETIMES),
+    la("connections.expiry_warning_hours", "global", 168, "hours",
+      "Reconnecting needs a person to sign in to the provider. With no Legiit data on how quickly someone acts on an exception, a week ahead of the end covers a weekend and a short absence while staying well inside the 60-day lifetimes, so the warning is not raised for most of a token's life.",
+      "An exception opens when a connection's last renewable date is closer than this; connections that renew themselves are renewed first.",
+      "Measured time from the exception to the reconnect: lengthen if reconnects land after the end, shorten if they come within hours.", "high: no first-party data yet", TOKEN_LIFETIMES),
+    la("connections.state_ttl_seconds", "global", 1800, "seconds",
+      "A started sign-in comes back after the person passes the provider's consent screens, a matter of minutes. A short life limits the window in which a leaked state could be presented; 30 minutes equals the shortest authorization-code lifetime among the verified providers (LinkedIn).",
+      "A state older than this is refused and the person starts again.",
+      "Callbacks refused as expired while the person was still on the consent screens.", "medium",
+      [{ url: "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow", title: "LinkedIn: Authorization Code Flow", readAt: READ, applicability: "authorization codes expire after 30 minutes" }]),
+  ];
 }
