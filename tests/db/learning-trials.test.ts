@@ -13,6 +13,7 @@ import { coreHandlers } from "../../src/engine/handlers";
 import { writeChoiceVersion } from "../../src/engine/choices";
 import type { ChoiceKey } from "../../src/core/operating-choices";
 import { familyWorld } from "../families/kit";
+import { loadResults } from "../../src/engine/pipeline/learn";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -300,19 +301,42 @@ describe("newsletter spacing is moved only by the evidence of the account whose 
 });
 
 describe("calibration records each trial for its account, for the recorded trial length", () => {
-  it("a newsletter spacing trial on a segment names the account it is judged on; the length is learning.trial_days", async () => {
+  it("the learning horizon is a recorded operating choice: results are read over twice it, and without one nothing is judged", async () => {
+    await start();
+    const post = (days: number): Item => ({ account: "x-legiit", channel: "x", operation: "x.posts.create", kind: "original", family: "09-organic-social", form: "post", declared: ["engagements"], created: ago(days), readings: { engagements: 5 } });
+    await item(post(25));
+    await item(post(50));
+    const read = (days: number) => h!.deps.db.tx("ov_learning", (c) => loadResults(c, h!.clock.now(), ["simulated"], () => 12, true, days));
+    expect(await read(30)).toHaveLength(2);
+    expect(await read(15)).toHaveLength(1);
+    // The installed horizon (30 days) reads both; a recorded 10-day horizon reads neither.
+    expect((await learn()).results).toBe(2);
+    await choice("learning.horizon_days", "global", 10);
+    expect((await learn()).results).toBe(0);
+    // With no horizon recorded, learning judges nothing rather than fall back on a fixed window.
+    await h!.su(`delete from ov.operating_choices where key = 'learning.horizon_days'`);
+    expect(await learn()).toEqual({ skipped: "no learning horizon is recorded (learning.horizon_days)" });
+  });
+  it("a newsletter spacing trial for a list is the account's own record, judged on that account; the length is learning.trial_days", async () => {
     // The family kit closes this world after the test.
     const w = await familyWorld();
     await w.account("list-legiit", "email", ["getresponse.newsletters.send"]);
+    await w.account("list-other", "email", ["getresponse.newsletters.send"]);
     await w.account("mail-legiit", "outreach", ["gmail.messages.send"]);
-    // The owner records a longer trial length for the list's account; the sending account keeps the installed one.
+    // The owner records a longer trial length for the list's account; the other accounts keep the installed one.
     await w.choice("learning.trial_days", "account:list-legiit", 21);
     await w.run(2);
     const days = (t: { startedAt: string; expiresAt: string }) => (Date.parse(t.expiresAt) - Date.parse(t.startedAt)) / DAY;
-    const [spacing] = await w.q(`select status, trial from ov.operating_choices where key = 'newsletter.min_days_between_issues' and scope = 'segment:all' and superseded_at is null`);
+    const spacingOf = (scope: string) => w.q(`select status, trial from ov.operating_choices where key = 'newsletter.min_days_between_issues' and scope = $1 and superseded_at is null`, [scope]).then((r) => r[0]);
+    const spacing = await spacingOf("account:list-legiit");
     expect(spacing).toMatchObject({ status: "trial", trial: { accountId: "list-legiit", bound: expect.stringContaining("for 21 days") } });
     expect(days(spacing.trial)).toBe(21);
     const [installed] = await w.q(`select value from ov.operating_choices where key = 'learning.trial_days' and scope = 'global' and superseded_at is null`);
+    // Each account's whole list has its own spacing: one account's record never governs another account's list.
+    const other = await spacingOf("account:list-other");
+    expect(other).toMatchObject({ status: "trial", trial: { accountId: "list-other" } });
+    expect(days(other.trial)).toBe(Number(installed.value));
+    expect(await spacingOf("segment:all")).toBeUndefined();
     for (const key of ["outreach.max_new_per_day", "outreach.follow_up_max", "outreach.follow_up_gap_days"]) {
       const [rec] = await w.q(`select status, trial from ov.operating_choices where key = $1 and scope = 'account:mail-legiit' and superseded_at is null`, [key]);
       expect(rec, key).toMatchObject({ status: "trial", trial: { accountId: "mail-legiit" } });

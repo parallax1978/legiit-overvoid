@@ -41,6 +41,8 @@ Follow **docs/OWNER-CONNECTIONS.md → Minimum launch set**. In short:
 
 After step 4 nothing else is needed. The first eligible original work goes out on that account at a time its own data supports, and **Status → Stages** shows each stage as it is reached.
 
+A successful install is not activation. **Status → Stages** shows *Installed* separately from *Activated*, which needs a grant, a passing check of a granted operation on that same account, and a model certified for that activity. *Unattended operation verified* needs two separate scheduled cycles that did work, plus a recovered missed run or a confirmed alert; the deploy command's own manual pulse does not count. Each stage shows whether its evidence is simulated, sandbox or live, and the current health of the scheduler and monitor is shown apart from this history. Improvement is claimed only from a measured comparison, with its metric, baseline, direction and size.
+
 ## Signing in
 
 - Open `<OV_PUBLIC_URL>/sign-in`, enter your address and follow the emailed link. Only addresses invited in Overvoid are sent a link.
@@ -93,14 +95,16 @@ Only the owner switches reviews A and B, decides rule C, edits priorities and op
 Under **Decisions waiting**:
 
 - **Approve** or **Reject** each item. The buttons name the requirements you can decide (for example "Approve review A"); a requirement you have no authority for stays open in the same entry, with no second request.
-- **Rule C:** Chris can tick several pitches and **Approve selected pitches**, approving each exact pitch with its named recipients. A changed pitch or an added recipient comes back for a fresh approval. Nothing ever commits him to attend.
+- **Rule C:** Chris can tick several pitches and **Approve selected pitches**. Each is shown whole, with its subject line, the account it is sent from and each named recipient, and he approves each exact pitch with those recipients. A follow-up that only reminds an approved recipient of the unchanged pitch goes on its own. A changed pitch, a new offer added above the quoted pitch or in the subject (for example a series instead of one interview), or an added recipient comes back for a fresh approval, also at a retry. Nothing ever commits him to attend.
+- **Requested items:** when someone asks for an article, quote or kit, the reviewer sees the item itself, exactly as it will be sent. A reply that says the item is attached while the item is missing is never sent and never counts as delivered.
 - **An approval covers exactly what was shown.** If the text, an attachment, a recipient, the live page or the approver's role changes before sending, the approval is void and the item returns once with the current version.
 - An item nobody decides expires after the recorded period and is not requested again. Nothing else waits for it.
 
 ## Paid campaigns and purchases
 
 1. Overvoid drafts proposals from proven organic angles. A proposal without evidence for its amount appears under **Paid proposals that need values**: a purchase approver states the amount, currency, locations and run length, and a fixed version is built.
-2. The version appears under **Decisions waiting** with the exact campaign, account, targeting, creative, schedule and maximum total cost. Approve it after the second sign-in step. Any edit makes a new version and voids the approval.
+2. The version appears under **Decisions waiting** with every term it binds: the fixed version, ad account, every creative variant, destination, targeting, placements, bidding, start and end dates, currency, the platform cap, the reserve and the maximum total including charges. Approve it after the second sign-in step. The approval names the exact terms you were shown, so any edit makes a new version and needs a fresh approval.
+   - **Charges billed on top.** Ad platforms can add tax or fees on top of the spend they cap. Before the first purchase on an ad account, record that account's share of charges on top (`paid.charges_on_top` for `account:<id>`, with the billing evidence it comes from: an invoice or the platform's billing settings). Without it Overvoid cannot guarantee the maximum, so the proposal waits unexecuted and says why. With it, the platform cap is set so that the cap plus the worst-case charges fit inside the approved maximum, and this is checked again at launch and at every retry.
 3. On approval it launches once, paused, with a platform-enforced total and end date, and is enabled after the settings are read back. It then appears under **Costs → Approved purchases and managed campaigns** with its approved maximum, platform cap and spend.
 4. Overvoid may only pause or reduce campaigns it manages. A restart, extension, increase or reallocation needs a new proposal and a fresh approval.
 
@@ -125,7 +129,7 @@ Controls → **Reviews** → **Turn off** or **Turn on**, each on its own.
 
 - **Direction** (instruction editors and Chris): Direction and shared instructions → **Record direction**, for example "Focus on Command Center buyers in the UK this month." It steers selection inside the owner decisions and can be withdrawn.
 - **Shared instructions** steer writing and selection for named families, roles or channels; the section shows which playbooks each one affects.
-- **Lists discovery reads** (communities, prospects and similar) are edited in the same section and take effect at the next pulse.
+- **Lists discovery reads** (communities, prospects and similar) are edited in the same section and take effect at the next pulse. They are optional direction: discovery also finds new prospect, podcast and speaking pages by itself from the sources already connected (for example pages an answer engine cites for a buyer question, and pages that invite guests or speakers), de-duplicates them and reads a bounded number per run. Where a source needs a connection, docs/OWNER-CONNECTIONS.md says which.
 - **Priorities** (Chris only): Controls → **Priorities** → change a product's class, the cut-offs or the weights, give the reason → **Save as a new version**. The marketplace and Command Center are primary and Legiit Leads a distant third unless Chris changes it. Learning never changes priorities.
 - **Operating choices** (Chris only): What it learned → **Operating choices and their basis**. Every frequency, volume, cooldown, timing, threshold and period the senders and schedulers read has a recorded source, date, rationale and change trigger; a value with no recorded basis is refused. Starting values with no first-party data say so: they are marked as labelled assumptions or limited trials. The learning loop's own comparison windows (7 days), trial length (14 days) and horizon (30 days) are still fixed in code.
 - **Facts and events:** **Record a claim** with its source so it can be used in copy; **Record an event** so invitations and reminders can go out. Overvoid never invents either.
@@ -140,7 +144,7 @@ Controls → **Reviews** → **Turn off** or **Turn on**, each on its own.
 | One purchase | Costs → **Revoke approval** or **Revoke approval and stop** | As described above |
 | One job class isolated for unusual usage | It isolates itself and sends one exception; Status → **Release** when it is understood | Other classes keep running |
 
-A pause never undoes something already published, and recovery never lifts a deliberate pause. A running ad campaign that has not been revoked keeps running inside its approved total and end date while Overvoid is paused.
+A pause never undoes something already published, and recovery never lifts a deliberate pause. **A pause does not stop ads already running.** An approved campaign that has not been revoked keeps spending inside its approved total and end date while Overvoid is paused. The **Pause everything** control and **Status** both say so and list the running campaigns; to stop one, use **Revoke approval and stop** under Costs.
 
 ## Monitor usage and costs
 

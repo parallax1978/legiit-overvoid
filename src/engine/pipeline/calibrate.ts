@@ -12,6 +12,7 @@
  * Runs under the learning role, the only role that writes operating choices. Source scheduling (reactivating a
  * source once its cadence exists) is done under the application role.
  */
+import { spacingScope } from "./newsletter-spacing";
 import { syncSources } from "./sources-sync";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
@@ -108,12 +109,15 @@ export const calibrateHandler: Handler = async (ctx) => {
   const writes = specs.filter((s) => !s.spec.isRead);
   const historyOp = specs.find((s) => s.spec.isRead && s.spec.readKind === "history");
 
-  // The account's own history, where a history read is granted.
+  // How far back the account's own history is read: the recorded learning horizon (learning.horizon_days, OD-20). Its
+  // established rate is read over the horizon; spacing and active hours over twice it. Without one, no history is read
+  // and only values that need none (labelled first trials) are written.
+  const horizonDays = await ctx.tx("ov_learning", async (c) => numOrNull(await loadChoices(c), "learning.horizon_days", [`account:${accountId}`], now, env));
   let history: DiscoveryItem[] = [];
-  if (historyOp?.adapter.read) {
+  if (historyOp?.adapter.read && horizonDays !== null) {
     ctx.usage.providerCalls++;
     try {
-      const r = await historyOp.adapter.read(deps.providerCtx, { operation: historyOp.spec.id, accountId, externalAccountId: acct.external_id, cursor: {}, params: { since: new Date(now.getTime() - 60 * DAY).toISOString() } });
+      const r = await historyOp.adapter.read(deps.providerCtx, { operation: historyOp.spec.id, accountId, externalAccountId: acct.external_id, cursor: {}, params: { since: new Date(now.getTime() - 2 * horizonDays * DAY).toISOString() } });
       history = r.items as DiscoveryItem[];
     } catch (e) {
       deps.log("calibrate_history_failed", { accountId, error: (e as Error).message });
@@ -145,16 +149,18 @@ export const calibrateHandler: Handler = async (ctx) => {
     };
     const scope = `account:${accountId}`;
     const posts = history.filter((h) => h.kind === "post" || h.kind === "video" || h.kind === "message" || h.kind === "campaign");
-    const last30 = posts.filter((p) => now.getTime() - new Date(p.observedAt).getTime() <= 30 * DAY);
-    const spanDays = last30.length ? (now.getTime() - Math.min(...last30.map((p) => new Date(p.observedAt).getTime()))) / DAY : 0;
-    const histBasis = (summary: string, n: number) => ({ providerRequirements: [], firstParty: [{ metric: "own published items", window: "last 30 days", n, summary }] });
+    // History is read only with a recorded horizon, so `horizon` is set whenever there is any.
+    const horizon = horizonDays ?? 0;
+    const recent = posts.filter((p) => now.getTime() - new Date(p.observedAt).getTime() <= horizon * DAY);
+    const spanDays = recent.length ? (now.getTime() - Math.min(...recent.map((p) => new Date(p.observedAt).getTime()))) / DAY : 0;
+    const histBasis = (summary: string, n: number) => ({ providerRequirements: [], firstParty: [{ metric: "own published items", window: `last ${horizon} days (learning.horizon_days)`, n, summary }] });
 
     const posting = writes.find((w) => w.spec.actionKinds.includes("original"));
     if (posting && needs(choices, "posting.max_per_day", scope, now)) {
       const providerMax = posting.spec.limits?.perDay ?? null;
-      if (last30.length && trialDays !== null && spanDays >= trialDays) {
-        const perDay = Math.max(1, Math.ceil(last30.length / Math.min(30, spanDays)));
-        await write("posting.max_per_day", scope, providerMax ? Math.min(providerMax, perDay) : perDay, "posts per day (ceiling)", "trial", histBasis(`the account published ${last30.length} items over ${spanDays.toFixed(0)} days`, last30.length), "The account's own established daily rate, as a ceiling, inside the provider limit.", "Learning raises it one step when qualifying work is held back and results hold; lowers it on fatigue.", "Starting from what this audience already receives avoids a sudden change in volume while results are measured.", "medium: past rate, not yet tested higher or lower");
+      if (recent.length && trialDays !== null && spanDays >= trialDays) {
+        const perDay = Math.max(1, Math.ceil(recent.length / Math.min(horizon, spanDays)));
+        await write("posting.max_per_day", scope, providerMax ? Math.min(providerMax, perDay) : perDay, "posts per day (ceiling)", "trial", histBasis(`the account published ${recent.length} items over ${spanDays.toFixed(0)} days`, recent.length), "The account's own established daily rate, as a ceiling, inside the provider limit.", "Learning raises it one step when qualifying work is held back and results hold; lowers it on fatigue.", "Starting from what this audience already receives avoids a sudden change in volume while results are measured.", "medium: past rate, not yet tested higher or lower");
       } else if (minSample !== null && trialDays !== null) {
         const perDay = Math.ceil((2 * minSample) / trialDays);
         const value = providerMax ? Math.min(providerMax, perDay) : perDay;
@@ -163,7 +169,7 @@ export const calibrateHandler: Handler = async (ctx) => {
     }
     const ceiling = valueOrNull<number>(await loadChoices(c), "posting.max_per_day", [scope], now, env);
     if (posting && ceiling && needs(choices, "posting.min_gap_minutes", scope, now)) {
-      const times = last30.map((p) => new Date(p.observedAt).getTime()).sort((a, b) => a - b);
+      const times = recent.map((p) => new Date(p.observedAt).getTime()).sort((a, b) => a - b);
       const gaps = times.slice(1).map((t, i) => (t - times[i]!) / 60_000);
       if (gaps.length >= 5) {
         const g = Math.round(median(gaps)! / 2);
@@ -186,12 +192,12 @@ export const calibrateHandler: Handler = async (ctx) => {
     }
     const outreach = writes.find((w) => w.spec.actionKinds.includes("cold_outreach"));
     if (outreach && needs(choices, "outreach.max_new_per_day", scope, now)) {
-      const sends = history.filter((h) => h.kind === "message" && now.getTime() - new Date(h.observedAt).getTime() <= 30 * DAY);
+      const sends = history.filter((h) => h.kind === "message" && now.getTime() - new Date(h.observedAt).getTime() <= horizon * DAY);
       const providerMax = outreach.spec.limits?.perDay ?? null;
       // The sending history counts once it holds at least as many messages as a trial has days.
       if (trialDays !== null && sends.length >= trialDays) {
-        const perDay = Math.max(1, Math.ceil(sends.length / 30));
-        await write("outreach.max_new_per_day", scope, providerMax ? Math.min(providerMax, perDay) : perDay, "new contacts per day", "trial", histBasis(`the sending account sent ${sends.length} messages in 30 days`, sends.length), "The sending account's established daily volume, inside the provider limit.", "Bounce, complaint or reply rates; a provider warning.", "Keeps volume where the account's reputation was built.", "medium");
+        const perDay = Math.max(1, Math.ceil(sends.length / horizon));
+        await write("outreach.max_new_per_day", scope, providerMax ? Math.min(providerMax, perDay) : perDay, "new contacts per day", "trial", histBasis(`the sending account sent ${sends.length} messages in ${horizon} days`, sends.length), "The sending account's established daily volume, inside the provider limit.", "Bounce, complaint or reply rates; a provider warning.", "Keeps volume where the account's reputation was built.", "medium");
       } else {
         const value = Math.min(providerMax ?? 10, 10);
         await write("outreach.max_new_per_day", scope, value, "new contacts per day", "trial", { providerRequirements: capOnly(outreach.spec), firstParty: [] }, "A small first batch so bounce, complaint and reply rates become readable within the trial before volume rises.", "Raised only on verified deliverability and replies; lowered on bounces or complaints.", `Labelled assumption: no sending history, and no source gives a starting volume for this account; ${value} a day is a judgement, capped by the provider's own limit (the only part the cited page supports), run as a limited trial.`, "high: no first-party data; the value is not from research");
@@ -204,7 +210,8 @@ export const calibrateHandler: Handler = async (ctx) => {
     if (newsletter) {
       const segments = await all(c, `select id from ov.audiences where account_id = $1`, [accountId]).catch(() => [] as any[]);
       for (const seg of [{ id: "all" }, ...segments]) {
-        const s = `segment:${seg.id}`;
+        // The whole list is this account's own list: its spacing is the account's record, not one shared by accounts.
+        const s = spacingScope(accountId, seg.id);
         if (!needs(choices, "newsletter.min_days_between_issues", s, now)) continue;
         const campaigns = history.filter((h) => h.kind === "campaign" && (seg.id === "all" || h.meta?.segment === seg.id)).map((h) => new Date(h.observedAt).getTime()).sort((a, b) => a - b);
         const gaps = campaigns.slice(1).map((t, i) => (t - campaigns[i]!) / DAY);

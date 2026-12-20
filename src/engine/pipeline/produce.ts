@@ -5,6 +5,7 @@
  * Replies and changes to published content are created like any other action and are held at dispatch by the
  * policy engine (reviews A and B, rule C, purchases). Nothing here can release a hold.
  */
+import { spacingScopes } from "./newsletter-spacing";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
@@ -546,7 +547,7 @@ function requiredChoicesFor(wo: any): Array<{ key: string; scopes: string[] }> {
   const req: Array<{ key: string; scopes: string[] }> = [{ key: "measurement.evaluate_after_hours", scopes: [`channel:${wo.channel}`, ...acct] }];
   if (wo.action_kind === "original") req.push({ key: "posting.max_per_day", scopes: acct });
   if (wo.action_kind === "cold_outreach" || wo.action_kind === "follow_up") req.push({ key: "outreach.max_new_per_day", scopes: acct });
-  if (wo.action_kind === "newsletter" || wo.action_kind === "return_campaign") req.push({ key: "newsletter.min_days_between_issues", scopes: [`segment:${wo.audience?.segment ?? "all"}`, ...acct] });
+  if ((wo.action_kind === "newsletter" || wo.action_kind === "return_campaign") && wo.account_id) req.push({ key: "newsletter.min_days_between_issues", scopes: spacingScopes(wo.account_id, wo.audience?.segment) });
   return req;
 }
 

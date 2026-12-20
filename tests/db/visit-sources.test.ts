@@ -173,7 +173,7 @@ async function managedCampaign(launch: string, spendMinor: number): Promise<stri
 }
 
 const summary = (start: Date) => h!.deps.db.tx("ov_app", (c) => periodSummary(c, start, h!.clock.now()));
-const results = (classes = ["simulated"]) => h!.deps.db.tx("ov_learning", (c) => loadResults(c, h!.clock.now(), classes, () => 12, true));
+const results = (classes = ["simulated"]) => h!.deps.db.tx("ov_learning", (c) => loadResults(c, h!.clock.now(), classes, () => 12, true, 30));
 
 describe("visit sources: one real visit counts once", () => {
   it("a visit the tag and GA4 both report counts once in the report, the paid cost and learning; each source's total stays; replays change nothing", async () => {
@@ -365,7 +365,7 @@ describe("visit sources: the link-free variant through production", () => {
     await w.h.su(`insert into ov.jobs (key, class, payload, due_at) values ('visits:linkfree', 'visits_collect', '{}', $1)`, [w.h.clock.now()]);
     await w.run(14);
 
-    const rs = await w.h.deps.db.tx("ov_learning", (c) => loadResults(c, w.h.clock.now(), ["simulated"], () => 12, true));
+    const rs = await w.h.deps.db.tx("ov_learning", (c) => loadResults(c, w.h.clock.now(), ["simulated"], () => 12, true, 30));
     expect(rs.find((r) => r.actionId === x.id)!.metrics.qualified_visits).toBe(2);
     // The Threads post could bring no attributable visit: unknown, not zero.
     expect(rs.find((r) => r.actionId === threads.id)!.metrics.qualified_visits).toBeUndefined();

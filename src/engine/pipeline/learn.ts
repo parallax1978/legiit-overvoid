@@ -25,6 +25,7 @@
  * Trial lengths and frequency comparison windows are recorded operating choices (learning.trial_days,
  * learning.compare_window_days), never constants here.
  */
+import { spacingScope, spacingScopes } from "./newsletter-spacing";
 import type pg from "pg";
 import type { Handler } from "../runner";
 import { envClass } from "../deps";
@@ -42,9 +43,6 @@ import { siteCoverage, siteOf, trackedPaths } from "../../measurement/visit-sour
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
-/** How far back comparisons look, and how long a lesson stands before it must be re-validated: the 30-day horizon of
- * the rolling calendar, so every lesson is rechecked inside the period it shapes. */
-const HORIZON_DAYS = 30;
 const GUARDRAILS = ["complaints", "unsubscribes", "hides", "negative_feedback", "unfollows", "bounces"];
 /** Metrics that need a website-visit source. */
 const VISIT_METRICS = new Set(["qualified_visits", "qualified_visits_new", "qualified_visits_returning", "qualified_visits_unknown", "visits", "registrations"]);
@@ -83,7 +81,7 @@ export async function visitSourceAvailable(c: pg.PoolClient): Promise<boolean> {
  * destination the delivered content left out cannot. They count each real visit once (counted visits only) and read
  * unknown while a site the work links to is not measured by any source.
  */
-export async function loadResults(c: pg.PoolClient, now: Date, classes: string[], evaluateFor: (accountId: string, channel: string) => number | null, visitsAvailable: boolean): Promise<ActionResult[]> {
+export async function loadResults(c: pg.PoolClient, now: Date, classes: string[], evaluateFor: (accountId: string, channel: string) => number | null, visitsAvailable: boolean, horizonDays: number): Promise<ActionResult[]> {
   const rows = await all(
     c,
     `select a.id, a.account_id, a.channel, a.kind, a.payload->>'segment' as segment, a.verified_at, w.id as work_order_id, w.family, w.variant, w.measurement, w.products, w.destination_url,
@@ -94,7 +92,7 @@ export async function loadResults(c: pg.PoolClient, now: Date, classes: string[]
             exists (select 1 from ov.visits v where v.action_id = a.id) as visited
        from ov.actions a join ov.work_orders w on w.id = a.work_order_id
       where a.state = 'verified' and a.evidence_class = any($1) and a.verified_at > $2 and a.kind in ('original', 'newsletter', 'return_campaign', 'cold_outreach', 'follow_up')`,
-    [classes, new Date(now.getTime() - HORIZON_DAYS * 2 * DAY)],
+    [classes, new Date(now.getTime() - horizonDays * 2 * DAY)],
   );
   const out: ActionResult[] = [];
   for (const r of rows) {
@@ -271,7 +269,7 @@ export const READ_BY: Partial<Record<ChoiceKey, { kinds: ReadonlyArray<string>; 
   "posting.min_gap_minutes": { kinds: ["original"], scopes: accountThenChannel },
   "timing.active_hours_utc": { kinds: RESULT_KINDS, scopes: accountThenChannel },
   "timing.quiet_hours_utc": { kinds: RESULT_KINDS, scopes: accountThenChannel },
-  "newsletter.min_days_between_issues": { kinds: ["newsletter", "return_campaign"], scopes: (r) => [`segment:${r.segment ?? "all"}`, `account:${r.accountId}`, "global"] },
+  "newsletter.min_days_between_issues": { kinds: ["newsletter", "return_campaign"], scopes: (r) => [...spacingScopes(r.accountId, r.segment), "global"] },
   "outreach.max_new_per_day": { kinds: ["cold_outreach"], scopes: (r) => [`account:${r.accountId}`, "global"] },
   "outreach.follow_up_max": { kinds: ["follow_up"], scopes: (r) => [`account:${r.accountId}`, "global"] },
   "outreach.follow_up_gap_days": { kinds: ["follow_up"], scopes: (r) => [`account:${r.accountId}`, "global"] },
@@ -383,7 +381,10 @@ export const learnHandler: Handler = async (ctx) => {
     const classes = learnableClasses(env, deps.env.name);
     const visitsAvailable = await visitSourceAvailable(c);
     const evaluateFor = (acct: string, ch: string) => numOrNull(choices, "measurement.evaluate_after_hours", [`account:${acct}`, `channel:${ch}`], now, env);
-    const results = await loadResults(c, now, classes, evaluateFor, visitsAvailable);
+    // The learning horizon is a recorded operating choice (learning.horizon_days, OD-20); without one nothing is judged.
+    const horizon = numOrNull(choices, "learning.horizon_days", [], now, env);
+    if (horizon === null) return { kind: "done", result: { skipped: "no learning horizon is recorded (learning.horizon_days)" } };
+    const results = await loadResults(c, now, classes, evaluateFor, visitsAvailable, horizon);
     const summary = { results: results.length, lessons: 0, withdrawn: 0, rolledBack: 0, promoted: 0, expired: 0, heldBack: [] as string[], periods: 0, ceilings: 0, trials: [] as Array<{ key: string; scope: string; action: string }>, countryTrials: [] as Array<{ subject: string; action: string; why: string }>, comparisons: [] as any[] };
 
     const expired = await all(c, `update ov.lessons set status = 'expired' where status = 'active' and expires_at <= $1 returning id`, [now]);
@@ -440,7 +441,7 @@ export const learnHandler: Handler = async (ctx) => {
 
     // 0b. Country trials (family 21): each is decided on its own matured verified outcomes against the same accounts'
     //     other verified work; until then it stays bounded and labelled, and a country scales only on that decision.
-    summary.countryTrials = await decideCountryTrials(c, results, now, HORIZON_DAYS, (r) => fatigueOf({ ...r, kind: "original" } as ActionResult));
+    summary.countryTrials = await decideCountryTrials(c, results, now, horizon, (r) => fatigueOf({ ...r, kind: "original" } as ActionResult));
 
     // 1. Rollout and automatic rollback of active lessons, judged on the work that applied them against the arm they
     //    replaced (audience-fit lessons are judged afresh in 2b instead: no work applies them). The reference is the
@@ -537,7 +538,7 @@ export const learnHandler: Handler = async (ctx) => {
             scope,
             `On ${group[0]!.channel} (${acct}), ${dim} = ${cmp.winner.arm} beat ${cmp.loser.arm} on ${metric}: ${cmp.winner.mean.toFixed(2)} vs ${cmp.loser.mean.toFixed(2)} per item, week by week (n=${cmp.winner.n}/${cmp.loser.n}, z=${cmp.z.toFixed(2)}).`,
             { arms: cmp.arms, z: cmp.z, liftShare: cmp.liftShare, actions: group.length, guardrail: veto.detail, judged: verdict.trace },
-            new Date(now.getTime() + HORIZON_DAYS * DAY), dim, { arm }, metric,
+            new Date(now.getTime() + horizon * DAY), dim, { arm }, metric,
             { winner: cmp.winner, loser: cmp.loser, rolloutShare: Math.min(1, rollout) }, evidenceClass,
             { metric, belowArm: cmp.loser.arm, belowMean: cmp.loser.mean }, pv!.id, now,
           ],
@@ -587,7 +588,7 @@ export const learnHandler: Handler = async (ctx) => {
             scope,
             `On ${group[0]!.channel} (${acct}), work for ${product} drew ${p.mean.toFixed(2)} ${metric} per item against ${o.mean.toFixed(2)} for its other work of the same or a higher priority, like for like on the account's variant arms (n=${p.n}/${o.n}, z=${cmp.z.toFixed(2)}): a poor audience fit for ${product} there.`,
             { arms: cmp.arms, z: cmp.z, actions: measured.length, comparedWith: "work of the same or a higher priority class, within the same variant arms" },
-            new Date(now.getTime() + HORIZON_DAYS * DAY), dim, { arm: false, product }, metric,
+            new Date(now.getTime() + horizon * DAY), dim, { arm: false, product }, metric,
             { product: p, other: o }, classes[0]!, { metric, reopenAfter: "expiry or results no longer below other work" }, now,
           ],
         );
@@ -608,7 +609,7 @@ export const learnHandler: Handler = async (ctx) => {
       if (cur !== null && Math.abs(cur - rounded) / cur < 0.25) continue; // within a quarter: no change
       const w = await writeChoiceVersion(c, {
         key: "measurement.evaluate_after_hours", scope: `account:${p.account_id}`, value: rounded, unit: "hours", status: "verified",
-        basis: { providerRequirements: [], research: [], firstParty: [{ metric: "primary declared metric accrual", window: `last ${HORIZON_DAYS * 2} days`, n: new Set(series.map((s) => s.actionId)).size, summary: `median item reaches 90% of its latest reading by ${rounded}h` }] },
+        basis: { providerRequirements: [], research: [], firstParty: [{ metric: "primary declared metric accrual", window: `last ${horizon * 2} days`, n: new Set(series.map((s) => s.actionId)).size, summary: `median item reaches 90% of its latest reading by ${rounded}h` }] },
         method: "Smallest age at which the median item had reached 90% of its latest reading (accrualAgeHours).", changeTrigger: "The accrual curve moves by a quarter or more.",
         rationale: "Evaluating once results have largely arrived avoids judging slow formats early and fast ones late.", uncertainty: "medium: depends on the sample of curves", applicability: `account ${p.account_id} on ${p.channel}`,
         trial: null, evidenceClass: classes[0] as any, createdBy: "learning", now,
@@ -727,10 +728,11 @@ export const learnHandler: Handler = async (ctx) => {
     for (const r of sendersTo.size ? await all(c, `select id, account_id from ov.audiences where id = any($1) and account_id is not null`, [[...sendersTo.keys()]]) : []) segmentOwners.set(r.id, r.account_id);
     for (const [k, issues] of segments) {
       const [acct, segment] = JSON.parse(k) as [string, string];
-      const scope = `segment:${segment}`;
-      const cur = valueOrNull<number>(choices, "newsletter.min_days_between_issues", [scope, `account:${acct}`], now, env);
+      // The whole list is the account's own record; a named segment's record is read first (spacingScopes).
+      const scope = spacingScope(acct, segment);
+      const cur = valueOrNull<number>(choices, "newsletter.min_days_between_issues", spacingScopes(acct, segment), now, env);
       if (cur === null) continue;
-      const named = choices.get<number>("newsletter.min_days_between_issues", scope)?.trial?.accountId ?? segmentOwners.get(segment) ?? null;
+      const named = scope.startsWith("account:") ? acct : (choices.get<number>("newsletter.min_days_between_issues", scope)?.trial?.accountId ?? segmentOwners.get(segment) ?? null);
       const segmentSenders = sendersTo.get(segment)!;
       const owner = named ?? (segmentSenders.size === 1 ? acct : null);
       if (owner !== acct) {

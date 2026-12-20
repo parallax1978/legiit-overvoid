@@ -54,7 +54,8 @@ try {
   const traceByDay = new Map(r.trace.map((t) => [t.day, t]));
   const daily = perDay.map((p) => ({ ...p, cumulative: traceByDay.get(p.day) ?? null }));
   const lessons = await r.query(
-    `select l.scope, l.dimension, l.statement, l.status, l.evidence_class, l.created_at, l.applied_count,
+    `select l.scope, l.dimension, l.statement, l.status, l.evidence_class, l.created_at,
+            (select count(*)::int from ov.lesson_applications la where la.lesson_id = l.id) as applied_count,
             (select min(la.applied_at) from ov.lesson_applications la where la.lesson_id = l.id) as first_used_at
        from ov.lessons l order by l.created_at`,
   );

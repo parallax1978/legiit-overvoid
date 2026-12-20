@@ -166,7 +166,7 @@ describe("family 14: email", () => {
     expect(await until(w, 12, async () => (await w.q(`select 1 from ov.visits where event_id like 'ret-%'`)).length === 3)).toBe(true);
     const wo = await w.h.t.db.tx("ov_web", (c) => read.workOrder(c, retAction.work_order_id), { "ov.actor_user_id": owner.userId, "ov.actor_via": "dashboard" });
     expect(wo!.visits.map((v: any) => [v.visitor_status, v.n]).sort()).toEqual([["new", 1], ["returning", 1], ["unknown", 1]]);
-    const learned = await w.h.t.db.tx("ov_learning", (c) => loadResults(c, w.h.clock.now(), ["simulated"], () => 0, true));
+    const learned = await w.h.t.db.tx("ov_learning", (c) => loadResults(c, w.h.clock.now(), ["simulated"], () => 0, true, 30));
     const mine = learned.find((x) => x.actionId === retAction.id)!;
     expect(mine.declared[0]).toBe("qualified_visits_returning");
     expect([mine.metrics.qualified_visits_new, mine.metrics.qualified_visits_returning, mine.metrics.qualified_visits_unknown]).toEqual([1, 1, 1]);

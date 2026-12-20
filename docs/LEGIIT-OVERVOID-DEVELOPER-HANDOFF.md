@@ -14,8 +14,9 @@ no credential, no customer data and no part of Overvoid's own code beyond the co
 
 > Hi team. Legiit Overvoid is our new internal marketing system: it finds marketing opportunities, publishes on our
 > own channels, measures what works and learns from it, around the clock. It runs on its own hosting and database
-> and never changes legiit.com. It is built and tested, and is being set up on its own isolated hosting; it is
-> designed to run without your help, but two small interfaces and one tag would let it do much more. Everything is in the attached zip: a one-page ticket list (two essential items, the rest optional),
+> and never changes legiit.com. It is built and tested against test doubles, but it is not live yet: it will run on
+> its own isolated hosting once that is set up. It is designed to run without your help, but two small interfaces
+> and one tag would let it do much more. Everything is in the attached zip: a one-page ticket list (two essential items, the rest optional),
 > an OpenAPI 3.1 file and example responses for each interface, a JSON Schema for the tag's events, and a
 > single-file checker you can run against staging (`node overvoid-contract-check.mjs --help`, Node 18+, no installs,
 > GET requests only). Please send tokens and keys to me directly through our password manager, never in Slack or
