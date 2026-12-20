@@ -347,7 +347,7 @@ export async function pauseOrResume(db: Db, s: WebSession, now: Date, input: unk
     scope: `${v.scopeKind}:${v.scopeKind === "org" ? "*" : v.scopeId}`,
     channel: after,
     note: v.paused
-      ? "Queued work at this scope is held at once. Nothing already sent was removed."
+      ? "Queued work at this scope is held at once. Nothing already sent was removed. A pause does not stop approved ads already running on a platform: they keep spending up to their platform cap until their end date. To stop one, a purchase approver or the owner uses Revoke approval and stop on the dashboard."
       : "Held work at this scope becomes eligible again under every other rule. A paid campaign the system paused still needs a fresh approval to restart.",
   });
 }

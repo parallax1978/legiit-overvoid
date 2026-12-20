@@ -52,7 +52,7 @@ export interface DispatchFacts {
   /** Restrictions Chris configured on the account's grant (OD-21), matched against this action's actual content. */
   exclusions?: { hits: ReadonlyArray<{ kind: string; value: string; detail: string }>; invalid: number };
   /** Paid path facts (OD-27): a launch is the current version of an open proposal; a stop names one managed campaign. */
-  paid?: { kind: "launch"; currentVersion: boolean; proposalOpen: boolean; editPending?: boolean } | { kind: "stop"; managed: boolean; sharedBudget: boolean; portfolioBidding: boolean; targetMatches: boolean } | null;
+  paid?: { kind: "launch"; currentVersion: boolean; proposalOpen: boolean; editPending?: boolean; /** Whether the platform cap plus the charges billed on top stays within the approved maximum now. */ guarantee?: { ok: boolean; detail: string } } | { kind: "stop"; managed: boolean; sharedBudget: boolean; portfolioBidding: boolean; targetMatches: boolean } | null;
 }
 
 export type Verdict = "allow" | "hold" | "reject" | "defer" | "block" | "skip" | "refuse";
@@ -108,6 +108,8 @@ export function evaluatePolicy(i: EvaluateInput): PolicyResult {
     const pf = f.paid;
     if (pf?.kind === "launch" && pf.currentVersion && pf.proposalOpen && pf.editPending) deferrals.push({ code: "proposal_edited", detail: "the proposal was edited after this version was built; its new version needs its own approval" });
     else if (!pf || pf.kind !== "launch" || !pf.currentVersion || !pf.proposalOpen) refusals.push({ code: "proposal_version", detail: "a launch must carry the current version of an open proposal; an edited or closed proposal needs a new version and approval" });
+    // A maximum that cannot be guaranteed, charges billed on top included, leaves the purchase unexecuted with the reason.
+    if (pf?.kind === "launch" && pf.guarantee && !pf.guarantee.ok) blocks.push({ code: "maximum_not_guaranteed", detail: pf.guarantee.detail });
   }
   if (a.kind === "paid_pause" || a.kind === "paid_reduce") {
     const pf = f.paid;

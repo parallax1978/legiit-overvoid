@@ -5,6 +5,10 @@
  *   checks and the fresh-context reviewer all apply. It becomes a fixed version: exact campaign, account,
  *   targeting, creative, bidding, currency, schedule with end date and maximum total cost including a declared
  *   reserve, with the real evidence behind it. No simulated forecast is required.
+ * - The maximum total includes what the platform bills on top of ad spend (tax and other charges), from the ads
+ *   account's own billing evidence (`paid.charges_on_top`, never assumed): the reserve holds the worst-case charges on
+ *   the platform-enforced cap, so cap plus charges stays within the maximum. Without that evidence the maximum cannot
+ *   be guaranteed: no version is offered, and a launch already approved stays unexecuted, each with the reason shown.
  * - A version is a `paid_launch` action. The policy engine holds it for its own purchase approval (second sign-in
  *   step); dispatch consumes that approval in the same transaction that records the launch (at most one launch).
  *   Any edit makes a new version, which voids the earlier one and its approval.
@@ -28,11 +32,12 @@ import type { Deps } from "../deps";
 import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull } from "../choices";
+import { NoOperatingChoice, requireChoice } from "../../core/operating-choices";
 import { createAction } from "../outbox";
 import { enqueue, stopMark } from "../jobs";
 import { openException, resolveException } from "../exceptions";
 import { canonicalJson } from "../../core/canonical";
-import { enforcedCap, isSafeReduction } from "../../core/money";
+import { enforcedCap, isSafeReduction, maximumForSpend, shareToPpm, splitMaximum, withinMaximum } from "../../core/money";
 import type { ActionKind, ChannelId, EvidenceClass, SpendEffect } from "../../core/types";
 import { createHash } from "node:crypto";
 import type { FailureInfo } from "../../core/recovery";
@@ -46,6 +51,72 @@ export const LAUNCH_CHANNELS: ReadonlyArray<ChannelId> = ["google_ads", "meta_ad
 
 const DAY = 86400_000;
 const sha = (v: unknown) => createHash("sha256").update(canonicalJson(v)).digest("hex");
+
+const money = (m: number, currency: string) => `${(m / 100).toFixed(2)} ${currency}`;
+
+/** Where the evidence of the charges billed on top of ad spend came from, as recorded with the value. */
+export interface ChargesBasis {
+  key: "paid.charges_on_top";
+  scope: string;
+  version: number;
+  status: string;
+  sources: Array<{ url: string; title: string; readAt: string }>;
+  firstParty: Array<{ metric: string; window: string; summary: string }>;
+}
+export type Charges = { ok: true; share: number; ppm: number; currency: string; basis: ChargesBasis } | { ok: false; reason: string };
+
+/**
+ * What the platform bills on top of ad spend for one ads account, in the currency the campaign is billed in: tax such
+ * as VAT or GST and any other charge added to the ad cost. Only the account's own record counts (its billing country,
+ * tax status and currency decide it), with the evidence it was read from; nothing is assumed when it is missing.
+ */
+export function chargesOnTop(choices: Choices, accountId: string | null, currency: string | null, now: Date, env: Env): Charges {
+  const what = `the tax and other charges billed on top of ad spend for ads account ${accountId ?? "(none)"}${currency ? ` in ${currency}` : ""}`;
+  const cannot = "so a maximum total that includes them cannot be guaranteed";
+  if (!accountId || !currency) return { ok: false, reason: `${what} cannot be established without the account and its currency, ${cannot}` };
+  const scope = `account:${accountId}`;
+  let rec;
+  try {
+    rec = requireChoice<{ share?: unknown; currency?: unknown }>(choices, "paid.charges_on_top", [scope], now, env);
+  } catch (e) {
+    return { ok: false, reason: `${what} are not established (paid.charges_on_top for ${scope}: ${e instanceof NoOperatingChoice ? e.why : "unreadable"}), ${cannot}` };
+  }
+  const v = rec.value ?? {};
+  const ppm = shareToPpm(v.share);
+  if (ppm === null) return { ok: false, reason: `${what} are not established: the record for ${scope} is not a share of ad spend from 0 to below 1, ${cannot}` };
+  if (v.currency !== currency) return { ok: false, reason: `${what} are not established: the record for ${scope} is for ${String(v.currency ?? "no currency")}, not ${currency}, ${cannot}` };
+  const sources = [...(rec.basis?.providerRequirements ?? []), ...(rec.basis?.research ?? [])];
+  const firstParty = rec.basis?.firstParty ?? [];
+  if (!sources.length && !firstParty.length) return { ok: false, reason: `${what} are not established: the record for ${scope} cites no evidence, ${cannot}` };
+  return {
+    ok: true, share: Number(v.share), ppm, currency,
+    basis: { key: "paid.charges_on_top", scope, version: rec.version, status: rec.status, sources: sources.map((x) => ({ url: x.url, title: x.title, readAt: x.readAt })), firstParty: firstParty.map((x) => ({ metric: x.metric, window: x.window, summary: x.summary })) },
+  };
+}
+
+/**
+ * Why a reserve holds no more than the charges: the platform-enforced total is the most the platform charges for ad
+ * spend, as each launch adapter records from the platform's documentation (providers/googleads, providers/metaads).
+ */
+export const NO_FURTHER_RESERVE =
+  "no further reserve: the platform-enforced total is the most the platform charges for ad spend (Google Ads campaign total budget: \"You will never be charged more than your total budget.\"; Meta ad set lifetime budget: \"You won't be charged more than your lifetime budget for your ad set's results unless you change your delivery settings.\")";
+
+/**
+ * At dispatch and at every retry: whether a launch's approved maximum is still guaranteed. The request must carry the
+ * version's own platform cap, and that cap plus the worst-case charges billed on top of it, under the account's charges
+ * evidence as it stands now, must stay within the approved maximum. Otherwise the launch is not executed.
+ */
+export function launchGuarantee(choices: Choices, accountId: string | null, version: { maxTotalMinor: number; reserveMinor: number; currency: string }, request: Record<string, any> | null | undefined, now: Date, env: Env): { ok: boolean; detail: string } {
+  const { maxTotalMinor: max, reserveMinor, currency } = version;
+  const cap = Number(request?.approved?.totalBudgetMinor);
+  const head = `the approved maximum of ${money(max, currency)} cannot be guaranteed`;
+  if (!Number.isInteger(cap) || cap !== max - reserveMinor || Number(request?.approved?.maxTotalMinor) !== max || request?.approved?.currency !== currency) return { ok: false, detail: `${head}: the launch request does not carry this version's platform cap of ${money(max - reserveMinor, currency)}` };
+  const ch = chargesOnTop(choices, accountId, currency, now, env);
+  if (!ch.ok) return { ok: false, detail: `${head}: ${ch.reason}` };
+  const w = withinMaximum(cap, max, ch.ppm);
+  const sum = `platform cap ${money(cap, currency)} + charges billed on top of at most ${money(w.chargesMinor, currency)} (${+(ch.share * 100).toFixed(4)}% recorded for ${ch.basis.scope}) = ${money(w.worstCaseMinor, currency)}`;
+  return w.ok ? { ok: true, detail: `${sum}, within the approved maximum of ${money(max, currency)}` } : { ok: false, detail: `${head}: ${sum}, more than the maximum; a new version with its own approval is needed` };
+}
 
 /** The first registered operation on a channel that carries this kind of action (or serves this kind of read). */
 export function opFor(deps: Pick<Deps, "providers">, channel: string, want: { kind?: ActionKind; readKind?: string }): string | null {
@@ -163,6 +234,7 @@ export async function draftPaidProposal(c: pg.PoolClient, i: PaidDraftInput): Pr
   const runDays = numOrNull(choices, "paid.run_days", scopes, now, env);
   const reserveShare = numOrNull(choices, "paid.reserve_share", scopes, now, env);
   const cpc = minSample !== null && wo.account_id ? await costPerClickEvidence(c, wo.account_id, currency, minSample) : null;
+  const charges = currency ? chargesOnTop(choices, wo.account_id, currency, now, env) : null;
   const locations: string[] | null = wo.meta?.country ? [String(wo.meta.country)] : Array.isArray(wo.meta?.locations) && wo.meta.locations.length ? wo.meta.locations : null;
 
   const startsAt = new Date(Math.max(now.getTime(), i.sendAt.getTime()));
@@ -173,7 +245,7 @@ export async function draftPaidProposal(c: pg.PoolClient, i: PaidDraftInput): Pr
     angle: wo.angle,
     costPerClick: cpc ? { minor: Math.round(cpc.cpcMinor), clicks: cpc.clicks, spendMinor: cpc.spendMinor, campaigns: cpc.campaigns, currency, source: "this ads account's campaigns run by Overvoid (provider-reported spend and clicks)" } : null,
     sample: minSample !== null ? { clicks: minSample, basis: "learning.min_sample: observations a comparison needs before it counts" } : null,
-    reserve: reserveShare !== null ? { share: reserveShare, basis: "paid.reserve_share operating choice" } : { share: 0, basis: "no reserve evidence recorded for this channel: the platform-enforced total equals the approved maximum; any tax the platform bills on top is not included" },
+    reserve: reserveShare !== null ? { share: reserveShare, basis: "paid.reserve_share operating choice" } : { share: 0, basis: NO_FURTHER_RESERVE },
     forecast: "none: no simulated forecast is used",
   };
   const needs: string[] = [];
@@ -181,6 +253,7 @@ export async function draftPaidProposal(c: pg.PoolClient, i: PaidDraftInput): Pr
   if (!currency) needs.push("currency");
   if (!locations) needs.push("locations");
   if (runDays === null) needs.push("schedule");
+  if (charges && !charges.ok) needs.push("charges");
 
   const draft = {
     workOrderId: wo.id, assetVersionId: i.assetVersionId, channel, operation: wo.operation, accountId: wo.account_id, spendEffect: i.spendEffect,
@@ -188,16 +261,18 @@ export async function draftPaidProposal(c: pg.PoolClient, i: PaidDraftInput): Pr
   };
   const p = await one(
     c,
-    `insert into ov.paid_proposals (platform, account_id, state, kind, work_order_id, opportunity_id, dedupe_key, draft, needs, updated_at)
-     values ($1, $2, 'draft', 'campaign', $3, $4, $5, $6, $7, $8) on conflict do nothing returning id`,
-    [channel, wo.account_id, wo.id, wo.opportunity_id, dedupeKey, draft, needs, now],
+    `insert into ov.paid_proposals (platform, account_id, state, kind, work_order_id, opportunity_id, dedupe_key, draft, needs, updated_at, state_reason)
+     values ($1, $2, 'draft', 'campaign', $3, $4, $5, $6, $7, $8, $9) on conflict do nothing returning id`,
+    [channel, wo.account_id, wo.id, wo.opportunity_id, dedupeKey, draft, needs, now, charges && !charges.ok ? charges.reason : null],
   );
   if (!p) return { kind: "merged", into: (await one(c, `select id from ov.paid_proposals where dedupe_key = $1 and state in ('draft', 'waiting', 'approved')`, [dedupeKey]))!.id };
   if (needs.length) return { kind: "needs", proposalId: p.id, needs };
 
-  const reserve = reserveShare ?? 0;
-  const maxTotal = Math.ceil((cpc!.cpcMinor * minSample!) / (1 - reserve));
-  const v = await newVersion(c, p.id, { draft, maxTotalMinor: maxTotal, reserveMinor: Math.floor(maxTotal * reserve), currency: currency!, locations: locations!, runDays: runDays!, now, preflight: i.preflight });
+  const ch = charges as Extract<Charges, { ok: true }>;
+  // The platform cap covers the learning sample at the account's own cost per click; the charges on top of it and any
+  // declared reserve come on top of that, inside the maximum.
+  const maxTotal = maximumForSpend(Math.ceil(cpc!.cpcMinor * minSample!), ch.ppm, reserveShare ?? 0);
+  const v = await newVersion(c, p.id, { draft, maxTotalMinor: maxTotal, charges: ch, reserveShare, currency: currency!, locations: locations!, runDays: runDays!, now, preflight: i.preflight });
   if ("blocked" in v) return { kind: "blocked", proposalId: p.id, reason: v.blocked.message };
   return { kind: "action", proposalId: p.id, versionId: v.versionId, actionId: v.actionId };
 }
@@ -242,22 +317,32 @@ function paidSpec(wo: any, payload: Record<string, any>, o: { locations: string[
  * edit always needs a fresh approval; a launched proposal cannot get a new version (a restart, increase or extension
  * is a new proposal).
  */
-export async function newVersion(c: pg.PoolClient, proposalId: string, v: { draft: any; maxTotalMinor: number; reserveMinor: number; currency: string; locations: string[]; runDays: number; now: Date; preflight: Preflight }): Promise<{ versionId: string; actionId: string } | { blocked: FailureInfo }> {
+export async function newVersion(c: pg.PoolClient, proposalId: string, v: { draft: any; maxTotalMinor: number; charges: Extract<Charges, { ok: true }>; reserveShare: number | null; currency: string; locations: string[]; runDays: number; now: Date; preflight: Preflight }): Promise<{ versionId: string; actionId: string } | { blocked: FailureInfo }> {
   const prop = await one(c, `select * from ov.paid_proposals where id = $1 for update`, [proposalId]);
   if (!prop) throw new Error("no such proposal");
   if (!["draft", "waiting", "approved"].includes(prop.state)) throw new Error(`a ${prop.state} proposal cannot get a new version`);
-  const d = v.draft;
+  // The reserve holds the worst-case charges billed on top of the platform cap, and any further declared reserve.
+  let split: ReturnType<typeof splitMaximum>;
+  try {
+    split = splitMaximum(v.maxTotalMinor, v.charges.ppm, Math.floor(v.maxTotalMinor * (v.reserveShare ?? 0)));
+  } catch (e) {
+    const message = `${(e as Error).message} (${money(v.maxTotalMinor, v.currency)} with ${+(v.charges.share * 100).toFixed(4)}% billed on top)`;
+    await c.query(`update ov.paid_proposals set needs = $2, state_reason = $3, updated_at = $4 where id = $1`, [proposalId, ["amount"], message, v.now]);
+    return { blocked: { class: "content_defect", message } };
+  }
+  const reserveMinor = split.reserveMinor;
+  const d = { ...v.draft, evidence: { ...v.draft.evidence, charges: { share: v.charges.share, currency: v.charges.currency, maxChargesMinor: split.chargesMinor, basis: v.charges.basis }, reserve: { minor: reserveMinor, chargesMinor: split.chargesMinor, furtherMinor: split.extraReserveMinor, share: v.reserveShare ?? 0, basis: v.reserveShare !== null ? "paid.reserve_share operating choice" : NO_FURTHER_RESERVE } } };
   const startsAt = new Date(Math.max(v.now.getTime(), new Date(d.sendAt).getTime()));
   const endsAt = new Date(startsAt.getTime() + v.runDays * DAY);
   const spec = { ...d.spec, targeting: { ...d.spec.targeting, locations: v.locations }, schedule: { startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString() } };
-  const cap = enforcedCap(v.maxTotalMinor, v.reserveMinor);
+  const cap = enforcedCap(v.maxTotalMinor, reserveMinor);
   const n = Number((await one(c, `select coalesce(max(version), 0) + 1 as n from ov.paid_proposal_versions where proposal_id = $1`, [proposalId]))!.n);
   const acct = await one(c, `select meta from ov.accounts where id = $1`, [d.accountId]);
   const request = {
     ...d.payload.request,
     ...platformSettings(d.channel, acct?.meta),
     campaign: spec,
-    approved: { totalBudgetMinor: cap, maxTotalMinor: v.maxTotalMinor, reserveMinor: v.reserveMinor, currency: v.currency, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), sharedBudget: false, portfolioBidding: false, bidding: spec.bidding, placements: spec.placements, locations: spec.targeting.locations },
+    approved: { totalBudgetMinor: cap, maxTotalMinor: v.maxTotalMinor, reserveMinor, currency: v.currency, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), sharedBudget: false, portfolioBidding: false, bidding: spec.bidding, placements: spec.placements, locations: spec.targeting.locations },
   };
   // The platform's own rules, checked on the exact request before anyone is asked to approve it.
   const actionKey = `paid:${proposalId}:v${n}`;
@@ -271,21 +356,21 @@ export async function newVersion(c: pg.PoolClient, proposalId: string, v: { draf
     return { blocked: refused };
   }
   await resolveException(c, "paid_setup", `account:${d.accountId}`, v.now);
-  const hash = sha({ spec, max: v.maxTotalMinor, reserve: v.reserveMinor, currency: v.currency, startsAt, endsAt });
+  const hash = sha({ spec, max: v.maxTotalMinor, reserve: reserveMinor, currency: v.currency, startsAt, endsAt });
   const ver = await one(
     c,
     `insert into ov.paid_proposal_versions (proposal_id, version, spec, max_total_minor, reserve_minor, currency, starts_at, ends_at, evidence, hash, created_at, built_from) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`,
-    [proposalId, n, spec, v.maxTotalMinor, v.reserveMinor, v.currency, startsAt, endsAt, d.evidence, hash, v.now, prop.requested ?? null],
+    [proposalId, n, spec, v.maxTotalMinor, reserveMinor, v.currency, startsAt, endsAt, d.evidence, hash, v.now, prop.requested ?? null],
   );
   // The earlier version's unsent launch is voided: its approval cannot launch the new terms or the old ones.
   await c.query(`update ov.actions set state = 'voided', state_reason = 'superseded by a newer proposal version' where kind = 'paid_launch' and payload->>'proposalId' = $1 and state in ('eligible', 'scheduled', 'deferred', 'pending_review')`, [proposalId]);
-  const money = (m: number) => `${(m / 100).toFixed(2)} ${v.currency}`;
-  const summary = `Paid ${d.channel} campaign, version ${n}: at most ${money(v.maxTotalMinor)} in total (platform-enforced cap ${money(cap)}, reserve ${money(v.reserveMinor)}), ${startsAt.toISOString().slice(0, 10)} to ${endsAt.toISOString().slice(0, 10)}, ${spec.targeting.locations.join(", ")}, to ${spec.destination ?? "no destination"}.`;
+  const m = (x: number) => money(x, v.currency);
+  const summary = `Paid ${d.channel} campaign, version ${n}: at most ${m(v.maxTotalMinor)} in total, charges billed on top included (platform-enforced cap ${m(cap)}, reserve ${m(reserveMinor)} for up to ${m(split.chargesMinor)} of charges at ${+(v.charges.share * 100).toFixed(4)}%), ${startsAt.toISOString().slice(0, 10)} to ${endsAt.toISOString().slice(0, 10)}, ${spec.targeting.locations.join(", ")}, to ${spec.destination ?? "no destination"}.`;
   const payload = {
     ...d.payload,
     proposalId,
     proposalVersionId: ver!.id,
-    proposal: { version: n, summary, spec, maxTotalMinor: v.maxTotalMinor, reserveMinor: v.reserveMinor, enforcedCapMinor: cap, currency: v.currency, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), evidence: d.evidence },
+    proposal: { version: n, summary, spec, maxTotalMinor: v.maxTotalMinor, reserveMinor, enforcedCapMinor: cap, currency: v.currency, startsAt: startsAt.toISOString(), endsAt: endsAt.toISOString(), evidence: d.evidence },
     // The money this action commits, stated exactly (policy: a purchase approval is required whatever else applies).
     financial: { commits: true, description: summary, amountMinor: v.maxTotalMinor, currency: v.currency },
     request,
@@ -326,24 +411,26 @@ export const paidVersionHandler: Handler = async (ctx) => {
     const choices = await loadChoices(c);
     const scopes = [`account:${p.account_id}`, `channel:${p.platform}`, "global"];
     const runDays = Number.isFinite(Number(r.runDays)) && Number(r.runDays) > 0 ? Number(r.runDays) : numOrNull(choices, "paid.run_days", scopes, now, env);
-    const reserveShare = numOrNull(choices, "paid.reserve_share", scopes, now, env) ?? 0;
+    const reserveShare = numOrNull(choices, "paid.reserve_share", scopes, now, env);
     const acct = await one(c, `select meta from ov.accounts where id = $1`, [p.account_id]);
     const currency = (typeof r.currency === "string" && /^[A-Z]{3}$/.test(r.currency) ? r.currency : null) ?? acct?.meta?.currency ?? null;
     const locations: string[] | null = Array.isArray(r.locations) && r.locations.length ? r.locations.map(String) : p.draft?.spec?.targeting?.locations ?? null;
+    const charges = currency ? chargesOnTop(choices, p.account_id, currency, now, env) : null;
     // The amount a person states, else the one the account's own cost-per-click evidence gave (a version rebuilt
     // after an account setting was recorded keeps its evidence-based amount).
-    const evidenced = p.draft?.evidence?.costPerClick && p.draft?.evidence?.sample?.clicks ? Math.ceil((Number(p.draft.evidence.costPerClick.minor) * Number(p.draft.evidence.sample.clicks)) / (1 - reserveShare)) : NaN;
+    const spendNeeded = p.draft?.evidence?.costPerClick && p.draft?.evidence?.sample?.clicks ? Math.ceil(Number(p.draft.evidence.costPerClick.minor) * Number(p.draft.evidence.sample.clicks)) : NaN;
+    const evidenced = charges?.ok && Number.isInteger(spendNeeded) && spendNeeded > 0 ? maximumForSpend(spendNeeded, charges.ppm, reserveShare ?? 0) : NaN;
     const stated = Number(r.amountMinor);
     const amount = Number.isInteger(stated) && stated > 0 ? stated : evidenced;
-    const missing = [!(Number.isInteger(amount) && amount > 0) && "amount", !currency && "currency", !locations && "locations", runDays === null && "schedule"].filter(Boolean) as string[];
+    const missing = [!(Number.isInteger(amount) && amount > 0) && !(charges && !charges.ok && Number.isInteger(spendNeeded)) && "amount", !currency && "currency", !locations && "locations", runDays === null && "schedule", charges && !charges.ok && "charges"].filter(Boolean) as string[];
     if (missing.length) {
-      await c.query(`update ov.paid_proposals set needs = $2, updated_at = $3 where id = $1`, [id, missing, now]);
+      await c.query(`update ov.paid_proposals set needs = $2, state_reason = $4, updated_at = $3 where id = $1`, [id, missing, now, charges && !charges.ok ? charges.reason : null]);
       return { kind: "done", result: { needs: missing } };
     }
     const amountEvidence = amount === stated ? { minor: amount, source: "stated by a person in the dashboard", by: p.requested_by } : { minor: amount, source: "this ads account's cost per click times the learning sample (as drafted)" };
     const draft = { ...p.draft, evidence: { ...p.draft.evidence, amount: amountEvidence } };
     await c.query(`update ov.paid_proposals set draft = $2 where id = $1`, [id, draft]);
-    const v = await newVersion(c, id, { draft, maxTotalMinor: amount, reserveMinor: Math.floor(amount * reserveShare), currency: currency!, locations: locations!, runDays: runDays!, now, preflight: preflightFrom(ctx.deps, now) });
+    const v = await newVersion(c, id, { draft, maxTotalMinor: amount, charges: charges as Extract<Charges, { ok: true }>, reserveShare, currency: currency!, locations: locations!, runDays: runDays!, now, preflight: preflightFrom(ctx.deps, now) });
     if ("blocked" in v) return { kind: "done", result: { blocked: v.blocked.message } };
     return { kind: "done", result: v };
   });
@@ -509,14 +596,19 @@ async function recordPauses(c: pg.PoolClient, now: Date): Promise<number> {
   return r.rowCount ?? 0;
 }
 
-/** Proposal state follows its current version's decision. Undecided ones lapse and are never requested again. */
+/**
+ * Proposal state follows its current version's decision. Undecided ones lapse and are never requested again. A draft
+ * that waited only for the account's charges on top is built once that evidence is recorded (the version still needs
+ * its own purchase approval).
+ */
 async function syncProposalStates(c: pg.PoolClient, now: Date, choices: Choices, env: Env): Promise<{ changed: number; lapsed: number }> {
   let changed = 0;
   let lapsed = 0;
   const rows = await all(
     c,
-    `select p.id, p.state, p.needs, p.updated_at, a.state as action_state, a.state_reason, d.state as item_state
+    `select p.id, p.state, p.needs, p.updated_at, p.account_id, p.requested, acct.meta as account_meta, a.state as action_state, a.state_reason, d.state as item_state
        from ov.paid_proposals p
+       left join ov.accounts acct on acct.id = p.account_id
        left join ov.actions a on a.kind = 'paid_launch' and a.payload->>'proposalVersionId' = p.current_version_id::text
        left join ov.decision_items d on d.id = a.decision_item_id
       where p.kind = 'campaign' and p.state in ('draft', 'waiting', 'approved')`,
@@ -526,10 +618,17 @@ async function syncProposalStates(c: pg.PoolClient, now: Date, choices: Choices,
     let next: string = r.state;
     let why: string | null = null;
     switch (r.action_state ?? null) {
-      case null:
+      case null: {
         // A draft waiting for a person to state an amount lapses like any undecided draft.
         if (r.needs?.length && expiryHours !== null && now.getTime() - new Date(r.updated_at).getTime() > expiryHours * 3600_000) [next, why] = ["lapsed", "no values supplied before it expired; not requested again"];
+        else if (r.needs?.includes("charges")) {
+          const req = r.requested ?? {};
+          const currency = (typeof req.currency === "string" && /^[A-Z]{3}$/.test(req.currency) ? req.currency : null) ?? r.account_meta?.currency ?? null;
+          const ch = chargesOnTop(choices, r.account_id, currency, now, env);
+          if (ch.ok) await enqueue(c, { key: `paid_version:${r.id}:charges:${ch.basis.scope}:v${ch.basis.version}`, class: "paid_version", payload: { proposalId: r.id }, dueAt: now });
+        }
         break;
+      }
       case "pending_review":
         next = "waiting";
         break;
@@ -573,10 +672,12 @@ async function checkCampaign(c: pg.PoolClient, deps: Deps, m: any, items: Array<
   await c.query(`update ov.managed_campaigns set spend_minor = case when $5 then $2 else spend_minor end, spend_reported_at = case when $5 then $3 else spend_reported_at end, last_check = $4 where id = $1`, [m.id, read, readAt, check, newer]);
   if (m.stop_action_id) return { waits: "pause in progress" };
 
-  // Spend past the approved maximum means the platform did not hold the cap: stop and tell a person once.
-  if (spend !== null && m.approved_max_minor !== null && spend > Number(m.approved_max_minor)) {
-    await openException(c, { kind: "paid_cap_drift", scope: `campaign:${m.id}`, summary: `Managed ${m.platform} campaign ${m.external_campaign_id} reports ${spend} minor units spent against an approved maximum of ${m.approved_max_minor}.`, tried: ["read spend"], ifNoAnswer: "The campaign is paused by the system and stays paused until a fresh approval.", smallestFix: "Check the campaign's budget settings on the platform." });
-    return { paused: await pauseCampaign(c, deps, m, `spend ${spend} above the approved maximum ${m.approved_max_minor}`, now) };
+  // Spend past the platform-enforced cap means the platform did not hold it: stop before the charges billed on top
+  // could take the total past the approved maximum, and tell a person once.
+  const capMinor = m.enforced_cap_minor !== null && m.enforced_cap_minor !== undefined ? Number(m.enforced_cap_minor) : m.approved_max_minor !== null ? Number(m.approved_max_minor) : null;
+  if (spend !== null && capMinor !== null && spend > capMinor) {
+    await openException(c, { kind: "paid_cap_drift", scope: `campaign:${m.id}`, summary: `Managed ${m.platform} campaign ${m.external_campaign_id} reports ${spend} minor units spent against a platform-enforced cap of ${capMinor} (approved maximum ${m.approved_max_minor ?? "unknown"} including charges billed on top).`, tried: ["read spend"], ifNoAnswer: "The campaign is paused by the system and stays paused until a fresh approval.", smallestFix: "Check the campaign's budget settings on the platform." });
+    return { paused: await pauseCampaign(c, deps, m, `spend ${spend} above the platform-enforced cap ${capMinor} (approved maximum ${m.approved_max_minor ?? "unknown"})`, now) };
   }
   if (m.ends_at && new Date(m.ends_at).getTime() <= now.getTime()) {
     await c.query(`update ov.managed_campaigns set state = 'ended', state_reason = 'end date reached' where id = $1`, [m.id]);

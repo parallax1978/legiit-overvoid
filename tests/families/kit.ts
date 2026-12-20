@@ -21,8 +21,9 @@ import type { ChoiceKey } from "../../src/core/operating-choices";
 import { ingestFindings } from "../../src/engine/pipeline/discover";
 import { familyById } from "../../src/families/registry";
 import type { FamilyId, FindingDraft } from "../../src/families/types";
-import { resolveSession, type WebSession } from "../../src/web/session";
+import { resolveSession, webTx, type WebSession } from "../../src/web/session";
 import * as write from "../../src/web/dashboard/write";
+import * as read from "../../src/web/dashboard/read";
 import { enqueue, LeaseLost } from "../../src/engine/jobs";
 import { randomBytes } from "node:crypto";
 import { siteAdapter } from "../../src/providers/site";
@@ -228,6 +229,8 @@ export interface FamilyWorld {
   visit(path: string, userAgent?: string): Promise<Response>;
   account(id: string, channel: string, ops: string[], identity?: "legiit" | "chris_personal"): Promise<void>;
   choice(key: ChoiceKey, scope: string, value: unknown): Promise<void>;
+  /** An ads account's billing evidence: the share of ad spend billed on top (tax and other charges), with its source. */
+  charges(accountId: string, share: number, currency?: string): Promise<void>;
   /** A Legiit destination in the directory, and what its rendered check will read (unless `render` is false). */
   destination(d: { url: string; product: string | null; group?: string; cls?: string; status?: string; title?: string; mainOffer?: string; ctas?: Array<{ text: string; href: string }>; navLinks?: Array<{ text: string; href: string }>; finalUrl?: string; redirectChain?: string[]; inventory?: { count: number | null; empty: boolean | null }; soft404?: boolean; loginGated?: boolean; appShellEmpty?: boolean; render?: boolean }): Promise<void>;
   /** What the next rendered check of a destination will read from now on (the page changed on Legiit's side). */
@@ -335,6 +338,17 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
         }),
       );
     },
+    async charges(accountId, share, currency = "USD") {
+      const r = await asInstaller(h, (c) =>
+        writeChoiceVersion(c, {
+          key: "paid.charges_on_top", scope: `account:${accountId}`, value: { share, currency }, unit: "share of ad spend", status: "verified",
+          basis: { providerRequirements: [{ url: "https://ads.example.test/billing/taxes", title: "Ads account billing settings: taxes and fees", readAt: "2026-12-20", applicability: `ads account ${accountId}` }], research: [], firstParty: [] },
+          method: "read from the ads account's billing settings", changeTrigger: "the account's billing country, tax status or currency changes", rationale: "acceptance fixture: what the account is billed on top of ad spend", uncertainty: "fixture", applicability: `ads account ${accountId}`,
+          trial: null, evidenceClass: "simulated", createdBy: "test", now: h.clock.now(),
+        }),
+      );
+      expect(r.errors).toEqual([]);
+    },
     async destination(d) {
       const ctas = d.ctas ?? [{ text: "Hire now", href: d.url }];
       if (d.render !== false) dbl.pages.set(d.url, { finalUrl: d.finalUrl ?? d.url, redirectChain: d.redirectChain ?? [], title: d.title ?? "Hire SEO freelancers", mainOffer: d.mainOffer ?? "SEO services you can order today", primaryCtas: ctas, navLinks: d.navLinks ?? [], inventory: d.inventory ?? { count: 24, empty: false }, soft404: !!d.soft404, loginGated: !!d.loginGated, appShellEmpty: !!d.appShellEmpty });
@@ -396,7 +410,10 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     async decide(itemIds, verdict, role = "reviewer", shown) {
       const s = await w.session(role, role === "purchase_approver");
       const current = Object.fromEntries((await h.su(`select id, current_action_id from ov.decision_items where id = any($1)`, [itemIds])).map((r) => [r.id, r.current_action_id]));
-      return write.decide(h.t.db, s, { itemIds, verdict, shown: shown ?? current }, h.clock.now());
+      // As the dashboard form does: a purchase names the full proposal it displayed.
+      const onScreen = await webTx(h.t.db, s, (c) => read.decisionsWaiting(c, s));
+      const purchase = Object.fromEntries(onScreen.filter((d) => itemIds.includes(d.id) && d.purchase).map((d) => [d.id, d.purchase!.fingerprint]));
+      return write.decide(h.t.db, s, { itemIds, verdict, shown: shown ?? current, purchase }, h.clock.now());
     },
   };
   open.push(w);
@@ -457,6 +474,7 @@ export async function launchPaid(w: FamilyWorld, marker = "TWENTYTWO", url = "ht
   await w.h.su(`update ov.accounts set meta = '{"currency":"USD","googleAds":{"loginCustomerId":"1234567890"}}' where id = 'gads-legiit'`);
   await w.choice("learning.min_sample", "account:gads-legiit", 100);
   await w.choice("measurement.evaluate_after_hours", "account:gads-legiit", 12);
+  await w.charges("gads-legiit", 0);
   if (opts.destination !== false) await w.destination({ url: SEO, product: "marketplace" });
   const angle = (summary: string, keywords: string[]) => ({ kind: "proven_angle", summary, products: ["marketplace"], meta: { destination: SEO, keywords, country: "US", organicChannel: "x", value: 14, actionId: `organic-${keywords[0]}` } });
   const r = await w.ingest("13-paid", [

@@ -13,6 +13,7 @@ import { STAFF_LISTS } from "../../core/staff-lists";
 import { periodSummary, humanTouch } from "../../engine/pipeline/reports";
 import { USABLE_CAPABILITY } from "../../engine/pipeline/context";
 import { REVOKED_SQL } from "../../engine/pipeline/paid";
+import { purchaseView, type PurchaseView } from "../../engine/pipeline/paid-terms";
 import type { WebSession } from "../session";
 import type { SitePreview } from "../../site/preview";
 
@@ -48,6 +49,12 @@ export interface DecisionView {
   preview: { text: string; title: string | null; before: unknown; after: unknown; recipients: Array<{ id: string; name?: string; address?: string }>; attachments: Array<{ name?: string; hash: string }>; channel: string; account: string | null; site: SitePreview | null };
   action: { id: string; channel: string; operation: string; kind: string; accountId: string | null; accountName: string | null; identity: string | null } | null;
   requirements: RequirementView[];
+  /**
+   * For a paid launch: the full fixed proposal the purchase approval binds to (version, account, every creative
+   * variant, destination, targeting, placements, bidding, dates, currency, platform cap, reserve and maximum total),
+   * its fingerprint and whether the maximum is guaranteed now, charges billed on top included.
+   */
+  purchase: PurchaseView | null;
 }
 
 const roleOf = (s: WebSession) => (s.isOwner ? [...s.roles, "owner"] : s.roles) as Role[];
@@ -63,6 +70,8 @@ export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise
   const ids = items.map((i) => i.a_id).filter(Boolean);
   const reqs = ids.length ? await all(c, `select action_id, kind, state, scope from ov.action_requirements where action_id = any($1::uuid[]) order by kind`, [ids]) : [];
   const roles = roleOf(s);
+  const terms = new Map<string, PurchaseView | null>();
+  for (const i of items) if (i.a_id && i.a_kind === "paid_launch") terms.set(i.a_id, await purchaseView(c, i.a_id));
   return items.map((i) => ({
     id: i.id,
     title: i.title,
@@ -102,13 +111,17 @@ export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise
           },
         } satisfies RequirementView;
       }),
+    purchase: (i.a_id && terms.get(i.a_id)) || null,
   }));
 }
 
-/** Paid proposals that cannot become a version until a person states a value (amount, currency, locations, schedule). */
+/**
+ * Paid proposals that cannot become a version until a value is supplied (amount, currency, locations, schedule) or the
+ * ads account's charges billed on top are recorded with their evidence; the reason says why.
+ */
 export async function proposalsNeedingValues(c: pg.PoolClient) {
-  const rows = await all(c, `select id, platform, account_id, needs, draft->'spec' as spec, draft->'evidence' as evidence, requested, created_at from ov.paid_proposals where state in ('draft', 'waiting') and cardinality(needs) > 0 order by created_at`);
-  return rows.map((r) => ({ id: r.id, platform: r.platform, accountId: r.account_id, needs: r.needs as string[], spec: r.spec, evidence: r.evidence, requested: r.requested, createdAt: new Date(r.created_at).toISOString() }));
+  const rows = await all(c, `select id, platform, account_id, needs, state_reason, draft->'spec' as spec, draft->'evidence' as evidence, requested, created_at from ov.paid_proposals where state in ('draft', 'waiting') and cardinality(needs) > 0 order by created_at`);
+  return rows.map((r) => ({ id: r.id, platform: r.platform, accountId: r.account_id, needs: r.needs as string[], reason: (r.state_reason as string | null) ?? null, spec: r.spec, evidence: r.evidence, requested: r.requested, createdAt: new Date(r.created_at).toISOString() }));
 }
 
 export async function status(c: pg.PoolClient, now: Date) {
@@ -437,6 +450,49 @@ export async function purchases(c: pg.PoolClient) {
     spendMinor: r.spend_minor === null ? null : Number(r.spend_minor),
     spendReportedAt: r.spend_reported_at ? new Date(r.spend_reported_at).toISOString() : null,
     endsAt: r.ends_at ? new Date(r.ends_at).toISOString() : null,
+  }));
+}
+
+/**
+ * Approved ads that can be spending right now, whatever is paused: a pause holds Overvoid's own work and never stops a
+ * campaign already running on the platform, which keeps spending within its platform-enforced cap until its end date.
+ * Each says what it may still spend and how to stop it: an Overvoid launch by revoking its purchase approval (the
+ * monitor then pauses it at the platform, also while everything is paused); any other managed campaign on the
+ * platform itself. Launches already sent whose outcome is not yet known are included.
+ */
+export async function runningAds(c: pg.PoolClient) {
+  const rows = await all(
+    c,
+    `select m.id, m.platform, m.account_id, acc.display_name as account_name, m.external_campaign_id, m.origin, m.currency, m.approved_max_minor, m.enforced_cap_minor, m.spend_minor, m.spend_reported_at, m.ends_at,
+            m.launch_action_id, m.stop_action_id, 'running' as phase, a.id is not null and ${REVOKED_SQL("a")} as revoked, m.created_at
+       from ov.managed_campaigns m left join ov.actions a on a.id = m.launch_action_id left join ov.accounts acc on acc.id = m.account_id
+      where m.state = 'active'
+     union all
+     select null, a.channel, a.account_id, acc.display_name, null, 'created', v.currency, v.max_total_minor, v.max_total_minor - v.reserve_minor, null, null, v.ends_at,
+            a.id, null, 'launching', ${REVOKED_SQL("a")}, a.created_at
+       from ov.actions a join ov.paid_proposal_versions v on v.id::text = a.payload->>'proposalVersionId' left join ov.accounts acc on acc.id = a.account_id
+      where a.kind = 'paid_launch' and a.state in ('dispatching', 'submitted', 'uncertain', 'verified')
+        and not exists (select 1 from ov.managed_campaigns m where m.launch_action_id = a.id)
+      order by created_at desc limit 100`,
+  );
+  return rows.map((r) => ({
+    id: (r.id as string | null) ?? null,
+    platform: r.platform as string,
+    accountId: r.account_id as string,
+    accountName: (r.account_name as string | null) ?? null,
+    externalCampaignId: (r.external_campaign_id as string | null) ?? null,
+    origin: r.origin as string,
+    phase: r.phase as "running" | "launching",
+    currency: (r.currency as string | null) ?? "USD",
+    approvedMaxMinor: r.approved_max_minor === null ? null : Number(r.approved_max_minor),
+    enforcedCapMinor: r.enforced_cap_minor === null ? null : Number(r.enforced_cap_minor),
+    spendMinor: r.spend_minor === null ? null : Number(r.spend_minor),
+    spendReportedAt: r.spend_reported_at ? new Date(r.spend_reported_at).toISOString() : null,
+    endsAt: r.ends_at ? new Date(r.ends_at).toISOString() : null,
+    launchActionId: (r.launch_action_id as string | null) ?? null,
+    revoked: r.revoked === true,
+    stopping: !!r.stop_action_id || r.revoked === true,
+    stop: (r.launch_action_id ? "revoke" : "platform") as "revoke" | "platform",
   }));
 }
 

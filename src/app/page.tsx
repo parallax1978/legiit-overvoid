@@ -26,6 +26,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     dead: await read.deadJobs(c),
     purchases: await read.purchases(c),
     launches: await read.approvedLaunches(c),
+    running: await read.runningAds(c),
     tickets: await read.tickets(c),
     decisions: await read.decisionsWaiting(c, s),
     proposals: await read.proposalsNeedingValues(c),
@@ -61,7 +62,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <main>
         {q.notice && <p role="status" className="notice">{q.notice}</p>}
         {q.error && <p role="alert" className="error">{q.error}</p>}
-        <Status st={d.status} stages={d.stages} isolated={d.isolated} dead={d.dead} s={s} now={now} />
+        <Status st={d.status} stages={d.stages} isolated={d.isolated} dead={d.dead} running={d.running} s={s} now={now} />
         <Decisions items={d.decisions} proposals={d.proposals} s={s} now={now} />
         <Exceptions list={d.exceptions} now={now} />
         <Activity a={d.activity} now={now} />
@@ -70,7 +71,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Costs c={d.costs} t={d.touches} p={d.purchases} l={d.launches} s={s} now={now} />
         <Connections c={d.connections} s={s} now={now} connect={connect} />
         <Developers list={d.tickets} now={now} />
-        <Controls st={d.status} p={d.priorities} s={s} />
+        <Controls st={d.status} p={d.priorities} running={d.running} s={s} />
         <Instructions ins={d.instructions} lists={d.lists} s={s} now={now} />
         <Facts f={d.facts} s={s} now={now} />
         <section id="chat" aria-labelledby="h-chat" className="card">

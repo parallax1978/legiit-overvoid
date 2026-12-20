@@ -7,6 +7,7 @@
  * Simulation never writes production records.
  */
 import type { EvidenceClass, SourceRef } from "./types";
+import { shareToPpm } from "./money";
 
 export type ChoiceStatus = "verified" | "trial" | "labelled_assumption";
 
@@ -42,6 +43,9 @@ export const CHOICE_KEYS = [
   "paid.max_open_proposals",
   "paid.run_days", // per ads channel: length of a proposed run (end date = start + days)
   "paid.reserve_share", // per ads channel: declared reserve for fees and overdelivery, as a share of the approved maximum
+  // Per ads account: the tax and other charges the platform bills on top of ad spend, {share, currency}, from the
+  // account's own billing evidence. Without it a paid maximum "including charges" cannot be guaranteed (OD-27).
+  "paid.charges_on_top",
   "retention.raw_events_days",
   "retention.raw_text_days",
   "learning.min_sample", // per account+metric
@@ -153,6 +157,14 @@ export function validateChoice(c: OperatingChoice): string[] {
   // per run) or on measurements of the deployed system (pickup latency, missed windows, empty runs): never on a
   // rationale alone, even as a labelled assumption (OD-20).
   if (c.key === "scheduler.pulse_interval_seconds" && b.providerRequirements.length === 0 && b.firstParty.length === 0) e.push("the scheduler interval needs the selected host's documented scheduling or measurements of the deployed pulse");
+  // What an ads platform bills on top of ad spend depends on the account's billing country, tax status and currency:
+  // it is a fact about one account, read from its billing evidence, and never assumed (OD-22, OD-27).
+  if (c.key === "paid.charges_on_top") {
+    const v = c.value as { share?: unknown; currency?: unknown } | null;
+    if (!v || typeof v !== "object" || shareToPpm(v.share) === null || typeof v.currency !== "string" || !/^[A-Z]{3}$/.test(v.currency)) e.push('charges on top are {"share": a share of ad spend from 0 to below 1 with at most six decimals, "currency": the three-letter billing currency}');
+    if (!/^account:\S+$/.test(c.scope)) e.push("charges on top are recorded per ads account (scope account:<id>)");
+    if (sources === 0) e.push("charges on top need the evidence that shows them (the account's billing settings, an invoice or your own billing data): a rate is never assumed");
+  }
   for (const s of [...b.providerRequirements, ...b.research]) {
     if (!/^https?:\/\//.test(s.url)) e.push(`source without url: ${s.title}`);
     if (!/^\d{4}-\d{2}-\d{2}/.test(s.readAt)) e.push(`source without read date: ${s.url}`);

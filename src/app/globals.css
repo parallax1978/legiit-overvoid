@@ -328,3 +328,43 @@ ol.chat p {
   margin: 0.25rem 0;
   white-space: pre-wrap;
 }
+dl.terms {
+  display: grid;
+  grid-template-columns: minmax(7rem, max-content) 1fr;
+  gap: 0.25rem 0.75rem;
+  margin: 0.5rem 0;
+}
+dl.terms dt {
+  font-weight: 600;
+}
+dl.terms dd {
+  margin: 0;
+  min-width: 0;
+}
+dl.terms ol {
+  margin: 0;
+}
+@media (max-width: 30rem) {
+  dl.terms {
+    grid-template-columns: 1fr;
+  }
+  dl.terms dd {
+    margin-bottom: 0.35rem;
+  }
+}
+.terms-block {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.75rem;
+  margin: 0.5rem 0;
+}
+.terms-block h4 {
+  margin: 0 0 0.5rem;
+}
+.running-ads {
+  margin: 0 0 0.75rem;
+}
+.running-ads p,
+.running-ads ul {
+  margin: 0.25rem 0;
+}
