@@ -333,7 +333,7 @@ export async function workOrder(c: pg.PoolClient, id: string) {
   const assets = await all(c, `select v.id, v.version, a.kind, a.channel, v.content, v.quality, v.quality_passed, v.claims, v.created_at from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = $1 order by v.created_at`, [id]);
   const actions = await all(c, `select id, channel, operation, kind, state, state_reason, public_url, external_id, submitted_at, verified_at, evidence_class from ov.actions where work_order_id = $1 order by created_at`, [id]);
   const receipts = actions.length ? await all(c, `select action_id, kind, evidence, external_id, evidence_class, observed_at from ov.receipts where action_id = any($1::uuid[]) order by observed_at`, [actions.map((a) => a.id)]) : [];
-  const visits = await all(c, `select v.destination_group, v.visitor_status, count(*) filter (where v.filter_reason is null)::int as n, count(*) filter (where v.filter_reason is null and v.qualified)::int as q from ov.visits v join ov.actions a on a.id = v.action_id where a.work_order_id = $1 group by 1, 2`, [id]);
+  const visits = await all(c, `select v.destination_group, v.visitor_status, count(*) filter (where v.filter_reason is null)::int as n, count(*) filter (where v.filter_reason is null and v.qualified)::int as q from ov.visits v join ov.actions a on a.id = v.action_id where a.work_order_id = $1 and v.counted group by 1, 2`, [id]);
   return { workOrder: w, opportunity: opp, assets, actions, receipts, visits };
 }
 

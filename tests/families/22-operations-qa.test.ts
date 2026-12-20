@@ -69,14 +69,16 @@ describe("family 22: operations, analytics and QA", () => {
     expect(paid.fullyLoaded.costPerQualifiedVisit.kind).toBe("unknown");
 
     // The platform reports $180, 140 clicks and 9,000 impressions. Clicks and impressions alone create no visits, and
-    // with no qualified session yet the cost per qualified visit is a zero denominator, not a number.
+    // with no session reported yet the cost per qualified visit is unknown, not a number: the connected analytics source
+    // has reported nothing on legiit.com since the launch, so the campaign's visits are missing data, not zero.
     w.metrics.set(mc.external_campaign_id, { spend_minor: 18_000, clicks: 140, impressions: 9000 });
     for (let i = 0; i < 4 && (await w.q(`select spend_minor from ov.managed_campaigns where id = $1`, [mc.id]))[0].spend_minor === null; i++) await w.run(1);
     expect(Number((await w.q(`select spend_minor from ov.managed_campaigns where id = $1`, [mc.id]))[0].spend_minor)).toBe(18_000);
     expect(await w.q(`select count(*)::int n from ov.visits`)).toEqual([{ n: 0 }]);
     b = await summary(w, start);
     paid = b.paid.campaigns.find((p) => p.managedCampaignId === mc.id)!;
-    expect(paid.costPerQualifiedVisit).toEqual({ kind: "unknown", reason: "cost per qualified visit: zero denominator" });
+    const [{ day }] = await w.q(`select to_char(coalesce(verified_at, submitted_at) at time zone 'UTC', 'YYYY-MM-DD') as day from ov.actions where id = $1`, [mc.launch_action_id]);
+    expect(paid.costPerQualifiedVisit).toEqual({ kind: "unknown", reason: `visits not measured on legiit.com (no analytics source has reported a visit on legiit.com since ${day})` });
 
     // The analytics read reports the 120 sessions that landed through the campaign's tracked link.
     const landing = `${SEO}?ov_c=${mc.work_order_id}`;

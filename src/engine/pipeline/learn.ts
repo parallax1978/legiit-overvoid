@@ -38,6 +38,7 @@ import { DIMENSIONS } from "./variants";
 import { USABLE_CAPABILITY } from "./context";
 import { priorityClass, type PriorityClass, type PriorityRecord } from "../../core/priority";
 import type { Product } from "../../core/types";
+import { siteCoverage, siteOf, trackedPaths } from "../../measurement/visit-sources";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -75,13 +76,22 @@ export async function visitSourceAvailable(c: pg.PoolClient): Promise<boolean> {
   return !!r;
 }
 
-/** Results of matured verified actions: each metric at the reading closest to (and not before) its measurement period. */
+/**
+ * Results of matured verified actions: each metric at the reading closest to (and not before) its measurement period.
+ * Visit metrics come from the work as it was delivered: only an attributable path (a link carrying the work order's
+ * campaign id in the delivered content, its short link, or visits attributed to it) can bring a visit; a planned
+ * destination the delivered content left out cannot. They count each real visit once (counted visits only) and read
+ * unknown while a site the work links to is not measured by any source.
+ */
 export async function loadResults(c: pg.PoolClient, now: Date, classes: string[], evaluateFor: (accountId: string, channel: string) => number | null, visitsAvailable: boolean): Promise<ActionResult[]> {
   const rows = await all(
     c,
-    `select a.id, a.account_id, a.channel, a.kind, a.payload->>'segment' as segment, a.verified_at, w.family, w.variant, w.measurement, w.products,
+    `select a.id, a.account_id, a.channel, a.kind, a.payload->>'segment' as segment, a.verified_at, w.id as work_order_id, w.family, w.variant, w.measurement, w.products, w.destination_url,
+            a.payload - 'members' - 'audience' as content,
             coalesce((select array_agg(lesson_id::text) from ov.lesson_applications la where la.work_order_id = w.id), '{}') as lessons,
-            (w.destination_url is not null or exists (select 1 from ov.links l where l.work_order_id = w.id) or exists (select 1 from ov.visits v where v.action_id = a.id)) as linked
+            coalesce((select array_agg(distinct l.target_url) from ov.links l where l.work_order_id = w.id), '{}') as short_links,
+            coalesce((select array_agg(distinct v.site) from ov.visits v where v.action_id = a.id and v.site is not null), '{}') as visit_sites,
+            exists (select 1 from ov.visits v where v.action_id = a.id) as visited
        from ov.actions a join ov.work_orders w on w.id = a.work_order_id
       where a.state = 'verified' and a.evidence_class = any($1) and a.verified_at > $2 and a.kind in ('original', 'newsletter', 'return_campaign', 'cold_outreach', 'follow_up')`,
     [classes, new Date(now.getTime() - HORIZON_DAYS * 2 * DAY)],
@@ -95,16 +105,25 @@ export async function loadResults(c: pg.PoolClient, now: Date, classes: string[]
     const mrows = await all(c, `select distinct on (metric) metric, value from ov.action_metrics where action_id = $1 and age_hours >= $2 order by metric, age_hours asc`, [r.id, evalH]);
     const metrics: Record<string, number | null> = {};
     for (const m of mrows) metrics[m.metric] = m.value === null ? null : Number(m.value);
-    // Work that carried no link (a link-free post or video) brings no attributable visit: its visit metrics are not
-    // applicable (null), never zero, so a link-free arm is compared with linked work on what both can produce.
-    if (visitsAvailable && r.linked) {
+    // Work that delivered no link (a link-free post or video, or a link-free arm whose work order kept its planned
+    // destination) brings no attributable visit: its visit metrics are not applicable, never zero, so a link-free arm
+    // is compared with linked work on what both can produce. A record that holds no delivered links (made outside the
+    // production path) falls back to the plan, less a link-free arm.
+    const tracked = trackedPaths(r.content, r.work_order_id);
+    const recorded = Array.isArray(r.content?.links);
+    const planned = !recorded && !!r.destination_url && r.variant?.link !== false;
+    const linked = tracked.length > 0 || r.short_links.length > 0 || r.visited || planned;
+    // The sites the work sends people to must each be measured from its delivery on: unknown otherwise, never zero.
+    const sites = [...new Set([...tracked, ...r.short_links].map(siteOf).filter((x): x is string => !!x).concat(r.visit_sites))];
+    const measured = visitsAvailable && linked && [...(await siteCoverage(c, sites, verifiedAt)).values()].every((why) => why === null);
+    if (measured) {
       const v = await one(
         c,
         `select count(*) filter (where qualified and filter_reason is null)::int q, count(*) filter (where filter_reason is null)::int n, count(*) filter (where filter_reason = 'bot')::int bots,
                 count(*) filter (where qualified and filter_reason is null and visitor_status = 'new')::int qn,
                 count(*) filter (where qualified and filter_reason is null and visitor_status = 'returning')::int qr,
                 count(*) filter (where qualified and filter_reason is null and visitor_status = 'unknown')::int qu
-           from ov.visits where action_id = $1`,
+           from ov.visits where action_id = $1 and counted`,
         [r.id],
       );
       metrics.qualified_visits = v?.q ?? 0;

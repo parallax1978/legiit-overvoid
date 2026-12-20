@@ -21,6 +21,7 @@ import { destinationGroup } from "../../core/measurement";
 import type { DiscoveryItem } from "../../providers/types";
 import { campaignAction, classifyVisit, loadDefinition, type QualifiedVisitDefinition } from "./visits";
 import { evidenceClassOfEnv } from "../../core/types";
+import { reconcileVisitSources, utcDay } from "../../measurement/visit-sources";
 
 export interface StoredTagEvent {
   eventId: string;
@@ -83,7 +84,7 @@ async function tagEvents(c: pg.PoolClient, where: string, params: unknown[]): Pr
 }
 
 /** Re-derive one visit from everything recorded for it; insert it, or update a changed classification. */
-async function deriveVisit(c: pg.PoolClient, landingId: string, def: { version: number; definition: QualifiedVisitDefinition }, defaultClass: string): Promise<"inserted" | "updated" | "unchanged" | "not_landing"> {
+async function deriveVisit(c: pg.PoolClient, landingId: string, def: { version: number; definition: QualifiedVisitDefinition }, defaultClass: string, touched: Array<{ site: string; day: string }>): Promise<"inserted" | "updated" | "unchanged" | "not_landing"> {
   const [landing] = await tagEvents(c, `event_id = $1`, [landingId]);
   if (!landing || !isLanding(landing.payload)) return "not_landing";
   let events = await tagEvents(c, `payload->>'page_event_id' = $1`, [landingId]);
@@ -101,10 +102,11 @@ async function deriveVisit(c: pg.PoolClient, landingId: string, def: { version: 
   }
   const asset = action?.asset_version_id ? await one(c, `select asset_id from ov.asset_versions where id = $1`, [action.asset_version_id]) : null;
   await c.query(
-    `insert into ov.visits (event_id, occurred_at, session_key, filter_reason, measurable, qualified, destination_group, visitor_status, seller_status, campaign_id, asset_id, placement_id, variant_id, action_id, landing_url, metric_version, evidence_class)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
-    [row.eventId, row.occurredAt, row.sessionKey, row.filterReason, row.measurable, row.qualified, row.destinationGroup, row.visitorStatus, row.sellerStatus, row.campaignId, asset?.asset_id ?? null, action ? String(action.payload?.request?.form ?? "") || null : null, action ? JSON.stringify(action.payload?.variant ?? {}) : null, action?.id ?? null, row.landingUrl, def.version, action?.evidence_class ?? defaultClass],
+    `insert into ov.visits (event_id, occurred_at, session_key, filter_reason, measurable, qualified, destination_group, visitor_status, seller_status, campaign_id, asset_id, placement_id, variant_id, action_id, landing_url, metric_version, evidence_class, site)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+    [row.eventId, row.occurredAt, row.sessionKey, row.filterReason, row.measurable, row.qualified, row.destinationGroup, row.visitorStatus, row.sellerStatus, row.campaignId, asset?.asset_id ?? null, action ? String(action.payload?.request?.form ?? "") || null : null, action ? JSON.stringify(action.payload?.variant ?? {}) : null, action?.id ?? null, row.landingUrl, def.version, action?.evidence_class ?? defaultClass, row.site],
   );
+  if (row.site) touched.push({ site: row.site, day: utcDay(row.occurredAt) });
   return "inserted";
 }
 
@@ -139,12 +141,15 @@ export const tagVisitsHandler: Handler = async (ctx) => {
         for (const r of await all(c, `select event_id from ov.events_raw where source = 'tag' and payload->>'session_key' = any($1) and payload->>'type' = 'page_view' and payload->>'landing' = 'true'`, [keys])) candidates.add(r.event_id);
       }
       await c.query(`update ov.events_raw set processed_at = $2 where id = any($1)`, [batch.map((e) => e.id), now]);
+      const touched: Array<{ site: string; day: string }> = [];
       for (const id of candidates) {
-        const r = await deriveVisit(c, id, def, defaultClass);
+        const r = await deriveVisit(c, id, def, defaultClass, touched);
         if (r === "inserted") totals.inserted++;
         else if (r === "updated") totals.updated++;
         else if (r === "unchanged") totals.unchanged++;
       }
+      // An analytics source may report the same visits on these sites: decide which source counts before this commits.
+      await reconcileVisitSources(c, touched, now, env);
       return batch.length;
     });
     totals.events += page;

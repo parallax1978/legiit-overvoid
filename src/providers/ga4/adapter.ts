@@ -192,6 +192,9 @@ export const ga4Adapter: ProviderAdapter = {
           const eventId = `ga4:${property}:${date}:${rowHash}:${i}`;
           const meta: Record<string, unknown> = { eventId, consent: "unknown", source: "ga4" };
           if (landing) meta.landingUrl = landing;
+          // A session with no landing page ("(not set)") is still on the host GA4 reports: the visit ledger needs the
+          // site to tell whether another source reports the same visits there.
+          else if (!NO_VALUE.has(host)) meta.site = host;
           if (nvr === "new" || nvr === "returning") meta.analyticsFlag = nvr;
           // Unknown engaged count: no engagement evidence at all (never "not engaged").
           if (engaged !== null) meta.engagedBySource = i < engaged;
