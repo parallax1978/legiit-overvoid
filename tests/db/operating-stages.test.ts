@@ -316,9 +316,17 @@ describe("improvement measured: an actual comparison that improved, never a stop
     expect(s.waitingOn).toMatch(/country:ES: inconclusive/);
   });
 
+  it("a kept trial measured above its baseline, but not significantly on the recorded sample, is inconclusive, not improvement", async () => {
+    t = await installed("production");
+    await decided(t, "country:PT", { scale: true, why: "held", metric: "engagements", n: 3, baselineN: 9, trialMean: 3.4, baselineMean: 3, improvement: "held" });
+    const s = await stage(t, "improvement", NOW);
+    expect(s.state).toBe("pending");
+    expect(s.waitingOn).toMatch(/country:PT: inconclusive \(.*the rise is not significant on the recorded sample\)/);
+  });
+
   it("an improved comparison is shown with its metric, baseline, direction and size; sandbox evidence never claims it", async () => {
     t = await installed("production");
-    await decided(t, "country:IT", { scale: true, why: "held on 4 verified outcome(s)", metric: "engagements", n: 4, baselineN: 10, trialMean: 6, baselineMean: 4 });
+    await decided(t, "country:IT", { scale: true, why: "held on 4 verified outcome(s)", metric: "engagements", n: 4, baselineN: 10, trialMean: 6, baselineMean: 4, improvement: "improved" });
     const s = await stage(t, "improvement", NOW);
     expect(s).toMatchObject({ state: "done", evidenceClass: "live" });
     expect(s.evidence).toMatch(/engagements/);
@@ -326,7 +334,7 @@ describe("improvement measured: an actual comparison that improved, never a stop
     expect(s.evidence).toMatch(/up 2(\.0+)? \(\+50%\)/);
     await t.drop();
     t = await installed("test");
-    await decided(t, "country:IT", { scale: true, why: "held", metric: "engagements", n: 4, baselineN: 10, trialMean: 6, baselineMean: 4 });
+    await decided(t, "country:IT", { scale: true, why: "held", metric: "engagements", n: 4, baselineN: 10, trialMean: 6, baselineMean: 4, improvement: "improved" });
     const sim = await stage(t, "improvement", NOW);
     expect(sim.state).toBe("pending");
     expect(sim.waitingOn).toMatch(/live/);

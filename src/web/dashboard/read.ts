@@ -436,8 +436,9 @@ const fixed = (x: number) => x.toFixed(2);
 /**
  * A decided experiment's measured comparison (src/engine/pipeline/country-trials.ts records it): its metric, the
  * baseline and the trial's value per item with their sample sizes, the direction and the size of the difference.
- * Improved only when the trial was kept and measured above a measured baseline; losing when it was stopped;
- * inconclusive when kept without a measured baseline or without a rise.
+ * Improved only when the trial was kept and its decision recorded a significant rise on the recorded minimum sample
+ * (`improvement: "improved"`, concludeTrial) above a measured baseline; losing when it was stopped; inconclusive when
+ * kept without a measured baseline, without a rise, or with a rise too small to be told from noise.
  */
 export function experimentComparison(metricOfRecord: string, result: Record<string, any> | null): Comparison | null {
   if (!result || typeof result.scale !== "boolean") return null;
@@ -450,11 +451,12 @@ export function experimentComparison(metricOfRecord: string, result: Record<stri
   const measured = tm !== null && bm !== null && n > 0 && bn > 0;
   const direction = measured ? (tm! > bm! ? "up" : tm! < bm! ? "down" : "level") : null;
   const size = measured ? { absolute: tm! - bm!, relative: bm !== 0 ? (tm! - bm!) / Math.abs(bm!) : null } : null;
-  const verdict: ComparisonVerdict = result.scale === false ? "losing" : measured && direction === "up" ? "improved" : "inconclusive";
+  const significant = result.improvement === "improved";
+  const verdict: ComparisonVerdict = result.scale === false ? "losing" : measured && direction === "up" && significant ? "improved" : "inconclusive";
   const compared = measured
     ? `${metric} ${fixed(tm!)} per item against baseline ${fixed(bm!)} per item (n=${n} vs ${bn}): ${direction === "level" ? "level" : `${direction} ${fixed(Math.abs(size!.absolute))}${size!.relative === null ? "" : ` (${size!.absolute >= 0 ? "+" : "-"}${Math.round(Math.abs(size!.relative) * 100)}%)`}`}`
     : `${metric}: ${tm === null || n === 0 ? "no measured value" : `${fixed(tm)} per item (n=${n})`} and ${bm === null || bn === 0 ? "no measured baseline" : `baseline ${fixed(bm)} per item (n=${bn})`}`;
-  const label = verdict === "improved" ? compared : verdict === "losing" ? `losing (${compared}; stopped: ${result.why ?? "not kept"})` : `inconclusive (${compared})`;
+  const label = verdict === "improved" ? compared : verdict === "losing" ? `losing (${compared}; stopped: ${result.why ?? "not kept"})` : `inconclusive (${compared}${measured && direction === "up" && !significant ? "; the rise is not significant on the recorded sample" : ""})`;
   return { verdict, metric, baseline: { mean: bm, n: bn }, value: { mean: tm, n }, direction, size, label };
 }
 

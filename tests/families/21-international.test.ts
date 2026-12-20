@@ -35,6 +35,17 @@ async function world(): Promise<FamilyWorld> {
   return w;
 }
 
+/** Earlier verified buyer work on the trial's accounts, with the engagements each post earned. */
+async function baseline(w: FamilyWorld, engagements: (i: number) => number) {
+  await w.ingest("02-research-listening", [{ kind: "question", summary: "BASETWENTYONE Who can recommend an SEO agency for a dentist?", meta: { buyerIntent: "buyer" } }]);
+  await w.run(10);
+  await w.ingest("02-research-listening", [{ kind: "question", summary: "BASETWENTYONE Any good freelancer for technical SEO audits?", meta: { buyerIntent: "buyer" } }]);
+  await w.run(10);
+  const base = sentWith(w, "BASETWENTYONE");
+  expect(base.length).toBeGreaterThanOrEqual(2);
+  for (const [i, p] of base.entries()) w.metrics.set(p.externalId, { engagements: engagements(i) });
+}
+
 /** Country-tagged findings from one fixture source per family id (two ids make two independent sources). */
 async function evidence(w: FamilyWorld) {
   // The home market is where most country-tagged findings come from (here the US); it is never assumed.
@@ -61,6 +72,10 @@ const ukPosts = (w: FamilyWorld) => sentWith(w, UK);
 describe("family 21: international and experiments", () => {
   it("runs a UK buyer trial: bounded and labelled, British spelling, link-free, awareness not visits, scaled only on verified results", async () => {
     const w = await world();
+    // Earlier verified buyer work on the same accounts, with its own results: the comparison a scaling decision needs.
+    await baseline(w, (i) => 9 + (i % 3));
+    // The trial starts days later, so the daily report below covers the trial's posts alone.
+    w.h.clock.advance(3 * 24 * HOUR);
     await evidence(w);
     await activateCountrySource(w);
     await w.run(12);
@@ -107,7 +122,7 @@ describe("family 21: international and experiments", () => {
     expect(w.writes.filter((x) => /germany|berlin|verk(ä|a)ufer/i.test(JSON.stringify(x.payload)))).toEqual([]);
 
     // Reported as awareness, by locale, and never as visits.
-    const aware = await w.q(`select kind, locale, channel, campaign_id from ov.awareness order by channel`);
+    const aware = await w.q(`select kind, locale, channel, campaign_id from ov.awareness where campaign_id = any($1::text[]) order by channel`, [first.map((x) => String(x.id))]);
     expect(aware.map((a) => [a.kind, a.locale])).toEqual([["own_post", "en-GB"], ["own_post", "en-GB"]]);
     expect(new Set(aware.map((a) => a.campaign_id))).toEqual(new Set(first.map((x) => x.id)));
     expect((await w.q(`select count(*)::int n from ov.visits`))[0].n).toBe(0);
@@ -147,16 +162,31 @@ describe("family 21: international and experiments", () => {
     expect(ukPosts(w).every((p) => /organise|optimise/.test(JSON.stringify(p.payload)))).toBe(true);
   }, 600_000);
 
+  it("does not scale a country on its own outcomes with no comparable earlier work: extended, still a labelled trial", async () => {
+    const w = await world();
+    await evidence(w);
+    await activateCountrySource(w);
+    await w.run(12);
+    const posts = ukPosts(w);
+    expect(posts).toHaveLength(2);
+    // Good-looking outcomes, but nothing on the same accounts or channels to compare them with: no decline could be
+    // seen, which is not evidence that the country works (OD-22).
+    for (const p of posts) w.metrics.set(p.externalId, { engagements: 14 });
+    w.h.clock.advance(7 * 24 * HOUR);
+    await w.run(30);
+    const e = (await w.q(`select state, result from ov.experiments where subject = 'country:GB'`))[0];
+    expect(e.state).toBe("running");
+    expect(e.result.scale).toBeUndefined();
+    expect(e.result.status).toBe("labelled_assumption");
+    expect(e.result.extended.at(-1).why).toMatch(/insufficient evidence/);
+    expect(e.result.checks).toMatchObject({ delivered: 2, compared: false, improvement: "not_compared" });
+    expect(ukPosts(w)).toHaveLength(2);
+  }, 600_000);
+
   it("does not scale a country whose trial results fell below the same accounts' other work", async () => {
     const w = await world();
     // Earlier verified buyer work on the same accounts, with its own results: the comparison the decision uses.
-    await w.ingest("02-research-listening", [{ kind: "question", summary: "BASETWENTYONE Who can recommend an SEO agency for a dentist?", meta: { buyerIntent: "buyer" } }]);
-    await w.run(10);
-    const base = sentWith(w, "BASETWENTYONE");
-    expect(base.length).toBeGreaterThanOrEqual(2);
-    await w.ingest("02-research-listening", [{ kind: "question", summary: "BASETWENTYONE Any good freelancer for technical SEO audits?", meta: { buyerIntent: "buyer" } }]);
-    await w.run(10);
-    for (const [i, p] of sentWith(w, "BASETWENTYONE").entries()) w.metrics.set(p.externalId, { engagements: 20 + (i % 3) });
+    await baseline(w, (i) => 20 + (i % 3));
 
     await evidence(w);
     await activateCountrySource(w);

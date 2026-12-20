@@ -91,7 +91,7 @@ export interface TrialResult {
  * Learning's decision on running country trials, from matured verified results only (the caller passes results of
  * the learnable evidence classes). Returns what it decided, for the learning summary.
  */
-export async function decideCountryTrials(c: pg.PoolClient, results: TrialResult[], now: Date, horizonDays: number, fatigue: (r: TrialResult) => number): Promise<Array<{ subject: string; action: "scale" | "stop" | "extend" | "wait"; why: string }>> {
+export async function decideCountryTrials(c: pg.PoolClient, results: TrialResult[], now: Date, horizonDays: number, fatigue: (r: TrialResult) => number | null): Promise<Array<{ subject: string; action: "scale" | "stop" | "extend" | "wait"; why: string }>> {
   const out: Array<{ subject: string; action: "scale" | "stop" | "extend" | "wait"; why: string }> = [];
   const running = await all(c, `select * from ov.experiments where state = 'running' and subject like 'country:%' order by started_at`);
   for (const e of running) {
@@ -118,18 +118,33 @@ export async function decideCountryTrials(c: pg.PoolClient, results: TrialResult
       out.push({ subject: e.subject, action: "extend", why });
       continue;
     }
+    // Decided on the experiment's own recorded sample, on both sides of the comparison: a trial with no comparable
+    // earlier work, or too little of it, is not scaled because no decline could be seen (OD-22). Fatigue signals that
+    // were not reported are unknown, never zero.
+    const tired = (rs: TrialResult[]) => rs.map(fatigue).filter((v): v is number => v !== null);
     const verdict = concludeTrial({
       trialOutcomes: trial.length,
       perItemTrial: trial.map((r) => r.metrics[metric] as number),
       perItemBefore: before.map((r) => r.metrics[metric] as number),
-      fatigueTrial: trial.map(fatigue),
-      fatigueBefore: before.map(fatigue),
+      fatigueTrial: tired(trial),
+      fatigueBefore: tired(before),
       hasPrevious: true,
+      minSample: n,
     });
+    if (verdict.action === "extend") {
+      // No meaningful comparison yet: still bounded, still labelled, extended by the trial's own length.
+      const span = Math.max(DAY, new Date(e.decision_at ?? now).getTime() - new Date(e.started_at).getTime());
+      const why = `${verdict.why} (${before.length} comparable earlier item(s))`;
+      await c.query(`update ov.experiments set decision_at = $2, result = result || $3 where id = $1`, [e.id, new Date(now.getTime() + span), { extended: [...(e.result?.extended ?? []), { at: now.toISOString(), why }], checks: verdict.checks }]);
+      out.push({ subject: e.subject, action: "extend", why });
+      continue;
+    }
     const scale = verdict.action === "keep";
     const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
     const result = {
-      scale, why: verdict.why, metric, n: trial.length, baselineN: before.length,
+      scale, why: verdict.why, metric, n: trial.length, baselineN: before.length, minSample: n,
+      // Delivery, comparison, measured improvement and fatigue, kept apart: "improved" only on a significant rise.
+      improvement: verdict.checks.improvement, checks: verdict.checks,
       trialMean: mean(trial.map((r) => r.metrics[metric] as number)), baselineMean: mean(before.map((r) => r.metrics[metric] as number)),
       decidedOn: "verified outcomes", reopenAt: scale ? null : new Date(now.getTime() + horizonDays * DAY).toISOString(),
     };

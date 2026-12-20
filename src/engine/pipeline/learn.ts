@@ -421,7 +421,7 @@ export const learnHandler: Handler = async (ctx) => {
 
     // 0b. Country trials (family 21): each is decided on its own matured verified outcomes against the same accounts'
     //     other verified work; until then it stays bounded and labelled, and a country scales only on that decision.
-    summary.countryTrials = await decideCountryTrials(c, results, now, HORIZON_DAYS, (r) => GUARDRAILS.reduce((a, k) => a + (typeof r.metrics[k] === "number" ? (r.metrics[k] as number) : 0), 0));
+    summary.countryTrials = await decideCountryTrials(c, results, now, HORIZON_DAYS, (r) => fatigueOf({ ...r, kind: "original" } as ActionResult));
 
     // 1. Rollout and automatic rollback of active lessons, judged on the work that applied them against the arm they
     //    replaced (audience-fit lessons are judged afresh in 2b instead: no work applies them). The reference is the
