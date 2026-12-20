@@ -5,6 +5,10 @@
  * value is a limited, labelled trial that expires; learning then replaces it from verified results, and calibration
  * renews an expiring trial from current data. Nothing here is a quota: every value is a ceiling or a period.
  *
+ * A trial's length is the recorded learning.trial_days (OD-20), and every trial names the account whose work it is
+ * judged on: a newsletter spacing trial is scoped to a segment ("segment:<id>"), which does not name the account, and
+ * another account's segment with the same name is a different audience (learn.ts concludes trials on that evidence).
+ *
  * Runs under the learning role, the only role that writes operating choices. Source scheduling (reactivating a
  * source once its cadence exists) is done under the application role.
  */
@@ -24,8 +28,6 @@ import { evidenceClassOfEnv } from "../../core/types";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
-/** Length of a first trial: two weeks spans every weekday twice, so day-of-week effects do not decide a first comparison. */
-const TRIAL_DAYS = 14;
 
 function evidenceClassOf(envName: string): EvidenceClass {
   return evidenceClassOfEnv(envName);
@@ -122,14 +124,20 @@ export const calibrateHandler: Handler = async (ctx) => {
   await ctx.tx("ov_learning", async (c) => {
     const choices = await loadChoices(c);
     const minSample = numOrNull(choices, "learning.min_sample", [`account:${accountId}`], now, env) ?? null;
+    // The recorded trial length; without one no value can be bounded as a trial, so none is written (OD-20).
+    const trialDays = numOrNull(choices, "learning.trial_days", [`account:${accountId}`], now, env);
     const write = async (key: ChoiceKey, scope: string, value: unknown, unit: string, status0: "verified" | "trial" | "labelled_assumption", basis: { providerRequirements: SourceRef[]; firstParty: Array<{ metric: string; window: string; n: number; summary: string }> }, method: string, changeTrigger: string, rationale: string, uncertainty: string) => {
       // A trial rests on a cited provider rule or first-party data. Where the operation publishes no limit and the
       // account has no history (a channel whose platform states no rate), the same value is recorded as what it is:
       // a labelled assumption, sized by the same method and moved by the same triggers.
       const status = status0 === "trial" && basis.providerRequirements.length + basis.firstParty.length === 0 ? "labelled_assumption" : status0;
+      if (status === "trial" && trialDays === null) {
+        deps.log("calibrate_no_trial_length", { key, scope, accountId });
+        return;
+      }
       const w = await writeChoiceVersion(c, {
         key, scope, value, unit, status, basis: { providerRequirements: basis.providerRequirements, research: [], firstParty: basis.firstParty }, method, changeTrigger, rationale, uncertainty, applicability: scope,
-        trial: status === "trial" ? { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + TRIAL_DAYS * DAY).toISOString(), bound: `${key} = ${JSON.stringify(value)} for ${TRIAL_DAYS} days unless results say otherwise` } : null,
+        trial: status === "trial" ? { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + trialDays! * DAY).toISOString(), bound: `${key} = ${JSON.stringify(value)} for ${trialDays} days unless results say otherwise`, accountId } : null,
         evidenceClass: ec, createdBy: "calibration", now,
       });
       if (w.written) written.push(`${key}@${scope}`);
@@ -144,13 +152,13 @@ export const calibrateHandler: Handler = async (ctx) => {
     const posting = writes.find((w) => w.spec.actionKinds.includes("original"));
     if (posting && needs(choices, "posting.max_per_day", scope, now)) {
       const providerMax = posting.spec.limits?.perDay ?? null;
-      if (last30.length && spanDays >= TRIAL_DAYS) {
+      if (last30.length && trialDays !== null && spanDays >= trialDays) {
         const perDay = Math.max(1, Math.ceil(last30.length / Math.min(30, spanDays)));
         await write("posting.max_per_day", scope, providerMax ? Math.min(providerMax, perDay) : perDay, "posts per day (ceiling)", "trial", histBasis(`the account published ${last30.length} items over ${spanDays.toFixed(0)} days`, last30.length), "The account's own established daily rate, as a ceiling, inside the provider limit.", "Learning raises it one step when qualifying work is held back and results hold; lowers it on fatigue.", "Starting from what this audience already receives avoids a sudden change in volume while results are measured.", "medium: past rate, not yet tested higher or lower");
-      } else if (minSample !== null) {
-        const perDay = Math.ceil((2 * minSample) / TRIAL_DAYS);
+      } else if (minSample !== null && trialDays !== null) {
+        const perDay = Math.ceil((2 * minSample) / trialDays);
         const value = providerMax ? Math.min(providerMax, perDay) : perDay;
-        await write("posting.max_per_day", scope, value, "posts per day (ceiling)", "trial", { providerRequirements: srcOf(posting.spec), firstParty: [] }, `Smallest ceiling at which a two-arm comparison can reach the minimum sample (${minSample}) within a ${TRIAL_DAYS}-day trial, inside the provider limit. Only qualifying work fills it.`, "Fatigue signals lower it at once; results per post and qualifying supply move it afterwards.", "No history on this account: a limited, labelled trial sized to what a first comparison needs.", "high: no first-party data");
+        await write("posting.max_per_day", scope, value, "posts per day (ceiling)", "trial", { providerRequirements: srcOf(posting.spec), firstParty: [] }, `Smallest ceiling at which a two-arm comparison can reach the minimum sample (${minSample}) within a ${trialDays}-day trial (learning.trial_days), inside the provider limit. Only qualifying work fills it.`, "Fatigue signals lower it at once; results per post and qualifying supply move it afterwards.", "No history on this account: a limited, labelled trial sized to what a first comparison needs.", "high: no first-party data");
       }
     }
     const ceiling = valueOrNull<number>(await loadChoices(c), "posting.max_per_day", [scope], now, env);
@@ -180,7 +188,8 @@ export const calibrateHandler: Handler = async (ctx) => {
     if (outreach && needs(choices, "outreach.max_new_per_day", scope, now)) {
       const sends = history.filter((h) => h.kind === "message" && now.getTime() - new Date(h.observedAt).getTime() <= 30 * DAY);
       const providerMax = outreach.spec.limits?.perDay ?? null;
-      if (sends.length >= TRIAL_DAYS) {
+      // The sending history counts once it holds at least as many messages as a trial has days.
+      if (trialDays !== null && sends.length >= trialDays) {
         const perDay = Math.max(1, Math.ceil(sends.length / 30));
         await write("outreach.max_new_per_day", scope, providerMax ? Math.min(providerMax, perDay) : perDay, "new contacts per day", "trial", histBasis(`the sending account sent ${sends.length} messages in 30 days`, sends.length), "The sending account's established daily volume, inside the provider limit.", "Bounce, complaint or reply rates; a provider warning.", "Keeps volume where the account's reputation was built.", "medium");
       } else {

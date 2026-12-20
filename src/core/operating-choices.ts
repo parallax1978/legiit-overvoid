@@ -46,6 +46,11 @@ export const CHOICE_KEYS = [
   "retention.raw_text_days",
   "learning.min_sample", // per account+metric
   "learning.rollout_share",
+  // Per account or global: the shortest length of a bounded trial of a frequency or timing value (calibration and
+  // learning). A trial is concluded only on the recorded minimum sample; one that has not reached it is extended.
+  "learning.trial_days",
+  // Per account or global: the window a posting or outreach frequency step compares with the window before it.
+  "learning.compare_window_days",
   "alerts.usage_outlier_factor",
   // Per provider or global: warn once when prepaid credits would run out within this many hours at the measured burn.
   "alerts.low_balance_runway_hours",
@@ -108,7 +113,11 @@ export interface OperatingChoice<V = unknown> {
   rationale: string;
   uncertainty: string;
   applicability: string;
-  trial?: { startedAt: string; expiresAt: string; bound: string } | null;
+  /**
+   * `accountId` names the account whose work the trial is judged on. A segment scope ("segment:<id>") does not name one,
+   * and another account's segment with the same name is a different audience, so calibration and learning record it.
+   */
+  trial?: { startedAt: string; expiresAt: string; bound: string; accountId?: string; extendedAt?: string } | null;
   evidenceClass: EvidenceClass; // `live` for production records; simulation writes only `simulated`
   createdAt: string;
   createdBy: string;
