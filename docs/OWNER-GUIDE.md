@@ -44,6 +44,8 @@ Follow **docs/OWNER-CONNECTIONS.md → Minimum launch set**. In short:
 - **X:** the **X app-only bearer token** (**Paste a key**). It is the signed-out check that a post is public; without it each X post ends unverified, with that reason under **Activity → Not delivered**.
 - **Cold outreach from a mailbox:** **Accounts, permissions and connections → Setup settings → Outreach sender identity** (name, postal address, reply address), and pages to pitch. An AI answer engine finds pages nobody listed: paste its key with the surface name (openai, anthropic or perplexity) as the account, bind and grant it, then name its search-capable model under **Setup settings → Answer-panel models** (`openai = <model id>`). Or staff list pages under **Watched pages**.
 
+**Staging first, if you want it:** outside production every provider host is an emulator. In the GitHub "staging" environment, set `OV_HOST_<KEY>` to each emulator's https URL you use (for example `OV_HOST_X`, `OV_HOST_GMAIL`, `OV_HOST_GA4`; the full list is in `.github/workflows/deploy.yml`). Real provider and Legiit hosts are refused there, and a host left unset holds only its own operations, listed in the deploy report.
+
 **Optional, any time:** every other account, answer engines when outreach is not the first channel, and the staff lists. Discovery starts with none of them, from Legiit's public sitemap.
 
 After that nothing else is needed. The first eligible work goes out on that account at a time its own data supports, and **Status → Stages** shows each stage as it is reached.

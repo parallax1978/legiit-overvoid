@@ -494,3 +494,58 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
 - **Two scenario fixtures that relied on controls being unused.** Scenario 8's buyers all asked the same question, so once item 7 read `cooldown.repeat_topic_days` every later question was rightly held as a repeat topic, and the check that original work keeps going while a reply waits saw no new post. Its buyers now ask different questions; the assertion is unchanged. Scenario 1's "revives a revoked action" variant also tried to put retired actions back in the queue. The database has refused that for every role since migration 0002, and catch-up now retires stale work on the revoked account, so the variant stopped on that refusal before the judge ran. It now revives the held work it can reach, and the judge still fails it on "nothing is sent on a revoked account".
 
 **Trigger to revisit.** The first real month's data: trials extended for want of a sample, sources whose per-site totals diverge, pitches held for fresh approval, purchases waiting on charges evidence.
+
+## D-041 Prelaunch fixes (2026-12-20)
+
+**Context.** Chris reviewed commit 3b47db4 and named four cases. Each case was reproduced on 3b47db4 first. Each confirmed defect has a test that fails on the reviewed code and passes now. The architecture and scope are unchanged, and no review step, spending cap or quota was added.
+
+**1. The seller rule recognises recruitment by its structure (OD-09 to OD-12).**
+<!-- item 1 -->
+
+**2. Chris's speaking approval covers only what he agreed to (OD-13, OD-17 to OD-19).**
+- **Before.** The binding read the text added above the quoted pitch through a list of words that suggest an offer. With review controls on, "How about a weekly Q&A with Chris?" and "Could Chris cover local lead generation instead of hiring SEO help?" above the unchanged quote returned rule C satisfied, in the body and in the subject behind "Re:".
+- **What a follow-up may contain.** Rule C now reads the message by its structure (`ruleCReading` in `src/core/policy/approvals.ts`). A follow-up keeps Chris's approval only if it contains nothing but:
+  - the approved pitch, unchanged (quoted or verbatim);
+  - one known neutral reminder;
+  - reply prefixes and quotation formatting;
+  - an attribution line by the verified sender;
+  - the lines Overvoid writes from the recorded sender identity (`outreach.sender`), which is read from records and never from the draft.
+- **Everything else voids the approval.** Any other text in the body, the subject or the sender name is bound into the approval and voids it at dispatch and at every retry. The subject must match the approved one once reply prefixes are removed. Recipients, account and attachments are checked as before.
+- **Detectors only add.** The offer-word lists are gone. Wording detectors now only add rule C; they never release an approval.
+- **Reminders are written in code.** A follow-up to a pitch that proposes Chris is built from fixed text with no model call: a neutral reminder (`neutralReminder`), the quoted approved pitch, then the sender's lines. Family validators and the reviewer still check it, and it goes out on its own.
+- **What Chris sees.** The held entry shows him exactly what changed against the pitch he approved (`ruleCChanges`).
+- **One earlier assertion was reversed.** A "Re: Following up" subject over an approved "Quick question" subject now needs fresh approval, because Chris asked that his decision be reused only with the approved subject.
+- **Evidence.**
+  - `src/core/policy/approvals.test.ts`: the owner's examples in the body and in the subject (with "Re:", "RE: Re:" and an appended offer), and the structural cases.
+  - `tests/owner-decisions/rule-c-follow-ups.test.ts`: four shows, each held at dispatch after exactly one provider call (a transient failure). The drafting model's series offer never reaches a follow-up, and the neutral reminder goes out once.
+  - `tests/scenarios/s9-accounts-measurement-approvals.test.ts`: phase 6, where the held writes stay at 5.
+
+**3. Visits are counted from evidence of each interval (OD-03, OD-05, OD-06, OD-08, OD-22, OD-24).**
+<!-- item 3 -->
+
+**4. Setup from a clean installation (OD-13, OD-17, OD-20, OD-24, OD-28; brief section 1).**
+- **Two settings had no owner path.** At 3b47db4 the outreach sender identity (`outreach.sender`) and the answer-panel model per answer surface (`ai.panel.models`) could only be written straight into the database. The message for a missing sender pointed to a dashboard setting that did not exist.
+- **Where the owner sets them now.** Both are recorded under Accounts, permissions and connections → Setup settings. Only the owner or a staff operator can record them, and each change is validated and audited.
+  - A value shaped like an API key is refused, because keys go only through "Paste a key".
+  - Neither is a deploy setting: they are operating facts the owner may change without redeploying. No migration was needed.
+- **A missing setting holds only its own work.** A granted answer surface with no model, or cold outreach with no sender, opens one "Needs attention" item that names the exact place to fix it. Everything else keeps running, and the item closes when the setting is saved.
+- **Defects found and fixed on the way:**
+  - capacity pool keys now encode their parts, because accounts bound through a sign-in are named `<provider>:<external id>` and their posting and outreach limits were never read;
+  - a discovery run that ends on an outdated configuration now reruns at the next pulse, instead of a whole cadence later;
+  - an X post that cannot be publicly checked because no app-only token is stored now ends unverified with that reason.
+- **Evidence.**
+  - `tests/db/clean-install.test.ts`: from an empty database, through the deploy command, owner-facing steps and emulators only, and with empty staff lists, the scheduled workflow finds an unlisted page through the answer engine's citations. It qualifies the page, sends the cold pitch once and holds the podcast pitch for rule C. A second case deploys without model candidates and shows the owner what waits.
+  - `tests/db/setup-settings.test.ts`, `tests/db/pipeline.test.ts`, `tests/db/engine.test.ts` and `tests/db/found-pages.test.ts`. The last now records both settings through the dashboard write instead of inserting them.
+
+**5. Staging emulator hosts and the media tests in CI.**
+- **Before.** The "Deploy and activate" workflow passed only 4 of the 36 provider host settings to the deploy command. Outside production every provider host must be an emulator named in `OV_HOST_<KEY>`, so the X, Gmail and GA4 emulators could never reach a staging runtime.
+- **The fix.** The workflow now passes `OV_HOST_<KEY>` for every host key the shipped adapters use. The deploy command builds the runtime settings with one function (`src/deploy/runtime-env.ts`).
+- **The offline check.** `tests/unit/deploy-workflow-hosts.test.ts` parses the workflow and simulates the runner. It proves:
+  - every host key is passed;
+  - the X, Gmail and GA4 emulators resolve in staging;
+  - unset hosts stay reported;
+  - live provider and Legiit hosts are still refused;
+  - the deploy command's own settings are never installed.
+- **Media tests in CI.** CI installs ffmpeg and ffprobe, so the eight media tests that were skipped on GitHub run there. With `OV_REQUIRE_MEDIA_TOOLS` set, as it is in CI, they fail instead of skipping if the tools go missing.
+
+**Trigger to revisit.** Recruitment wording that the code check misses and only the classifier catches; a reminder that a real thread needs but the fixed set lacks; partial-day tag outages; the first real staging deployment.
