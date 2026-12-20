@@ -136,8 +136,12 @@ export function simAdapters(w: SimWorld): ProviderAdapter[] {
     async reconcile() {
       return { state: "unknown", evidence: {} };
     },
-    async read() {
-      return { items: drain(w.sessions), cursor: {}, usage: { reads: 1 } };
+    async read(ctx, input) {
+      // Every queued session is returned: the read states it covered the time since the previous reading (the first,
+      // GA4's 7-day late-data window), as the real adapter states the days it read.
+      const to = ctx.now().toISOString();
+      const from = typeof input.cursor?.coveredTo === "string" ? input.cursor.coveredTo : new Date(ctx.now().getTime() - 7 * 86_400_000).toISOString();
+      return { items: drain(w.sessions), cursor: { coveredTo: to }, usage: { reads: 1 }, covered: { from, to } };
     },
   };
   return [simx, simmail, simweb, simga];

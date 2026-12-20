@@ -13,6 +13,12 @@
  * - a post that delivered no link (its work order kept the planned destination) is compared with linked posts on a
  *   metric both could earn, not on visits it could never bring.
  * The produce path for the link-free variant, with its awareness, is in the last case (family world).
+ *
+ * Coverage comes from evidence of each interval, never from a source's first and last visit (second block): a
+ * confirmed tag outage on the middle of three days falls back to GA4's complete coverage of that day; a healthy tag
+ * day with no visit stays authoritative; an interval no source is shown to cover reads unknown and is left out of the
+ * decisions that need it; a partial outage is never counted twice; late data and late confirmations reopen the
+ * decision, and replaying everything changes nothing; one site's outage never touches another site.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { harness, fixtureAccount, asInstaller, type Harness } from "../support/harness";
@@ -30,6 +36,7 @@ import { writeChoiceVersion } from "../../src/engine/choices";
 import type { ChoiceKey } from "../../src/core/operating-choices";
 import { familyWorld } from "../families/kit";
 import type { DiscoveryItem } from "../../src/providers/types";
+import { recordVisitOutage, siteCoverage } from "../../src/measurement/visit-sources";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -397,5 +404,259 @@ describe("visit sources: the link-free variant through production", () => {
     expect(rs.find((r) => r.actionId === threads.id)!.metrics.qualified_visits).toBeUndefined();
     // Its relevant link-free attention is kept apart from visits.
     expect(await w.q(`select kind, action_id from ov.awareness order by kind`)).toEqual([{ kind: "own_post", action_id: threads.id }]);
+  });
+});
+
+describe("visit sources: coverage comes from evidence of each interval, never from the first and last visit", () => {
+  const D1 = "2027-01-04";
+  const D2 = "2027-01-05";
+  const D3 = "2027-01-06";
+  const D4 = "2027-01-07";
+  const setClock = (iso: string) => {
+    h!.clock.t = Date.parse(iso);
+  };
+  const counted = async (site = "legiit.com") => (await h!.su(`select count(*)::int n from ov.visits where site = $1 and counted`, [site]))[0].n as number;
+  const perSource = (site = "legiit.com") => h!.su(`select e.source, count(*)::int visits, count(*) filter (where v.counted)::int counted from ov.visits v join ov.events_raw e on e.event_id = v.event_id where v.site = $1 group by 1 order by 1`, [site]);
+  const outage = (o: { source: string; site: string | null; from: string; to: string; reason: string }) =>
+    h!.deps.db.tx("ov_reconciler", (c) => recordVisitOutage(c, { source: o.source, site: o.site, from: new Date(o.from), to: new Date(o.to), reason: o.reason, confirmedBy: "staff:operations", evidenceClass: "simulated" }, h!.clock.now(), "other"));
+  const coverage = (site: string, since: Date, until?: Date) => h!.deps.db.tx("ov_app", async (c) => (await siteCoverage(c, [site], since, until)).get(site));
+  /** Someone already on the site opens another of its pages: a tag event from the site, not a new visit. */
+  const browsing = (url: string, from: string) => {
+    const b = new FakeBrowser(ENDPOINT);
+    b.open(url, { referrer: from, dataLayer: GRANTED }).leaveAfter(5);
+    return b;
+  };
+  /** Tag visits at the given instants through a link; each delivered as it happens and turned into visits. */
+  async function tagVisits(link: string, ...times: string[]): Promise<FakeBrowser[]> {
+    const out: FakeBrowser[] = [];
+    for (const t of times) {
+      setClock(t);
+      const b = visitor(link);
+      await deliver(b);
+      await job("tag_visits");
+      out.push(b);
+    }
+    return out;
+  }
+  const paidPost = (at: Date) => post({ destination: "https://legiit.com/categories/seo/local", kind: "paid_launch", channel: "google_ads", operation: "googleads.campaigns.create", at });
+
+  it.each(["UTC", "America/New_York"])(
+    "the owner's case (GA4 reporting days in %s): complete GA4 coverage, one visit on each outer day, 100 on the middle day and a confirmed tag outage that day count 102, in the report, the paid cost and learning; replays change nothing",
+    async (zone) => {
+      const ga4 = await world(`${D1}T12:00:00Z`);
+      ga4.timeZone = zone;
+      const organic = await post({ destination: SEO, at: new Date(`${D1}T06:00:00Z`) });
+      const paid = await paidPost(new Date(`${D1}T06:00:00Z`));
+      const camp = await managedCampaign(paid.action, 2000);
+
+      // The tag reports the one visit of day 1 and of day 3. On day 2 the events route was down all day: the tag sent
+      // nothing, and staff confirmed the outage the next morning.
+      const browsers = await tagVisits(organic.link!, `${D1}T15:00:00Z`);
+      setClock(`${D3}T09:00:00Z`);
+      expect((await outage({ source: "tag", site: "legiit.com", from: `${D2}T00:00:00Z`, to: `${D3}T00:00:00Z`, reason: "events route unavailable all day" })).recorded).toBe(true);
+      browsers.push(...(await tagVisits(organic.link!, `${D3}T15:00:00Z`)));
+      // GA4 covers every day of the property completely and reports the same two people and the 100 sessions of day 2
+      // (96 through the organic post's link, 4 through the paid campaign's), each on its reporting day.
+      ga4Row(ga4, D1, organic.link!, 1);
+      ga4Row(ga4, D2, organic.link!, 96);
+      ga4Row(ga4, D2, paid.link!, 4);
+      ga4Row(ga4, D3, organic.link!, 1);
+      setClock(`${D4}T12:00:00Z`);
+      await job("visits_collect");
+
+      const check = async () => {
+        expect(await counted()).toBe(102);
+        // Each source's own totals stay for diagnosis. Where the calendars differ, GA4's whole New York day 1 (which
+        // contains the first hours of the outage) counts instead of the tag, and the tag's visit inside it is set aside.
+        expect(await perSource()).toEqual(
+          zone === "UTC"
+            ? [{ source: "ga4.sessions.read", visits: 102, counted: 100 }, { source: "tag", visits: 2, counted: 2 }]
+            : [{ source: "ga4.sessions.read", visits: 102, counted: 101 }, { source: "tag", visits: 2, counted: 1 }],
+        );
+        expect(await coverage("legiit.com", new Date(`${D1}T06:00:00Z`))).toBeNull();
+        const b = await summary(new Date(Date.parse(`${D1}T00:00:00Z`) - HOUR));
+        const v = b.visits as any;
+        expect(v.byDestination.legiit_com).toEqual(zone === "UTC" ? { new: 2, returning: 0, unknown: 100, qualified: 102, filtered: 0 } : { new: 1, returning: 0, unknown: 101, qualified: 102, filtered: 0 });
+        expect(v.funnel.byDestination.legiit_com.qualifiedVisitRate).toEqual({ kind: "value", value: 1 });
+        // The paid campaign's cost per qualified visit: $20 over its 4 sessions of day 2.
+        const cost = b.paid.campaigns.find((x) => x.managedCampaignId === camp)!;
+        expect(cost.sessions.qualified).toBe(4);
+        expect(cost.costPerQualifiedVisit).toEqual({ kind: "value", value: 5 });
+        // Learning reads the organic post's 98 visits (1 + 96 + 1).
+        const r = (await results()).find((x) => x.actionId === organic.action)!;
+        expect(r.metrics).toMatchObject({ qualified_visits: 98, visits: 98 });
+      };
+      await check();
+
+      // Replaying everything (the browsers' beacons, GA4's trailing days, the outage confirmation) changes nothing.
+      await deliver(...browsers);
+      await job("tag_visits");
+      await job("visits_collect");
+      expect((await outage({ source: "tag", site: "legiit.com", from: `${D2}T00:00:00Z`, to: `${D3}T00:00:00Z`, reason: "events route unavailable all day" })).recorded).toBe(false);
+      expect(await h!.su(`select count(*)::int n from ov.visits`)).toEqual([{ n: 104 }]);
+      await check();
+    },
+  );
+
+  it("a healthy tag day with no visit is a real zero: the tag's evidence makes it authoritative and GA4's sessions that day are kept but not counted", async () => {
+    const ga4 = await world(`${D1}T12:00:00Z`);
+    const organic = await post({ destination: SEO, at: new Date(`${D1}T06:00:00Z`) });
+    await tagVisits(organic.link!, `${D1}T15:00:00Z`);
+    // Day 2: no one new arrives, but a visitor already on the site browses on: the tag is installed and sending.
+    setClock(`${D2}T12:00:00Z`);
+    await deliver(browsing("https://legiit.com/categories/seo/local", "https://legiit.com/categories/seo"));
+    await job("tag_visits");
+    await tagVisits(organic.link!, `${D3}T15:00:00Z`);
+    const late = await post({ destination: SEO, at: new Date(`${D2}T01:00:00Z`) });
+    // GA4 reports the same data as in the outage case.
+    ga4Row(ga4, D1, organic.link!, 1);
+    ga4Row(ga4, D2, organic.link!, 100);
+    ga4Row(ga4, D3, organic.link!, 1);
+    setClock(`${D4}T12:00:00Z`);
+    await job("visits_collect");
+
+    expect(await counted()).toBe(2);
+    expect(await perSource()).toEqual([{ source: "ga4.sessions.read", visits: 102, counted: 0 }, { source: "tag", visits: 2, counted: 2 }]);
+    // Measured, not unknown: a post on day 2 that brought nobody reads zero.
+    expect(await coverage("legiit.com", new Date(`${D2}T01:00:00Z`))).toBeNull();
+    const rs = await results();
+    expect(rs.find((x) => x.actionId === late.action)!.metrics.qualified_visits).toBe(0);
+    expect(rs.find((x) => x.actionId === organic.action)!.metrics.qualified_visits).toBe(2);
+    expect(((await summary(new Date(Date.parse(`${D1}T00:00:00Z`) - HOUR))).visits as any).byDestination.legiit_com).toEqual({ new: 2, returning: 0, unknown: 0, qualified: 2, filtered: 0 });
+  });
+
+  it("an interval no source is shown to cover reads unknown, is left out of learning, the paid cost and the report, and is never read as zero; later work on covered time still reads", async () => {
+    await world(`${D1}T12:00:00Z`);
+    const organic = await post({ destination: SEO, at: new Date(`${D1}T06:00:00Z`) });
+    const paid = await paidPost(new Date(`${D1}T06:00:00Z`));
+    const camp = await managedCampaign(paid.action, 2000);
+    // The tag reports day 1 and day 3. Nothing at all reaches it on day 2 and no outage was confirmed; GA4 is
+    // connected but has not been read. Nothing shows whether day 2 had no visitors or no measurement.
+    await tagVisits(organic.link!, `${D1}T15:00:00Z`, `${D3}T15:00:00Z`);
+    const after = await post({ destination: SEO, at: new Date(`${D3}T16:00:00Z`) });
+    setClock(`${D4}T12:00:00Z`);
+
+    // The visits that were reported still count once.
+    expect(await counted()).toBe(2);
+    const gap = /^visits on legiit\.com are not measured from 2027-01-05T00:00:00\.000Z to 2027-01-06T00:00:00\.000Z \(no analytics source has evidence of coverage\)$/;
+    expect(await coverage("legiit.com", new Date(`${D1}T06:00:00Z`))).toEqual(expect.stringMatching(gap));
+    const rs = await results();
+    expect(rs.find((x) => x.actionId === organic.action)!.metrics.qualified_visits).toBeUndefined();
+    expect(rs.find((x) => x.actionId === organic.action)!.metrics.visits).toBeUndefined();
+    // Work delivered after the gap, on covered time, is measured: its zero is real.
+    expect(rs.find((x) => x.actionId === after.action)!.metrics.qualified_visits).toBe(0);
+    const b = await summary(new Date(`${D1}T00:00:00Z`));
+    expect((b.visits as any).byDestination.legiit_com).toEqual({ unmeasured: expect.stringMatching(gap) });
+    expect((b.visits as any).funnel.byDestination.legiit_com.qualifiedVisitRate).toEqual({ kind: "unknown", reason: expect.stringMatching(gap) });
+    const cost = b.paid.campaigns.find((x) => x.managedCampaignId === camp)!;
+    expect(cost.costPerQualifiedVisit).toEqual({ kind: "unknown", reason: expect.stringMatching(/^visits not measured on legiit\.com \(visits on legiit\.com are not measured from 2027-01-05/) });
+    // A report of the days after the gap is measured.
+    expect((((await summary(new Date(`${D3}T00:00:00Z`))).visits as any).byDestination.legiit_com)).toEqual({ new: 1, returning: 0, unknown: 0, qualified: 1, filtered: 0 });
+  });
+
+  it("a partial outage: without a working source only its hours read unknown; once GA4 covers the day, GA4's complete count replaces the tag's for that day and nothing is counted twice", async () => {
+    const ga4 = await world(`${D1}T12:00:00Z`);
+    ga4.timeZone = "UTC";
+    const organic = await post({ destination: SEO, at: new Date(`${D1}T06:00:00Z`) });
+    // The tag sees people at 08:00 and 18:00 on day 2, but its events were lost from 10:00 to 16:00 (confirmed).
+    await tagVisits(organic.link!, `${D1}T15:00:00Z`, `${D2}T08:00:00Z`, `${D2}T18:00:00Z`);
+    await outage({ source: "tag", site: "legiit.com", from: `${D2}T10:00:00Z`, to: `${D2}T16:00:00Z`, reason: "tag script failed to load after a deploy" });
+    const evening = await post({ destination: SEO, at: new Date(`${D2}T17:00:00Z`) });
+    await tagVisits(organic.link!, `${D3}T15:00:00Z`);
+    setClock(`${D4}T12:00:00Z`);
+
+    // No other source yet: every tag visit counts, and exactly the outage's hours read unknown.
+    expect(await counted()).toBe(4);
+    expect(await coverage("legiit.com", new Date(`${D1}T06:00:00Z`))).toBe("visits on legiit.com are not measured from 2027-01-05T10:00:00.000Z to 2027-01-05T16:00:00.000Z (tag outage: tag script failed to load after a deploy)");
+    let rs = await results();
+    expect(rs.find((x) => x.actionId === organic.action)!.metrics.qualified_visits).toBeUndefined();
+    expect(rs.find((x) => x.actionId === evening.action)!.metrics.qualified_visits).toBe(0);
+
+    // GA4 reports the day completely: the two the tag saw, and three more during the outage.
+    ga4Row(ga4, D1, organic.link!, 1);
+    ga4Row(ga4, D2, organic.link!, 5);
+    ga4Row(ga4, D3, organic.link!, 1);
+    await job("visits_collect");
+    expect(await counted()).toBe(7);
+    expect(await perSource()).toEqual([{ source: "ga4.sessions.read", visits: 7, counted: 5 }, { source: "tag", visits: 4, counted: 2 }]);
+    expect(await coverage("legiit.com", new Date(`${D1}T06:00:00Z`))).toBeNull();
+    rs = await results();
+    expect(rs.find((x) => x.actionId === organic.action)!.metrics.qualified_visits).toBe(7);
+  });
+
+  it("late data and a late outage confirmation reopen the decision; reprocessing everything twice changes nothing", async () => {
+    const ga4 = await world(`${D1}T12:00:00Z`);
+    const organic = await post({ destination: SEO, at: new Date(`${D1}T06:00:00Z`) });
+    const browsers = await tagVisits(organic.link!, `${D1}T15:00:00Z`);
+    // Day 2 starts normally (a page view at 09:00), then the tag stops sending for the rest of the day.
+    setClock(`${D2}T09:00:00Z`);
+    const early = browsing("https://legiit.com/categories/seo/local", "https://legiit.com/categories/seo");
+    await deliver(early);
+    await job("tag_visits");
+    browsers.push(early, ...(await tagVisits(organic.link!, `${D3}T15:00:00Z`)));
+    ga4Row(ga4, D1, organic.link!, 1);
+    ga4Row(ga4, D2, organic.link!, 60);
+    ga4Row(ga4, D3, organic.link!, 1);
+    setClock(`${D4}T12:00:00Z`);
+    await job("visits_collect");
+    // Nothing yet shows the tag failed on day 2: its evidence covers the day, so it stays authoritative.
+    expect(await counted()).toBe(2);
+
+    // Staff confirm the outage afterwards: the decision reopens and GA4 counts the day.
+    setClock(`${D4}T13:00:00Z`);
+    expect(await outage({ source: "tag", site: "legiit.com", from: `${D2}T10:00:00Z`, to: `${D3}T00:00:00Z`, reason: "tag stopped sending after a template change" })).toMatchObject({ recorded: true, sites: 1 });
+    expect(await counted()).toBe(62);
+
+    // GA4's late data: 40 more sessions of day 2 arrive a day later and are added once.
+    ga4Row(ga4, D2, organic.link!, 40);
+    setClock(`${D4}T18:00:00Z`);
+    await job("visits_collect");
+    expect(await counted()).toBe(102);
+    const rows = await h!.su(`select count(*)::int n from ov.visits`);
+    const before = { summary: (await summary(new Date(Date.parse(`${D1}T00:00:00Z`) - HOUR))).visits, learning: (await results()).find((x) => x.actionId === organic.action)!.metrics };
+    expect(before.learning.qualified_visits).toBe(102);
+
+    // Reprocess everything twice: beacons again, GA4 re-read, the confirmation again, and a full re-decision.
+    for (let i = 0; i < 2; i++) {
+      await deliver(...browsers);
+      await job("tag_visits");
+      await job("visits_collect");
+      await outage({ source: "tag", site: "legiit.com", from: `${D2}T10:00:00Z`, to: `${D3}T00:00:00Z`, reason: "tag stopped sending after a template change" });
+      await h!.su(`update ov.visit_sites set rule = null`);
+      await job("visits_collect");
+    }
+    expect(await counted()).toBe(102);
+    expect(await h!.su(`select count(*)::int n from ov.visits`)).toEqual(rows);
+    expect((await summary(new Date(Date.parse(`${D1}T00:00:00Z`) - HOUR))).visits).toEqual(before.summary);
+    expect((await results()).find((x) => x.actionId === organic.action)!.metrics).toEqual(before.learning);
+  });
+
+  it("two sites: an outage of the tag everywhere falls back on legiit.com and leaves legiitleads.com (which the tag never measured) as it was", async () => {
+    const ga4 = await world(`${D1}T12:00:00Z`);
+    ga4.timeZone = "UTC";
+    const seo = await post({ destination: SEO, at: new Date(`${D1}T06:00:00Z`) });
+    const leads = await post({ destination: LEADS, at: new Date(`${D1}T06:00:00Z`) });
+    await tagVisits(seo.link!, `${D1}T15:00:00Z`);
+    setClock(`${D3}T09:00:00Z`);
+    await outage({ source: "tag", site: null, from: `${D2}T00:00:00Z`, to: `${D3}T00:00:00Z`, reason: "events route unavailable all day" });
+    await tagVisits(seo.link!, `${D3}T15:00:00Z`);
+    for (const [day, n] of [[D1, 1], [D2, 100], [D3, 1]] as const) ga4Row(ga4, day, seo.link!, n);
+    for (const [day, n] of [[D1, 2], [D2, 3], [D3, 4]] as const) ga4Row(ga4, day, leads.link!, n);
+    setClock(`${D4}T12:00:00Z`);
+    await job("visits_collect");
+
+    expect(await counted("legiit.com")).toBe(102);
+    expect(await counted("legiitleads.com")).toBe(9);
+    expect(await perSource("legiitleads.com")).toEqual([{ source: "ga4.sessions.read", visits: 9, counted: 9 }]);
+    expect(await coverage("legiit.com", new Date(`${D1}T06:00:00Z`))).toBeNull();
+    expect(await coverage("legiitleads.com", new Date(`${D1}T06:00:00Z`))).toBeNull();
+    const [leadsSite] = await h!.su(`select spans from ov.visit_sites where site = 'legiitleads.com'`);
+    expect(leadsSite.spans.map((x: any) => x.source)).toEqual(["ga4.sessions.read"]);
+    const rs = await results();
+    expect(rs.find((x) => x.actionId === seo.action)!.metrics.qualified_visits).toBe(102);
+    expect(rs.find((x) => x.actionId === leads.action)!.metrics.qualified_visits).toBe(9);
+    const v = (await summary(new Date(Date.parse(`${D1}T00:00:00Z`) - HOUR))).visits as any;
+    expect(v.byDestination.legiit_com.qualified).toBe(102);
+    expect(v.byDestination.legiit_leads).toEqual({ new: 0, returning: 0, unknown: 9, qualified: 9, filtered: 0 });
   });
 });

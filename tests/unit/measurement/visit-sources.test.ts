@@ -3,9 +3,12 @@
  * source's visits count where two sources cover the same days of a site, and the attributable paths a delivered piece
  * of work actually carries. The database side (overlap, replay, missing coverage, two different visits) is in
  * tests/db/visit-sources.test.ts.
+ *
+ * Coverage evidence (each source's ok and out days, never its first and last visit): which source counts where the
+ * one ranked first is out or unknown, the intervals no counted source covers, and what a read's statement proves.
  */
 import { describe, expect, it } from "vitest";
-import { convertDays, dayIn, dayStartIn, mergeRanges, precedenceFor, PRECEDENCE_KEY, resolveSite, siteOf, trackedPaths } from "../../../src/measurement/visit-sources";
+import { convertDays, coverageState, dayIn, dayStartIn, evidencedDays, mergeRanges, precedenceFor, PRECEDENCE_KEY, resolveSite, siteOf, statedInterval, trackedPaths, type CoverageEvidence, type SourceSpan } from "../../../src/measurement/visit-sources";
 import { seedChoices } from "../../../src/core/choice-seed";
 import { validateChoice, type ChoiceReader, type OperatingChoice } from "../../../src/core/operating-choices";
 import { trackedUrl } from "../../../src/engine/pipeline/produce";
@@ -119,6 +122,95 @@ describe("the precedence choice", () => {
     expect(precedenceFor(reader, "legiitleads.com", NOW, "other")).toEqual(["ga4.sessions.read", "tag"]);
     expect(precedenceFor(reader, "legiit.com", NOW, "other")).toEqual(["tag", "clicky.visitors.read", "ga4.sessions.read"]);
     expect(precedenceFor({ get: () => undefined }, "legiit.com", NOW, "other")).toEqual([]);
+  });
+});
+
+describe("resolveSite and coverageState: coverage from evidence of each interval", () => {
+  const P = ["tag", "clicky.visitors.read", "ga4.sessions.read"];
+  const D1 = "2027-01-04";
+  const D2 = "2027-01-05";
+  const D3 = "2027-01-06";
+  const D4 = "2027-01-07";
+  // GA4 read on 7 January covering every day since 28 December completely; the tag evidenced on days 1 and 3.
+  const ga4 = (cal: string): SourceSpan => ({ source: "ga4.sessions.read", first: "2026-12-28", last: "2027-01-07", calendar: cal, ok: [["2026-12-28", D3]], out: [], perVisit: false });
+  const tag = (over: Partial<SourceSpan> = {}): SourceSpan => ({ source: "tag", first: D1, last: D3, calendar: "UTC", ok: [[D1, D1], [D3, D3]], out: [[D2, D2]], perVisit: true, ...over });
+
+  it("the tag out on the middle day: GA4 counts that day (its complete coverage), the tag's visits inside it are set aside, and the outer days stay the tag's", () => {
+    expect(resolveSite([ga4("UTC"), tag()], P)).toEqual({
+      suppressed: { "ga4.sessions.read": [[D1, D1], [D3, D3]], tag: [{ from: `${D2}T00:00:00.000Z`, to: `${D3}T00:00:00.000Z` }] },
+      unresolved: [],
+    });
+    // GA4 in New York: the outage's first hours fall on GA4's day 1, so GA4's whole days 1 and 2 count and the tag's
+    // visits inside those New York days are set aside; GA4's day 3 is the tag's (as is the boundary day before day 1).
+    expect(resolveSite([ga4("America/New_York"), tag()], P)).toEqual({
+      suppressed: { "ga4.sessions.read": [["2027-01-03", "2027-01-03"], [D3, D3]], tag: [{ from: `${D1}T05:00:00.000Z`, to: `${D3}T05:00:00.000Z` }] },
+      unresolved: [],
+    });
+  });
+
+  it("the same visit counts, whatever the counts say: a healthy tag day with no visit keeps GA4 set aside; a tag day with no evidence falls back to GA4", () => {
+    expect(resolveSite([ga4("UTC"), tag({ ok: [[D1, D3]], out: [] })], P).suppressed).toEqual({ "ga4.sessions.read": [[D1, D3]] });
+    // No outage recorded, but no evidence for day 2 either: unknown, not healthy.
+    expect(resolveSite([ga4("UTC"), tag({ out: [] })], P).suppressed).toEqual({ "ga4.sessions.read": [[D1, D1], [D3, D3]], tag: [{ from: `${D2}T00:00:00.000Z`, to: `${D3}T00:00:00.000Z` }] });
+  });
+
+  it("no fallback where the lower source is not evidenced for the whole day, and never to a source the precedence does not list: nothing is counted twice", () => {
+    const partial: SourceSpan = { ...ga4("UTC"), ok: [["2026-12-28", D1]] };
+    expect(resolveSite([partial, tag()], P).suppressed).toEqual({ "ga4.sessions.read": [[D1, D3]] });
+    const unlisted: SourceSpan = { ...ga4("UTC"), source: "fixture" };
+    expect(resolveSite([unlisted, tag()], P).suppressed).toEqual({ fixture: [[D1, D3]] });
+  });
+
+  it("three sources: the first ranked source that is evidenced for the day counts", () => {
+    const clicky: SourceSpan = { source: "clicky.visitors.read", first: D1, last: D3, calendar: "UTC", ok: [[D1, D3]], out: [], perVisit: true };
+    expect(resolveSite([ga4("UTC"), clicky, tag()], P).suppressed).toEqual({
+      "ga4.sessions.read": [[D1, D3]],
+      "clicky.visitors.read": [[D1, D1], [D3, D3]],
+      tag: [{ from: `${D2}T00:00:00.000Z`, to: `${D3}T00:00:00.000Z` }],
+    });
+  });
+
+  it("coverageState: only intervals no counted source covers are unknown, named with the outage that explains them", () => {
+    const tagRows: CoverageEvidence[] = [
+      { source: "tag", status: "covered", from: `${D1}T00:00:00.000Z`, to: `${D2}T00:00:00.000Z` },
+      { source: "tag", status: "covered", from: `${D2}T00:00:00.000Z`, to: `${D3}T00:00:00.000Z` },
+      { source: "tag", status: "covered", from: `${D3}T00:00:00.000Z`, to: `${D4}T00:00:00.000Z` },
+      { source: "tag", status: "outage", from: `${D2}T10:00:00.000Z`, to: `${D2}T16:00:00.000Z`, why: "tag outage: deploy" },
+    ];
+    const tagOnly: SourceSpan = { ...tag(), ok: [[D1, D1], [D3, D3]], out: [[D2, D2]] };
+    // A partial outage with no other source: exactly its hours.
+    expect(coverageState(tagRows, [tagOnly], P)).toEqual({ first: `${D1}T00:00:00.000Z`, horizon: `${D4}T00:00:00.000Z`, unknown: [{ from: `${D2}T10:00:00.000Z`, to: `${D2}T16:00:00.000Z`, why: "tag outage: deploy" }] });
+    // GA4 covers the day completely and counts it: nothing is unknown.
+    const gaRows: CoverageEvidence[] = [{ source: "ga4.sessions.read", status: "covered", from: "2026-12-28T00:00:00.000Z", to: `${D4}T12:00:00.000Z` }];
+    expect(coverageState([...tagRows, ...gaRows], [ga4("UTC"), tagOnly], P).unknown).toEqual([]);
+    // GA4's coverage of a day it is not counted on (the tag outranks it and GA4 did not cover the whole day) is no
+    // coverage: the outage's hours stay unknown.
+    const gaShort: CoverageEvidence[] = [{ source: "ga4.sessions.read", status: "covered", from: "2026-12-28T00:00:00.000Z", to: `${D2}T12:00:00.000Z` }];
+    expect(coverageState([...tagRows, ...gaShort], [{ ...ga4("UTC"), last: D2, ok: [["2026-12-28", D1]] }, tagOnly], P).unknown).toEqual([{ from: `${D2}T10:00:00.000Z`, to: `${D2}T16:00:00.000Z`, why: "tag outage: deploy" }]);
+    // No evidence at all for a day between two evidenced days: unknown, whatever was or was not counted there.
+    const gapRows = tagRows.filter((r) => r.from !== `${D2}T00:00:00.000Z` && r.status === "covered");
+    expect(coverageState(gapRows, [tag({ out: [] })], P).unknown).toEqual([{ from: `${D2}T00:00:00.000Z`, to: `${D3}T00:00:00.000Z`, why: "no analytics source has evidence of coverage" }]);
+    expect(coverageState([], [], P)).toEqual({ first: null, horizon: null, unknown: [] });
+  });
+
+  it("evidencedDays: a day is ok only when evidence covers all of it and no outage touches it", () => {
+    const rows: CoverageEvidence[] = [
+      { source: "ga4.sessions.read", status: "covered", from: "2027-01-01T05:00:00.000Z", to: "2027-01-07T12:00:00.000Z" },
+      { source: "ga4.sessions.read", status: "outage", from: "2027-01-03T20:00:00.000Z", to: "2027-01-03T21:00:00.000Z" },
+    ];
+    // New York days: 1 to 6 January are whole; 7 January is not over; 3 January had an outage hour.
+    expect(evidencedDays(rows, "America/New_York")).toEqual({ ok: [["2027-01-01", "2027-01-02"], ["2027-01-04", "2027-01-06"]], out: [["2027-01-03", "2027-01-03"]], extent: ["2027-01-01", "2027-01-07"] });
+    expect(evidencedDays([], "UTC")).toEqual({ ok: [], out: [], extent: null });
+  });
+
+  it("statedInterval: what a read's statement proves, never past the read", () => {
+    const now = new Date("2027-01-07T12:00:00Z");
+    expect(statedInterval({ days: ["2026-12-31", "2027-01-07"], calendar: "America/New_York" }, now)).toEqual({ from: new Date("2026-12-31T05:00:00Z"), to: now, calendar: "America/New_York", reportingDay: true });
+    // An unrecorded calendar proves only the instants inside those days in every zone.
+    expect(statedInterval({ days: ["2027-01-01", "2027-01-05"], calendar: null }, now)).toEqual({ from: new Date("2027-01-01T12:00:00Z"), to: new Date("2027-01-05T10:00:00Z"), calendar: null, reportingDay: true });
+    expect(statedInterval({ from: "2027-01-07T06:00:00Z", to: "2027-01-08T00:00:00Z" }, now)).toEqual({ from: new Date("2027-01-07T06:00:00Z"), to: now, calendar: "UTC", reportingDay: false });
+    expect(statedInterval(undefined, now)).toBeNull();
+    expect(statedInterval({ from: "2027-01-07T13:00:00Z", to: "2027-01-07T14:00:00Z" }, now)).toBeNull();
   });
 });
 

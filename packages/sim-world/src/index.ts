@@ -438,6 +438,7 @@ export function createWorld(exp: Expectations): World {
       }
     }
   }
+  let gaReadTo: number | null = null;
   const simga: ProviderAdapter = {
     id: "simga", hostKeys: ["simga"],
     operations: [{ id: "ga4.sessions.read", provider: "simga", channel: "analytics", title: "sessions", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "visits", restriction: R("read"), endpoint: EP("GET", "https://ga.sim/sessions") }],
@@ -450,7 +451,11 @@ export function createWorld(exp: Expectations): World {
     async read() {
       const due = sessions.filter((s) => s.due <= now);
       for (const d of due) sessions.splice(sessions.indexOf(d), 1);
-      return { items: due.map((d) => d.item), cursor: {}, usage: { reads: 1 } };
+      // Every session up to now is returned: the read states it covered the time since the previous one (the first,
+      // GA4's 7-day late-data window), as the real adapter states the days it read.
+      const covered = { from: new Date(gaReadTo ?? now - 7 * 86_400_000).toISOString(), to: new Date(now).toISOString() };
+      gaReadTo = now;
+      return { items: due.map((d) => d.item), cursor: {}, usage: { reads: 1 }, covered };
     },
   };
 

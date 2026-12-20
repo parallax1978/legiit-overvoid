@@ -21,7 +21,7 @@ import { destinationGroup } from "../../core/measurement";
 import type { DiscoveryItem } from "../../providers/types";
 import { campaignAction, classifyVisit, loadDefinition, type QualifiedVisitDefinition } from "./visits";
 import { evidenceClassOfEnv } from "../../core/types";
-import { reconcileVisitSources, utcDay } from "../../measurement/visit-sources";
+import { reconcileVisitSources, recordCoverage, siteOf, utcDay } from "../../measurement/visit-sources";
 import type { ChoiceReader } from "../../core/operating-choices";
 
 export interface StoredTagEvent {
@@ -128,16 +128,24 @@ export const tagVisitsHandler: Handler = async (ctx) => {
   const totals = { events: 0, inserted: 0, updated: 0, unchanged: 0, human: 0, more: false };
   for (;;) {
     const page = await ctx.tx("ov_reconciler", async (c) => {
-      const batch = await all(c, `select id, event_id, payload from ov.events_raw where source = 'tag' and processed_at is null order by received_at, id limit $1 for update skip locked`, [PAGE]);
+      const batch = await all(c, `select id, event_id, received_at, payload from ov.events_raw where source = 'tag' and processed_at is null order by received_at, id limit $1 for update skip locked`, [PAGE]);
       if (!batch.length) return 0;
       const candidates = new Set<string>();
       const sessions = new Set<string>();
+      // Coverage evidence: a UTC day on which the events route stored an unfiltered event from a site's own pages
+      // (any page, not only landings: a healthy day without a new visitor still shows the tag installed and sending).
+      const covered = new Map<string, { site: string; day: string; events: number }>();
       for (const e of batch) {
         const p = e.payload ?? {};
         if (isLanding(p)) candidates.add(e.event_id);
         if (p.type === "engagement" && typeof p.page_event_id === "string") candidates.add(p.page_event_id);
         if (typeof p.session_key === "string") sessions.add(p.session_key);
-        if (!p.ingest?.filter) totals.human++;
+        if (!p.ingest?.filter) {
+          totals.human++;
+          const site = siteOf(p.page_url);
+          const day = utcDay(new Date(e.received_at));
+          if (site) covered.set(`${site} ${day}`, { site, day, events: (covered.get(`${site} ${day}`)?.events ?? 0) + 1 });
+        }
       }
       if (sessions.size) {
         const keys = [...sessions];
@@ -151,6 +159,11 @@ export const tagVisitsHandler: Handler = async (ctx) => {
         if (r === "inserted") totals.inserted++;
         else if (r === "updated") totals.updated++;
         else if (r === "unchanged") totals.unchanged++;
+      }
+      for (const k of covered.values()) {
+        const from = new Date(`${k.day}T00:00:00.000Z`);
+        await recordCoverage(c, { source: "tag", site: k.site, status: "covered", from, to: new Date(from.getTime() + 86_400_000), calendar: "UTC", basis: { events: k.events }, recordedBy: "tag_visits", evidenceClass: defaultClass, now });
+        touched.push({ site: k.site, day: k.day });
       }
       // An analytics source may report the same visits on these sites: decide which source counts before this commits.
       await reconcileVisitSources(c, touched, now, env);

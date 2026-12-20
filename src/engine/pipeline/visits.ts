@@ -15,7 +15,7 @@ import type { DiscoveryItem } from "../../providers/types";
 import { USABLE_CAPABILITY } from "./context";
 import { evidenceClassOfEnv } from "../../core/types";
 import { envClass } from "../deps";
-import { reconcileVisitSources, siteOf, utcDay } from "../../measurement/visit-sources";
+import { reconcileVisitSources, recordCoverage, siteOf, statedInterval, utcDay } from "../../measurement/visit-sources";
 import { loadChoices, numOrNull } from "../choices";
 import type { ChoiceReader } from "../../core/operating-choices";
 
@@ -159,6 +159,16 @@ export const visitsCollectHandler: Handler = async (ctx) => {
         );
         if (row.site) touched.push({ site: row.site, day: utcDay(row.occurredAt) });
         v++;
+      }
+      // The sites this account reports sessions on take its coverage; the interval the read states it covered
+      // completely is the evidence that the account's sites were measured then (no statement, no evidence).
+      for (const site of new Set(touched.map((t) => t.site))) {
+        const fresh = await c.query(`insert into ov.visit_source_sites (source, account_id, site, first_seen_at) values ($1, $2, $3, $4) on conflict do nothing`, [r.operation, r.account_id, site, now]);
+        if (fresh.rowCount) touched.push({ site, day: utcDay(now) });
+      }
+      const stated = statedInterval(res.covered, now);
+      if (stated && (await recordCoverage(c, { source: r.operation, accountId: r.account_id, site: null, status: "covered", ...stated, basis: { read: r.operation, statement: res.covered }, recordedBy: "visits_collect", evidenceClass: evidenceClassOfEnv(deps.env.name), now }))) {
+        for (const x of await all(c, `select site from ov.visit_source_sites where source = $1 and account_id = $2`, [r.operation, r.account_id])) touched.push({ site: x.site, day: utcDay(now) });
       }
       // Another source may report the same visits on these sites: decide which source counts before this commits.
       await reconcileVisitSources(c, touched, now, env);

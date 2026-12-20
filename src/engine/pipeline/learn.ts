@@ -79,9 +79,11 @@ export async function visitSourceAvailable(c: pg.PoolClient): Promise<boolean> {
  * Visit metrics come from the work as it was delivered: only an attributable path (a link carrying the work order's
  * campaign id in the delivered content, its short link, or visits attributed to it) can bring a visit; a planned
  * destination the delivered content left out cannot. They count each real visit once (counted visits only) and read
- * unknown while a site the work links to is not measured by any source.
+ * unknown while a site the work links to is not measured by a counted source across the action's attribution window
+ * (from delivery to the end of the window `attributionHoursFor` gives, or open-ended where it gives none), up to the
+ * latest coverage evidence: an outage or an interval no source is shown to cover makes them unknown, never zero.
  */
-export async function loadResults(c: pg.PoolClient, now: Date, classes: string[], evaluateFor: (accountId: string, channel: string) => number | null, visitsAvailable: boolean, horizonDays: number): Promise<ActionResult[]> {
+export async function loadResults(c: pg.PoolClient, now: Date, classes: string[], evaluateFor: (accountId: string, channel: string) => number | null, visitsAvailable: boolean, horizonDays: number, attributionHoursFor: (channel: string) => number | null = () => null): Promise<ActionResult[]> {
   const rows = await all(
     c,
     `select a.id, a.account_id, a.channel, a.kind, a.payload->>'segment' as segment, a.verified_at, w.id as work_order_id, w.family, w.variant, w.measurement, w.products, w.destination_url,
@@ -113,7 +115,9 @@ export async function loadResults(c: pg.PoolClient, now: Date, classes: string[]
     const linked = tracked.length > 0 || r.short_links.length > 0 || r.visited || planned;
     // The sites the work sends people to must each be measured from its delivery on: unknown otherwise, never zero.
     const sites = [...new Set([...tracked, ...r.short_links].map(siteOf).filter((x): x is string => !!x).concat(r.visit_sites))];
-    const measured = visitsAvailable && linked && [...(await siteCoverage(c, sites, verifiedAt)).values()].every((why) => why === null);
+    const window = attributionHoursFor(r.channel);
+    const until = window === null ? null : new Date(verifiedAt.getTime() + window * HOUR);
+    const measured = visitsAvailable && linked && [...(await siteCoverage(c, sites, verifiedAt, until)).values()].every((why) => why === null);
     if (measured) {
       const v = await one(
         c,
@@ -384,7 +388,9 @@ export const learnHandler: Handler = async (ctx) => {
     // The learning horizon is a recorded operating choice (learning.horizon_days, OD-20); without one nothing is judged.
     const horizon = numOrNull(choices, "learning.horizon_days", [], now, env);
     if (horizon === null) return { kind: "done", result: { skipped: "no learning horizon is recorded (learning.horizon_days)" } };
-    const results = await loadResults(c, now, classes, evaluateFor, visitsAvailable, horizon);
+    // A visit counts for an action only inside its attribution window (visits.ts): coverage is needed across it alone.
+    const attributionHoursFor = (ch: string) => numOrNull(choices, "attribution.window_hours", [`channel:${ch}`], now, env);
+    const results = await loadResults(c, now, classes, evaluateFor, visitsAvailable, horizon, attributionHoursFor);
     const summary = { results: results.length, lessons: 0, withdrawn: 0, rolledBack: 0, promoted: 0, expired: 0, heldBack: [] as string[], periods: 0, ceilings: 0, trials: [] as Array<{ key: string; scope: string; action: string }>, countryTrials: [] as Array<{ subject: string; action: string; why: string }>, comparisons: [] as any[] };
 
     const expired = await all(c, `update ov.lessons set status = 'expired' where status = 'active' and expires_at <= $1 returning id`, [now]);
