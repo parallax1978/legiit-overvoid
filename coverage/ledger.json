@@ -27,14 +27,16 @@
         "src/core/priority.ts",
         "src/engine/pipeline/select.ts",
         "src/engine/pipeline/learn.ts",
-        "src/engine/pipeline/calendar.ts"
+        "src/engine/pipeline/calendar.ts",
+        "src/engine/pipeline/timing.ts"
       ],
       "tests": [
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/families/01-virtual-cmo.test.ts",
         "tests/scenarios/s1-variants-priorities.test.ts",
         "tests/scenarios/s1-variants-selection.test.ts",
-        "tests/scenarios/s7-learning.test.ts"
+        "tests/scenarios/s7-learning.test.ts",
+        "tests/db/send-order.test.ts"
       ],
       "status": "tested"
     },

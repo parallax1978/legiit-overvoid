@@ -48,19 +48,25 @@ export async function nextSendTime(c: pg.PoolClient, i: { accountId: string | nu
     if (okActive && okQuiet) break;
     t = Math.floor(t / HOUR) * HOUR + HOUR; // next whole hour
   }
-  // Earliest deadline first: where the next free time falls after this work's window closes, it takes the earliest
-  // scheduled post on the account that can still go at that later time inside its own window, and that post moves to
-  // the later time. The times themselves are unchanged, so the recorded gap and active hours still hold; nothing is
-  // moved past its own window, and a post with no window keeps no claim to an earlier slot over one that has a window.
-  if (ordered && i.accountId && i.deadline && t >= i.deadline.getTime()) {
+  // Earliest deadline first: work with a window takes the earliest post scheduled on the account, before its own next
+  // free time, whose window closes later than its own and which can still go at that later time inside its window;
+  // that post moves to the later time. So the post that must go soonest gets the soonest slot whichever was produced
+  // first, and a window is not left to the slack of one pulse (a post goes at the first pulse after its time and the
+  // gap is rechecked from the previous post's actual send, dispatch.ts). The times themselves are unchanged, so the
+  // recorded gap and active hours still hold; nothing is moved past its own window, and a post with no window keeps no
+  // claim to an earlier slot over one that has a window. A post due now that has not started sending can move: its
+  // dispatch sequence moves on with it, so a dispatch job already made for its old time stops as stale.
+  if (ordered && i.accountId && i.deadline) {
     const later = new Date(t);
     const swap = await one(c,
       `select a.id, a.wake_at from ov.actions a join ov.work_orders w on w.id = a.work_order_id left join ov.opportunities o on o.id = w.opportunity_id
-        where a.account_id = $1 and a.kind = 'original' and a.state in ('eligible', 'scheduled') and a.wake_at > $2 and a.wake_at < $3
-          and (o.deadline is null or o.deadline > $4) and (w.meta->>'closesAt' is null or (w.meta->>'closesAt')::timestamptz > $4)
+        where a.account_id = $1 and a.kind = 'original' and a.state in ('eligible', 'scheduled') and a.wake_at >= $2 and a.wake_at < least($3::timestamptz, $4::timestamptz)
+          and (o.deadline is null or o.deadline > greatest($3::timestamptz, $4::timestamptz))
+          and (w.meta->>'closesAt' is null or (w.meta->>'closesAt')::timestamptz > greatest($3::timestamptz, $4::timestamptz))
         order by a.wake_at, a.id limit 1 for update of a skip locked`, [i.accountId, i.now, i.deadline, later]);
     if (swap) {
-      const r = await c.query(`update ov.actions set wake_at = $2, state_reason = $3 where id = $1 and state in ('eligible', 'scheduled')`, [swap.id, later, `moved to ${later.toISOString()} so work whose window closes at ${i.deadline.toISOString()} goes inside it; this post's own window allows the later time`]);
+      // Its recorded send time moves too, so the window and catch-up rules read when it is now planned to go.
+      const r = await c.query(`update ov.actions set wake_at = $2, dispatch_seq = dispatch_seq + 1, payload = case when payload ? 'sendAt' then jsonb_set(payload, '{sendAt}', to_jsonb($4::text)) else payload end, state_reason = $3 where id = $1 and state in ('eligible', 'scheduled')`, [swap.id, later, `moved to ${later.toISOString()} so work whose window closes at ${i.deadline.toISOString()} goes first; this post's own window closes later and allows the later time`, later.toISOString()]);
       if (r.rowCount) return new Date(swap.wake_at);
     }
   }

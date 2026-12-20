@@ -6245,6 +6245,7 @@
         "tests/db/operating-stages.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/repeat-topic.test.ts",
+        "tests/db/send-order.test.ts",
         "tests/db/visit-sources.test.ts",
         "tests/families/01-virtual-cmo.test.ts",
         "tests/families/02-research-listening.test.ts",
