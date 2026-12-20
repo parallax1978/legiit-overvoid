@@ -16,6 +16,7 @@ import { defaultStrategies } from "../engine/strategies";
 import { ADAPTERS, productionProviderContext } from "../providers/registry";
 import { createAiSdkModel } from "../roles/ai-sdk-model";
 import type { ModelPort } from "../roles/model";
+import type { CreditBalance } from "../providers/types";
 import type { EnvironmentName } from "../core/policy/engine";
 import { systemClock } from "../core/types";
 import { createSafeFetch } from "./safe-fetch";
@@ -65,9 +66,20 @@ export function modelPortFor(cfg: Pick<RuntimeConfig, "modelProvider">, env: Rec
   if (cfg.modelProvider === "gateway") {
     // On Vercel the gateway authenticates with the deployment's OIDC token; elsewhere AI_GATEWAY_API_KEY is read by the provider.
     const provider = createGateway(env.AI_GATEWAY_API_KEY ? { apiKey: env.AI_GATEWAY_API_KEY } : {});
-    return createAiSdkModel((id) => provider(id) as LanguageModel);
+    return Object.assign(createAiSdkModel((id) => provider(id) as LanguageModel), {
+      // GET /v1/credits (https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api): the team's remaining AI Gateway
+      // Credits in USD, as a decimal string; Token Pass credit is not included.
+      credits: async () => gatewayBalance((await provider.getCredits()).balance),
+    });
   }
   return null; // no model configured: capabilities that need one stay out of live use; the rest runs
+}
+
+/** AI Gateway reports its balance as a decimal string of US dollars ("95.50"). */
+export function gatewayBalance(balance: string): CreditBalance {
+  const usd = Number(balance);
+  if (!/^-?\d+(\.\d+)?$/.test(balance.trim()) || !Number.isFinite(usd)) throw new Error(`AI Gateway credits: unreadable balance ${JSON.stringify(balance).slice(0, 40)}`);
+  return { amountMinor: Math.round(usd * 100), currency: "USD", detail: "AI Gateway Credits (GET /v1/credits, balance)" };
 }
 
 /** Structured logs without secrets: callers pass identifiers and counts, never payloads or credentials. */

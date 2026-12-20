@@ -28,6 +28,8 @@ export interface ModelResult<T> {
 export interface ModelPort {
   readonly kind: "live" | "test_double";
   generate<T>(call: ModelCall<T>): Promise<ModelResult<T>>;
+  /** The model provider's prepaid credit balance, where it documents one; null when it cannot be read here. */
+  credits?(): Promise<import("../providers/types").CreditBalance | null>;
 }
 
 export class ModelMismatch extends Error {}

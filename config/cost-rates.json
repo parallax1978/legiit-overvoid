@@ -1,0 +1,15 @@
+{
+  "$comment": "Provider rates for the cost report, in USD minor units (cents; fractions allowed). Each rate names the page it was read from, the date, and what it applies to. The deploy validates this file and installs it as the cost.rates setting; to change a rate, edit it here with its new source and date and run the deploy again. A rate that is not listed reads unknown in the cost report, never zero. See docs/OPERATING-COSTS.md.",
+  "workflowPerThousandEventsMinor": {
+    "value": 2,
+    "source": "https://vercel.com/docs/workflows/pricing (Workflow Events, on-demand rate: $0.02 per 1K events)",
+    "readAt": "2026-12-20",
+    "applicability": "Vercel Workflows on the Pro plan, which bills events on demand. Workflow data written ($0.50 per GB) and retained ($0.50 per GB-month) are billed separately and are not in this estimate."
+  },
+  "renderPerCpuHourMinor": {
+    "value": 12.8,
+    "source": "https://vercel.com/docs/functions/usage-and-pricing (Active CPU per hour: $0.128 in iad1, cle1 and pdx1)",
+    "readAt": "2026-12-20",
+    "applicability": "Functions running in Washington D.C. (iad1), Cleveland (cle1) or Portland (pdx1). Other regions cost more, up to $0.221 per CPU-hour (gru1); change this value if the functions run elsewhere."
+  }
+}

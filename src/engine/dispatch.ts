@@ -16,7 +16,7 @@ import type { RequirementKind } from "../core/types";
 import { toPolicyAction, type ActionRow } from "./action-model";
 import { holdForReview, loadDecisions, rolesLookup } from "./decisions";
 import { loadChoices, num, numOrNull } from "./choices";
-import { enqueue } from "./jobs";
+import { enqueue, stopMark } from "./jobs";
 import { nextStep } from "../core/recovery";
 import { redact } from "../core/redact";
 import { requireChoice, NoOperatingChoice } from "../core/operating-choices";
@@ -59,7 +59,7 @@ export const dispatchHandler: Handler = async (ctx) => {
       if (a.job_key !== ctx.job.key) return { stop: "in flight under another job" as const };
       // This job claimed the action before and was interrupted: it may have called the provider. Never resend.
       await c.query(`update ov.actions set state = 'uncertain', state_reason = 'run interrupted after claim' where id = $1`, [a.id]);
-      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id }, dueAt: now, fairnessKey: `reconcile:${a.channel}` });
+      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id, ...stopMark(a) }, dueAt: now, fairnessKey: `reconcile:${a.channel}` });
       return { stop: "reconciling" as const };
     }
     if (ctx.job.payload.seq !== undefined && Number(ctx.job.payload.seq) !== a.dispatch_seq) return { stop: "stale dispatch job" as const };
@@ -152,12 +152,12 @@ export const dispatchHandler: Handler = async (ctx) => {
     if (result.outcome === "submitted") {
       await c.query(`update ov.actions set state = 'submitted', external_id = $2, public_url = $3, submitted_at = $4 where id = $1`, [a.id, result.externalId, result.publicUrl ?? null, deps.clock.now()]);
       await c.query(`insert into ov.receipts (action_id, kind, evidence, external_id, evidence_class) values ($1, 'submitted', $2, $3, $4)`, [a.id, { publicUrl: result.publicUrl ?? null, ...(dropped ? { droppedAtSend: dropped } : {}) }, result.externalId, a.evidence_class]);
-      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id }, dueAt: probeAt, fairnessKey: `reconcile:${a.channel}` });
+      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id, ...stopMark(a) }, dueAt: probeAt, fairnessKey: `reconcile:${a.channel}` });
       return { kind: "done", result: { submitted: result.externalId } };
     }
     if (result.outcome === "unknown") {
       await c.query(`update ov.actions set state = 'uncertain', state_reason = $2 where id = $1`, [a.id, result.reason]);
-      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id }, dueAt: probeAt, fairnessKey: `reconcile:${a.channel}` });
+      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id, ...stopMark(a) }, dueAt: probeAt, fairnessKey: `reconcile:${a.channel}` });
       return { kind: "done", result: { uncertain: result.reason } };
     }
     const f = result.failure;
@@ -410,7 +410,9 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
   const env = envClass(deps);
   const p = a.payload ?? {};
   const pauses = await all(c, `select scope_kind, scope_id from ov.pause_controls where paused`);
-  const pausedHit = pauses.find((x) => x.scope_kind === "org" || (x.scope_kind === "channel" && x.scope_id === a.channel) || (x.scope_kind === "account" && x.scope_id === a.account_id) || (x.scope_kind === "campaign" && x.scope_id === p.campaignId) || (x.scope_kind === "family" && x.scope_id === p.family) || (x.scope_kind === "spend_category" && x.scope_id === p.spendCategory));
+  // A pause holds work, never a stop: pausing or reducing a managed campaign only lowers spend (D-036).
+  const stop = (a.kind === "paid_pause" || a.kind === "paid_reduce") && a.spend_effect === "reduce_or_stop";
+  const pausedHit = stop ? undefined : pauses.find((x) => x.scope_kind === "org" || (x.scope_kind === "channel" && x.scope_id === a.channel) || (x.scope_kind === "account" && x.scope_id === a.account_id) || (x.scope_kind === "campaign" && x.scope_id === p.campaignId) || (x.scope_kind === "family" && x.scope_id === p.family) || (x.scope_kind === "spend_category" && x.scope_id === p.spendCategory));
   const acct = a.account_id ? await one(c, `select identity from ov.accounts where id = $1`, [a.account_id]) : null;
   const grant = a.account_id ? await one(c, `select operations, identity, exclusions from ov.grants where account_id = $1 and revoked_at is null and (expires_at is null or expires_at > $2)`, [a.account_id, now]) : null;
   const cap = await one(c, `select status from ov.capability_status where operation = $1 and account_id in ($2, '*') order by (account_id = '*') asc limit 1`, [a.operation, a.account_id ?? "*"]);
@@ -449,10 +451,17 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
     // Seller-only work to named people: each recipient's seller status is read again now from the first-party record
     // that set it, so a seller the record no longer shows is skipped at send and at every retry (seller-status.ts).
     const named = p.seller?.targeting?.sellerOnly && !Array.isArray(p.members) && (a.recipients ?? []).length ? await namedSellerStatus(c, a.recipients ?? []) : null;
+    // The terms a paid request will actually target (search keywords) are targeting too, read from the exact request
+    // the provider would receive, so a keyword added to a version after its copy was written is still checked.
+    const requestTerms = [p.request?.campaign?.targeting?.keywords, p.proposal?.spec?.targeting?.keywords].flatMap((x) => (Array.isArray(x) ? x.map(String) : []));
+    const baseTargeting = named ? { ...p.seller.targeting, sellerVerification: named.verification } : p.seller?.targeting;
+    const targeting = requestTerms.length
+      ? { intents: [], sellerOnly: false, expansion: { lookalike: false, broadMatch: false, interestExpansion: false }, ...baseTargeting, descriptors: [...new Set([...(baseTargeting?.descriptors ?? []), ...requestTerms])] }
+      : baseTargeting;
     const subject: SellerRuleSubject = {
       objective: p.seller?.objective ?? "buyer_acquisition",
       products: p.seller?.products ?? [],
-      targeting: named ? { ...p.seller.targeting, sellerVerification: named.verification } : p.seller?.targeting,
+      targeting,
       recipients: named ? named.recipients : p.seller?.recipients,
       creative: { text: p.text, title: p.title, html: p.html, imageText: p.imageText, captions: p.captions, transcript: p.transcript, ctas: p.ctas ?? [], links: p.links ?? destUrls },
       destinations: dests.map((d): RenderedDestination => ({ requestedUrl: d.url, redirectChain: d.redirect_chain ?? [], finalUrl: d.final_url ?? d.url, title: d.title ?? "", mainOffer: d.main_offer ?? "", primaryCtas: d.primary_ctas ?? [], navLinks: [], directoryClass: d.destination_class })),

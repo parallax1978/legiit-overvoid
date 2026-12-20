@@ -40,6 +40,7 @@
  * is deprecated in its favour), spend_minor (Spend). engagements is not emitted (null): the performance reports read
  * here have no engagement total.
  */
+import { formulaLeading } from "../../core/export";
 import type { FailureInfo } from "../../core/recovery";
 import { failureOf, missingCredential, okResponse, redact, request, type HttpResult } from "../http";
 import type { DiscoveryItem, MetricItem, OperationSpec, ProviderAdapter, ProviderContext, ReadResult, Restriction } from "../types";
@@ -676,6 +677,10 @@ export function bulkFile(p: MicrosoftBulkProposal): BulkFileResult {
     if (!k.text || chars(k.text) > BULK_LIMITS.keywordChars) d.push(`keyword must have 1 to ${BULK_LIMITS.keywordChars} characters: "${k.text}"`);
     if (!["Broad", "Exact", "Phrase"].includes(String(k.matchType))) d.push(`match type ${String(k.matchType)} is not Broad, Exact or Phrase`);
   }
+  // The file is opened in spreadsheet programs before it is imported; copy that a spreadsheet would run as a formula
+  // is refused rather than prefixed, because a prefix would be imported into the ad itself (src/core/export.ts).
+  const copy: Array<[string, string]> = [["campaignName", campaignName], ["adGroupName", adGroupName], ...headlines.map((h): [string, string] => ["headline", h]), ...descriptions.map((x): [string, string] => ["description", x]), ["path1", path1], ["path2", path2], ...keywords.map((k): [string, string] => ["keyword", k.text])];
+  for (const [k, v] of copy) if (v && formulaLeading(v)) d.push(`${k} starts with a character a spreadsheet reads as a formula (= + - @): "${v}"`);
   if (d.length || exponent === null) return { ok: false, defects: d };
 
   const CAMPAIGN_REF = "-111";

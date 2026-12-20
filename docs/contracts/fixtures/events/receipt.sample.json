@@ -1,0 +1,56 @@
+{
+  "description": "What Overvoid's /api/events route answers when it stores an event (recorded from the route handler by pnpm contracts:build). The receipt is the 204 status with X-Overvoid-Receipt: stored; the same event again answers X-Overvoid-Receipt: duplicate. X-Overvoid-Filter is none for a browser; requests from scripts and robots are stored with a filter (the checker's own requests answer bot) and are left out of visits.",
+  "request": {
+    "method": "POST",
+    "path": "/api/events",
+    "headers": {
+      "Origin": "https://legiit.com",
+      "Content-Type": "text/plain;charset=UTF-8",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    },
+    "body": {
+      "v": 1,
+      "event_id": "5f0c2a7e-3b1d-4c8e-9a6f-1d2e3c4b5a69",
+      "type": "page_view",
+      "source": "tag",
+      "occurred_at": "2027-01-04T12:00:00.000Z",
+      "consent": "granted",
+      "page_url": "https://legiit.com/categories/seo?ov_c=wo-123&utm_source=overvoid&utm_medium=social&utm_campaign=seo-audits",
+      "referrer": "https://www.youtube.com/",
+      "campaign": {
+        "ov_c": "wo-123",
+        "utm_source": "overvoid",
+        "utm_medium": "social",
+        "utm_campaign": "seo-audits"
+      },
+      "tag_version": "1.0.0",
+      "session_key": "b3e1c9d2-7a4f-4e6b-8c2d-9f0a1b2c3d4e",
+      "visitor": {
+        "seen_before": false
+      },
+      "landing": true
+    }
+  },
+  "response": {
+    "status": 204,
+    "headers": {
+      "access-control-allow-origin": "https://legiit.com",
+      "access-control-expose-headers": "X-Overvoid-Receipt, X-Overvoid-Filter",
+      "vary": "Origin",
+      "x-overvoid-filter": "none",
+      "x-overvoid-receipt": "stored"
+    },
+    "body": null
+  },
+  "duplicate": {
+    "status": 204,
+    "headers": {
+      "access-control-allow-origin": "https://legiit.com",
+      "access-control-expose-headers": "X-Overvoid-Receipt, X-Overvoid-Filter",
+      "vary": "Origin",
+      "x-overvoid-filter": "none",
+      "x-overvoid-receipt": "duplicate"
+    },
+    "body": null
+  }
+}

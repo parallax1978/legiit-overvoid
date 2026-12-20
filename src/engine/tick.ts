@@ -5,6 +5,7 @@ import type { Deps } from "./deps";
 import { envClass } from "./deps";
 import { claim, enqueue, reap } from "./jobs";
 import { advanceWorkOrders } from "./work-orders";
+import type pg from "pg";
 import { all, one } from "../db/pool";
 import { loadChoices, num, numOrNull } from "./choices";
 
@@ -32,7 +33,11 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" = "pulse"): Pro
     res.reaped = await reap(c, now);
     if (orgPaused) {
       res.paused = true;
-      return [];
+      // A pause holds work, never a stop of spend (D-036): a due pause or reduction of a managed campaign, and the monitor
+      // run a revocation queued, still go. Everything else waits; a paused pulse is not logged as an idle one.
+      const choices = await loadChoices(c);
+      res.dispatchSwept = await sweepDue(c, now, true);
+      return claim(c, now, num(choices, "scheduler.claim_batch_size", [], now, env), num(choices, "jobs.lease_seconds", [], now, env));
     }
     const choices = await loadChoices(c);
     // Due schedules: one job per due time under a unique key, cadence from its operating choice.
@@ -55,12 +60,7 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" = "pulse"): Pro
     // time, so a row selection leaves unchanged cannot queue runs in a loop.
     const recheck = await one(c, `select min(next_check_at) as at from ov.opportunities where state in ('detected', 'scored') and next_check_at <= $1`, [now]);
     if (recheck?.at) await enqueue(c, { key: `select:recheck:${new Date(recheck.at).toISOString()}`, class: "select", payload: { via: "recheck" }, dueAt: now, fairnessKey: "select" });
-    // Actions whose time has come get a dispatch job, unique per action and dispatch evaluation: overlapping
-    // pulses produce one job, and an action held or deferred earlier gets a fresh job when it is due again.
-    const ready = await all(c, `select id, channel, account_id, dispatch_seq from ov.actions where state in ('eligible', 'scheduled', 'deferred') and wake_at <= $1 order by wake_at limit 500`, [now]);
-    for (const a of ready) {
-      if (await enqueue(c, { key: `dispatch:${a.id}:${a.dispatch_seq}`, class: "dispatch", payload: { actionId: a.id, seq: a.dispatch_seq, channel: a.channel, accountId: a.account_id }, dueAt: now, fairnessKey: `dispatch:${a.channel}` })) res.dispatchSwept++;
-    }
+    res.dispatchSwept = await sweepDue(c, now, false);
     await advanceWorkOrders(c, now, choices, env);
     const batch = num(choices, "scheduler.claim_batch_size", [], now, env);
     const lease = num(choices, "jobs.lease_seconds", [], now, env);
@@ -85,6 +85,21 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" = "pulse"): Pro
   res.claimed = claimed.length;
   for (const j of claimed) await deps.executor.start(j.id, j.lease_no);
   return res;
+}
+
+/**
+ * Actions whose time has come get a dispatch job, unique per action and dispatch evaluation: overlapping pulses
+ * produce one job, and an action held or deferred earlier gets a fresh job when it is due again. A stop of spend on a
+ * managed campaign (after a revocation, a cap breach or waste) is marked as one, so no pause holds it (D-036).
+ */
+async function sweepDue(c: pg.PoolClient, now: Date, onlyStops: boolean): Promise<number> {
+  const stop = `(kind in ('paid_pause', 'paid_reduce') and spend_effect = 'reduce_or_stop')`;
+  const ready = await all(c, `select id, channel, account_id, dispatch_seq, ${stop} as stop from ov.actions where state in ('eligible', 'scheduled', 'deferred') and wake_at <= $1 ${onlyStops ? `and ${stop}` : ""} order by wake_at limit 500`, [now]);
+  let n = 0;
+  for (const a of ready) {
+    if (await enqueue(c, { key: `dispatch:${a.id}:${a.dispatch_seq}`, class: "dispatch", payload: { actionId: a.id, seq: a.dispatch_seq, channel: a.channel, accountId: a.account_id, ...(a.stop ? { stop: true } : {}) }, dueAt: now, fairnessKey: `dispatch:${a.channel}` })) n++;
+  }
+  return n;
 }
 
 /**

@@ -1,0 +1,165 @@
+# Legiit Overvoid: owner guide
+
+This guide is for Chris and for staff he gives a role. It needs no code and no terminal. Everything here is done on the one private dashboard at the address the deploy reports (`OV_PUBLIC_URL`).
+
+Overvoid runs whether or not anyone opens the dashboard. The dashboard is where you see what it did, answer the decisions that are yours, and change direction.
+
+## What runs on its own, and what waits for a person
+
+**Runs on its own** once an account is granted and its checks pass:
+
+- research and listening on every source it has access to;
+- original posts, articles, videos, newsletters, return campaigns, cold outreach, and follow-ups to people who have not replied;
+- delivery checks, measurement, reports and learning from verified real results.
+
+**Waits for a person**, each item listed once under **Decisions waiting** and holding only itself:
+
+| What | Who decides | Can it be switched off? |
+|---|---|---|
+| **Review A**: every outgoing reply and every requested item (email, direct message, social or forum reply, a requested article, quote or partner kit, even a neutral acknowledgement of a fee) | A reviewer, or Chris | Only by Chris. Starts on. |
+| **Review B**: every change to something already published, including a rollback (blog and SEO refreshes, landing pages, live variants, redirects, YouTube titles, thumbnails, descriptions and metadata) | A reviewer, or Chris | Only by Chris, separately from A. Starts on. |
+| **Rule C**: any message that proposes Chris for a podcast, a talk or a guest appearance, including a reply | Chris only | No |
+| **Purchases**: every ad campaign, paid promotion or other financial commitment | A purchase approver, or Chris, after the second sign-in step | No |
+
+When one action needs several of these, it waits for each. A staff approval never stands in for Chris's approval under rule C or for a purchase approval.
+
+**Never done, by anyone, through any setting:**
+
+- recruiting new freelancers or sellers for Legiit (no campaign, message, link or redirect invites anyone to sell);
+- changing a provider plan, billing setting or credit balance: those are Chris's alone, at the provider, outside Overvoid;
+- connecting or mentioning Superstar SEO;
+- inventing results, statements or endorsements for Chris.
+
+## Shortest first activation
+
+Follow **docs/OWNER-CONNECTIONS.md → Minimum launch set**. In short:
+
+1. Deploy to the one target Chris authorized and sign in as the owner (`OV_OWNER_EMAIL`).
+2. Configure one model provider. The private model check runs by itself; a capability is used live only once a model has passed it.
+3. Set one alert destination, so an outage is reported even when the dashboard is closed.
+4. Connect one account that can publish, bind it and grant it.
+
+After step 4 nothing else is needed. The first eligible original work goes out on that account at a time its own data supports, and **Status → Stages** shows each stage as it is reached.
+
+## Signing in
+
+- Open `<OV_PUBLIC_URL>/sign-in`, enter your address and follow the emailed link. Only addresses invited in Overvoid are sent a link.
+- Approving a purchase also needs the **second sign-in step** (an authenticator app). The link is at the top of the dashboard; the approve button sends you there first when it is missing.
+- **People and roles** (owner only) is where Chris invites staff and gives or removes roles:
+
+| Role | Can |
+|---|---|
+| Reviewer | Decide review A and review B items |
+| Instruction editor | Record directions, shared instructions, the lists discovery reads, facts and events |
+| Purchase approver | State values for paid proposals, approve or reject purchases, revoke a purchase approval |
+| Operator | Connect, bind and grant accounts; revoke grants; pause and resume; release an isolated job class; replay a dead job |
+| Viewer | See everything, change nothing |
+
+Only the owner switches reviews A and B, decides rule C, edits priorities and operating choices, and grants or connects Chris's personal accounts.
+
+## The dashboard, top to bottom
+
+| Section | What it shows |
+|---|---|
+| **Status** | Running or paused, the last pulse and monitor check, the stages from deployed to improvement measured, job classes isolated for unusual usage, the dead-letter list, and **Pause everything** |
+| **Decisions waiting** | Every item that needs a person, with the exact text, recipients, attachments and target; changes to published content show the exact before and after |
+| **Needs attention** | Exceptions, each sent once, with what was tried, the smallest fix and what happens if nobody answers |
+| **Activity, last 7 days** | Delivered and verified, pending checks, not delivered, missed opportunities, upcoming, being considered, declined with reasons |
+| **Results** | Last 24 hours and last 7 days: visits by destination (Legiit.com, Legiit Leads, other), new, returning and unknown visitors, qualified visits with measurement coverage, link-free awareness apart from visits |
+| **What it learned and what it will do next** | Lessons, playbook versions, trials, next actions, and every operating choice with its basis |
+| **Usage and costs, last 30 days** | Cost by provider (provider report or labelled estimate), ad spend apart, approved purchases and managed campaigns, and how much the month needed people |
+| **Accounts, permissions and connections** | Connections, accounts found and not yet bound, grants, and the status of every granted operation with its fix |
+| **For Legiit's developers** | Tickets for Legiit-side work (page fixes, SEO defects), URL by URL |
+| **Controls** | Reviews A and B, scoped pauses, Chris's priorities |
+| **Direction and shared instructions** | Directions, shared instructions and the lists discovery reads |
+| **Facts and events** | Verified claims Overvoid may use, and real events it may promote |
+| **Ask the CMO** | Optional chat over the same records. It can record a direction or pause, but cannot approve, release, buy, advertise or switch a review |
+
+## Connect APIs and hosting
+
+- **Hosting, database and settings:** README → Deploy. Settings are entered once as GitHub environment secrets and copied by the **Deploy and activate** workflow; nobody pastes a secret into the dashboard, a chat or a file.
+- **Accounts:** docs/OWNER-CONNECTIONS.md, one step per provider. Each step names the console to visit, the redirect address to register, the settings to add, and the operations to grant.
+- **Connecting grants nothing.** After **Connect**, the account appears under **Found, not yet bound**. **Bind** it to Legiit or to Chris personal, then grant it.
+
+## Grant or revoke publishing rights
+
+- **Grant:** Accounts → the account → enter the operations it may run (the form lists the real operations for that channel), optional exclusions and an optional expiry → **Grant**. At the next pulse each operation is checked; **Per-operation status** shows the result and any fix. Eligible work then starts with no further approval.
+- **Widen:** grant again with more operations. No redeploy.
+- **Revoke:** Accounts → the account → **Revoke**. Queued work for that account stops at once. Work already published stays published.
+- Legiit's accounts and each of Chris's personal accounts are separate grants. Only Chris grants or revokes his personal accounts.
+
+## Decide what waits
+
+Under **Decisions waiting**:
+
+- **Approve** or **Reject** each item. The buttons name the requirements you can decide (for example "Approve review A"); a requirement you have no authority for stays open in the same entry, with no second request.
+- **Rule C:** Chris can tick several pitches and **Approve selected pitches**, approving each exact pitch with its named recipients. A changed pitch or an added recipient comes back for a fresh approval. Nothing ever commits him to attend.
+- **An approval covers exactly what was shown.** If the text, an attachment, a recipient, the live page or the approver's role changes before sending, the approval is void and the item returns once with the current version.
+- An item nobody decides expires after the recorded period and is not requested again. Nothing else waits for it.
+
+## Paid campaigns and purchases
+
+1. Overvoid drafts proposals from proven organic angles. A proposal without evidence for its amount appears under **Paid proposals that need values**: a purchase approver states the amount, currency, locations and run length, and a fixed version is built.
+2. The version appears under **Decisions waiting** with the exact campaign, account, targeting, creative, schedule and maximum total cost. Approve it after the second sign-in step. Any edit makes a new version and voids the approval.
+3. On approval it launches once, paused, with a platform-enforced total and end date, and is enabled after the settings are read back. It then appears under **Costs → Approved purchases and managed campaigns** with its approved maximum, platform cap and spend.
+4. Overvoid may only pause or reduce campaigns it manages. A restart, extension, increase or reallocation needs a new proposal and a fresh approval.
+
+### Revoke a purchase approval
+
+Costs → **Approved purchases and managed campaigns**:
+
+- **Revoke approval** on a launch not yet sent: it is never sent.
+- **Revoke approval and stop** on a running campaign: Overvoid pauses it at the platform, shows it as *pausing* until the platform confirms, then as *paused by system*. Spend reported so far stays shown.
+
+A purchase approver or Chris can revoke, with no second sign-in step, because it only reduces spend. A revocation goes through even while everything is paused. A revoked campaign stays stopped until a new proposal is approved.
+
+## Switch reviews A and B (Chris only)
+
+Controls → **Reviews** → **Turn off** or **Turn on**, each on its own.
+
+- **Turning one off** applies to work created afterwards. Items already waiting stay waiting for approval, rejection or expiry; none is released or requested again.
+- **Turning one back on** holds every affected unsent action at once, including scheduled sends and retries.
+- Rule C and purchase approvals have no switch.
+
+## Change direction
+
+- **Direction** (instruction editors and Chris): Direction and shared instructions → **Record direction**, for example "Focus on Command Center buyers in the UK this month." It steers selection inside the owner decisions and can be withdrawn.
+- **Shared instructions** steer writing and selection for named families, roles or channels; the section shows which playbooks each one affects.
+- **Lists discovery reads** (communities, prospects and similar) are edited in the same section and take effect at the next pulse.
+- **Priorities** (Chris only): Controls → **Priorities** → change a product's class, the cut-offs or the weights, give the reason → **Save as a new version**. The marketplace and Command Center are primary and Legiit Leads a distant third unless Chris changes it. Learning never changes priorities.
+- **Operating choices** (Chris only): What it learned → **Operating choices and their basis**. Every frequency, timing, threshold and period has a recorded source, date, rationale and change trigger; a value with no recorded basis is refused.
+- **Facts and events:** **Record a claim** with its source so it can be used in copy; **Record an event** so invitations and reminders can go out. Overvoid never invents either.
+
+## Stop activity
+
+| To stop | Do this | Effect |
+|---|---|---|
+| Everything | Status → **Pause everything** (operator or Chris) | All queued work, discovery and sends stop at once. Stops of ad spend (a revocation, a cap breach) still go through. **Resume everything** continues with the work still due; schedules catch up one run at a time, and every delayed send is checked again (facts, links, approvals) before it goes |
+| One campaign, account, channel, family or spend category | Controls → **Pause** with the scope and its id (for example channel `x` or family `09`) | Only that scope waits; everything else runs |
+| One account's publishing | Accounts → **Revoke** the grant | Its queued work stops; reconnecting needs a new grant |
+| One purchase | Costs → **Revoke approval** or **Revoke approval and stop** | As described above |
+| One job class isolated for unusual usage | It isolates itself and sends one exception; Status → **Release** when it is understood | Other classes keep running |
+
+A pause never undoes something already published, and recovery never lifts a deliberate pause. A running ad campaign that has not been revoked keeps running inside its approved total and end date while Overvoid is paused.
+
+## Monitor usage and costs
+
+**Usage and costs, last 30 days** shows cost by provider. A provider's own usage report is used where one exists; otherwise the line is labelled an estimate from Overvoid's counters, and an unknown amount is shown as unknown, never zero. Ad spend is a separate line. There is no operating budget and no per-call approval: usage far outside a job class's own range isolates that class and sends one exception, and an "out of credits" answer defers the affected jobs and sends one exception. Where a provider shows a prepaid balance (AI Gateway credits, X API credits), Overvoid reads it at each cost collection and sends one warning while there is still time to top up: what is left, the measured burn per day and the hours remaining. It clears itself after a top-up. Top-ups and plan changes are yours, at the provider. docs/OPERATING-COSTS.md explains the rates and the arithmetic.
+
+## Inspect results
+
+- **Activity** lists what was found, chosen, declined, delivered and verified, with links. Only verified counts as delivered: a public post after a signed-out view confirms it, a private send from the provider's own records. Anything unconfirmed stays *unverified*.
+- **Results** keeps three things apart: visits to Legiit.com, Legiit Leads and other destinations; new, returning and unknown visitors, each classed from that visit's own evidence and never from the campaign that brought it; link-free awareness, which is never counted as visits. *Unknown* means the measurement is not connected or does not cover it.
+- **What it learned** shows each lesson with its evidence, the playbook version it produced, the share of new work it applies to, its rollback trigger, and the later action that used it.
+- **Reports:** a daily summary goes to the alert destination only when something material changed, and a weekly strategy review is stored every week and sent the same way when something material changed. **Results** covers the same last 24 hours and 7 days on the dashboard.
+
+## If nobody does anything for a month
+
+Overvoid keeps discovering, publishing original work on the ready channels, sending eligible newsletters, return campaigns, cold outreach and follow-ups, verifying, measuring and learning. Replies, changes to published content, speaking pitches and paid proposals wait, each requested once; a draft whose conversation or page has moved on is replaced in the same entry or closed as expired. Waiting items raise no outage alert. A token that expires marks its channel degraded and sends one exception with the smallest fix; other channels continue. On return, **Status**, **Activity**, **Results**, **What it learned** and **Costs** show what happened, including what was declined and why. Nothing is promised about traffic.
+
+## When something goes wrong
+
+- **Needs attention** lists each exception once with the smallest fix. Most fixes are a reconnection on the Accounts section.
+- **Status → Dead-letter list** shows jobs that ran out of attempts with their last error; an operator can **Replay** one after fixing the cause.
+- If the scheduler stops, the independent monitor recovers it or posts one alert to the alert destination, even with the dashboard closed.
+- README → Operating it covers rollback, backups, key rotation and incident response for whoever looks after the deployment.

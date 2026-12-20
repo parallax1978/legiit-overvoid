@@ -1,0 +1,35 @@
+{
+  "interface": "placements",
+  "source": "POST /push/campaigns 400",
+  "example": "missingField",
+  "summary": "No segmentId",
+  "request": {
+    "method": "POST",
+    "path": "/push/campaigns",
+    "query": {},
+    "target": "/push/campaigns",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "k-missing"
+    },
+    "body": {
+      "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+      "title": "Hire a technical SEO auditor",
+      "body": "Fixed-price audits from vetted sellers, delivered in days.",
+      "url": "https://legiit.com/categories/seo?ov_c=wo-123"
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "invalid_request",
+        "message": "segmentId is required"
+      }
+    }
+  }
+}

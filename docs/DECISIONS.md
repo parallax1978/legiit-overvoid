@@ -298,3 +298,111 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
   - A host other than Vercel: a new `HostPort` adapter.
   - Vercel's cron successor leaving beta.
   - pg_cron documenting replacement by name.
+
+## D-035 The owner-decision suites, and what they changed (OD-01 to OD-06, OD-09 to OD-12, OD-14 to OD-19, OD-20 to OD-23; plan section 13, owner-decision rows)
+
+- **The suites** (`tests/owner-decisions`, run in the database project):
+  - `reviews.test.ts`: each held class held, then delivered exactly once after approval; every changed scope voids its approval at dispatch and at retry; only the owner changes a control; rule C holds whatever A and B are; a rollback of published content is held while an internal playbook rollback is automatic.
+  - `overlapping-approvals.test.ts`: a guest reply a staff reviewer approved still waits for Chris, with review A on or off; a fee needs its own purchase approval; one decision covers several requirements only with authority for each and each scope named.
+  - `review-settings.test.ts`: turning A or B off releases nothing already waiting and repeats no request; turning one back on holds every affected unsent action at once, scheduled ones and retries included; changing one leaves the other alone; unrelated work runs throughout.
+  - `seller-rule.test.ts`: recruitment by every route (a discovered opportunity, model output, a chat and a shared instruction, a grant, a playbook step and lesson written straight into learning's tables, an experiment arm, a retry, a fallback account, an approved ad proposal, a planning-time redirect and one that appears after drafting, recruiting search keywords) stops at the first gate that sees it, while look-alike buyer work is delivered. With each of the four gates removed in turn, the property that gate guarantees fails and a later gate still stops the item.
+  - `priorities-evidence.test.ts`: allocation between the marketplace and Command Center follows each channel's own verified results; Legiit Leads drawing five times the verified visits marks no primary product a poor fit and wins no slot over primary work, while a strong time-sensitive Leads item still runs; an account with no history starts on a labelled trial that nothing raises without results. The rest of that row is proven where the work runs: family 14 (a forwarded return newsletter, three visitor counts), family 22 (destinations and visitors split, awareness apart, the scheduler interval refused without a record), families 02 and 03 (single-service and country work) and family 21 (localized link-free work).
+- **What they found, and the fixes** (the first three are in commit `d031fca`):
+  1. **An approval whose decider lost the role stayed satisfied.** A requirement is now reopened on the same entry when the decision no longer carries authority, with no second request.
+  2. **A held reply could leave by a side door.** Assets record what they were derived from, and the handles a text mentions are read from the text itself, so work derived from a held draft, or mentioning a handle with an open conversation, is classed as a reply.
+  3. **Turning a review control back on waited for the next dispatch.** It now queues a job that holds every affected unsent action at once.
+  4. **Recruitment wording the patterns missed.** "Invite freelancers to create their first gig on Legiit", "encourage freelancers to list their services on Legiit", "persuade more freelancers to join Legiit" and "help agencies create their first service on Legiit" passed. Two patterns were added (`src/core/policy/seller-rule.ts`). The verb must take a seller step as its object, so "invite freelancers to bid on your SEO project" stays buyer work. A third-person "list their services on Legiit" without "first" describes existing supply and stays eligible. Both kinds of case are in the unit corpus.
+  5. **A lesson worded as recruitment could reach a model.** Learning never writes one (every version is validated), but production passed every active lesson to the strategist and to variant choice unchecked. A lesson that reaches the table by any other path is now skipped: it is never shown to a model, chosen or applied (`src/engine/pipeline/produce.ts`).
+  6. **Search keywords were invisible to the seller rule.** A paid proposal carried the keywords from its evidence into the campaign it would create, but planning gave the work no targeting terms, so no gate read them. Family 13 now plans them as the work's targeting terms (read by the work-order and audience gates), and the send gate reads the terms from the exact request the provider would receive, so a keyword added to a later version is checked too (`src/families/kit.ts`, `src/families/all.ts`, `src/engine/dispatch.ts`).
+- **A test fix, no code change.** `tests/db/measurement.test.ts` ran one pulse and expected both its own `tag_visits` run and the schedule's run to finish. When both land on the same pulse, the second can fall outside that pulse's claim batch, so the test failed about one time in three under load. The helper now pulses until both have run.
+- **Trigger to revisit.** A new language: add its patterns and corpus cases before work in it runs. A provider whose request carries other free-text targeting (interests, audiences by name): add those fields to the terms the send gate reads.
+
+## D-036 Handover readiness: revoking a purchase, owner sign-in at deploy, honest activation, generated owner documents (brief sections 5, 8 and 10; OD-18, OD-26, OD-27, OD-28)
+
+- **Revoking a purchase approval** (brief section 5: "reject missing, expired, revoked, exhausted or mismatched approvals"; "on revocation or exhaustion, stop the affected managed promotion at the provider and verify the result").
+  - A purchase approver or Chris revokes from **Costs → Approved purchases and managed campaigns**, with no second sign-in step, because a revocation only reduces spend.
+  - It is recorded as that person's own reject decision on the exact purchase scope (`approval_decisions` stays append-only, and only the signed-in person on the dashboard can write one). No new table, role or approval kind was added.
+  - The latest decision wins. Of two recorded at the same instant, the reject counts as the later, in the policy engine and in SQL, so a stop never loses a tie.
+  - A launch not yet sent is declined at dispatch or at retry, and its proposal reads "approval revoked before launch".
+  - For a campaign already running, the paid monitor runs at once and pauses it at the platform. The campaign shows "pausing: purchase approval revoked" until the pause is verified, then "paused by system". It stays paused until a new proposal is approved (OD-27).
+  - Tested in `tests/db/paid.test.ts` (nothing reaches the platform for a revoked launch; exactly one pause for a running one) and in `src/core/policy/approvals.test.ts` (tie-break; a reject without purchase authority revokes nothing).
+- **A pause holds work, never a stop of spend.**
+  - Before this change, **Pause everything** also held the pause Overvoid sends to an ad platform, so a revocation made while paused left the campaign spending.
+  - Now three kinds of job are marked as a stop and run while their scope is paused: the dispatch of a `paid_pause` or `paid_reduce` action whose spend effect is `reduce_or_stop`, its verification, and the monitor run that queues or records it.
+  - The policy engine applies the same exception, computed from the action itself and not from the job's marker, so a marker written on any other job changes nothing.
+  - Everything else stays held: the test checks that every job run while paused was part of the stop.
+  - The plan's "pause and revoke act immediately on queued work" is unchanged. A running campaign that has not been revoked still runs inside its platform-enforced total and end date while Overvoid is paused (stated in docs/OWNER-GUIDE.md).
+- **The owner exists after the first deploy.**
+  - `OV_OWNER_EMAIL` is a deploy setting. The install step records that address as the owner, once. It never changes an existing owner and never logs the address.
+  - Sign-in links go only to invited addresses, and the hosted sign-in account is created on the first link.
+  - Before this change a production install had no user who could sign in.
+- **Activation is reported honestly.**
+  - The **Activated** stage now needs three things: an account grant, a granted operation whose checks passed (any usable capability status, not only sandbox or live), and a model certified by the private model gate. It names whichever is missing.
+  - Before this change it could never complete in production, and it ignored the certificate.
+- **A grant names real operations.**
+  - A granted operation name no adapter offers is marked `unsupported`, with a fix that lists the channel's real operations.
+  - The grant form lists them too. The old placeholder `x.post` was not an operation.
+- **Generated owner documents.**
+  - `pnpm coverage:manifest` also writes docs/COVERAGE.md and docs/OWNER-CONNECTIONS.md from the code (connection catalog, adapter operations and their platform rules, `.env.example`). `--check` fails CI when either is stale. Rendering fails when a sign-in, key or setting has no step.
+  - The "ready with a connection and a grant" list counts only the writes for work that runs without review (OD-13). Replies and edits wait for reviews A and B on every provider, so their rules do not decide readiness.
+- **Costs.**
+  - Durable workflow events are estimated per run from a recorded `workflowEventsPerDurableRun`. Without that record their cost is unknown, never zero.
+  - The deploy skips empty CI secrets and forwards the media key.
+- **Repository tooling.** `pnpm ledger`, `pnpm verify`, `pnpm sim:30d` and the secret scan, each described in the README.
+- **Trigger to revisit.**
+  - A provider whose campaigns can be stopped only by deleting them: a pause there is not a safe reduction, and revocation must open an exception instead.
+  - A purchase kind other than ad campaigns (sponsorships, creator fees): those are paid by a person, so revocation means not paying, recorded on the proposal.
+
+## D-037 Provider rates have a home, and a low-balance warning reads the providers' own balances (OD-20, OD-26; plan section 4)
+
+**Context.** The cost report priced usage from a `cost.rates` setting that no production path wrote. Every estimate in production would therefore have stayed unknown. The plan also promised "one low-balance warning … sent ahead of time from the measured burn rate", and the code did not have it.
+
+**Decision.**
+- **Rates live in `config/cost-rates.json`.**
+  - Each rate names its page, the date it was read and what it applies to: $0.02 per 1,000 workflow events, and $0.128 per active CPU-hour in iad1, cle1 and pdx1, both re-read 2026-12-20.
+  - The deploy validates the file (`src/core/cost-rates.ts`): a rate with no source or date refuses the whole command before any change. It installs the file as `cost.rates`, and a second run with the same file changes nothing.
+  - Settings are compared in canonical JSON, because jsonb reorders object keys and a plain comparison saw a change every time.
+  - Model rates are added by id once the gate certifies models. Events per durable run are added once measured from the host's usage report.
+- **X stays unknown per call.**
+  - One operation, `x.posts.create`, has two prices, depending on whether the post carries a link. Reads are billed per post returned, not per call.
+  - X spend is therefore measured from X's own balance instead (below). docs/OPERATING-COSTS.md gives the arithmetic.
+- **Per-call amounts are rounded.** A fractional per-call rate (1.5 cents) would otherwise have failed the insert into a bigint column.
+- **Low-balance warning.**
+  - Each cost collection reads the prepaid balance where the provider documents an endpoint: AI Gateway `GET /v1/credits` through the model port (the gateway provider's `getCredits`), and X `GET /2/usage/credits` with the app credential. Both were read 2026-12-20, and the X emulator implements the second.
+  - Readings are stored in `ov.provider_balances` with their evidence class.
+  - The burn is measured from the readings themselves, since the last rise (a top-up), so it needs no rate card. The runway is the balance divided by the burn.
+  - When the runway falls to the lead time (`alerts.low_balance_runway_hours`, 72 hours, a labelled assumption with its rationale) plus one collection interval, one exception opens for that provider. It resolves itself when a later reading shows enough runway again.
+  - A reading that fails is skipped and logged.
+  - Nothing buys credits, pauses work or changes a plan (OD-26).
+- **The simulated month reports its workload** (job runs by class, role runs and tokens, provider calls) so the cost arithmetic has one labelled exercise. Simulated workload never sets a value (OD-23).
+
+**Evidence.**
+- `src/core/cost-rates.test.ts` covers the committed file and the refusals.
+- `tests/scenarios/s8-commissioning.test.ts` checks that rates are installed, that a second run reports them unchanged, and that an unsourced rate is refused before any change.
+- `tests/db/costs.test.ts` covers rounding.
+- `tests/db/balances.test.ts`:
+  - no warning while the runway is long;
+  - one warning and one alert when it is not;
+  - a failed reading changes nothing;
+  - a top-up resolves the warning;
+  - nothing is paused.
+- `src/engine/pipeline/balances.test.ts` covers the runway arithmetic.
+- `tests/unit/providers/x.test.ts` and `tests/unit/runtime/gateway-balance.test.ts` cover the two balance reads.
+
+**Trigger to revisit.**
+- A provider that documents per-call prices matching its operations: add them to the rates file.
+- A warning that arrived after the credits ran out: lengthen the lead time.
+- A provider whose balance endpoint lags its billing by more than a collection interval.
+
+## D-038 Exports, and what an assisted alternative is (2026-12-20)
+
+**Context.** The brief asks for "accessible exports", a "structured CMS export, draft preview, publication checklist" for editorial work, "optional shared CSV/JSON import, export and validation utilities", exports protected "against spreadsheet formula injection", and imports, exports and verified delivery kept distinct. It also says "a manual or export-only operation is assisted coverage, never autonomous execution" and "no recurring automated path may require someone to upload results, copy a post or acknowledge successful delivery". The final review found no export in the app, and the coverage document said that a platform's permitted alternative "runs instead" where none ran.
+
+**Decision.**
+- `src/core/export.ts`: CSV cells that a spreadsheet would run as a formula (starting with =, +, -, @, a tab or a carriage return, or their full-width forms) get a leading apostrophe; RFC 4180 quoting; a byte order mark. Files meant for import into another platform (the Microsoft Advertising bulk file) cannot carry the apostrophe, so they refuse such copy instead and the copy is repaired.
+- Dashboard: "Download every action of the last 7 days (CSV)" (`/export/activity`, 1 to 90 days), with state and evidence class in separate columns; and on a work order, "CMS export (JSON)" for each article version (`/work/<id>/cms/<version>`): title, slug, Markdown body, image alt text, tags, call to action, every link marked internal or not, each claim with its sources, and a publication checklist computed from the record. Both need a signed-in member and run under row-level security. An export is labelled assisted and is never counted as a delivery or a result.
+- Assisted alternatives stay documented, not automated. TikTok's inbox upload (the creator finishes the post in the app), a Group post on Facebook, a reply X will not take by API: each needs a person, so none is built as a recurring automated path. The coverage document now says the operation is not run unattended and labels the alternative "done by a person, never counted as an automated delivery". The vertical video still goes to Shorts and Reels.
+
+**Evidence.** `src/core/export.test.ts`, `tests/unit/providers/microsoftads.test.ts` (formula copy refused), `tests/browser/dashboard.spec.ts` (both downloads, signed out refused, formula inert, accessibility).
+
+**Trigger to revisit.** A Legiit request to import an export format of its CMS; a platform that publishes an approved automated route where only an assisted one exists today.

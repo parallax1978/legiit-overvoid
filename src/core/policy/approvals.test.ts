@@ -78,6 +78,19 @@ describe("overlapping approvals (OD-19)", () => {
     const ok = evaluateRequirements(fee, req, [decide("staff", fee, ["review_a"]), decide("buyer", fee, ["purchase"], { stepUp: true })], rolesOf);
     expect(ok.every((s) => s.state === "satisfied")).toBe(true);
   });
+  it("a later reject revokes a purchase approval, and wins a tie at the same instant", () => {
+    const buy = act({ kind: "paid_launch", channel: "google_ads", operation: "googleads.campaigns.create", spendEffect: "may_commit_or_increase", financial: { commits: true, amountMinor: 40000, currency: "USD" } });
+    const approved = decide("buyer", buy, ["purchase"], { stepUp: true, decidedAt: "2026-12-19T10:00:00Z" });
+    expect(evaluateRequirements(buy, ["purchase"], [approved], rolesOf)[0]?.state).toBe("satisfied");
+    for (const at of ["2026-12-19T10:00:00Z", "2026-12-19T11:00:00Z"]) {
+      const revoked = decide("buyer", buy, ["purchase"], { id: `revoke-${at}`, verdict: "reject", decidedAt: at });
+      expect(evaluateRequirements(buy, ["purchase"], [revoked, approved], rolesOf)[0]?.state).toBe("rejected");
+      expect(evaluateRequirements(buy, ["purchase"], [approved, revoked], rolesOf)[0]?.state).toBe("rejected");
+    }
+    // A reject by someone without purchase authority revokes nothing.
+    const stranger = decide("staff", buy, ["purchase"], { verdict: "reject", decidedAt: "2026-12-19T12:00:00Z" });
+    expect(evaluateRequirements(buy, ["purchase"], [stranger, approved], rolesOf)[0]?.state).toBe("satisfied");
+  });
   it("detects fee acceptance in words even without a structured flag", () => {
     const req = collectRequirements(act({ kind: "reply", conversationId: "c3", text: "Happy with the fee, please invoice us." }), ctx, OFF).requirements;
     expect(req).toContain("purchase");

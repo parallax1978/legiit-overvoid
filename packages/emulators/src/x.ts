@@ -51,6 +51,8 @@ export interface XEmulator {
   privateAuthors: Set<string>;
   fieldsParam: "post.fields" | "tweet.fields";
   rateLimit: { perWindow: number; windowSeconds: number };
+  /** Pay-per-use credit balance in USD (GET /2/usage/credits): prepaid and free buckets; total = max(0, sum). */
+  credits: { prepaid: number; free: number };
 }
 
 const problem = (status: number, type: string, title: string, detail: string, extra: Record<string, unknown> = {}): EmulatedResponse =>
@@ -70,6 +72,7 @@ export function createXEmulator(opts: { now: () => Date; host?: string }): XEmul
 
   const emu: XEmulator = {
     host, users, posts, userTokens, appTokens, privateAuthors, fieldsParam: "post.fields", rateLimit: { perWindow: 1_000_000, windowSeconds: 900 },
+    credits: { prepaid: 0, free: 0 },
     addUser: (u) => void users.set(u.id, u),
     seedPost(p) {
       const id = p.id ?? nextId();
@@ -177,6 +180,12 @@ export function createXEmulator(opts: { now: () => Date; host?: string }): XEmul
     const rl = limited(`${who.kind === "user" ? who.userId : "app"}:${req.method}:${req.url.pathname.replace(/\d{5,}/g, ":id")}`);
     if (rl) return rl;
     const path = req.url.pathname;
+
+    if (req.method === "GET" && path === "/2/usage/credits") {
+      // https://docs.x.com/x-api/usage/get-usage-credits: the payer's credit balance in USD, total clamped at zero.
+      const { prepaid, free } = emu.credits;
+      return json(200, { data: { total_balance: Math.max(0, prepaid + free), prepaid_balance: prepaid, free_balance: free, free_grants: free > 0 ? [{ amount: free }] : [] } });
+    }
 
     if (req.method === "POST" && path === "/2/tweets") {
       if (who.kind !== "user") return problem(403, "unsupported-authentication", "Unsupported Authentication", "Authenticating with OAuth 2.0 Application-Only is forbidden for this endpoint.", { provided_auth_type: "OAuth2ApplicationOnly", supported_auth_types: ["OAuth2UserContext", "OAuth1UserContext"] });

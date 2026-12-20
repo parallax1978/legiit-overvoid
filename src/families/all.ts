@@ -357,7 +357,7 @@ const F13 = fam({
   plan: (ctx, opp) => {
     // Search ads need keywords from evidence (search queries); without them only social placements are planned.
     const channels = (["google_ads", "meta_ads"] as const).filter((ch) => ch !== "google_ads" || (Array.isArray(opp.meta?.keywords) && opp.meta.keywords.length > 0));
-    return planOn(ctx, opp, { channels, actionKind: "paid_launch", metrics: ["qualified_visits", "clicks", "spend_minor"], meta: { basedOn: opp.meta?.basedOn, organic: opp.meta?.organic, keywords: opp.meta?.keywords ?? [], country: opp.meta?.country ?? null } });
+    return planOn(ctx, opp, { channels, actionKind: "paid_launch", metrics: ["qualified_visits", "clicks", "spend_minor"], descriptors: Array.isArray(opp.meta?.keywords) ? opp.meta.keywords.map(String) : [], meta: { basedOn: opp.meta?.basedOn, organic: opp.meta?.organic, keywords: opp.meta?.keywords ?? [], country: opp.meta?.country ?? null } });
   },
   validate: (c, wo, facts) => {
     const d = validate(c, wo, facts);

@@ -2,8 +2,10 @@
  * Supabase Auth reference adapter (owner decision 25: a reference where compatible; another provider is another
  * AuthPort). Every call runs on the server: the browser never holds a key or talks to the auth service directly.
  *
- * - Invite-only: sign-in links are sent with shouldCreateUser false, and resolveSession refuses anyone without an
- *   active ov.users row, so a Supabase account alone opens nothing.
+ * - Invite-only: a sign-in link is sent only to an address invited in Overvoid (an active ov.users row: the owner the
+ *   deploy provisions, or staff the owner invites on the dashboard). Its Supabase account is created on that first
+ *   link, so no one is ever invited twice, and no account is ever created for any other address. resolveSession
+ *   still refuses anyone without an active ov.users row, so a Supabase account alone opens nothing.
  * - Identity comes from getClaims(), which verifies the access token rather than trusting the cookie.
  * - The second sign-in step is Supabase MFA (TOTP); an "aal2" session satisfies purchase approvals' step-up.
  *
@@ -57,9 +59,13 @@ export function supabaseAuthPort(client: SupabaseClient): AuthPort {
   };
 }
 
-/** Email a one-time sign-in link to an invited person. No account is ever created here. */
+/**
+ * Email a one-time sign-in link to a person invited in Overvoid; the caller has checked the invitation. The person's
+ * Supabase account is created with the first link. An address that is not invited gets nothing, and the caller
+ * answers the same either way.
+ */
 export async function sendSignInLink(client: SupabaseClient, email: string, redirectTo: string): Promise<{ ok: boolean; error?: string }> {
-  const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: redirectTo } });
+  const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: redirectTo } });
   // The answer is the same whether or not the address is invited, so the form reveals nothing about who has access.
   return error && error.status !== 422 && error.status !== 400 ? { ok: false, error: "sign-in is unavailable right now" } : { ok: true };
 }

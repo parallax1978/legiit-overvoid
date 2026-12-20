@@ -1,0 +1,34 @@
+{
+  "interface": "catalog",
+  "source": "GET /programme 200",
+  "example": "default",
+  "summary": "Programme with a referral link parameter",
+  "request": {
+    "method": "GET",
+    "path": "/programme",
+    "query": {},
+    "target": "/programme",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "programme": {
+        "version": "2026-12-01",
+        "updatedAt": "2026-12-01T00:00:00Z",
+        "link": {
+          "param": "ref"
+        },
+        "terms": {
+          "summary": "Sellers earn ... when a buyer they refer orders ...",
+          "url": "https://legiit.com/affiliate-terms"
+        }
+      }
+    }
+  }
+}

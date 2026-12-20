@@ -1,0 +1,36 @@
+{
+  "interface": "placements",
+  "source": "POST /push/campaigns 422",
+  "example": "destinationNotAllowed",
+  "summary": "Destination host not allowed",
+  "request": {
+    "method": "POST",
+    "path": "/push/campaigns",
+    "query": {},
+    "target": "/push/campaigns",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "k-host"
+    },
+    "body": {
+      "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+      "segmentId": "seg_buyers_web",
+      "title": "Hire a technical SEO auditor",
+      "body": "Fixed-price audits from vetted sellers, delivered in days.",
+      "url": "https://elsewhere.example/offer"
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "destination_not_allowed",
+        "message": "the url is not on an allowed host"
+      }
+    }
+  }
+}

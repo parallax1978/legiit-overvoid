@@ -1,0 +1,26 @@
+{
+  "interface": "blog",
+  "source": "GET /posts 200",
+  "example": "none",
+  "summary": "Nothing matches",
+  "request": {
+    "method": "GET",
+    "path": "/posts",
+    "query": {
+      "externalRef": "ov-0000000000000000000000000000000000000000"
+    },
+    "target": "/posts?externalRef=ov-0000000000000000000000000000000000000000",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "posts": []
+    }
+  }
+}

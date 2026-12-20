@@ -204,3 +204,41 @@ Legiit cannot report are `null`, never `0`.
 
 Overvoid's emulator of this contract is `packages/emulators/src/placements.ts`; its connector tests are
 `tests/unit/providers/placements.test.ts`. Legiit's implementation can be checked against the same requests.
+
+## Machine-readable contract
+
+The same contract, for Legiit's developers to build and test against:
+
+- OpenAPI 3.1: `docs/contracts/openapi/placements-api.openapi.json` (every path `x-status: proposed`; this prose
+  stays the source of truth, and the document is generated from `scripts/contracts/openapi/placements.ts`).
+- Fixtures: `docs/contracts/fixtures/placements/`, one file per example exchange (request, then the expected status,
+  headers and body), including every error above.
+- Checker: `docs/contracts/tools/overvoid-contract-check.mjs`, one file that runs with Node 18 or later and nothing
+  else. It is read-only: it sends only `GET` requests and never sends a push or creates a placement, so a token with
+  `push:read` and `placements:read` is enough. It reads the token from `OV_CONTRACT_TOKEN` and never prints it. Add
+  `--campaign-id <id>` or `--placement-id <id>` to also check existing objects and their `externalRef` lookups.
+
+```
+OV_CONTRACT_TOKEN=<token> node docs/contracts/tools/overvoid-contract-check.mjs --interface placements --base https://legiit.com/api/overvoid/placements/v1 [--campaign-id <id>] [--placement-id <id>]
+```
+
+Expected output against a conforming implementation (from a run against Overvoid's emulator):
+
+```
+Overvoid contract check: placements at https://legiit.com/api/overvoid/placements/v1 (docs/contracts/openapi/placements-api.openapi.json; read-only: GET requests only)
+PASS  GET /push/segments  401: refused without a token, with the Bearer challenge for realm legiit-placements
+PASS  GET /push/segments  200: segments match the Segment schema (opted-in counts, intents from Overvoid's list, limits)
+PASS  GET /push/campaigns?externalRef=ov-0000000000000000000000000000000000000000  200: lookup by an unknown externalRef finds no campaign
+PASS  GET /push/campaigns/overvoid-contract-check-missing  404: an unknown campaign is not_found
+PASS  GET /placements?externalRef=ov-0000000000000000000000000000000000000000  200: lookup by an unknown externalRef finds no placement
+PASS  GET /placements/overvoid-contract-check-missing  404: an unknown placement is not_found
+PASS  GET /push/campaigns/{id}, /placements/{id}  skipped: pass --campaign-id or --placement-id to read existing objects and their lookups
+OK: 7 checks, 7 passed, 0 failed
+```
+
+With `--campaign-id` or `--placement-id` the skipped line is replaced by a schema check of each object and of its
+`externalRef` lookup. A failing check prints `FAIL` with the reasons. Exit code: 0 when every check passes, 1 when any
+fails, 2 on a usage error. In Overvoid's repository: `pnpm contract:check --interface placements --base <url>` runs
+the same checker from source, `pnpm contracts:build --check` and `pnpm contract:bundle --check` confirm the generated
+files are current, and `pnpm vitest run --project unit tests/unit/contracts` proves the examples, the emulator and
+the connector agree with the OpenAPI document.

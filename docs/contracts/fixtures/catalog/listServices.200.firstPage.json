@@ -1,0 +1,52 @@
+{
+  "interface": "catalog",
+  "source": "GET /services 200",
+  "example": "firstPage",
+  "summary": "First page of a pass (more pages follow)",
+  "request": {
+    "method": "GET",
+    "path": "/services",
+    "query": {},
+    "target": "/services",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "services": [
+        {
+          "id": "svc-1042",
+          "url": "https://legiit.com/seo-pro/technical-seo-audit",
+          "title": "Technical SEO audit with a prioritised fix list",
+          "category": "SEO",
+          "active": true,
+          "updatedAt": "2026-12-18T15:04:05.000Z",
+          "seller": {
+            "id": "usr-77",
+            "username": "seo-pro",
+            "verifiedSeller": true,
+            "refCode": "seo-pro",
+            "contact": {
+              "email": "owner@example.com",
+              "consent": "seller_updates"
+            },
+            "audiences": [
+              {
+                "url": "https://www.youtube.com/@seo-pro",
+                "platform": "youtube",
+                "followers": 12000
+              }
+            ]
+          }
+        }
+      ],
+      "nextCursor": "eyJ1IjoiMjAyNi0xMi0xOFQxNTowNDowNS4wMDBaIiwiaSI6InN2Yy0xMDQyIn0",
+      "serverTime": "2026-12-19T12:00:00.000Z"
+    }
+  }
+}

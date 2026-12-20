@@ -2632,6 +2632,7 @@
         "tests/families/04-seo.test.ts",
         "tests/families/05-ai-search.test.ts",
         "tests/families/06-editorial.test.ts",
+        "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/blog.test.ts"
       ]
     },
@@ -2677,6 +2678,7 @@
         "tests/families/04-seo.test.ts",
         "tests/families/05-ai-search.test.ts",
         "tests/families/06-editorial.test.ts",
+        "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/blog.test.ts"
       ]
     },
@@ -2773,6 +2775,8 @@
       },
       "code": "src/providers/bluesky",
       "tests": [
+        "tests/owner-decisions/priorities-evidence.test.ts",
+        "tests/owner-decisions/seller-rule.test.ts",
         "tests/unit/providers/bluesky.test.ts"
       ]
     },
@@ -3465,6 +3469,7 @@
         "tests/families/10-video-podcasts.test.ts",
         "tests/families/14-email.test.ts",
         "tests/families/22-operations-qa.test.ts",
+        "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s7-learning.test.ts",
         "tests/unit/providers/ga4.test.ts"
@@ -3971,8 +3976,10 @@
       "tests": [
         "tests/db/paid.test.ts",
         "tests/families/13-paid.test.ts",
+        "tests/owner-decisions/seller-rule.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
-        "tests/unit/providers/googleads.test.ts"
+        "tests/unit/providers/googleads.test.ts",
+        "src/core/policy/approvals.test.ts"
       ]
     },
     {
@@ -4024,6 +4031,7 @@
         "tests/db/paid.test.ts",
         "tests/families/13-paid.test.ts",
         "tests/families/22-operations-qa.test.ts",
+        "tests/owner-decisions/seller-rule.test.ts",
         "tests/unit/providers/googleads.test.ts",
         "src/core/core.test.ts"
       ]
@@ -4070,6 +4078,7 @@
       "tests": [
         "tests/db/paid.test.ts",
         "tests/families/13-paid.test.ts",
+        "tests/owner-decisions/seller-rule.test.ts",
         "tests/unit/providers/googleads.test.ts"
       ]
     },
@@ -4374,6 +4383,7 @@
       "code": "src/providers/catalog",
       "tests": [
         "tests/families/18-affiliate-existing-sellers.test.ts",
+        "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/catalog.test.ts"
       ]
     },
@@ -5174,6 +5184,7 @@
       "code": "src/providers/placements",
       "tests": [
         "tests/families/14-email.test.ts",
+        "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/placements.test.ts"
       ]
     },
@@ -5214,6 +5225,7 @@
       "code": "src/providers/placements",
       "tests": [
         "tests/families/14-email.test.ts",
+        "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/placements.test.ts"
       ]
     },
@@ -5254,6 +5266,7 @@
       "code": "src/providers/placements",
       "tests": [
         "tests/families/14-email.test.ts",
+        "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/placements.test.ts"
       ]
     },
@@ -5297,6 +5310,7 @@
       "code": "src/providers/placements",
       "tests": [
         "tests/families/14-email.test.ts",
+        "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/placements.test.ts"
       ]
     },
@@ -6199,6 +6213,8 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/db/dashboard.test.ts",
+        "tests/db/grant-operations.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/families/01-virtual-cmo.test.ts",
         "tests/families/02-research-listening.test.ts",
@@ -6209,6 +6225,8 @@
         "tests/families/20-events.test.ts",
         "tests/families/21-international.test.ts",
         "tests/families/22-operations-qa.test.ts",
+        "tests/owner-decisions/priorities-evidence.test.ts",
+        "tests/owner-decisions/seller-rule.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s7-learning.test.ts",
@@ -6218,6 +6236,7 @@
         "tests/unit/providers/x.test.ts",
         "tests/unit/sim-judge.test.ts",
         "src/core/core.test.ts",
+        "src/core/cost-rates.test.ts",
         "src/core/policy/approvals.test.ts"
       ]
     },
@@ -6283,7 +6302,7 @@
       "restriction": {
         "automated": "allowed_with_conditions",
         "summary": "Automated replies, including AI-generated ones, are allowed without written approval only to users who engaged first, at most one reply per interaction. Replying to people because they mentioned a keyword is not allowed.",
-        "alternative": "Where X will not take a reply by API, the approved reply is recorded as assisted for the reviewer to post by hand.",
+        "alternative": "Where X will not take a reply by API, the send fails with X's reason and the approved text stays in the decision record for the reviewer to post by hand; Overvoid counts nothing it did not post.",
         "sources": [
           {
             "url": "https://docs.x.com/developer-guidelines.md",

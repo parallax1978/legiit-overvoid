@@ -240,3 +240,15 @@ describe("X adapter: probe", () => {
     expect(router.ledger.every((e) => e.method === "GET")).toBe(true);
   });
 });
+
+describe("X adapter: pay-per-use credit balance", () => {
+  it("reads the payer's total balance in USD with the app credential, and nothing without one", async () => {
+    x.credits = { prepaid: 41.255, free: 5 };
+    expect(await xAdapter.balance!(ctx)).toEqual({ amountMinor: 4626, currency: "USD", detail: "X API pay-per-use credits (GET /2/usage/credits, data.total_balance)" });
+    // An overdrawn prepaid bucket: X clamps the spendable total at zero.
+    x.credits = { prepaid: -3, free: 1 };
+    expect((await xAdapter.balance!(ctx))!.amountMinor).toBe(0);
+    creds["app:x"] = null;
+    expect(await xAdapter.balance!(ctx)).toBeNull();
+  });
+});

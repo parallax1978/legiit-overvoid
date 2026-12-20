@@ -1,0 +1,57 @@
+# Everything that needs no credentials (plan section 19): `pnpm verify` on every push and pull request.
+# It runs the secret scan, lint, types, the coverage manifest and requirement-ledger checks (a decision with no test
+# fails here), unit, database, family and owner-decision tests, the scenarios, the production build and the browser
+# tests. Uses only a throwaway local Postgres in the runner; no secrets, no provider, no deployment.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      OVERVOID_TEST_PG: postgres://postgres@127.0.0.1:54329/postgres
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Enable pnpm (version from package.json)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Start a throwaway Postgres 16 for the tests
+        run: |
+          docker run -d --name ov-pg -p 54329:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16 \
+            -c max_connections=200 -c fsync=off -c synchronous_commit=off
+          for i in $(seq 1 30); do docker exec ov-pg pg_isready -U postgres && break; sleep 2; done
+
+      - name: Install the browser for the dashboard tests
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: pnpm verify
+        run: pnpm verify
+
+      - name: Keep the browser test output on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-output
+          path: test-results/
+          retention-days: 7

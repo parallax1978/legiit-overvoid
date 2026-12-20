@@ -1,0 +1,39 @@
+{
+  "interface": "placements",
+  "source": "GET /push/campaigns/{id} 200",
+  "example": "sent",
+  "summary": "Sent, with Legiit's statistics",
+  "request": {
+    "method": "GET",
+    "path": "/push/campaigns/pc_901",
+    "query": {},
+    "target": "/push/campaigns/pc_901",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "campaign": {
+        "id": "pc_901",
+        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+        "segmentId": "seg_buyers_web",
+        "status": "sent",
+        "createdAt": "2026-12-20T10:00:00Z",
+        "sentAt": "2026-12-20T10:00:41Z",
+        "stats": {
+          "targeted": 18240,
+          "sent": 18102,
+          "delivered": 17410,
+          "clicked": 233,
+          "failed": 138,
+          "reportedAt": "2026-12-20T16:00:00Z"
+        }
+      }
+    }
+  }
+}

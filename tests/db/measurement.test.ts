@@ -48,12 +48,17 @@ async function deliver(b: FakeBrowser, from = 0, headers: Record<string, string>
   return b.beacons.length;
 }
 
-/** Run the tag_visits job once (the schedule's own run may join it on the first pulse); totals over the runs. */
+/** Run the tag_visits job (the schedule's own run may join it on the first pulse); totals over the runs. */
 async function convert(): Promise<{ events: number; inserted: number; updated: number }> {
   const before = (await h.su(`select id from ov.jobs where class = 'tag_visits'`)).map((r) => r.id);
   await h.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'tag_visits', '{}', $2)`, [`tag_visits:test:${randomUUID()}`, h.clock.now()]));
-  await h.tick();
-  h.clock.advance(60);
+  // The schedule's own run can land on the same pulse and fall outside that pulse's claim batch: pulse until every
+  // new run has finished (a few pulses at most).
+  const pending = async () => (await h.su(`select 1 from ov.jobs where class = 'tag_visits' and state in ('queued', 'running') and not (id = any($1::uuid[]))`, [before])).length > 0;
+  for (let i = 0; i < 5 && (i === 0 || (await pending())); i++) {
+    await h.tick();
+    h.clock.advance(60);
+  }
   const runs = await h.su(`select state, result from ov.jobs where class = 'tag_visits' and not (id = any($1::uuid[]))`, [before]);
   expect(runs.every((r) => r.state === "succeeded"), JSON.stringify(runs)).toBe(true);
   const sum = (k: string) => runs.reduce((a, r) => a + Number(r.result?.[k] ?? 0), 0);

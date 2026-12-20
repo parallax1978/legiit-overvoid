@@ -1,0 +1,32 @@
+{
+  "interface": "catalog",
+  "source": "GET /programme 200",
+  "example": "noLinkFormat",
+  "summary": "Legiit has no referral link format",
+  "request": {
+    "method": "GET",
+    "path": "/programme",
+    "query": {},
+    "target": "/programme",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "programme": {
+        "version": "2027-01-01",
+        "updatedAt": "2027-01-01T00:00:00Z",
+        "link": null,
+        "terms": {
+          "summary": "Sellers earn ... when a buyer they refer orders ...",
+          "url": "https://legiit.com/affiliate-terms"
+        }
+      }
+    }
+  }
+}

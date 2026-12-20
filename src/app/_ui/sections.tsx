@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
-import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, staffListAction, storeKeyAction } from "../actions";
+import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, revokePurchaseAction, staffListAction, storeKeyAction } from "../actions";
 import type { ConnectOptions } from "../../web/dashboard/connect-options";
 import { CHOICE_KEYS } from "../../core/operating-choices";
 import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, measured, money, pct, pct1, perVisit, plain, when, type Measured } from "./format";
@@ -254,6 +254,11 @@ export function Activity({ a, now }: { a: R<typeof read.activity>; now: Date }) 
   return (
     <section id="activity" aria-labelledby="h-activity" className="card">
       <h2 id="h-activity">Activity, last 7 days</h2>
+      <p>
+        <a href="/export/activity?days=7" download>
+          Download every action of the last 7 days (CSV)
+        </a>
+      </p>
       <h3>Delivered and verified ({a.delivered.length})</h3>
       {a.delivered.length === 0 ? (
         <p className="muted">No verified deliveries in this period.</p>
@@ -649,7 +654,8 @@ export function Learning({ l, a, now, s }: { l: R<typeof read.learning>; a: R<ty
   );
 }
 
-export function Costs({ c, t, p, now }: { c: R<typeof read.costs>; t: R<typeof read.touches>; p: R<typeof read.purchases>; now: Date }) {
+export function Costs({ c, t, p, l, s, now }: { c: R<typeof read.costs>; t: R<typeof read.touches>; p: R<typeof read.purchases>; l: R<typeof read.approvedLaunches>; s: WebSession; now: Date }) {
+  const canRevoke = s.isOwner || s.roles.includes("purchase_approver");
   const ops = c.lines.filter((x) => x.category !== "ad_spend");
   const ads = c.lines.filter((x) => x.category === "ad_spend");
   return (
@@ -683,16 +689,29 @@ export function Costs({ c, t, p, now }: { c: R<typeof read.costs>; t: R<typeof r
         </table>
       )}
       <p>Ad spend: {ads.length ? ads.map((x) => `${x.provider} ${money(x.amountMinor, x.currency)}`).join(" · ") : "none (every campaign needs its own approval)"}</p>
-      {p.length > 0 && (
+      {(p.length > 0 || l.length > 0) && (
         <>
           <h3>Approved purchases and managed campaigns</h3>
+          <p className="muted">
+            Revoking an approval stops that purchase: a launch not yet sent is never sent, and a running campaign is paused at the platform. It shows as pausing until the platform confirms. A restart needs a new proposal and a fresh approval.
+          </p>
           <ul>
+            {l.map((x) => (
+              <li key={x.actionId}>
+                {x.platform} · {x.revoked ? "approval revoked" : launchState(x.state)}
+                {x.reason ? ` (${x.reason})` : ""} · approved up to {money(x.approvedMaxMinor, x.currency)}
+                {x.endsAt ? ` · ends ${when(x.endsAt, now)}` : ""}
+                {canRevoke && !x.revoked && x.state !== "unverified" && <RevokeForm launchActionId={x.actionId} label="Revoke approval" />}
+              </li>
+            ))}
             {p.map((x) => (
               <li key={x.id}>
                 {x.platform} · {x.state}
                 {x.reason ? ` (${x.reason})` : ""} · approved up to {money(x.approvedMaxMinor, x.currency)}, platform cap {money(x.enforcedCapMinor, x.currency)}, spent {money(x.spendMinor, x.currency)}
                 {x.spendReportedAt ? ` as of ${when(x.spendReportedAt, now)}` : ""}
                 {x.endsAt ? ` · ends ${when(x.endsAt, now)}` : ""}
+                {x.revoked && x.state === "active" ? " · approval revoked, pausing" : ""}
+                {canRevoke && x.launchActionId && !x.revoked && x.state === "active" && <RevokeForm launchActionId={x.launchActionId} label="Revoke approval and stop" />}
               </li>
             ))}
           </ul>
@@ -735,7 +754,8 @@ export function Connections({ c, s, now, connect }: { c: R<typeof read.connectio
             {can(s, "operator") && (a.identity !== "chris_personal" || s.isOwner) && (
               <form action={grantAction} className="row">
                 <input type="hidden" name="accountId" value={a.id} />
-                <input name="operations" defaultValue={a.grant?.operations.join(" ") ?? ""} aria-label={`Operations granted for ${a.name}`} placeholder="operations, e.g. x.post" />
+                <input name="operations" defaultValue={a.grant?.operations.join(" ") ?? ""} aria-label={`Operations granted for ${a.name}`} placeholder={`operations, e.g. ${connect.operations[a.channel]?.[0] ?? "none on this channel"}`} />
+                <p className="muted">Operations on a {a.channel} account: {connect.operations[a.channel]?.join(", ") || "none"}. A name that is not on this list runs nothing and is shown as unsupported below.</p>
                 <textarea name="exclusions" rows={2} defaultValue={a.grant?.exclusions.join("\n") ?? ""} aria-label={`Exclusions for ${a.name}, one per line`} placeholder={"exclusions, one per line: topic: …, destination: https://…, country: DE, product: legiit_leads"} />
                 {a.channel === "email" && (
                   <textarea name="audiences" rows={3} defaultValue={a.grant?.audiences.join("\n") ?? ""} aria-label={`Audiences for ${a.name}, one per line`} placeholder={"audiences, one per line: customers: name Customers; lists campaign:abc; intents existing_customers; record customer; complete yes"} />
@@ -1271,5 +1291,31 @@ export function Developers({ list, now }: { list: R<typeof read.tickets>; now: D
         </ul>
       </details>
     </section>
+  );
+}
+
+const LAUNCH_STATE: Record<string, string> = {
+  eligible: "approved, waiting to launch",
+  scheduled: "approved, waiting to launch",
+  deferred: "approved, launch deferred",
+  pending_review: "purchase approved, another decision still waiting",
+  dispatching: "launching",
+  submitted: "sent to the platform, confirming",
+  uncertain: "sent, outcome being checked with the platform",
+  verified: "launched, registering as managed",
+  unverified: "launch outcome unconfirmed: check the platform",
+};
+const launchState = (s: string) => LAUNCH_STATE[s] ?? s;
+
+function RevokeForm({ launchActionId, label }: { launchActionId: string; label: string }) {
+  return (
+    <form action={revokePurchaseAction} className="inline">
+      <input type="hidden" name="returnTo" value="/" />
+      <input type="hidden" name="launchActionId" value={launchActionId} />
+      <input name="note" placeholder="reason (optional)" aria-label="Reason for revoking" />
+      <button type="submit" className="secondary">
+        {label}
+      </button>
+    </form>
   );
 }

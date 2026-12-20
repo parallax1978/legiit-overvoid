@@ -253,7 +253,7 @@ export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
   const now = deps.clock.now();
   // A probe started by a grant checks that grant's operations; the scheduled probe checks every granted operation.
   const grantId = typeof ctx.job.payload?.grantId === "string" ? ctx.job.payload.grantId : null;
-  const rows = await ctx.tx("ov_app", (c) => all(c, `select g.account_id, a.external_id, op from ov.grants g join ov.accounts a on a.id = g.account_id cross join lateral unnest(g.operations) op where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1) and ($2::uuid is null or g.id = $2::uuid)`, [now, grantId]));
+  const rows = await ctx.tx("ov_app", (c) => all(c, `select g.account_id, a.external_id, a.channel, op from ov.grants g join ov.accounts a on a.id = g.account_id cross join lateral unnest(g.operations) op where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1) and ($2::uuid is null or g.id = $2::uuid)`, [now, grantId]));
   let ok = 0;
   let degraded = 0;
   // A granted operation is out of use until its first check passes: the grant alone starts nothing (OD-28).
@@ -269,7 +269,14 @@ export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
       await ctx.tx("ov_app", (c) => c.query(`update ov.capability_status set status = $3, last_check_at = $4, fix = $5 where operation = $1 and account_id = $2 and status <> $3`, [r.op, r.account_id, restricted.status, now, restricted.fix]));
       continue;
     }
-    if (!reg) continue;
+    if (!reg) {
+      // A name no adapter implements (a typing mistake in the grant) can never run: say so on the dashboard instead
+      // of leaving it waiting for a check that will never come, and name the operations this account's channel has.
+      const known = [...deps.providers.adapters.values()].flatMap((a) => a.operations.filter((o) => o.channel === r.channel).map((o) => o.id)).sort();
+      const fix = `no operation is named ${r.op}; ${known.length ? `operations on a ${r.channel} account: ${known.join(", ")}` : `no operation runs on a ${r.channel} account`}. Correct the grant.`;
+      await ctx.tx("ov_app", (c) => c.query(`update ov.capability_status set status = 'unsupported', last_check_at = $3, fix = $4 where operation = $1 and account_id = $2`, [r.op, r.account_id, now, fix]));
+      continue;
+    }
     if (!reg.adapter.probe) {
       // No read-only check exists for this operation: its first real call is the check (a failure marks it degraded).
       await ctx.tx("ov_app", (c) => c.query(`update ov.capability_status set status = 'implemented_unverified', last_check_at = $3, fix = null where operation = $1 and account_id = $2 and status = 'needs_connection' and fix = $4`, [r.op, r.account_id, now, WAITING_FIX]));

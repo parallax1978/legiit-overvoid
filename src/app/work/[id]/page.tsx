@@ -47,6 +47,14 @@ export default async function Work({ params }: { params: Promise<{ id: string }>
         {w.assets.map((a) => (
           <li key={a.id}>
             {a.kind} v{a.version} · checks {a.quality_passed ? "passed" : "not passed"}
+            {a.kind === "article" ? (
+              <>
+                {" "}
+                · <a href={`/work/${wo.id}/cms/${a.id}`} download>
+                  CMS export (JSON)
+                </a>
+              </>
+            ) : null}
             <blockquote className="preview">{String(a.content?.text ?? a.content?.title ?? plain(a.content)).slice(0, 1200)}</blockquote>
           </li>
         ))}

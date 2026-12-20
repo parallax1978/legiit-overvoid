@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:overvoid:contract:tag-event:v1",
+  "title": "Overvoid first-party tag event, contract v1",
+  "description": "Generated from the zod schema eventV1 (src/measurement/contract.ts) by `pnpm contracts:build`; do not edit by hand. The tag (packages/tracking-tag) posts one event per request to an Overvoid deployment's /api/events, as text/plain JSON, from an origin listed in the deployment's OV_EVENT_ORIGINS. Rules the server applies beyond this schema: page_url and referrer must parse as http(s) URLs; page_url must be on the origin that sends the event; the body is at most 32768 bytes; without consent \"granted\", session_key and visitor are removed before storage. A malformed event is quarantined with its reason and answered 400. Test payloads and the route's own answers: docs/contracts/fixtures/events/. Verify a deployment: node docs/contracts/tools/overvoid-contract-check.mjs --interface events --base <overvoid url> --origin <allowed origin>.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "source": {
+          "type": "string",
+          "const": "tag"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "consent": {
+          "type": "string",
+          "enum": [
+            "granted",
+            "denied",
+            "unknown"
+          ]
+        },
+        "page_url": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "An http(s) URL of at most 8000 characters. The server also requires that it parses as a URL with the http: or https: scheme, which JSON Schema cannot express."
+        },
+        "referrer": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 8000,
+              "description": "An http(s) URL of at most 8000 characters. The server also requires that it parses as a URL with the http: or https: scheme, which JSON Schema cannot express."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "campaign": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:ov_c|utm_[a-z0-9_]{1,40})$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 8000
+          }
+        },
+        "tag_version": {
+          "type": "string",
+          "pattern": "^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$"
+        },
+        "session_key": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "visitor": {
+          "type": "object",
+          "properties": {
+            "seen_before": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "seen_before"
+          ],
+          "additionalProperties": false
+        },
+        "type": {
+          "type": "string",
+          "const": "page_view"
+        },
+        "landing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "v",
+        "event_id",
+        "source",
+        "occurred_at",
+        "consent",
+        "page_url",
+        "referrer",
+        "campaign",
+        "tag_version",
+        "type",
+        "landing"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "source": {
+          "type": "string",
+          "const": "tag"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "consent": {
+          "type": "string",
+          "enum": [
+            "granted",
+            "denied",
+            "unknown"
+          ]
+        },
+        "page_url": {
+          "type": "string",
+          "maxLength": 8000,
+          "description": "An http(s) URL of at most 8000 characters. The server also requires that it parses as a URL with the http: or https: scheme, which JSON Schema cannot express."
+        },
+        "referrer": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 8000,
+              "description": "An http(s) URL of at most 8000 characters. The server also requires that it parses as a URL with the http: or https: scheme, which JSON Schema cannot express."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "campaign": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:ov_c|utm_[a-z0-9_]{1,40})$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 8000
+          }
+        },
+        "tag_version": {
+          "type": "string",
+          "pattern": "^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$"
+        },
+        "session_key": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "visitor": {
+          "type": "object",
+          "properties": {
+            "seen_before": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "seen_before"
+          ],
+          "additionalProperties": false
+        },
+        "type": {
+          "type": "string",
+          "const": "engagement"
+        },
+        "page_event_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "engaged_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "v",
+        "event_id",
+        "source",
+        "occurred_at",
+        "consent",
+        "page_url",
+        "referrer",
+        "campaign",
+        "tag_version",
+        "type",
+        "page_event_id",
+        "engaged_seconds"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

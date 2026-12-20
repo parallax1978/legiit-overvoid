@@ -1,0 +1,92 @@
+# Deploy and activate (plan section 14), started by hand only. Runs `pnpm overvoid:deploy --env <env>` against the one
+# isolated target recorded in that GitHub environment's OV_AUTHORIZED_TARGET secret; the command refuses any other
+# target. Running it twice changes nothing. Deployment, reachability and credentials grant no publishing rights:
+# marketing starts only after a person grants an account on the dashboard and its operations pass their checks (OD-28).
+#
+# Set the secrets once per GitHub environment ("staging", "production") under Settings > Environments. Names match
+# .env.example; values never appear in the repository or the log (the command redacts its output).
+name: Deploy and activate
+
+on:
+  workflow_dispatch:
+    inputs:
+      env:
+        description: "Environment to deploy"
+        required: true
+        type: choice
+        options: [staging, production]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.env }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ inputs.env }}
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      # The deploy command's own settings
+      OV_AUTHORIZED_TARGET: ${{ secrets.OV_AUTHORIZED_TARGET }}
+      OV_DEPLOY_DATABASE_URL: ${{ secrets.OV_DEPLOY_DATABASE_URL }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      OV_OWNER_EMAIL: ${{ secrets.OV_OWNER_EMAIL }}
+      OV_MODEL_CANDIDATES: ${{ secrets.OV_MODEL_CANDIDATES }}
+      # Runtime settings the command installs on the host
+      OV_DATABASE_URL: ${{ secrets.OV_DATABASE_URL }}
+      OV_PUBLIC_URL: ${{ secrets.OV_PUBLIC_URL }}
+      OV_ALERT_URL: ${{ secrets.OV_ALERT_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+      OV_RECOVERY_TOKEN: ${{ secrets.OV_RECOVERY_TOKEN }}
+      OV_AUTH: ${{ secrets.OV_AUTH }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      OV_MEDIA_BUCKET: ${{ secrets.OV_MEDIA_BUCKET }}
+      OV_MODEL_PROVIDER: ${{ secrets.OV_MODEL_PROVIDER }}
+      AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+      OV_CMO_MODEL: ${{ secrets.OV_CMO_MODEL }}
+      OV_STATE_SECRET: ${{ secrets.OV_STATE_SECRET }}
+      OV_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.OV_OAUTH_GOOGLE_CLIENT_ID }}
+      OV_OAUTH_GOOGLE_CLIENT_SECRET: ${{ secrets.OV_OAUTH_GOOGLE_CLIENT_SECRET }}
+      OV_OAUTH_META_CLIENT_ID: ${{ secrets.OV_OAUTH_META_CLIENT_ID }}
+      OV_OAUTH_META_CLIENT_SECRET: ${{ secrets.OV_OAUTH_META_CLIENT_SECRET }}
+      OV_OAUTH_META_CONFIG_ID: ${{ secrets.OV_OAUTH_META_CONFIG_ID }}
+      OV_OAUTH_THREADS_CLIENT_ID: ${{ secrets.OV_OAUTH_THREADS_CLIENT_ID }}
+      OV_OAUTH_THREADS_CLIENT_SECRET: ${{ secrets.OV_OAUTH_THREADS_CLIENT_SECRET }}
+      OV_OAUTH_X_CLIENT_ID: ${{ secrets.OV_OAUTH_X_CLIENT_ID }}
+      OV_OAUTH_X_CLIENT_SECRET: ${{ secrets.OV_OAUTH_X_CLIENT_SECRET }}
+      OV_OAUTH_LINKEDIN_CLIENT_ID: ${{ secrets.OV_OAUTH_LINKEDIN_CLIENT_ID }}
+      OV_OAUTH_LINKEDIN_CLIENT_SECRET: ${{ secrets.OV_OAUTH_LINKEDIN_CLIENT_SECRET }}
+      OV_OAUTH_TIKTOK_CLIENT_ID: ${{ secrets.OV_OAUTH_TIKTOK_CLIENT_ID }}
+      OV_OAUTH_TIKTOK_CLIENT_SECRET: ${{ secrets.OV_OAUTH_TIKTOK_CLIENT_SECRET }}
+      OV_OAUTH_PINTEREST_CLIENT_ID: ${{ secrets.OV_OAUTH_PINTEREST_CLIENT_ID }}
+      OV_OAUTH_PINTEREST_CLIENT_SECRET: ${{ secrets.OV_OAUTH_PINTEREST_CLIENT_SECRET }}
+      OV_OAUTH_MICROSOFT_CLIENT_ID: ${{ secrets.OV_OAUTH_MICROSOFT_CLIENT_ID }}
+      OV_OAUTH_MICROSOFT_CLIENT_SECRET: ${{ secrets.OV_OAUTH_MICROSOFT_CLIENT_SECRET }}
+      OV_HOST_BLOG: ${{ secrets.OV_HOST_BLOG }}
+      OV_HOST_CATALOG: ${{ secrets.OV_HOST_CATALOG }}
+      OV_HOST_PLACEMENTS: ${{ secrets.OV_HOST_PLACEMENTS }}
+      OV_HOST_ACTIVECAMPAIGN: ${{ secrets.OV_HOST_ACTIVECAMPAIGN }}
+      OV_EVENT_ORIGINS: ${{ secrets.OV_EVENT_ORIGINS }}
+      OV_SHORT_LINK_BASE: ${{ secrets.OV_SHORT_LINK_BASE }}
+      OV_SITE_ORIGIN: ${{ secrets.OV_SITE_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Enable pnpm (version from package.json)
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Deploy and prove activation
+        run: pnpm overvoid:deploy --env "${{ inputs.env }}"

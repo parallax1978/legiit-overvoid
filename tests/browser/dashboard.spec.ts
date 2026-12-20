@@ -238,3 +238,30 @@ test("staff lists: everyone sees them; an instruction editor saves one and disco
   await expect(page.locator("#instructions summary", { hasText: "Watched pages" })).toContainText("2 items");
   expect((await app.t.su.query(`select items from ov.staff_lists where key = 'watched_pages'`)).rows[0].items).toEqual(["https://example.org/resources", "https://example.net/best-seo-tools"]);
 });
+
+test("exports: the activity CSV keeps formulas inert, an article's CMS export carries its checklist, and neither is open to a signed-out caller", async ({ page, request }) => {
+  for (const path of ["/export/activity", `/work/${app.items.article}/cms/${app.items.articleVersion}`]) {
+    const r = await request.get(`${app.url}${path}`, { maxRedirects: 0 });
+    expect(r.status()).toBe(401);
+    expect(await r.text()).not.toContain("HYPERLINK");
+  }
+  await signIn(page, "viewer");
+  const [csv] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: /Download every action of the last 7 days/ }).click()]);
+  expect(csv.suggestedFilename()).toMatch(/^overvoid-activity-\d{4}-\d{2}-\d{2}-7d\.csv$/);
+  const text = await (await import("node:fs/promises")).readFile((await csv.path())!, "utf8");
+  expect(text.startsWith("\uFEFFUpdated (UTC),Channel,Operation,")).toBe(true);
+  expect(text).toContain(`"'=HYPERLINK(""https://evil.test"",""hire an SEO freelancer"")"`);
+  expect(text).not.toMatch(/(^|,)=HYPERLINK/m);
+  expect(text).toContain("blog.posts.create,original,scheduled");
+
+  await page.goto(`${app.url}/work/${app.items.article}`);
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  expect(await noHorizontalScroll(page)).toBe(true);
+  const [cms] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "CMS export (JSON)" }).click()]);
+  expect(cms.suggestedFilename()).toBe("how-to-hire-an-seo-freelancer-v1.cms.json");
+  const doc = JSON.parse(await (await import("node:fs/promises")).readFile((await cms.path())!, "utf8"));
+  expect(doc).toMatchObject({ format: "overvoid.cms-export.v1", evidence: "assisted", title: "How to hire an SEO freelancer", imageAlt: "A hiring checklist" });
+  expect(doc.claims).toEqual([{ key: "browser_orders_total", value: "over one million orders since 2018", status: "verified", sources: [{ url: "https://legiit.com/about", readAt: "2026-12-19" }] }]);
+  expect(doc.checklist.every((c: { ok: boolean }) => c.ok)).toBe(true);
+});

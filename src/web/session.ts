@@ -58,6 +58,12 @@ export class StepUpRequired extends Error {
   }
 }
 
+/** Whether an address belongs to an invited, active person: the only addresses a sign-in link is ever sent to. */
+export async function isInvited(db: Db, email: string): Promise<boolean> {
+  if (!email) return false;
+  return !!(await db.tx("ov_web", (c) => one(c, `select id from ov.web_user_for_email($1)`, [email])));
+}
+
 /** Map a verified identity to an invited, active person. Unknown or deactivated people get no session. */
 export async function resolveSession(db: Db, id: AuthIdentity | null): Promise<WebSession | null> {
   if (!id || !id.email) return null;

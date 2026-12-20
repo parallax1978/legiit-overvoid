@@ -1,0 +1,37 @@
+{
+  "interface": "placements",
+  "source": "GET /placements/{id} 200",
+  "example": "rejected",
+  "summary": "Rejected by Legiit's rules or staff, with a reason",
+  "request": {
+    "method": "GET",
+    "path": "/placements/pl_55",
+    "query": {},
+    "target": "/placements/pl_55",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "placement": {
+        "id": "pl_55",
+        "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+        "status": "rejected",
+        "surfaces": [],
+        "startsAt": "2026-12-20T10:00:00Z",
+        "endsAt": "2026-12-27T10:00:00Z",
+        "reason": "outside Legiit's placement rules",
+        "stats": {
+          "impressions": null,
+          "clicks": null,
+          "reportedAt": null
+        }
+      }
+    }
+  }
+}

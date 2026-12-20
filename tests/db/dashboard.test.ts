@@ -184,6 +184,25 @@ describe("stages and isolation", () => {
     ]);
     expect(st.find((x) => x.key === "delivery")!.waitingOn).toMatch(/first real delivery/);
   });
+  it("activation needs a grant, an operation whose checks passed and a certified model, and says which is missing", async () => {
+    const activated = async () => (await asViewer((c) => read.stages(c))).find((x) => x.key === "activated")!;
+    await t.su.query(`insert into ov.accounts (id, identity, channel, provider, external_id, display_name) values ('acct-stage', 'legiit', 'x', 'x', 'ext-stage', 'Stage') on conflict do nothing`);
+    const g = (await t.su.query(`insert into ov.grants (account_id, identity, operations, granted_by) values ('acct-stage', 'legiit', '{x.posts.create}', $1) returning id`, [S.owner!.userId])).rows[0].id;
+    try {
+      await t.su.query(`insert into ov.capability_status (operation, account_id, status) values ('x.posts.create', 'acct-stage', 'needs_connection')`);
+      expect(await activated()).toMatchObject({ state: "pending", waitingOn: "a passing per-operation check" });
+      // A passed read-only check leaves the operation implemented but unverified: that already counts.
+      await t.su.query(`update ov.capability_status set status = 'implemented_unverified' where account_id = 'acct-stage'`);
+      expect(await activated()).toMatchObject({ state: "pending", waitingOn: "a model certified by the private model gate" });
+      await t.su.query(`insert into ov.model_certificates (capability, model_id, instructions_hash, tools_hash, validators_hash, cert_hash) values ('copywriter', 'provider/model-2026-12-01', 'i', 't', 'v', 'stage-cert')`);
+      expect(await activated()).toMatchObject({ state: "done" });
+      expect((await activated()).evidence).toMatch(/models certified for copywriter/);
+    } finally {
+      await t.su.query(`delete from ov.model_certificates where cert_hash = 'stage-cert'`);
+      await t.su.query(`delete from ov.capability_status where account_id = 'acct-stage'`);
+      await t.su.query(`update ov.grants set revoked_at = now() where id = $1`, [g]);
+    }
+  });
   it("an operator releases an isolated job class, its exception closes, and the class can be isolated again", async () => {
     await t.su.query(`insert into ov.job_class_isolation (job_class, isolated_at, reason) values ('discover', $1, 'usage 900 > 5 × p99 100')`, [NOW]);
     await t.su.query(`insert into ov.exceptions (kind, scope, summary, if_no_answer) values ('usage_outlier', 'job_class:discover', 'isolated', 'stays isolated')`);

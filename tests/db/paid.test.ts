@@ -15,6 +15,9 @@ import { wasteVerdict, wilson } from "../../src/engine/pipeline/paid";
 import { writeChoiceVersion } from "../../src/engine/choices";
 import type { ChoiceKey } from "../../src/core/operating-choices";
 import type { OperationSpec, ProviderAdapter } from "../../src/providers/types";
+import { revokePurchase } from "../../src/web/dashboard/write";
+import * as read from "../../src/web/dashboard/read";
+import { Forbidden, type WebSession } from "../../src/web/session";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -192,6 +195,94 @@ describe("paid path (OD-27)", () => {
     expect(Number(after.spend_minor)).toBe(12_000);
     // Only the managed campaign was touched; no further create happened.
     expect(ads.writes.filter((w) => w.op === "googleads.campaigns.create")).toHaveLength(1);
+  }, 120_000);
+
+  it("a revoked purchase approval stops the launch before it is sent, and pauses a campaign that is already running", async () => {
+    const { ads, approver, reviewer } = await setup();
+    const session = (userId: string, roles: WebSession["roles"]): WebSession => ({ userId, email: `${userId}@example.test`, displayName: "Person", roles, isOwner: false, stepUp: false, authUserId: userId });
+    const web = <T,>(userId: string, fn: (c: import("pg").PoolClient) => Promise<T>) => h!.deps.db.tx("ov_web", fn, { "ov.actor_user_id": userId, "ov.actor_via": "dashboard" });
+    // Two proposals, each approved with the second sign-in step.
+    await h!.deps.db.tx("ov_app", (c) =>
+      insertOpportunity(c, {
+        family: "13-paid", origin: "paid", findingIds: [], products: ["command_center"], objective: "buyer_acquisition", audienceIntents: ["buyers_of_services"],
+        angle: "Paid test of a second proven angle: what an SEO audit should include", workKind: "paid_launch", channel: null, accountId: null, destinationUrl: DEST,
+        mentionTarget: null, locale: null, deadline: new Date(h!.clock.now().getTime() + 7 * 86400_000), nextCheckAt: h!.clock.now(), ownerRole: "strategist", dedupeKey: "paid-test-2",
+        components: { evidenceStrength: 0.85, audienceRelevance: 0.8 }, meta: { basedOn: "organic-2", keywords: ["seo audit checklist"], country: "US" },
+      }, "simulated"),
+    );
+    await run(6);
+    const props = await h!.su(`select * from ov.paid_proposals where kind = 'campaign' order by created_at`);
+    expect(props).toHaveLength(2);
+    for (const [i, p] of props.entries()) {
+      await web(approver, (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [p.id, { amountMinor: 30_000 + i }, approver]));
+      await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${p.id}:1`, { proposalId: p.id }, h!.clock.now()]));
+    }
+    await run(3);
+    const launches = await h!.su(`select * from ov.actions where kind = 'paid_launch' and state = 'pending_review' order by created_at`);
+    expect(launches).toHaveLength(2);
+    const [first, second] = launches as [any, any];
+
+    // The first is approved and revoked before its launch is sent: nothing reaches the platform for it.
+    await web(approver, (c) => recordDecision(c, { itemId: first.decision_item_id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }));
+    expect((await h!.su(`select state from ov.actions where id = $1`, [first.id]))[0].state).toBe("scheduled");
+    // A reviewer has no purchase authority and cannot revoke it.
+    await expect(revokePurchase(h!.deps.db, session(reviewer, ["reviewer"]), first.id, undefined, h!.clock.now())).rejects.toBeInstanceOf(Forbidden);
+    const listed = await web(approver, (c) => read.approvedLaunches(c));
+    expect(listed.map((x) => [x.actionId, x.revoked])).toEqual([[first.id, false]]);
+    // No second sign-in step is needed to stop spending.
+    const r1 = await revokePurchase(h!.deps.db, session(approver, ["purchase_approver"]), first.id, "budget moved", h!.clock.now());
+    expect(r1.running).toBe(false);
+    await expect(revokePurchase(h!.deps.db, session(approver, ["purchase_approver"]), first.id, undefined, h!.clock.now())).rejects.toThrow(/already been revoked/);
+    expect((await web(approver, (c) => read.approvedLaunches(c))).map((x) => [x.actionId, x.revoked])).toEqual([[first.id, true]]);
+    await run(4);
+    expect(ads.writes).toHaveLength(0);
+    expect((await h!.su(`select state from ov.actions where id = $1`, [first.id]))[0].state).toBe("declined");
+    // The next monitor run records the proposal as declined because its approval was revoked.
+    await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ('paid_monitor:after-revoke', 'paid_monitor', '{}', $1)`, [h!.clock.now()]));
+    await run(1);
+    const proposalOf = async (actionId: string) => (await h!.su(`select p.state, p.state_reason from ov.paid_proposals p join ov.paid_proposal_versions v on v.proposal_id = p.id join ov.actions a on a.payload->>'proposalVersionId' = v.id::text where a.id = $1`, [actionId]))[0];
+    expect(await proposalOf(first.id)).toEqual({ state: "declined", state_reason: "approval revoked before launch" });
+    expect((await proposalOf(second.id)).state).toBe("waiting");
+    expect(await h!.su(`select actor, action from ov.audit_log where action = 'purchase.revoke'`)).toEqual([{ actor: approver, action: "purchase.revoke" }]);
+
+    // The second launches, runs, and is revoked while running: the monitor pauses exactly that campaign at the platform.
+    await web(approver, (c) => recordDecision(c, { itemId: second.decision_item_id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }));
+    await run(4);
+    expect(ads.writes.filter((w) => w.op === "googleads.campaigns.create")).toHaveLength(1);
+    const mc = (await h!.su(`select * from ov.managed_campaigns`))[0];
+    expect(mc).toMatchObject({ state: "active", launch_action_id: second.id });
+    ads.metrics.set(mc.external_campaign_id, { spend_minor: 4_000, clicks: 3 });
+    const shown = (await web(approver, (c) => read.purchases(c)))[0]!;
+    expect(shown).toMatchObject({ launchActionId: second.id, revoked: false, state: "active" });
+    // Everything is paused first: a pause holds work, never a stop of spend, so the revocation still reaches the platform.
+    await h!.su(`insert into ov.pause_controls (scope_kind, scope_id, paused, reason) values ('org', '*', true, 'test')`);
+    const pausedAt = h!.clock.now();
+    const r2 = await revokePurchase(h!.deps.db, session(approver, ["purchase_approver"]), second.id, undefined, h!.clock.now());
+    expect(r2.running).toBe(true);
+    // Until the platform confirms the pause, the campaign shows as pausing with the reason.
+    await h!.tick();
+    const pausing = (await web(approver, (c) => read.purchases(c)))[0]!;
+    expect(pausing.revoked).toBe(true);
+    expect(pausing.state).toBe("active");
+    expect(pausing.reason).toBe("pausing: purchase approval revoked");
+    await run(4);
+    const pauses = ads.writes.filter((w) => w.op === "googleads.campaigns.pause");
+    expect(pauses).toHaveLength(1);
+    expect(pauses[0]!.payload.campaignId).toBe(mc.external_campaign_id);
+    const after = (await h!.su(`select * from ov.managed_campaigns where id = $1`, [mc.id]))[0];
+    expect(after.state).toBe("paused_by_system");
+    expect(after.state_reason).toBe("purchase approval revoked");
+    await expect(revokePurchase(h!.deps.db, session(approver, ["purchase_approver"]), second.id, undefined, h!.clock.now())).rejects.toThrow(/already been revoked/);
+    // Everything else stayed held: every job that ran while everything was paused was part of the stop (its dispatch,
+    // its verification and the monitor runs that queued and recorded it).
+    const ranWhilePaused = await h!.su(`select class, payload from ov.jobs where due_at >= $1 and state <> 'queued'`, [pausedAt]);
+    expect(new Set(ranWhilePaused.map((j) => j.class))).toEqual(new Set(["paid_monitor", "dispatch", "reconcile"]));
+    expect(ranWhilePaused.every((j) => j.payload.stop === true)).toBe(true);
+    await h!.su(`update ov.pause_controls set paused = false where scope_kind = 'org'`);
+    // Further monitor runs change nothing: one pause, no new launch.
+    await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ('paid_monitor:again', 'paid_monitor', '{}', $1)`, [h!.clock.now()]));
+    await run(3);
+    expect(ads.writes.map((w) => w.op)).toEqual(["googleads.campaigns.create", "googleads.campaigns.pause"]);
   }, 120_000);
 
   it("a version the platform would refuse is never offered for approval; it is rebuilt once the account setting is recorded", async () => {

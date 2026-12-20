@@ -1,0 +1,29 @@
+{
+  "interface": "catalog",
+  "source": "GET /services 400",
+  "example": "invalidUpdatedSince",
+  "summary": "updatedSince is not an RFC 3339 time",
+  "request": {
+    "method": "GET",
+    "path": "/services",
+    "query": {
+      "updatedSince": "yesterday"
+    },
+    "target": "/services?updatedSince=yesterday",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "invalid_request",
+        "message": "updatedSince must be an RFC 3339 time"
+      }
+    }
+  }
+}

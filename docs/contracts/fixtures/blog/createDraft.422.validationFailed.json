@@ -1,0 +1,41 @@
+{
+  "interface": "blog",
+  "source": "POST /posts 422",
+  "example": "validationFailed",
+  "summary": "status must be draft",
+  "request": {
+    "method": "POST",
+    "path": "/posts",
+    "query": {},
+    "target": "/posts",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:create-pub"
+    },
+    "body": {
+      "status": "published",
+      "title": "How to brief an SEO freelancer",
+      "body": "## Start with the goal\n\nTell them ...",
+      "format": "markdown",
+      "excerpt": "A one-page brief that gets better audits.",
+      "categories": [
+        "SEO"
+      ],
+      "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "validation_failed",
+        "message": "status must be \"draft\": create makes a draft; publish is its own call",
+        "field": "status"
+      }
+    }
+  }
+}

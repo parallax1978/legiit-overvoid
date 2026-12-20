@@ -20,7 +20,10 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { deploy, type DeployInput } from "../../src/deploy/deploy";
+import { parseCostRates } from "../../src/core/cost-rates";
 import type { AuthorizedTarget, DeployReport } from "../../src/deploy/types";
 import { systemClock } from "../../src/core/types";
 import { FakeClock, harness, type Harness } from "../support/harness";
@@ -109,12 +112,15 @@ async function setup(o: { vault?: boolean; project?: ReturnType<typeof project> 
       deploy(
         {
           env: "staging", authorized: target(db), adminDatabaseUrl: db.url, runtimeDatabaseUrl: runtime.toString(), runtimeEnv: { OV_DB_POOL_MAX: "2" },
-          cronSecret: null, recoveryToken: null, alertUrl: ALERT, modelCandidates: null, revision: "rev-1", ...x,
+          cronSecret: null, recoveryToken: null, alertUrl: ALERT, ownerEmail: "owner@example.test", modelCandidates: null, costRates: RATES, revision: "rev-1", ...x,
         },
         { host, now: () => clock.now(), fetch: host.fetch, log: (l) => logs.push(l) },
       ),
   };
 }
+
+/** The committed provider rates, as the deploy command reads them. */
+const RATES = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../../config/cost-rates.json"), "utf8")) as unknown;
 
 const outcomes = (r: DeployReport) => Object.fromEntries(r.steps.map((s) => [s.step, s.outcome]));
 const vaultValue = async (db: EmptyDb, name: string) => (await db.q(`select decrypted_secret from vault.decrypted_secrets where name = $1`, [name]))[0]?.decrypted_secret as string | undefined;
@@ -161,6 +167,14 @@ describe("scenario 8: commissioning", () => {
     expect(await s.db.q(`select (select count(*)::int from ov.grants) g, (select count(*)::int from ov.accounts) a, (select count(*)::int from ov.actions) x`)).toEqual([{ g: 0, a: 0, x: 0 }]);
     expect(r1.pending.join("\n")).toMatch(/no account is granted/);
     expect(r1.pending.join("\n")).toMatch(/no database timer/);
+    // The owner is recorded once, so the first person can sign in; a deploy never changes the owner afterwards.
+    expect(r1.pending.join("\n")).not.toMatch(/owner/i);
+    expect(await s.db.q(`select u.email, array_agg(r.role) roles from ov.users u join ov.user_roles r on r.user_id = u.id where u.is_owner group by u.email`)).toEqual([{ email: "owner@example.test", roles: ["owner"] }]);
+    // The committed provider rates are installed with their sources, so the cost report can price usage (OD-26).
+    const installedRates = (await s.db.q(`select value from ov.settings where key = 'cost.rates'`))[0].value;
+    expect(installedRates).toEqual(parseCostRates(RATES));
+    expect(installedRates.workflowPerThousandEventsMinor.source).toMatch(/vercel\.com\/docs\/workflows\/pricing/);
+    expect(r1.pending.join("\n")).not.toMatch(/provider rates/);
 
     // The same command again: nothing changes, and activation is proven again.
     clock.advance(30);
@@ -221,6 +235,8 @@ describe("scenario 8: commissioning", () => {
     await refusedUntouched(await s.run({ authorized: { ...target(s.db), project: { id: "prj_staging1", name: "legiit-overvoid-staging", accountId: "team_someone_else" } } }), /not the authorized/);
     await refusedUntouched(await s.run({ authorized: { ...target(s.db), domains: [] } }), /domains outside the authorized record: legiit-overvoid-staging\.vercel\.app/);
     await refusedUntouched(await s.run({ runtimeEnv: { CRON_SECRET: "x".repeat(40) } }), /set by the deploy itself.*CRON_SECRET/);
+    // A rate with no source is never installed: the whole command is refused before any change.
+    await refusedUntouched(await s.run({ costRates: { renderPerCpuHourMinor: { value: 12.8, readAt: "2026-12-20" } } }), /renderPerCpuHourMinor has no source/);
     // Another product's table in the database: not an isolated target.
     await s.db.q(`create table public.orders (id int primary key)`);
     const r = await s.run();

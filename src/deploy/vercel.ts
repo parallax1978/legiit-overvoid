@@ -42,7 +42,7 @@ export function vercelFacts(plan: string): HostFacts {
 export type Runner = (cmd: string, args: string[], opts: { cwd: string; env: Record<string, string> }) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 /** The CLI builds on the host, so it needs none of Overvoid's own settings: database URLs and tokens stay in this process. */
-const APP_KEYS = new Set(["CRON_SECRET", "AI_GATEWAY_API_KEY", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY"]);
+const APP_KEYS = new Set(["CRON_SECRET", "AI_GATEWAY_API_KEY", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY"]);
 export function cliEnv(base: Record<string, string | undefined>, extra: Record<string, string>): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {};
   for (const [k, v] of Object.entries(base)) if (!k.startsWith("OV_") && !APP_KEYS.has(k)) out[k] = v;

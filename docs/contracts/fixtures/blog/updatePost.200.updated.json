@@ -1,0 +1,49 @@
+{
+  "interface": "blog",
+  "source": "PUT /posts/{id} 200",
+  "example": "updated",
+  "summary": "Changed at the expected revision",
+  "request": {
+    "method": "PUT",
+    "path": "/posts/1042",
+    "query": {},
+    "target": "/posts/1042",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:update",
+      "If-Match": "\"rev-118\""
+    },
+    "body": {
+      "title": "How to brief an SEO freelancer in 2027"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "ETag": "\"rev-119\""
+    },
+    "body": {
+      "post": {
+        "id": "1042",
+        "status": "published",
+        "slug": "how-to-brief-an-seo-freelancer",
+        "url": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+        "canonicalUrl": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+        "title": "How to brief an SEO freelancer in 2027",
+        "body": "## Start with the goal\n\nTell them ...",
+        "format": "markdown",
+        "excerpt": "A one-page brief that gets better audits.",
+        "categories": [
+          "SEO"
+        ],
+        "revision": "rev-119",
+        "createdAt": "2026-12-19T15:04:05Z",
+        "updatedAt": "2026-12-20T09:00:00Z",
+        "publishedAt": "2026-12-19T15:05:00Z",
+        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+      }
+    }
+  }
+}

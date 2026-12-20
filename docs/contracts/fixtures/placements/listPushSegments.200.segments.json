@@ -1,0 +1,55 @@
+{
+  "interface": "placements",
+  "source": "GET /push/segments 200",
+  "example": "segments",
+  "summary": "A buyer segment and a seller-only segment",
+  "request": {
+    "method": "GET",
+    "path": "/push/segments",
+    "query": {},
+    "target": "/push/segments",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "segments": [
+        {
+          "id": "seg_buyers_web",
+          "name": "Buyers who allowed web notifications",
+          "platform": "web",
+          "subscribers": 18240,
+          "intents": [
+            "buyers_of_services"
+          ],
+          "sellerOnly": false,
+          "record": "first_party_customer_record",
+          "limits": {
+            "titleMaxChars": 50,
+            "bodyMaxChars": 120
+          }
+        },
+        {
+          "id": "seg_sellers_app",
+          "name": "Verified sellers who allowed app notifications",
+          "platform": "app",
+          "subscribers": 2310,
+          "intents": [
+            "existing_sellers"
+          ],
+          "sellerOnly": true,
+          "record": "first_party_seller_record",
+          "limits": {
+            "titleMaxChars": 40,
+            "bodyMaxChars": 100
+          }
+        }
+      ]
+    }
+  }
+}

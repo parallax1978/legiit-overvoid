@@ -1,0 +1,26 @@
+{
+  "interface": "catalog",
+  "source": "#/components/responses/Unauthorized",
+  "example": "default",
+  "summary": "No token",
+  "request": {
+    "method": "GET",
+    "path": "/programme",
+    "query": {},
+    "target": "/programme",
+    "headers": {}
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "WWW-Authenticate": "Bearer realm=\"legiit-catalog\""
+    },
+    "body": {
+      "error": {
+        "code": "unauthorized",
+        "message": "missing, invalid or expired token"
+      }
+    }
+  }
+}

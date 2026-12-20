@@ -1,0 +1,33 @@
+{
+  "interface": "blog",
+  "source": "PUT /posts/{id} 404",
+  "example": "notFound",
+  "summary": "No such post",
+  "request": {
+    "method": "PUT",
+    "path": "/posts/9999",
+    "query": {},
+    "target": "/posts/9999",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:update-404",
+      "If-Match": "\"rev-1\""
+    },
+    "body": {
+      "title": "How to brief an SEO freelancer in 2027"
+    }
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "not_found",
+        "message": "no such post"
+      }
+    }
+  }
+}

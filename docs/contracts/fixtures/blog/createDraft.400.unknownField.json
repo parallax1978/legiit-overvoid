@@ -1,0 +1,41 @@
+{
+  "interface": "blog",
+  "source": "POST /posts 400",
+  "example": "unknownField",
+  "summary": "Unknown field",
+  "request": {
+    "method": "POST",
+    "path": "/posts",
+    "query": {},
+    "target": "/posts",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:create-x"
+    },
+    "body": {
+      "status": "draft",
+      "title": "How to brief an SEO freelancer",
+      "body": "## Start with the goal\n\nTell them ...",
+      "format": "markdown",
+      "excerpt": "A one-page brief that gets better audits.",
+      "categories": [
+        "SEO"
+      ],
+      "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+      "author": "someone"
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "invalid_request",
+        "message": "unknown field(s): author"
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "interface": "placements",
+  "source": "POST /placements 422",
+  "example": "destinationNotAllowed",
+  "summary": "Destination host not allowed",
+  "request": {
+    "method": "POST",
+    "path": "/placements",
+    "query": {},
+    "target": "/placements",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "k-host"
+    },
+    "body": {
+      "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+      "audience": {
+        "intents": [
+          "buyers_of_services"
+        ]
+      },
+      "title": "Need links that move rankings?",
+      "body": "Compare vetted link-building services with fixed prices.",
+      "ctaLabel": "Browse link building",
+      "url": "https://elsewhere.example/offer",
+      "startsAt": "2026-12-20T10:00:00Z",
+      "endsAt": "2026-12-27T10:00:00Z"
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "destination_not_allowed",
+        "message": "the url is not on an allowed host"
+      }
+    }
+  }
+}

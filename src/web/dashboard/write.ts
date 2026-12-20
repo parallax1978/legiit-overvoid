@@ -8,7 +8,9 @@ import { z } from "zod";
 import type { Db } from "../../db/pool";
 import { all, one } from "../../db/pool";
 import { recordDecision, StaleDraft } from "../../engine/decisions";
-import { hasAuthority } from "../../core/policy/approvals";
+import { hasAuthority, scopeFor } from "../../core/policy/approvals";
+import { toPolicyAction, type ActionRow } from "../../engine/action-model";
+import { REVOKED_SQL } from "../../engine/pipeline/paid";
 import { PRODUCTS, type RequirementKind, type Role } from "../../core/types";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import { ExclusionZ } from "../../core/policy/exclusions";
@@ -86,6 +88,40 @@ export async function decide(db: Db, s0: WebSession | null, input: unknown, now:
       out.push({ itemId, decided: mine, stillOpen: r.open, rejected: r.rejected });
     }
     return out;
+  });
+}
+
+/** States in which an approved launch can still be stopped: not yet sent, being sent, or running. */
+const REVOCABLE_LAUNCH = ["eligible", "scheduled", "deferred", "pending_review", "dispatching", "submitted", "uncertain", "verified"];
+
+/**
+ * Revoke a purchase approval already given (brief section 5). Anyone with purchase authority may do it, with no second
+ * sign-in step: it only reduces spend. It is recorded as this person's own reject decision on the exact purchase scope,
+ * so dispatch and every retry decline a launch not yet sent (the latest decision wins), and the paid monitor, queued
+ * now, pauses a campaign already running and shows it as pausing until the platform confirms the pause.
+ */
+export async function revokePurchase(db: Db, s0: WebSession | null, launchActionId: unknown, note: unknown, now: Date) {
+  const s = requireSession(s0);
+  if (!hasAuthority(roleOf(s), "purchase")) throw new Forbidden("only a purchase approver or the owner can revoke a purchase approval");
+  const id = parse(z.string().uuid(), launchActionId);
+  const why = parse(z.string().max(2000).optional(), typeof note === "string" && note.trim() ? note.trim() : undefined);
+  return webTx(db, s, async (c) => {
+    const a = await one<ActionRow & { revoked: boolean }>(c, `select a.*, ${REVOKED_SQL("a")} as revoked from ov.actions a where a.id = $1 and a.kind = 'paid_launch'`, [id]);
+    if (!a?.decision_item_id) throw new InvalidInput("no approved paid launch with that id");
+    if (a.revoked) throw new InvalidInput("this purchase approval has already been revoked");
+    if (!REVOCABLE_LAUNCH.includes(a.state)) throw new InvalidInput(`this launch is ${a.state}; there is nothing left to stop`);
+    const approved = await one(c, `select 1 from ov.approval_decisions where decision_item_id = $1 and verdict = 'approve' and covers @> '[{"kind": "purchase"}]'::jsonb`, [a.decision_item_id]);
+    if (!approved) throw new InvalidInput("this launch has no purchase approval to revoke");
+    const managed = await one(c, `select id, state from ov.managed_campaigns where launch_action_id = $1`, [id]);
+    if (managed && managed.state !== "active") throw new InvalidInput(`this campaign is already ${managed.state === "ended" ? "ended" : "paused"}`);
+    const d = await one(
+      c,
+      `insert into ov.approval_decisions (decision_item_id, decider_user_id, verdict, covers, step_up, decided_at, note) values ($1, $2, 'reject', $3, $4, $5, $6) returning id`,
+      [a.decision_item_id, s.userId, JSON.stringify([scopeFor("purchase", toPolicyAction(a))]), s.stepUp, now, `revoked${why ? `: ${why}` : ""}`],
+    );
+    await audit(c, s, "purchase.revoke", id, { decisionId: d!.id, launchState: a.state, managedCampaignId: managed?.id ?? null, note: why ?? null });
+    await c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_monitor', $2, $3) on conflict (key) do nothing`, [`paid_monitor:revoke:${d!.id}`, { revokedLaunch: id, stop: true }, now]);
+    return { running: !!managed || ["dispatching", "submitted", "uncertain", "verified"].includes(a.state) };
   });
 }
 

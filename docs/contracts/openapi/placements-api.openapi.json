@@ -1,0 +1,2068 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Legiit web push and on-site placements (proposed by Overvoid)",
+    "version": "1.0.0",
+    "description": "**Proposed by Overvoid. This interface does not exist on Legiit today.** Every path is marked `x-status: proposed`. Legiit's developers implement it; until their implementation passes the checker below, Overvoid treats the operations that use it as unverified.\n\nSource of truth: the prose contract `docs/contracts/placements-api.md`. This document is generated from `scripts/contracts/openapi/placements.ts` by `pnpm contracts:build` and states nothing the prose does not. Where the prose is silent (for example rate-limit numbers or a maximum page size, which Legiit chooses), this document is silent too.\n\nConventions: fields shown in the prose contract's examples and field tables are required; `null` is allowed only where the prose allows it; servers may add fields unless the prose says unknown fields are refused. Transport is HTTPS only; bodies are JSON (`Content-Type: application/json; charset=utf-8`); times are RFC 3339 in UTC.\n\nRate limits: Legiit chooses them and must answer `429` with `Retry-After` (seconds) so that Overvoid waits exactly as long as asked.\n\nAuthentication: `Authorization: Bearer <token>` on every request. The token is issued by Legiit for this interface only, with any of the scopes `push:send` (POST /push/campaigns), `push:read` (GET /push/segments, GET /push/campaigns...), `placements:write` (POST /placements) and `placements:read` (GET /placements...). It must not reach orders, buyers, messages, payments, the blog API or the catalog feed. The checker only reads, so `push:read` and `placements:read` are enough for it.\n\nValidation:\n- Fixtures (one file per example exchange, request and expected response): `docs/contracts/fixtures/placements/`.\n- Read-only checker, Node 18 or later and nothing else: `OV_CONTRACT_TOKEN=<token> node docs/contracts/tools/overvoid-contract-check.mjs --interface placements --base https://legiit.com/api/overvoid/placements/v1`. It prints one PASS or FAIL line per check and exits 0 when every check passes, 1 when any fails, 2 on a usage error. The token is read from the environment and never printed.\n- In Overvoid's repository: `pnpm contracts:build --check` (this document matches its source), `pnpm vitest run --project unit tests/unit/contracts` (examples validate, emulator and connector agree).\n\nThe smallest interface that lets Overvoid send a web or app push notification to a segment of people who opted in to Legiit's notifications, show an on-site placement in a slot Legiit controls to visitors in an audience Legiit defines for a stated period, and read back what was sent or shown. Out of scope: choosing slots or layouts, subscriber identities (Overvoid never receives a subscriber, device token or visitor), editing or ending a live placement, sign-ups and every payment.\n\nIdempotency and Overvoid's reference: each write carries `Idempotency-Key` (unique per Overvoid action) and an `externalRef` in the body. Repeating a write with the same key and body returns the original result with status `200` and creates nothing; the same key with a different body is `422 idempotency_key_reused`. Every object stores its `externalRef`, and the list endpoints filter by it, so after a timeout Overvoid finds what was created instead of sending again.\n\nStatistics Legiit cannot report are `null`, never `0`. Overvoid counts a campaign as delivered only when it reads `status: \"sent\"` with `stats.sent` above zero, and a placement only when it reads `status: \"live\"` with at least one surface."
+  },
+  "servers": [
+    {
+      "url": "https://legiit.com/api/overvoid/placements/v1",
+      "description": "Overvoid's proposal; Legiit chooses the base URL (configured in Overvoid as the `placements` host, OV_HOST_PLACEMENTS)."
+    }
+  ],
+  "tags": [
+    {
+      "name": "push",
+      "description": "Web and app push."
+    },
+    {
+      "name": "placements",
+      "description": "On-site placements."
+    }
+  ],
+  "paths": {
+    "/push/segments": {
+      "x-status": "proposed",
+      "get": {
+        "operationId": "listPushSegments",
+        "tags": [
+          "push"
+        ],
+        "summary": "Segments a campaign can be sent to",
+        "security": [
+          {
+            "bearerAuth": [
+              "push:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The segments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SegmentList"
+                },
+                "examples": {
+                  "segments": {
+                    "summary": "A buyer segment and a seller-only segment",
+                    "value": {
+                      "segments": [
+                        {
+                          "id": "seg_buyers_web",
+                          "name": "Buyers who allowed web notifications",
+                          "platform": "web",
+                          "subscribers": 18240,
+                          "intents": [
+                            "buyers_of_services"
+                          ],
+                          "sellerOnly": false,
+                          "record": "first_party_customer_record",
+                          "limits": {
+                            "titleMaxChars": 50,
+                            "bodyMaxChars": 120
+                          }
+                        },
+                        {
+                          "id": "seg_sellers_app",
+                          "name": "Verified sellers who allowed app notifications",
+                          "platform": "app",
+                          "subscribers": 2310,
+                          "intents": [
+                            "existing_sellers"
+                          ],
+                          "sellerOnly": true,
+                          "record": "first_party_seller_record",
+                          "limits": {
+                            "titleMaxChars": 40,
+                            "bodyMaxChars": 100
+                          }
+                        }
+                      ]
+                    },
+                    "x-request": {},
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/push/campaigns": {
+      "x-status": "proposed",
+      "post": {
+        "operationId": "sendPushCampaign",
+        "tags": [
+          "push"
+        ],
+        "summary": "Send a campaign to one segment",
+        "description": "Legiit sends to the segment as it is when the campaign is processed, never to anyone outside it, and never widens it. `url` must be an `https` URL on a host Legiit allows (legiit.com and Overvoid's own marketing host). `201` on creation, `200` on an idempotent repeat.",
+        "security": [
+          {
+            "bearerAuth": [
+              "push:send"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The campaign.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignCreate"
+              },
+              "examples": {
+                "campaign": {
+                  "summary": "A campaign to opted-in buyers",
+                  "value": {
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                    "segmentId": "seg_buyers_web",
+                    "title": "Hire a technical SEO auditor",
+                    "body": "Fixed-price audits from vetted sellers, delivered in days.",
+                    "url": "https://legiit.com/categories/seo?ov_c=wo-123"
+                  }
+                },
+                "titleTooLong": {
+                  "summary": "A title longer than the segment's limit",
+                  "value": {
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                    "segmentId": "seg_buyers_web",
+                    "title": "Hire a technical SEO auditor today, fixed prices, fast delivery",
+                    "body": "Fixed-price audits from vetted sellers, delivered in days.",
+                    "url": "https://legiit.com/categories/seo?ov_c=wo-123"
+                  }
+                },
+                "unknownSegment": {
+                  "summary": "A segment that does not exist",
+                  "value": {
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                    "segmentId": "seg_gone",
+                    "title": "Hire a technical SEO auditor",
+                    "body": "Fixed-price audits from vetted sellers, delivered in days.",
+                    "url": "https://legiit.com/categories/seo?ov_c=wo-123"
+                  }
+                },
+                "otherHost": {
+                  "summary": "A destination on a host Legiit does not allow",
+                  "value": {
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                    "segmentId": "seg_buyers_web",
+                    "title": "Hire a technical SEO auditor",
+                    "body": "Fixed-price audits from vetted sellers, delivered in days.",
+                    "url": "https://elsewhere.example/offer"
+                  }
+                },
+                "missingField": {
+                  "summary": "No segmentId",
+                  "value": {
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                    "title": "Hire a technical SEO auditor",
+                    "body": "Fixed-price audits from vetted sellers, delivered in days.",
+                    "url": "https://legiit.com/categories/seo?ov_c=wo-123"
+                  },
+                  "x-invalid": "missing required field: 400 invalid_request"
+                },
+                "otherBody": {
+                  "summary": "Another body sent with the first campaign's key",
+                  "value": {
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                    "segmentId": "seg_buyers_web",
+                    "title": "Hire a technical SEO auditor",
+                    "body": "A different body.",
+                    "url": "https://legiit.com/categories/seo?ov_c=wo-123"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Idempotent repeat: the same key and body return the original campaign; nothing is created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignEnvelope"
+                },
+                "examples": {
+                  "repeated": {
+                    "summary": "Same key, same body",
+                    "value": {
+                      "campaign": {
+                        "id": "pc_901",
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                        "segmentId": "seg_buyers_web",
+                        "status": "queued",
+                        "createdAt": "2026-12-20T10:00:00Z"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:push"
+                      },
+                      "body": "campaign"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The campaign was created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignEnvelope"
+                },
+                "examples": {
+                  "queued": {
+                    "summary": "Queued",
+                    "value": {
+                      "campaign": {
+                        "id": "pc_901",
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                        "segmentId": "seg_buyers_web",
+                        "status": "queued",
+                        "createdAt": "2026-12-20T10:00:00Z"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:push"
+                      },
+                      "body": "campaign"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON or a missing required field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "missingField": {
+                    "summary": "No segmentId",
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "segmentId is required"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "k-missing"
+                      },
+                      "body": "missingField"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "404": {
+            "description": "No such segment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "segment_not_found"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "segmentNotFound": {
+                    "summary": "Unknown segment",
+                    "value": {
+                      "error": {
+                        "code": "segment_not_found",
+                        "message": "no segment seg_gone"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "k-segment"
+                      },
+                      "body": "unknownSegment"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field breaks a rule (`invalid`, with `fields`), the key was used with another body (`idempotency_key_reused`), or the URL is not on an allowed host (`destination_not_allowed`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableError"
+                },
+                "examples": {
+                  "invalid": {
+                    "summary": "Title longer than the segment's limit",
+                    "value": {
+                      "error": {
+                        "code": "invalid",
+                        "message": "fields break the segment's limits",
+                        "fields": [
+                          {
+                            "field": "title",
+                            "message": "at most 50 characters"
+                          }
+                        ]
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "k-long"
+                      },
+                      "body": "titleTooLong"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "destinationNotAllowed": {
+                    "summary": "Destination host not allowed",
+                    "value": {
+                      "error": {
+                        "code": "destination_not_allowed",
+                        "message": "the url is not on an allowed host"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "k-host"
+                      },
+                      "body": "otherHost"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "idempotencyKeyReused": {
+                    "summary": "Same key, different body",
+                    "value": {
+                      "error": {
+                        "code": "idempotency_key_reused",
+                        "message": "this key was used with another request"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:push"
+                      },
+                      "body": "otherBody"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "get": {
+        "operationId": "findPushCampaigns",
+        "tags": [
+          "push"
+        ],
+        "summary": "List campaigns by Overvoid's reference",
+        "description": "The list form returns `{\"campaigns\": [...]}`, empty when nothing matches.",
+        "security": [
+          {
+            "bearerAuth": [
+              "push:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "externalRef",
+            "in": "query",
+            "required": false,
+            "description": "Overvoid's reference given at creation.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching campaigns.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignList"
+                },
+                "examples": {
+                  "found": {
+                    "summary": "Found by externalRef",
+                    "value": {
+                      "campaigns": [
+                        {
+                          "id": "pc_901",
+                          "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                          "segmentId": "seg_buyers_web",
+                          "status": "sent",
+                          "createdAt": "2026-12-20T10:00:00Z",
+                          "sentAt": "2026-12-20T10:00:41Z",
+                          "stats": {
+                            "targeted": 18240,
+                            "sent": 18102,
+                            "delivered": 17410,
+                            "clicked": 233,
+                            "failed": 138,
+                            "reportedAt": "2026-12-20T16:00:00Z"
+                          }
+                        }
+                      ]
+                    },
+                    "x-request": {
+                      "query": {
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "none": {
+                    "summary": "Nothing matches",
+                    "value": {
+                      "campaigns": []
+                    },
+                    "x-request": {
+                      "query": {
+                        "externalRef": "ov-0000000000000000000000000000000000000000"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/push/campaigns/{id}": {
+      "x-status": "proposed",
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Campaign id.",
+          "schema": {
+            "type": "string"
+          },
+          "example": "pc_901"
+        }
+      ],
+      "get": {
+        "operationId": "getPushCampaign",
+        "tags": [
+          "push"
+        ],
+        "summary": "Read a campaign and its statistics",
+        "security": [
+          {
+            "bearerAuth": [
+              "push:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The campaign.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignEnvelope"
+                },
+                "examples": {
+                  "sent": {
+                    "summary": "Sent, with Legiit's statistics",
+                    "value": {
+                      "campaign": {
+                        "id": "pc_901",
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                        "segmentId": "seg_buyers_web",
+                        "status": "sent",
+                        "createdAt": "2026-12-20T10:00:00Z",
+                        "sentAt": "2026-12-20T10:00:41Z",
+                        "stats": {
+                          "targeted": 18240,
+                          "sent": 18102,
+                          "delivered": 17410,
+                          "clicked": 233,
+                          "failed": 138,
+                          "reportedAt": "2026-12-20T16:00:00Z"
+                        }
+                      }
+                    },
+                    "x-request": {},
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "notReported": {
+                    "summary": "Statistics Legiit cannot report are null, never 0",
+                    "value": {
+                      "campaign": {
+                        "id": "pc_901",
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                        "segmentId": "seg_buyers_web",
+                        "status": "sent",
+                        "createdAt": "2026-12-20T10:00:00Z",
+                        "sentAt": "2026-12-20T10:00:41Z",
+                        "stats": {
+                          "targeted": 18240,
+                          "sent": 18102,
+                          "delivered": null,
+                          "clicked": null,
+                          "failed": 138,
+                          "reportedAt": "2026-12-20T16:00:00Z"
+                        }
+                      }
+                    },
+                    "x-request": {},
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "404": {
+            "description": "No such campaign.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_found"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "notFound": {
+                    "summary": "Unknown campaign",
+                    "value": {
+                      "error": {
+                        "code": "not_found",
+                        "message": "no such campaign"
+                      }
+                    },
+                    "x-request": {
+                      "path": "/push/campaigns/pc_404"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/placements": {
+      "x-status": "proposed",
+      "post": {
+        "operationId": "createPlacement",
+        "tags": [
+          "placements"
+        ],
+        "summary": "Create a placement for an audience and a period",
+        "description": "Legiit chooses the slots. `audience.intents` uses the same words as push segments; Legiit shows the placement only to visitors its own records put in that audience, and never widens it. `endsAt` is required and after `startsAt`; the placement stops by itself at `endsAt`. Field limits are Legiit's; a field that breaks one is refused with `422 invalid`. `201` on creation, `200` on an idempotent repeat.",
+        "security": [
+          {
+            "bearerAuth": [
+              "placements:write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The placement.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlacementCreate"
+              },
+              "examples": {
+                "placement": {
+                  "summary": "A placement for buyers of services",
+                  "value": {
+                    "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+                    "audience": {
+                      "intents": [
+                        "buyers_of_services"
+                      ]
+                    },
+                    "title": "Need links that move rankings?",
+                    "body": "Compare vetted link-building services with fixed prices.",
+                    "ctaLabel": "Browse link building",
+                    "url": "https://legiit.com/categories/seo/link-building?ov_c=wo-456",
+                    "startsAt": "2026-12-20T10:00:00Z",
+                    "endsAt": "2026-12-27T10:00:00Z"
+                  }
+                },
+                "endsBeforeStart": {
+                  "summary": "endsAt before startsAt",
+                  "value": {
+                    "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+                    "audience": {
+                      "intents": [
+                        "buyers_of_services"
+                      ]
+                    },
+                    "title": "Need links that move rankings?",
+                    "body": "Compare vetted link-building services with fixed prices.",
+                    "ctaLabel": "Browse link building",
+                    "url": "https://legiit.com/categories/seo/link-building?ov_c=wo-456",
+                    "startsAt": "2026-12-20T10:00:00Z",
+                    "endsAt": "2026-12-19T10:00:00Z"
+                  }
+                },
+                "otherHost": {
+                  "summary": "A destination on a host Legiit does not allow",
+                  "value": {
+                    "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+                    "audience": {
+                      "intents": [
+                        "buyers_of_services"
+                      ]
+                    },
+                    "title": "Need links that move rankings?",
+                    "body": "Compare vetted link-building services with fixed prices.",
+                    "ctaLabel": "Browse link building",
+                    "url": "https://elsewhere.example/offer",
+                    "startsAt": "2026-12-20T10:00:00Z",
+                    "endsAt": "2026-12-27T10:00:00Z"
+                  }
+                },
+                "missingEnd": {
+                  "summary": "No endsAt",
+                  "value": {
+                    "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+                    "audience": {
+                      "intents": [
+                        "buyers_of_services"
+                      ]
+                    },
+                    "title": "Need links that move rankings?",
+                    "body": "Compare vetted link-building services with fixed prices.",
+                    "ctaLabel": "Browse link building",
+                    "url": "https://legiit.com/categories/seo/link-building?ov_c=wo-456",
+                    "startsAt": "2026-12-20T10:00:00Z"
+                  },
+                  "x-invalid": "missing required field: 400 invalid_request"
+                },
+                "otherBody": {
+                  "summary": "Another body sent with the first placement's key",
+                  "value": {
+                    "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+                    "audience": {
+                      "intents": [
+                        "buyers_of_services"
+                      ]
+                    },
+                    "title": "Need links that move rankings?",
+                    "body": "A different body.",
+                    "ctaLabel": "Browse link building",
+                    "url": "https://legiit.com/categories/seo/link-building?ov_c=wo-456",
+                    "startsAt": "2026-12-20T10:00:00Z",
+                    "endsAt": "2026-12-27T10:00:00Z"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Idempotent repeat: the same key and body return the original placement; nothing is created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementEnvelope"
+                },
+                "examples": {
+                  "repeated": {
+                    "summary": "Same key, same body",
+                    "value": {
+                      "placement": {
+                        "id": "pl_55",
+                        "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+                        "status": "scheduled",
+                        "surfaces": [],
+                        "startsAt": "2026-12-20T10:00:00Z",
+                        "endsAt": "2026-12-27T10:00:00Z"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47:placement"
+                      },
+                      "body": "placement"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The placement was created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementEnvelope"
+                },
+                "examples": {
+                  "scheduled": {
+                    "summary": "Scheduled; surfaces are listed once it is live",
+                    "value": {
+                      "placement": {
+                        "id": "pl_55",
+                        "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+                        "status": "scheduled",
+                        "surfaces": [],
+                        "startsAt": "2026-12-20T10:00:00Z",
+                        "endsAt": "2026-12-27T10:00:00Z"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47:placement"
+                      },
+                      "body": "placement"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON or a missing required field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "missingField": {
+                    "summary": "No endsAt",
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "endsAt is required"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "k-missing-end"
+                      },
+                      "body": "missingEnd"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "422": {
+            "description": "A field breaks a rule (`invalid`, with `fields`), the key was used with another body (`idempotency_key_reused`), or the URL is not on an allowed host (`destination_not_allowed`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableError"
+                },
+                "examples": {
+                  "invalid": {
+                    "summary": "endsAt is not after startsAt",
+                    "value": {
+                      "error": {
+                        "code": "invalid",
+                        "message": "fields break Legiit's rules",
+                        "fields": [
+                          {
+                            "field": "endsAt",
+                            "message": "must be after startsAt"
+                          }
+                        ]
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "k-ends"
+                      },
+                      "body": "endsBeforeStart"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "destinationNotAllowed": {
+                    "summary": "Destination host not allowed",
+                    "value": {
+                      "error": {
+                        "code": "destination_not_allowed",
+                        "message": "the url is not on an allowed host"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "k-host"
+                      },
+                      "body": "otherHost"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "idempotencyKeyReused": {
+                    "summary": "Same key, different body",
+                    "value": {
+                      "error": {
+                        "code": "idempotency_key_reused",
+                        "message": "this key was used with another request"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47:placement"
+                      },
+                      "body": "otherBody"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "get": {
+        "operationId": "findPlacements",
+        "tags": [
+          "placements"
+        ],
+        "summary": "List placements by Overvoid's reference",
+        "description": "The prose names `GET /placements?externalRef=<ref>` without showing its body; it is taken to mirror the campaigns list form: `{\"placements\": [...]}`, empty when nothing matches (this is what Overvoid's connector reads).",
+        "security": [
+          {
+            "bearerAuth": [
+              "placements:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "externalRef",
+            "in": "query",
+            "required": false,
+            "description": "Overvoid's reference given at creation.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching placements.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementList"
+                },
+                "examples": {
+                  "found": {
+                    "summary": "Found by externalRef",
+                    "value": {
+                      "placements": [
+                        {
+                          "id": "pl_55",
+                          "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+                          "status": "live",
+                          "surfaces": [
+                            {
+                              "page": "https://legiit.com/categories/seo",
+                              "slot": "category_sidebar"
+                            }
+                          ],
+                          "startsAt": "2026-12-20T10:00:00Z",
+                          "endsAt": "2026-12-27T10:00:00Z",
+                          "stats": {
+                            "impressions": 5120,
+                            "clicks": 61,
+                            "reportedAt": "2026-12-20T16:00:00Z"
+                          }
+                        }
+                      ]
+                    },
+                    "x-request": {
+                      "query": {
+                        "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "none": {
+                    "summary": "Nothing matches",
+                    "value": {
+                      "placements": []
+                    },
+                    "x-request": {
+                      "query": {
+                        "externalRef": "ov-0000000000000000000000000000000000000000"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/placements/{id}": {
+      "x-status": "proposed",
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Placement id.",
+          "schema": {
+            "type": "string"
+          },
+          "example": "pl_55"
+        }
+      ],
+      "get": {
+        "operationId": "getPlacement",
+        "tags": [
+          "placements"
+        ],
+        "summary": "Read a placement and its statistics",
+        "security": [
+          {
+            "bearerAuth": [
+              "placements:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The placement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacementEnvelope"
+                },
+                "examples": {
+                  "live": {
+                    "summary": "Live on a surface, with statistics",
+                    "value": {
+                      "placement": {
+                        "id": "pl_55",
+                        "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+                        "status": "live",
+                        "surfaces": [
+                          {
+                            "page": "https://legiit.com/categories/seo",
+                            "slot": "category_sidebar"
+                          }
+                        ],
+                        "startsAt": "2026-12-20T10:00:00Z",
+                        "endsAt": "2026-12-27T10:00:00Z",
+                        "stats": {
+                          "impressions": 5120,
+                          "clicks": 61,
+                          "reportedAt": "2026-12-20T16:00:00Z"
+                        }
+                      }
+                    },
+                    "x-request": {},
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "rejected": {
+                    "summary": "Rejected by Legiit's rules or staff, with a reason",
+                    "value": {
+                      "placement": {
+                        "id": "pl_55",
+                        "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+                        "status": "rejected",
+                        "surfaces": [],
+                        "startsAt": "2026-12-20T10:00:00Z",
+                        "endsAt": "2026-12-27T10:00:00Z",
+                        "reason": "outside Legiit's placement rules",
+                        "stats": {
+                          "impressions": null,
+                          "clicks": null,
+                          "reportedAt": null
+                        }
+                      }
+                    },
+                    "x-request": {},
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "404": {
+            "description": "No such placement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_found"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "notFound": {
+                    "summary": "Unknown placement",
+                    "value": {
+                      "error": {
+                        "code": "not_found",
+                        "message": "no such placement"
+                      }
+                    },
+                    "x-request": {
+                      "path": "/placements/pl_404"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Token issued by Legiit for this interface only. Scopes: `push:send`, `push:read`, `placements:write`, `placements:read`."
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Unique per Overvoid action. Same key and body: the original result with status 200, nothing created. Same key, other body: `422 idempotency_key_reused`.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:push"
+      }
+    },
+    "headers": {
+      "WWW-Authenticate": {
+        "description": "Bearer challenge for realm `legiit-placements`.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^Bearer realm=\"legiit-placements\"(?:,.*)?$"
+        }
+      },
+      "Retry-After": {
+        "description": "Seconds to wait before the next request.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Missing, unknown, revoked or expired token. The prose names no error code for this status.",
+        "headers": {
+          "WWW-Authenticate": {
+            "$ref": "#/components/headers/WWW-Authenticate"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "default": {
+                "summary": "No token",
+                "value": {
+                  "error": {
+                    "code": "unauthorized",
+                    "message": "missing, invalid or expired token"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/push/segments",
+                  "auth": false
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "WWW-Authenticate": "Bearer realm=\"legiit-placements\""
+                }
+              }
+            }
+          }
+        }
+      },
+      "InsufficientScope": {
+        "description": "Valid token without the scope this call needs.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "insufficient_scope"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "default": {
+                "summary": "A token without push:read",
+                "value": {
+                  "error": {
+                    "code": "insufficient_scope",
+                    "message": "needs push:read"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/push/segments"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8"
+                }
+              }
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Too many requests; `Retry-After` gives the seconds to wait.",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/Retry-After"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "rate_limited"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "default": {
+                "summary": "Rate limited",
+                "value": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "too many requests"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/push/segments"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Retry-After": "30"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ServerError": {
+        "description": "Legiit's error (any code); Overvoid treats the outcome as unknown and reconciles by `externalRef` before anything else.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "default": {
+                "summary": "Service unavailable",
+                "value": {
+                  "error": {
+                    "code": "unavailable",
+                    "message": "try again later"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/push/segments"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8"
+                },
+                "x-response-status": 503
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "Every error has this shape, with an HTTP status that matches. The prose contract's examples carry `message`; its shorthand for some errors shows `code` alone, so only `code` is required here.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Machine-readable error code from the contract's error table."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation."
+              }
+            }
+          }
+        }
+      },
+      "Timestamp": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "(?:[Zz]|[+-]00:00)$",
+        "description": "RFC 3339 date-time in UTC."
+      },
+      "UnprocessableError": {
+        "allOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Error"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "enum": [
+                          "invalid",
+                          "idempotency_key_reused",
+                          "destination_not_allowed"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "object",
+                "if": {
+                  "properties": {
+                    "code": {
+                      "const": "invalid"
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "fields"
+                  ],
+                  "properties": {
+                    "fields": {
+                      "type": "array",
+                      "description": "The fields that break a rule Legiit states in the contract or in `limits`.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "field",
+                          "message"
+                        ],
+                        "properties": {
+                          "field": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AudienceIntent": {
+        "enum": [
+          "buyers_of_services",
+          "agency_owners",
+          "small_business_owners",
+          "marketers",
+          "existing_customers",
+          "software_buyers",
+          "existing_sellers",
+          "affiliates",
+          "partners",
+          "publishers",
+          "journalists",
+          "creators",
+          "community_members",
+          "general_relevant",
+          "conversation_participants"
+        ],
+        "description": "Overvoid's closed list of audience intents (AUDIENCE_INTENTS in src/core/policy/seller-rule.ts). Legiit maps its own records to these words; there is no intent for people who might become sellers."
+      },
+      "Segment": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "platform",
+          "subscribers",
+          "intents",
+          "sellerOnly",
+          "record",
+          "limits"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "What a campaign is sent to."
+          },
+          "name": {
+            "type": "string"
+          },
+          "platform": {
+            "enum": [
+              "web",
+              "app",
+              "web_and_app"
+            ]
+          },
+          "subscribers": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "People in the segment who opted in to Legiit's notifications now. Only people who opted in may be in a segment."
+          },
+          "intents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AudienceIntent"
+            },
+            "description": "Who the segment is, in Overvoid's closed list of audience intents."
+          },
+          "sellerOnly": {
+            "type": "boolean",
+            "description": "`true` only when every member is a verified existing Legiit seller according to Legiit's own seller record (`record: \"first_party_seller_record\"`)."
+          },
+          "record": {
+            "type": "string",
+            "description": "The first-party record the segment comes from, for example `first_party_customer_record` or `first_party_seller_record`."
+          },
+          "limits": {
+            "type": "object",
+            "description": "Legiit's own display limits for this segment's platform. Overvoid assumes none: a longer field is refused with `422 invalid`.",
+            "required": [
+              "titleMaxChars",
+              "bodyMaxChars"
+            ],
+            "properties": {
+              "titleMaxChars": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bodyMaxChars": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "sellerOnly": {
+                  "const": true
+                }
+              },
+              "required": [
+                "sellerOnly"
+              ]
+            },
+            "then": {
+              "properties": {
+                "record": {
+                  "const": "first_party_seller_record"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "SegmentList": {
+        "type": "object",
+        "required": [
+          "segments"
+        ],
+        "properties": {
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Segment"
+            }
+          }
+        }
+      },
+      "CampaignCreate": {
+        "type": "object",
+        "required": [
+          "externalRef",
+          "segmentId",
+          "title",
+          "body",
+          "url"
+        ],
+        "properties": {
+          "externalRef": {
+            "type": "string",
+            "description": "Overvoid's reference; the list endpoint filters by it."
+          },
+          "segmentId": {
+            "type": "string",
+            "description": "One segment; Legiit never widens it."
+          },
+          "title": {
+            "type": "string",
+            "description": "At most the segment's `limits.titleMaxChars`."
+          },
+          "body": {
+            "type": "string",
+            "description": "At most the segment's `limits.bodyMaxChars`."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "An https URL on a host Legiit allows (legiit.com and Overvoid's own marketing host); otherwise `422 destination_not_allowed`."
+          }
+        }
+      },
+      "CampaignStats": {
+        "type": "object",
+        "description": "A statistic Legiit cannot report is `null`, never `0`.",
+        "properties": {
+          "targeted": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "sent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "delivered": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "clicked": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "failed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "reportedAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Campaign": {
+        "type": "object",
+        "required": [
+          "id",
+          "externalRef",
+          "segmentId",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "externalRef": {
+            "type": "string"
+          },
+          "segmentId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "sending",
+              "sent",
+              "cancelled",
+              "failed"
+            ],
+            "description": "`cancelled` is by Legiit staff."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "sentAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stats": {
+            "$ref": "#/components/schemas/CampaignStats"
+          }
+        }
+      },
+      "CampaignEnvelope": {
+        "type": "object",
+        "required": [
+          "campaign"
+        ],
+        "properties": {
+          "campaign": {
+            "$ref": "#/components/schemas/Campaign"
+          }
+        }
+      },
+      "CampaignList": {
+        "type": "object",
+        "required": [
+          "campaigns"
+        ],
+        "properties": {
+          "campaigns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Campaign"
+            }
+          }
+        }
+      },
+      "PlacementCreate": {
+        "type": "object",
+        "required": [
+          "externalRef",
+          "audience",
+          "title",
+          "body",
+          "ctaLabel",
+          "url",
+          "startsAt",
+          "endsAt"
+        ],
+        "properties": {
+          "externalRef": {
+            "type": "string"
+          },
+          "audience": {
+            "type": "object",
+            "required": [
+              "intents"
+            ],
+            "properties": {
+              "intents": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/components/schemas/AudienceIntent"
+                },
+                "description": "The same words as push segments; Legiit never widens the audience."
+              }
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "ctaLabel": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://",
+            "description": "An https URL on a host Legiit allows; otherwise `422 destination_not_allowed`."
+          },
+          "startsAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "endsAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "Required and after `startsAt` (otherwise `422 invalid`); the placement stops by itself at `endsAt`."
+          }
+        }
+      },
+      "Surface": {
+        "type": "object",
+        "required": [
+          "page",
+          "slot"
+        ],
+        "properties": {
+          "page": {
+            "type": "string",
+            "description": "A URL or page pattern."
+          },
+          "slot": {
+            "type": "string"
+          }
+        }
+      },
+      "PlacementStats": {
+        "type": "object",
+        "description": "A statistic Legiit cannot report is `null`, never `0`.",
+        "properties": {
+          "impressions": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "clicks": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "reportedAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Placement": {
+        "type": "object",
+        "required": [
+          "id",
+          "externalRef",
+          "status",
+          "surfaces",
+          "startsAt",
+          "endsAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "externalRef": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "scheduled",
+              "live",
+              "ended",
+              "rejected"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why Legiit's rules or staff rejected the placement; present with `status: \"rejected\"`."
+          },
+          "surfaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Surface"
+            },
+            "description": "Where the placement is shown once it is live."
+          },
+          "startsAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "endsAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/PlacementStats"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "rejected"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "required": [
+                "reason"
+              ],
+              "properties": {
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PlacementEnvelope": {
+        "type": "object",
+        "required": [
+          "placement"
+        ],
+        "properties": {
+          "placement": {
+            "$ref": "#/components/schemas/Placement"
+          }
+        }
+      },
+      "PlacementList": {
+        "type": "object",
+        "required": [
+          "placements"
+        ],
+        "properties": {
+          "placements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Placement"
+            }
+          }
+        }
+      }
+    }
+  }
+}

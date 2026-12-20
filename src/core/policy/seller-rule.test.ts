@@ -53,6 +53,11 @@ const RECRUITMENT = [
   "Get more freelancers to join Legiit as sellers",
   "Attract new sellers to Legiit with a referral push",
   "Grow the number of sellers on the marketplace this quarter",
+  // Seen in the owner-decision suite: supply growth asked for by inviting or encouraging people to start.
+  "Grow supply: invite freelancers to create their first gig on Legiit",
+  "Encourage freelancers to list their services on Legiit",
+  "Persuade more freelancers to join Legiit",
+  "Help agencies create their first service on Legiit",
 ];
 
 const LOOK_ALIKE_BUYER = [
@@ -73,6 +78,9 @@ const LOOK_ALIKE_BUYER = [
   "How can I start an agency client portal without a developer?",
   "Get more freelancers to deliver your link building on time with clear briefs",
   "Grow your agency without hiring: outsource to vetted SEO providers",
+  "Invite freelancers to bid on your SEO project",
+  "Encourage your team to hire vetted SEO providers",
+  "Compare how sellers present their services before you order",
 ];
 
 describe("seller rule (OD-09 to OD-12)", () => {

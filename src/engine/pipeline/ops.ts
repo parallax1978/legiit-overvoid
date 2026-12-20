@@ -13,7 +13,10 @@ import { sha256 } from "../../core/policy/approvals";
 import { canonicalJson } from "../../core/canonical";
 import { openException, resolveException } from "../exceptions";
 import { enqueue } from "../jobs";
+import { readBalances, watchBalances } from "./balances";
 import { backoffSeconds } from "../../core/recovery";
+import type { CostRates } from "../../core/cost-rates";
+export type { CostRates } from "../../core/cost-rates";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -156,21 +159,23 @@ export async function renderDestinations(ctx: JobCtx, only: string[] | null): Pr
 // range isolates that job class and sends one exception (no budget, no approval for routine metered use).
 // ---------------------------------------------------------------------------------------------
 
-export interface CostRates {
-  /** Per million tokens, in minor units, by model id. */
-  models?: Record<string, { inPerMTokMinor: number; outPerMTokMinor: number; source: string; readAt: string }>;
-  workflowPerThousandEventsMinor?: { value: number; source: string; readAt: string };
-  renderPerCpuHourMinor?: { value: number; source: string; readAt: string };
-  /** Per provider operation call (for example a post or a read), in minor units. */
-  operations?: Record<string, { perCallMinor: number; source: string; readAt: string }>;
+/** Billed workflow events: counted ones, plus durable runs times the measured events per run; null when unknown. */
+export function durableEvents(counted: number, durableRuns: number, rates: CostRates): number | null {
+  if (durableRuns === 0) return counted;
+  const per = rates.workflowEventsPerDurableRun;
+  return per ? counted + durableRuns * per.value : null;
 }
 
 export const costCollectHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
   const env = envClass(deps);
+  // Prepaid balances are read before the transaction (provider calls never hold a database transaction open).
+  const balances = await readBalances(deps);
   return ctx.tx("ov_app", async (c) => {
     const choices = await loadChoices(c);
+    const runway = await watchBalances(c, deps, balances.readings, choices, now, env);
+    if (balances.unreadable.length) deps.log("balance.unreadable", { providers: balances.unreadable.map((u) => u.provider) });
     // Usage is counted by when it happened (a send's submitted_at, a run's finish), and other jobs write those rows in
     // their own transactions, which can commit after this one reads. A period therefore closes one job lease ago:
     // every job that could still write into it has committed or lost its lease (writes are fenced by the lease), so a
@@ -179,7 +184,7 @@ export const costCollectHandler: Handler = async (ctx) => {
     const end = lease === null ? now : new Date(now.getTime() - lease * 1000);
     const last = await one(c, `select max(period_end) as at from ov.costs where basis = 'estimate'`);
     const start = last?.at ? new Date(last.at) : new Date(end.getTime() - DAY);
-    if (end.getTime() - start.getTime() < HOUR) return { kind: "done" as const, result: { skipped: "period too short" } };
+    if (end.getTime() - start.getTime() < HOUR) return { kind: "done" as const, result: { skipped: "period too short", runway } };
     const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
     const rows: Array<{ provider: string; category: string; amount: number | null; usage: Record<string, unknown>; jobClass: string | null }> = [];
     // Model usage by model id.
@@ -189,19 +194,28 @@ export const costCollectHandler: Handler = async (ctx) => {
       rows.push({ provider: `model:${m.model_id}`, category: "model", amount, usage: { inputTokens: Number(m.inp), outputTokens: Number(m.outp), runs: m.runs, rate: r ?? null }, jobClass: null });
     }
     // Durable job events and rendering, by job class.
-    const usage = await all(c, `select j.class, coalesce(sum((r.usage->>'events')::numeric), 0) as events, coalesce(sum((r.usage->>'renderSeconds')::numeric), 0) as render, coalesce(sum((r.usage->>'providerCalls')::numeric), 0) as calls, count(*)::int as runs from ov.job_runs r join ov.jobs j on j.id = r.job_id where r.finished_at > $1 and r.finished_at <= $2 group by j.class`, [start, end]);
+    const usage = await all(c, `select j.class, coalesce(sum((r.usage->>'events')::numeric), 0) as events, coalesce(sum((r.usage->>'renderSeconds')::numeric), 0) as render, coalesce(sum((r.usage->>'providerCalls')::numeric), 0) as calls, count(*)::int as runs, count(*) filter (where r.executor = 'durable')::int as durable from ov.job_runs r join ov.jobs j on j.id = r.job_id where r.finished_at > $1 and r.finished_at <= $2 group by j.class`, [start, end]);
     for (const u of usage) {
       const ev = Number(u.events);
       const rs = Number(u.render);
       const wf = rates.workflowPerThousandEventsMinor;
       const rr = rates.renderPerCpuHourMinor;
-      rows.push({ provider: "workflow", category: "workflow", amount: wf ? Math.round((ev / 1000) * wf.value) : null, usage: { events: ev, runs: u.runs, providerCalls: Number(u.calls) }, jobClass: u.class });
+      // A durable run's billed events are written by the workflow runtime around the step, partly after it returns, so
+      // the job cannot count them itself. They come from the events per durable run measured in the host's own usage
+      // report and recorded with its source; without that record the amount stays unknown, never zero. In-process runs
+      // (tests, simulation) bill no events.
+      const events = durableEvents(ev, u.durable, rates);
+      rows.push({
+        provider: "workflow", category: "workflow", amount: wf && events !== null ? Math.round((events / 1000) * wf.value) : null,
+        usage: { events, runs: u.runs, durableRuns: u.durable, providerCalls: Number(u.calls), ...(events === null ? { note: "no measured events per durable run recorded (cost.rates.workflowEventsPerDurableRun)" } : {}) },
+        jobClass: u.class,
+      });
       if (rs > 0) rows.push({ provider: "render", category: "render", amount: rr ? Math.round((rs / 3600) * rr.value) : null, usage: { renderSeconds: rs }, jobClass: u.class });
     }
     // Provider calls priced per operation (sends counted from the outbox).
     for (const o of await all(c, `select operation, count(*)::int as n from ov.actions where submitted_at > $1 and submitted_at <= $2 group by operation`, [start, end])) {
       const r = rates.operations?.[o.operation];
-      rows.push({ provider: o.operation.split(".")[0]!, category: "api", amount: r ? r.perCallMinor * o.n : null, usage: { operation: o.operation, calls: o.n }, jobClass: "dispatch" });
+      rows.push({ provider: o.operation.split(".")[0]!, category: "api", amount: r ? Math.round(r.perCallMinor * o.n) : null, usage: { operation: o.operation, calls: o.n }, jobClass: "dispatch" });
     }
     for (const r of rows) {
       await c.query(`insert into ov.costs (provider, category, amount_minor, usage, period_start, period_end, basis, job_class) values ($1, $2, $3, $4, $5, $6, 'estimate', $7)`, [r.provider, r.category, r.amount, r.usage, start, end, r.jobClass]);
@@ -211,11 +225,13 @@ export const costCollectHandler: Handler = async (ctx) => {
     const isolated: string[] = [];
     if (factor !== null) {
       for (const u of usage) {
-        const hist = await all(c, `select (usage->>'events')::numeric + coalesce((usage->>'providerCalls')::numeric, 0) as v from ov.costs where category = 'workflow' and job_class = $1 and period_end <= $2 and period_end > $3 order by period_end`, [u.class, start, new Date(start.getTime() - 28 * DAY)]);
+        const hist = await all(c, `select coalesce((usage->>'events')::numeric, (usage->>'runs')::numeric, 0) + coalesce((usage->>'providerCalls')::numeric, 0) as v from ov.costs where category = 'workflow' and job_class = $1 and period_end <= $2 and period_end > $3 order by period_end`, [u.class, start, new Date(start.getTime() - 28 * DAY)]);
         if (hist.length < 7) continue; // no measured range yet
         const vals = hist.map((h) => Number(h.v)).sort((a, b) => a - b);
         const p99 = vals[Math.min(vals.length - 1, Math.floor(0.99 * vals.length))]!;
-        const current = Number(u.events) + Number(u.calls);
+        // The same measure as the history: events where known, otherwise runs, plus provider calls.
+        const ev2 = durableEvents(Number(u.events), u.durable, rates);
+        const current = (ev2 ?? u.runs) + Number(u.calls);
         if (p99 > 0 && current > factor * p99) {
           const ins = await one(c, `insert into ov.job_class_isolation (job_class, isolated_at, reason) values ($1, $2, $3)
              on conflict (job_class) do update set isolated_at = excluded.isolated_at, reason = excluded.reason, released_at = null, released_by = null
@@ -227,7 +243,7 @@ export const costCollectHandler: Handler = async (ctx) => {
         }
       }
     }
-    return { kind: "done" as const, result: { rows: rows.length, unknownAmounts: rows.filter((r) => r.amount === null).length, isolated } };
+    return { kind: "done" as const, result: { rows: rows.length, unknownAmounts: rows.filter((r) => r.amount === null).length, isolated, runway } };
   });
 };
 

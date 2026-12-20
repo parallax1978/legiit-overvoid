@@ -25,6 +25,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     isolated: await read.isolatedJobClasses(c),
     dead: await read.deadJobs(c),
     purchases: await read.purchases(c),
+    launches: await read.approvedLaunches(c),
     tickets: await read.tickets(c),
     decisions: await read.decisionsWaiting(c, s),
     proposals: await read.proposalsNeedingValues(c),
@@ -66,7 +67,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Activity a={d.activity} now={now} />
         <Results r={d.results} />
         <Learning l={d.learning} a={d.activity} now={now} s={s} />
-        <Costs c={d.costs} t={d.touches} p={d.purchases} now={now} />
+        <Costs c={d.costs} t={d.touches} p={d.purchases} l={d.launches} s={s} now={now} />
         <Connections c={d.connections} s={s} now={now} connect={connect} />
         <Developers list={d.tickets} now={now} />
         <Controls st={d.status} p={d.priorities} s={s} />

@@ -11,7 +11,7 @@ import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, num, numOrNull } from "../choices";
 import { runRole, RoleRefused, type RoleRun } from "../../roles/harness";
-import { evaluateSellerRule } from "../../core/policy/seller-rule";
+import { evaluateSellerRule, validateNoRecruitmentSteps } from "../../core/policy/seller-rule";
 import { familyById } from "../../families/registry";
 import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/types";
 import { contentHashOf, createAction } from "../outbox";
@@ -70,9 +70,12 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     // Event work states its record as it stands now: a copy written again after the record changed says the new thing.
     const eventNow = wo.meta?.event && wo.meta?.milestone ? factRows.find((f) => f.key === wo.meta.event) : null;
     if (eventNow) wo.angle = eventSummary(String(wo.meta.milestone), String(eventNow.key), eventNow.value);
-    const lessons = deps.strategies.applyLessons
+    // OD-09/OD-10: learning never writes a lesson worded as recruitment (learn.ts validates every version), and one that
+    // reaches the table by any other path is skipped here: it is never shown to a model, chosen as a variant or applied.
+    const lessons = (deps.strategies.applyLessons
       ? await all(c, `select id, statement, dimension, prefer, baseline from ov.lessons where status = 'active' and expires_at > $1 and evidence_class = $2 and scope = any($3) order by created_at desc`, [now, wo.evidence_class, [`account:${wo.account_id}`, `account:${wo.account_id}:family:${wo.family}`, `channel:${wo.channel}`, `family:${wo.family}`, "global"]])
-      : [];
+      : []
+    ).filter((l) => validateNoRecruitmentSteps([{ id: String(l.id), description: `${l.statement ?? ""} ${typeof l.prefer?.arm === "string" ? l.prefer.arm : ""}` }]).length === 0);
     const account = wo.account_id ? await one(c, `select identity, meta from ov.accounts where id = $1`, [wo.account_id]) : null;
     const audienceRow = wo.audience?.segment ? await one(c, `select * from ov.audiences where id = $1`, [wo.audience.segment]) : null;
     const choices = await loadChoices(c);

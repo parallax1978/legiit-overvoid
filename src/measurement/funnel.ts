@@ -18,7 +18,7 @@
 import type pg from "pg";
 import { all, one } from "../db/pool";
 import { funnel, ratio, unknown, type FilterReason, type FunnelMetrics, type Measured, type SessionRecord } from "../core/measurement";
-import type { CostRates } from "../engine/pipeline/ops";
+import { durableEvents, type CostRates } from "../engine/pipeline/ops";
 import { USABLE_CAPABILITY } from "../engine/pipeline/context";
 
 export type DestinationGroup = "legiit_com" | "legiit_leads" | "other";
@@ -168,7 +168,8 @@ async function attributableCosts(c: pg.PoolClient, m: any, spend: number | null,
   // Creative: rendering time for this work order's jobs.
   const usage = (await one(
     c,
-    `select coalesce(sum((r.usage->>'renderSeconds')::numeric), 0) as render, coalesce(sum((r.usage->>'events')::numeric), 0) as events
+    `select coalesce(sum((r.usage->>'renderSeconds')::numeric), 0) as render, coalesce(sum((r.usage->>'events')::numeric), 0) as events,
+            count(*) filter (where r.executor = 'durable')::int as durable
        from ov.job_runs r join ov.jobs j on j.id = r.job_id where j.payload->>'workOrderId' = $1 and r.started_at <= $2`,
     [wo, until],
   ))!;
@@ -185,10 +186,11 @@ async function attributableCosts(c: pg.PoolClient, m: any, spend: number | null,
   ))!;
   lines.push(fees.n ? { category: "placement", amountMinor: Number(fees.amount), basis: "recorded_commitment", detail: `${fees.n} approved fee(s)` } : { category: "placement", amountMinor: 0, basis: "none", detail: "no placement fees for this work" });
   // Other: durable-job events and provider calls charged per call.
-  const events = Number(usage.events);
+  const events = durableEvents(Number(usage.events), Number(usage.durable), rates);
   const calls = await all(c, `select operation, count(*)::int as n from ov.actions where work_order_id = $1 and submitted_at is not null and submitted_at <= $2 group by operation`, [wo, until]);
   const unpriced = calls.filter((x) => !rates.operations?.[x.operation]).map((x) => x.operation);
-  if (events > 0 && !rates.workflowPerThousandEventsMinor) lines.push({ category: "other", amountMinor: null, basis: "estimate", detail: "no recorded rate for durable job events" });
+  if (events === null) lines.push({ category: "other", amountMinor: null, basis: "estimate", detail: "no measured events per durable run recorded" });
+  else if (events > 0 && !rates.workflowPerThousandEventsMinor) lines.push({ category: "other", amountMinor: null, basis: "estimate", detail: "no recorded rate for durable job events" });
   else if (unpriced.length) lines.push({ category: "other", amountMinor: null, basis: "estimate", detail: `no recorded per-call rate for ${unpriced.join(", ")}` });
   else {
     const amount = (events > 0 ? (events / 1000) * rates.workflowPerThousandEventsMinor!.value : 0) + calls.reduce((s, x) => s + rates.operations![x.operation]!.perCallMinor * x.n, 0);

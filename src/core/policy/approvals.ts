@@ -298,8 +298,8 @@ export function evaluateRequirements(
   return requirements.map((kind) => {
     const needed = scopeFor(kind, a);
     let voidReason: string | undefined;
-    // Latest decision first.
-    const sorted = [...decisions].sort((x, y) => (x.decidedAt < y.decidedAt ? 1 : -1));
+    // Latest decision first. Of two recorded at the same instant, a reject (a refusal or a revocation) counts as the later.
+    const sorted = [...decisions].sort((x, y) => (x.decidedAt !== y.decidedAt ? (x.decidedAt < y.decidedAt ? 1 : -1) : Number(y.verdict === "reject") - Number(x.verdict === "reject")));
     for (const d of sorted) {
       const named = d.covers.filter((c) => c.kind === kind);
       if (!named.length) continue;

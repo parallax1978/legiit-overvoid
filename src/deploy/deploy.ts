@@ -16,8 +16,10 @@ import { loadChoices, writeChoiceVersion } from "../engine/choices";
 import { evidenceClassOfEnv } from "../core/types";
 import { parseCandidates } from "../gate/candidates";
 import { redact } from "../core/redact";
+import { canonicalJson } from "../core/canonical";
 import { hostIssues } from "../providers/registry";
 import type { OperatingChoice } from "../core/operating-choices";
+import { parseCostRates, type CostRates } from "../core/cost-rates";
 import { DeployRefused, type AuthorizedTarget, type DeployEnv, type DeployReport, type HostPort, type StepResult } from "./types";
 
 /** Schemas that belong to Postgres or the database platform (Supabase's managed schemas) or to Overvoid itself. */
@@ -42,7 +44,12 @@ export interface DeployInput {
   cronSecret: string | null;
   recoveryToken: string | null;
   alertUrl: string | null;
+  /** The owner's sign-in address (OV_OWNER_EMAIL). The owner is one person, recorded once and never changed by a deploy. */
+  ownerEmail?: string | null;
   modelCandidates: string | null;
+  /** Provider rates as read from their pricing pages, each with its source and date (config/cost-rates.json). The
+   *  deploy validates and installs them as the cost.rates setting; without them every cost estimate stays unknown. */
+  costRates?: unknown;
   /** The source revision being deployed; part of what makes a second run a no-op. */
   revision: string;
 }
@@ -52,6 +59,22 @@ export interface DeployDeps {
   now(): Date;
   fetch: typeof fetch;
   log(line: string): void;
+}
+
+/**
+ * Record the owner once: a person with is_owner and the owner role. An existing owner is kept whatever the setting says
+ * (the owner is Chris's alone and changing it is not a deploy's business); the address itself is never logged.
+ */
+export async function provisionOwner(c: pg.Client, email: string | null): Promise<"added" | "present" | "different" | "missing"> {
+  const current = (await c.query(`select email from ov.users where is_owner`)).rows[0]?.email as string | undefined;
+  if (current) return email && current.toLowerCase() !== email.trim().toLowerCase() ? "different" : "present";
+  if (!email?.trim()) return "missing";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw new DeployRefused("OV_OWNER_EMAIL is not an email address");
+  await tx(c, async () => {
+    const u = (await c.query(`insert into ov.users (email, display_name, is_owner) values ($1, 'Owner', true) on conflict (email) do update set is_owner = true, active = true returning id`, [email.trim()])).rows[0];
+    await c.query(`insert into ov.user_roles (user_id, role) values ($1, 'owner') on conflict do nothing`, [u.id]);
+  });
+  return "added";
 }
 
 /** A cron expression for a registered period, exactly (Vercel accepts five-field expressions in UTC, no seconds). */
@@ -148,7 +171,8 @@ async function setting(c: pg.Client, key: string): Promise<unknown> {
 }
 
 async function putSetting(c: pg.Client, key: string, value: unknown): Promise<boolean> {
-  if (JSON.stringify(await setting(c, key)) === JSON.stringify(value)) return false;
+  // Compared canonically: jsonb stores object keys in its own order, so a plain string comparison would see a change.
+  if (canonicalJson(await setting(c, key)) === canonicalJson(value)) return false;
   await c.query(`insert into ov.settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value`, [key, JSON.stringify(value)]);
   return true;
 }
@@ -179,6 +203,14 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
     const facts = deps.host.facts(t.plan);
     const ownKeys = Object.keys(input.runtimeEnv).filter((k) => OWN_KEYS.has(k));
     if (ownKeys.length) throw new DeployRefused(`these settings are set by the deploy itself and may not be forwarded: ${ownKeys.join(", ")}`);
+    let rates: CostRates | null = null;
+    if (input.costRates != null) {
+      try {
+        rates = parseCostRates(input.costRates);
+      } catch (e) {
+        throw new DeployRefused(e instanceof Error ? e.message : String(e));
+      }
+    }
     const db = await withClient(input.adminDatabaseUrl, async (c) => {
       const installed = !!(await c.query(`select 1 from pg_class r join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'ov' and r.relname = 'env_identity'`)).rowCount;
       if (installed) {
@@ -217,7 +249,16 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
         }
       });
       const after = await count();
-      step({ step: "install", outcome: after === before ? "unchanged" : "done", detail: `${input.env} for database ${t.databaseRef}; ${after - before} records added` });
+      // ---- The owner: the only person who can sign in before anyone is invited, and the only one who can invite staff,
+      // lift or restore reviews A and B, or decide rule C (OD-16, OD-17). Recorded once; a deploy never changes it.
+      const owner = await provisionOwner(c, input.ownerEmail ?? null);
+      if (owner === "missing") pending.push("no owner (OV_OWNER_EMAIL): nobody can sign in to the dashboard until the owner's address is set and the command is run again");
+      if (owner === "different") pending.push("OV_OWNER_EMAIL differs from the owner already recorded; the deploy never changes the owner, so the recorded owner stays");
+      // ---- Provider rates, with their sources: the cost report prices usage with them (OD-26). The committed file is the
+      // record, so a rate is changed by editing it and running the command again; a rate with no source was refused above.
+      const ratesChanged = rates ? await putSetting(c, "cost.rates", rates) : false;
+      if (!rates && (await setting(c, "cost.rates")) === null) pending.push("no provider rates (config/cost-rates.json): cost estimates read unknown until rates are recorded with their sources");
+      step({ step: "install", outcome: after === before && owner !== "added" && !ratesChanged ? "unchanged" : "done", detail: `${input.env} for database ${t.databaseRef}; ${after - before} records added${owner === "added" ? "; owner recorded" : ""}${ratesChanged ? "; provider rates recorded" : ""}` });
 
       // ---- Pulse: the interval must have a recorded basis; the host scheduler runs at the host's minimum (D-024).
       const reader = await loadChoices(c as unknown as pg.PoolClient);

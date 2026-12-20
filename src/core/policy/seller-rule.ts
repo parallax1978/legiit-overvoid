@@ -95,12 +95,18 @@ const RECRUITMENT_PATTERNS: ReadonlyArray<{ lang: string; re: RegExp }> = [
   { lang: "en", re: /\bsell(?:ing)?\s+(?:your|my|their|his|her)\s+(?:\w+\s+)?services?\s+(?:on|at|through|via)\s+legiit\b/ },
   // Third-person instructions to grow the seller side ("get more freelancers to sell on Legiit").
   { lang: "en", re: /\b(?:get|attract|bring\s+in|grow|acquire|win)\s+(?:more\s+|new\s+)?(?:sellers|freelancers|vendors|providers)\s+(?:to\s+(?:join|sell|list|sign|register|start)|(?:on|to|onto|for)\s+legiit)\b/ },
+  // Asking others to bring sellers in ("invite freelancers to create their first gig", "persuade freelancers to join
+  // Legiit"). The object of the verb has to be a seller step, so "invite freelancers to bid on your project" and
+  // "invite freelancers on Legiit to quote" stay buyer work.
+  { lang: "en", re: /\b(?:invite|encourage|persuade|convince|urge)\s+(?:more\s+|new\s+|other\s+)?(?:sellers|freelancers|vendors|providers)\s+to\s+(?:join\s+(?:legiit|us|our\s+(?:platform|marketplace))|sell\b|list\s+(?:their|your)\b|start\s+selling|become\s+(?:a\s+)?(?:seller|vendor|provider)|create\s+(?:a|an|their|your)\s+(?:first\s+)?(?:gig|service|offer|seller\s+profile|shop|store|seller\s+account)|open\s+(?:a|an|their|your)\s+(?:legiit\s+)?(?:shop|store|seller\s+account))/ },
   { lang: "en", re: /\b(?:grow|increase|expand)\s+(?:the\s+|our\s+|legiit'?s\s+)?(?:number\s+of\s+)?(?:sellers|seller\s+base|freelancer\s+base|supply\s+side)\b/ },
   { lang: "en", re: /\b(?:find|get|land|win)\s+(?:more\s+)?(?:freelance|remote|side)\s+(?:work|jobs?|gigs?|clients?|projects?)\b/ },
   { lang: "en", re: /\b(?:join|sign\s*up|register|apply)\s+(?:on\s+legiit\s+)?(?:as|to\s+be(?:come)?)\s+(?:a|an)\s+(?:seller|freelancer|vendor|provider)\b/ },
   { lang: "en", re: /\b(?:sign\s*up|register|apply)\s+to\s+sell\b/ },
   { lang: "en", re: /\b(?:create|list|post|publish|launch)\s+(?:your|a|my)\s+(?:first\s+)?(?:gig|service|offer)s?\s+(?:on|at)\s+legiit\b/ },
-  { lang: "en", re: /\b(?:create|list|post|publish)\s+your\s+first\s+(?:gig|service|offer)\b/ },
+  // A first listing, addressed or described ("help agencies create their first service"). Without "first", a third-
+  // person "list their services on Legiit" describes existing supply and stays eligible.
+  { lang: "en", re: /\b(?:create|list|post|publish|launch)\s+(?:your|their|his|her)\s+first\s+(?:gig|service|offer)\b/ },
   { lang: "en", re: /\blist\s+your\s+services\b/ },
   { lang: "en", re: /\b(?:earn|make)\s+(?:money|income|cash|\$\d)[^.!?\n]{0,40}\b(?:freelanc\w*|selling|on\s+legiit|your\s+skills)\b/ },
   // What a seller earns ("how much can I earn selling SEO services on Legiit?"): answering it recruits. What a buyer

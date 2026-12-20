@@ -47,6 +47,8 @@ export const CHOICE_KEYS = [
   "learning.min_sample", // per account+metric
   "learning.rollout_share",
   "alerts.usage_outlier_factor",
+  // Per provider or global: warn once when prepaid credits would run out within this many hours at the measured burn.
+  "alerts.low_balance_runway_hours",
   "listening.max_reads_per_cycle", // per source
   "search.compare_period_days", // per search property: the window compared with the window before it
   "reconcile.probe_after_minutes",

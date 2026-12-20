@@ -177,6 +177,9 @@ export interface PlanSpec {
   linkFree?: boolean;
   segment?: string | null;
   sellerOnly?: boolean;
+  /** Free-text targeting terms the work will carry (search keywords, interests, community names). Every seller-rule
+   *  gate reads them as targeting (OD-10). */
+  descriptors?: string[];
   meta?: Record<string, unknown>;
 }
 
@@ -236,7 +239,7 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
       operation: g.operation,
       form: w.form,
       actionKind: spec.actionKind,
-      audience: { intents: opp.audience_intents ?? [], descriptors: [], sellerOnly: !!spec.sellerOnly, segment: spec.segment ?? null },
+      audience: { intents: opp.audience_intents ?? [], descriptors: spec.descriptors ?? [], sellerOnly: !!spec.sellerOnly, segment: spec.segment ?? null },
       destinationUrl: dest,
       mentionTarget: opp.mention_target,
       measurement: { metrics: spec.metrics, dependsOn: spec.dependsOn ?? [] },

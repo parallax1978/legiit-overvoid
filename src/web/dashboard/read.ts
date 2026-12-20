@@ -11,6 +11,8 @@ import { exclusionLine, parseExclusions } from "../../core/policy/exclusions";
 import { audienceLine } from "../../core/email-audience";
 import { STAFF_LISTS } from "../../core/staff-lists";
 import { periodSummary, humanTouch } from "../../engine/pipeline/reports";
+import { USABLE_CAPABILITY } from "../../engine/pipeline/context";
+import { REVOKED_SQL } from "../../engine/pipeline/paid";
 import type { WebSession } from "../session";
 import type { SitePreview } from "../../site/preview";
 
@@ -341,7 +343,11 @@ export interface Stage {
 export async function stages(c: pg.PoolClient): Promise<Stage[]> {
   const env = await one(c, `select name, target_kind, created_at from ov.env_identity where id = 1`);
   const grants = (await one(c, `select count(*)::int n from ov.grants where revoked_at is null and (expires_at is null or expires_at > ov.now())`))!.n;
-  const ready = (await one(c, `select count(*)::int n from ov.capability_status where status in ('tested_in_sandbox', 'verified_live')`))!.n;
+  // Activation (brief section 1, OD-28): a grant, an operation whose read-only checks passed, and a capability the
+  // private model gate certified. A passed check leaves an operation implemented but unverified until its first real
+  // action is confirmed, and that already counts as ready.
+  const ready = (await one(c, `select count(*)::int n from ov.capability_status where status = any($1)`, [[...USABLE_CAPABILITY]]))!.n;
+  const certified = (await all(c, `select distinct capability from ov.model_certificates where valid order by capability`)).map((r) => String(r.capability));
   const beat = await one(c, `select (select at from ov.heartbeats where name = 'tick') as tick, (select at from ov.heartbeats where name = 'monitor') as monitor`);
   const cycles = (await one(c, `select count(*)::int n from ov.jobs where state = 'succeeded' and class in ('discover', 'select', 'calendar_roll')`))!.n;
   const live = await one(c, `select a.id, a.verified_at, a.channel from ov.actions a where a.state in ('verified', 'delivered_not_public') and a.evidence_class = 'live' order by a.verified_at limit 1`);
@@ -363,7 +369,7 @@ export async function stages(c: pg.PoolClient): Promise<Stage[]> {
   const st = (key: string, label: string, done: boolean, evidence: string | null, waitingOn: string): Stage => ({ key, label, state: done ? "done" : "pending", evidence: done ? evidence : null, waitingOn: done ? null : waitingOn });
   return [
     st("deployed", "Deployed", !!env, env ? `${env.name} installed ${iso(env.created_at)} (${env.target_kind === "real" ? "real providers" : "emulators"})` : null, "the deploy command"),
-    st("activated", "Activated", grants > 0 && ready > 0, `${grants} account grants, ${ready} operations checked`, grants === 0 ? "an account grant" : "a passing per-operation check"),
+    st("activated", "Activated", grants > 0 && ready > 0 && certified.length > 0, `${grants} account grants, ${ready} operations passed their checks, models certified for ${certified.join(", ")}`, grants === 0 ? "an account grant" : ready === 0 ? "a passing per-operation check" : "a model certified by the private model gate"),
     st("unattended", "Unattended operation verified", !!beat?.tick && !!beat?.monitor && cycles >= 2, `pulse ${iso(beat?.tick)}, monitor ${iso(beat?.monitor)}, ${cycles} completed cycles`, "two scheduled cycles and a monitor check"),
     st("delivery", "Real delivery verified", !!live, live ? `${live.channel} verified ${iso(live.verified_at)}` : null, "the first real delivery confirmed independently"),
     st("measurement", "Measurement", !!measured?.at, measured?.at ? `first measured results ${iso(measured.at)}` : null, "results maturing on a delivered item"),
@@ -410,9 +416,16 @@ export async function tickets(c: pg.PoolClient) {
 
 /** Approved and managed paid campaigns: the approved maximum, the cap the platform enforces, spend and end date. */
 export async function purchases(c: pg.PoolClient) {
-  const rows = await all(c, `select id, platform, account_id, origin, state, state_reason, currency, approved_max_minor, enforced_cap_minor, spend_minor, spend_reported_at, ends_at from ov.managed_campaigns order by created_at desc limit 50`);
+  const rows = await all(
+    c,
+    `select m.id, m.platform, m.account_id, m.origin, m.state, m.state_reason, m.currency, m.approved_max_minor, m.enforced_cap_minor, m.spend_minor, m.spend_reported_at, m.ends_at, m.launch_action_id,
+            a.id is not null and ${REVOKED_SQL("a")} as revoked
+       from ov.managed_campaigns m left join ov.actions a on a.id = m.launch_action_id order by m.created_at desc limit 50`,
+  );
   return rows.map((r) => ({
     id: r.id,
+    launchActionId: (r.launch_action_id as string | null) ?? null,
+    revoked: r.revoked === true,
     platform: r.platform,
     accountId: r.account_id,
     origin: r.origin,
@@ -425,4 +438,86 @@ export async function purchases(c: pg.PoolClient) {
     spendReportedAt: r.spend_reported_at ? new Date(r.spend_reported_at).toISOString() : null,
     endsAt: r.ends_at ? new Date(r.ends_at).toISOString() : null,
   }));
+}
+
+/**
+ * Approved purchases not yet running as a managed campaign: waiting to launch, being launched, or sent with the
+ * outcome still unconfirmed. Each stays listed until the platform's answer is known, with any revocation shown.
+ */
+export async function approvedLaunches(c: pg.PoolClient) {
+  const rows = await all(
+    c,
+    `select a.id, a.channel, a.account_id, a.state, a.state_reason, a.wake_at, v.max_total_minor, v.currency, v.ends_at, ${REVOKED_SQL("a")} as revoked
+       from ov.actions a
+       join ov.paid_proposal_versions v on v.id::text = a.payload->>'proposalVersionId'
+      where a.kind = 'paid_launch'
+        and a.state in ('eligible', 'scheduled', 'deferred', 'pending_review', 'dispatching', 'submitted', 'uncertain', 'verified', 'unverified')
+        and exists (select 1 from ov.approval_decisions d where d.decision_item_id = a.decision_item_id and d.verdict = 'approve' and d.covers @> '[{"kind": "purchase"}]'::jsonb)
+        and not exists (select 1 from ov.managed_campaigns m where m.launch_action_id = a.id)
+      order by a.created_at desc limit 50`,
+  );
+  return rows.map((r) => ({
+    actionId: r.id as string,
+    platform: r.channel as string,
+    accountId: r.account_id as string,
+    state: r.state as string,
+    reason: (r.state_reason as string | null) ?? null,
+    due: r.wake_at ? new Date(r.wake_at).toISOString() : null,
+    currency: (r.currency as string | null) ?? "USD",
+    approvedMaxMinor: r.max_total_minor === null ? null : Number(r.max_total_minor),
+    endsAt: r.ends_at ? new Date(r.ends_at).toISOString() : null,
+    revoked: r.revoked === true,
+  }));
+}
+
+/**
+ * Every action in a period, for the activity export (a CSV for a person). Delivery states, pending checks, failures
+ * and waiting decisions stay in their own column with the evidence class beside them, so imports, exports and verified
+ * delivery are never mixed (brief section 6).
+ */
+export async function activityExport(c: pg.PoolClient, from: Date, to: Date) {
+  const rows = await all(
+    c,
+    `select a.id, a.created_at, a.updated_at, a.channel, a.operation, a.kind, a.state, a.state_reason, a.evidence_class, a.public_url, a.external_id,
+            a.submitted_at, a.verified_at, w.family, w.angle, w.id as work_order_id, w.destination_url, acc.display_name as account
+       from ov.actions a left join ov.work_orders w on w.id = a.work_order_id left join ov.accounts acc on acc.id = a.account_id
+      where a.updated_at > $1 and a.updated_at <= $2 order by a.updated_at desc limit 10000`,
+    [from, to],
+  );
+  const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
+  return rows.map((r) => ({
+    actionId: r.id as string,
+    updatedAt: iso(r.updated_at),
+    channel: r.channel as string,
+    operation: r.operation as string,
+    kind: r.kind as string,
+    state: r.state as string,
+    reason: (r.state_reason as string | null) ?? null,
+    evidence: r.evidence_class as string,
+    account: (r.account as string | null) ?? null,
+    family: (r.family as string | null) ?? null,
+    angle: (r.angle as string | null) ?? null,
+    destination: (r.destination_url as string | null) ?? null,
+    publicUrl: (r.public_url as string | null) ?? null,
+    externalId: (r.external_id as string | null) ?? null,
+    submittedAt: iso(r.submitted_at),
+    verifiedAt: iso(r.verified_at),
+    workOrderId: (r.work_order_id as string | null) ?? null,
+  }));
+}
+
+/** One article version with the facts it cites, for a structured CMS export; null when it is not an article. */
+export async function cmsSource(c: pg.PoolClient, workOrderId: string, versionId: string) {
+  const w = await one(c, `select id, family, angle, channel, destination_url, mention_target, meta from ov.work_orders where id = $1`, [workOrderId]);
+  if (!w) return null;
+  const v = await one(c, `select v.id, v.version, v.content, v.quality_passed, v.claims, v.created_at, a.kind from ov.asset_versions v join ov.assets a on a.id = v.asset_id where v.id = $1 and a.work_order_id = $2`, [versionId, workOrderId]);
+  if (!v || v.kind !== "article") return null;
+  const cited = (v.claims as string[]).length ? await all(c, `select key, value, status, sources from ov.facts where key = any($1::text[]) order by key`, [v.claims]) : [];
+  const delivered = !!(await one(c, `select 1 from ov.actions where work_order_id = $1 and state in ('verified', 'delivered_not_public') limit 1`, [workOrderId]));
+  return {
+    workOrder: { id: w.id as string, family: w.family as string, angle: w.angle as string, channel: w.channel as string, destinationUrl: (w.destination_url as string | null) ?? null, mentionTarget: (w.mention_target as string | null) ?? null, language: (w.meta?.language as string | undefined) ?? null },
+    version: { id: v.id as string, version: Number(v.version), content: (v.content ?? {}) as Record<string, any>, qualityPassed: !!v.quality_passed, createdAt: new Date(v.created_at as string).toISOString() },
+    facts: cited.map((f) => ({ key: f.key as string, value: f.value, status: f.status as string, sources: (f.sources ?? []) as Array<{ url?: string; readAt?: string }> })),
+    delivered,
+  };
 }

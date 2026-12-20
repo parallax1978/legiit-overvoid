@@ -1,238 +1,525 @@
 {
   "version": 1,
-  "note": "Requirement-to-code-to-test ledger. Owner decisions first (word for word), then brief requirements. CI (scripts/ledger-check.ts) fails when an entry has no existing code path or test.",
+  "note": "Requirement-to-code-to-test ledger. Owner decisions first (word for word), then brief requirements (plan section 16). `pnpm ledger` writes docs/REQUIREMENTS-LEDGER.md from it; `pnpm ledger --check` and tests/unit/ledger.test.ts fail when an entry names a path that does not exist, has no code or no test (a process record needs evidence instead), or the document is out of date. `pending` names what cannot be proven here, such as a live check.",
   "entries": [
     {
       "id": "OD-01",
       "source": "Owner decision 1",
       "text": "**Two primary priorities.** The Legiit marketplace and Command Center come first. Effort between them and across channels follows research and actual results, with no predetermined split. Legiit Leads is a distant third. Other verified products remain eligible. Existing-seller monetization is low priority.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/priority.ts",
+        "src/engine/pipeline/select.ts",
+        "src/engine/pipeline/learn.ts",
+        "src/families/kit.ts"
+      ],
+      "tests": [
+        "tests/owner-decisions/priorities-evidence.test.ts",
+        "tests/families/01-virtual-cmo.test.ts",
+        "tests/db/audience-fit.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-02",
       "source": "Owner decision 2",
       "text": "**The hierarchy governs selection and learning without making lower priorities impossible.** An easier source of clicks, a need to fill channel capacity or a posting quota never overrules it. Legiit Leads keeps being evaluated on evidence, relevance, timing and opportunity cost even when primary work is available, so a strong time-sensitive Leads opportunity can still run. There is no quota, guaranteed share or extra fixed ranking for the other products. When nothing qualifies, the system keeps searching and publishes no filler.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/priority.ts",
+        "src/engine/pipeline/select.ts",
+        "src/engine/pipeline/learn.ts",
+        "src/engine/pipeline/calendar.ts"
+      ],
+      "tests": [
+        "tests/owner-decisions/priorities-evidence.test.ts",
+        "tests/families/01-virtual-cmo.test.ts",
+        "tests/scenarios/s1-variants-priorities.test.ts",
+        "tests/scenarios/s1-variants-selection.test.ts",
+        "tests/scenarios/s7-learning.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-03",
       "source": "Owner decision 3",
       "text": "**Relevant people over volume.** Qualified human attention and visits rank above raw reach or traffic.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/scoring.ts",
+        "src/engine/pipeline/learn.ts",
+        "src/measurement/funnel.ts",
+        "src/measurement/classify.ts"
+      ],
+      "tests": [
+        "tests/scenarios/s7-learning.test.ts",
+        "tests/families/22-operations-qa.test.ts",
+        "tests/families/19-creators.test.ts",
+        "tests/unit/learning.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-04",
       "source": "Owner decision 4",
       "text": "**Individual services and international opportunities** are pursued when evidence supports them. Marketing works without order or revenue data.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/families/all.ts",
+        "src/families/sources.ts",
+        "src/engine/pipeline/country-trials.ts"
+      ],
+      "tests": [
+        "tests/families/02-research-listening.test.ts",
+        "tests/families/03-product-marketing.test.ts",
+        "tests/families/21-international.test.ts",
+        "tests/families/22-operations-qa.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-05",
       "source": "Owner decision 5",
       "text": "**Existing customers are actively brought back.** Returning visits are measured apart from new acquisition and from unknown traffic. A campaign's purpose is separate from a visitor's history: a campaign can target existing customers while a visitor who follows its link is new, returning or unknown. Each visit is classified from permitted first-party evidence, and the dashboard and the learning system keep the distinction.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/measurement/classify.ts",
+        "src/engine/pipeline/visits.ts",
+        "src/engine/pipeline/tag-visits.ts",
+        "src/engine/pipeline/learn.ts"
+      ],
+      "tests": [
+        "tests/families/14-email.test.ts",
+        "tests/families/22-operations-qa.test.ts",
+        "tests/db/visits.test.ts",
+        "tests/db/measurement.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-06",
       "source": "Owner decision 6",
       "text": "**Reporting.** Legiit.com visits are reported apart from Legiit Leads and other destinations. Relevant link-free awareness stays distinct from visits, including localized campaigns that need no landing page.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/measurement/funnel.ts",
+        "src/measurement/awareness.ts",
+        "src/engine/pipeline/reports.ts",
+        "src/web/dashboard/read.ts"
+      ],
+      "tests": [
+        "tests/families/22-operations-qa.test.ts",
+        "tests/families/21-international.test.ts",
+        "tests/db/visits.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-07",
       "source": "Owner decision 7",
       "text": "**Accounts.** Legiit's accounts and Chris's authorized personal accounts are used under separate grants. Superstar SEO is excluded completely.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/engine/grants.ts",
+        "src/families/kit.ts",
+        "src/connections/catalog.ts",
+        "src/connections/discovery.ts",
+        "supabase/migrations/0004_grants_rls_monitor.sql"
+      ],
+      "tests": [
+        "tests/unit/connections/catalog.test.ts",
+        "tests/db/connections.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-08",
       "source": "Owner decision 8",
       "text": "**Classification from evidence.** No account or channel has a default class, and no claim about Chris's YouTube traffic is assumed. Product, buyer intent, seller status and new-or-returning status are tracked separately. A seller can also be a buyer. Unknown stays unknown.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/measurement/classify.ts",
+        "src/engine/seller-status.ts",
+        "src/core/types.ts"
+      ],
+      "tests": [
+        "tests/families/22-operations-qa.test.ts",
+        "tests/families/14-email.test.ts",
+        "tests/families/10-video-podcasts.test.ts",
+        "tests/db/visits.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-09",
       "source": "Owner decision 9",
       "text": "**Legiit Overvoid never recruits new freelancers or sellers for Legiit.** This is permanent, is not a setting, and applies to all 22 families. Nothing may encourage anyone to become a seller, find freelance work on Legiit, create a first service or move from buying to selling.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/policy/seller-rule.ts"
+      ],
+      "tests": [
+        "tests/owner-decisions/seller-rule.test.ts",
+        "src/core/policy/seller-rule.test.ts",
+        "tests/scenarios/s1-variants-seller.test.ts",
+        "tests/families/01-virtual-cmo.test.ts",
+        "tests/families/13-paid.test.ts",
+        "tests/families/18-affiliate-existing-sellers.test.ts",
+        "tests/families/21-international.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-10",
       "source": "Owner decision 10",
       "text": "**Enforcement.** Application code checks before opportunity scoring, content generation, audience selection and external execution. It checks targeting, creative, calls to action and final destinations, including redirects. Recruitment offers, calls to action and redirects are blocked. A generic sitewide navigation link alone does not disqualify a legitimate buyer destination. No model, instruction, experiment, optimization, retry, fallback, account permission or advertising approval overrides the rule.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/policy/seller-rule.ts",
+        "src/engine/pipeline/discover.ts",
+        "src/engine/pipeline/select.ts",
+        "src/engine/pipeline/produce.ts",
+        "src/engine/dispatch.ts",
+        "src/engine/pipeline/ops.ts",
+        "supabase/migrations/0019_serve_time_seller_check.sql"
+      ],
+      "tests": [
+        "tests/owner-decisions/seller-rule.test.ts",
+        "src/core/policy/seller-rule.test.ts",
+        "tests/families/08-landing-measurement.test.ts",
+        "tests/families/13-paid.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-11",
       "source": "Owner decision 11",
       "text": "**No credit for recruitment.** New seller registrations, seller-recruitment leads, first service listings and registrations of unclear type are never counted as results and earn no learning credit, however much traffic they bring.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/measurement/ingest.ts",
+        "src/engine/pipeline/learn.ts",
+        "src/core/policy/seller-rule.ts"
+      ],
+      "tests": [
+        "tests/families/22-operations-qa.test.ts",
+        "tests/scenarios/s1-variants-seller.test.ts",
+        "tests/scenarios/s7-learning.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-12",
       "source": "Owner decision 12",
       "text": "**Existing sellers.** Seller-only campaigns (Seller Plus, seller advertising) go only to verified existing sellers, never expand beyond them, and are skipped when verification is unavailable. Existing sellers and affiliates may send buyers to existing services. Freelancers who buy services and software are customers. Buyer campaigns such as \"Hire an SEO freelancer\" stay eligible.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/engine/seller-status.ts",
+        "src/core/email-audience.ts",
+        "src/core/policy/seller-rule.ts"
+      ],
+      "tests": [
+        "tests/families/14-email.test.ts",
+        "tests/families/18-affiliate-existing-sellers.test.ts",
+        "src/core/email-audience.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-13",
       "source": "Owner decision 13",
       "text": "**Runs automatically within standing permissions:** ordinary original content, eligible newsletters, return campaigns, cold outreach and appropriate follow-ups to people who have not replied.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/engine/pipeline/produce.ts",
+        "src/engine/dispatch.ts",
+        "src/engine/pipeline/sequences.ts",
+        "src/engine/pipeline/calendar.ts"
+      ],
+      "tests": [
+        "tests/scenarios/s1-unattended.test.ts",
+        "tests/families/09-organic-social.test.ts",
+        "tests/families/15-outreach.test.ts",
+        "tests/db/pipeline.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-14",
       "source": "Owner decision 14",
       "text": "**Review A, conversation review, starts ON.** On any reply the outbound sequence stops at once, the reply is classified, and opt-outs and suppression are honoured. The response is drafted automatically, and a human approves each outgoing reply or requested item before it is sent. This covers email, direct messages, social and forum replies, requested articles, quotes, partner kits and even a neutral acknowledgement of a fee. Support and dispute routing stays as it is. A held reply is never turned into a post or moved to another channel.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/engine/pipeline/inbound.ts",
+        "src/core/policy/approvals.ts",
+        "src/engine/dispatch.ts",
+        "src/engine/decisions.ts",
+        "src/engine/action-model.ts"
+      ],
+      "tests": [
+        "tests/owner-decisions/reviews.test.ts",
+        "tests/families/15-outreach.test.ts",
+        "tests/families/12-community.test.ts",
+        "tests/unit/engine/action-model.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-15",
       "source": "Owner decision 15",
       "text": "**Review B, existing-content review, starts ON.** A human approves the exact before-and-after change before any published asset is modified, including one Overvoid created: blog and SEO refreshes, existing landing pages, live variants, redirects, and YouTube titles, thumbnails, descriptions and metadata. Revisions and private previews are prepared automatically. A rollback that changes published content gets the same review. Internal playbook rollback and improvements to future original work stay automatic.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/policy/approvals.ts",
+        "src/engine/pipeline/live-state.ts",
+        "src/engine/dispatch.ts"
+      ],
+      "tests": [
+        "tests/owner-decisions/reviews.test.ts",
+        "tests/families/04-seo.test.ts",
+        "tests/families/06-editorial.test.ts",
+        "tests/families/08-landing-measurement.test.ts",
+        "tests/families/10-video-podcasts.test.ts",
+        "tests/scenarios/s1-variants-reviews.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-16",
       "source": "Owner decision 16",
       "text": "**Only Chris can lift or restore A and B, each independently.** They stay in force regardless of elapsed time, successful reviews, model confidence, learning, restarts or silence. Turning a review off applies to future work: drafts already waiting are never released automatically and stay available for approval, rejection or expiry, with no duplicate requests. Turning a review back on immediately covers all affected unsent work, including scheduled actions and retries. Unrelated work keeps running in both cases.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/engine/pipeline/review-controls.ts",
+        "src/engine/outbox.ts",
+        "src/web/dashboard/write.ts",
+        "src/core/policy/approvals.ts"
+      ],
+      "tests": [
+        "tests/owner-decisions/review-settings.test.ts",
+        "tests/owner-decisions/reviews.test.ts",
+        "tests/db/dashboard.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-17",
       "source": "Owner decision 17",
       "text": "**Rule C, speaking pitches.** Before Chris is pitched for a podcast, speaking engagement or guest appearance, he approves the exact pitch and the named recipients together. This covers any message that proposes him, including a reply, even when a staff reviewer has approved that reply or conversation review is off. He can approve a list at once. A changed pitch or an added recipient needs fresh approval. Nothing ever commits him to attend. This rule is independent of A and B.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/policy/approvals.ts",
+        "src/engine/decisions.ts",
+        "src/engine/dispatch.ts"
+      ],
+      "tests": [
+        "tests/owner-decisions/reviews.test.ts",
+        "tests/owner-decisions/overlapping-approvals.test.ts",
+        "tests/families/20-events.test.ts",
+        "tests/families/10-video-podcasts.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-18",
       "source": "Owner decision 18",
       "text": "**How decisions are handled.** Authorized staff may review work, change shared instructions and approve purchases within their assigned roles. Required decisions appear in the existing dashboard. The exact version, account, recipients, attachments, live target and authority are rechecked at dispatch and at retry, and a changed approval scope voids the affected approval. Only the affected action is held. Pending reviews are tracked apart from failed jobs and verified deliveries. Recovery, a fallback or the inactivity monitor never bypasses a review and never stops unrelated work.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/policy/approvals.ts",
+        "src/engine/dispatch.ts",
+        "src/engine/decisions.ts",
+        "src/web/dashboard/write.ts",
+        "src/web/dashboard/read.ts"
+      ],
+      "tests": [
+        "tests/owner-decisions/reviews.test.ts",
+        "tests/owner-decisions/overlapping-approvals.test.ts",
+        "tests/db/dashboard.test.ts",
+        "tests/browser/dashboard.spec.ts",
+        "tests/scenarios/s4-recovery.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-19",
       "source": "Owner decision 19",
       "text": "**Every applicable approval is enforced.** All applicable rules are evaluated on the actual action, including overlapping cases, at dispatch and at retry. Any financial commitment independently needs its own approval. One decision satisfies several requirements only where the person has authority for each and the exact scopes are explicitly covered.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/policy/engine.ts",
+        "src/core/policy/approvals.ts",
+        "src/core/money.ts",
+        "src/engine/dispatch.ts"
+      ],
+      "tests": [
+        "tests/owner-decisions/overlapping-approvals.test.ts",
+        "tests/families/15-outreach.test.ts",
+        "tests/families/17-partnerships.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-20",
       "source": "Owner decision 20",
       "text": "**Operating choices rest on evidence.** There are no unsupported defaults. Posting and newsletter frequency, outreach volume, follow-ups, cooldowns, time zones, quiet hours, experimentation share, attribution, measurement windows, proposal limits, data retention, scheduling and alert thresholds each rest on current provider requirements, credible research and first-party data, with a stated way to decide and a stated trigger for change. Sources, dates, applicability, uncertainty and rationale are recorded. Being editable does not justify a value. The scheduler interval is one of these choices: its initial value is justified from the selected host and the jobs' needs, its basis is recorded, and it is tuned from observed latency, missed opportunities and cost.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/operating-choices.ts",
+        "src/engine/choices.ts",
+        "src/engine/pipeline/calibrate.ts",
+        "src/engine/pipeline/scheduler-tune.ts",
+        "supabase/migrations/0025_owner_operating_choices.sql"
+      ],
+      "tests": [
+        "tests/families/22-operations-qa.test.ts",
+        "tests/db/scheduler-tune.test.ts",
+        "tests/owner-decisions/priorities-evidence.test.ts",
+        "tests/scenarios/s7-learning.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-21",
       "source": "Owner decision 21",
       "text": "**No blanket preferences.** Not for link-free X posts, not against \"Best X\" articles, not against creators with low typical views, and not for any fixed number of concepts, channels or retests. Each case is judged on audience fit, usefulness, opportunity cost and performance. No category of Legiit service is excluded by default: eligibility comes from each platform's rules for the operation and from restrictions Chris configures.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/families/all.ts",
+        "src/core/policy/exclusions.ts",
+        "src/engine/pipeline/variants.ts"
+      ],
+      "tests": [
+        "tests/families/06-editorial.test.ts",
+        "tests/families/09-organic-social.test.ts",
+        "tests/families/13-paid.test.ts",
+        "tests/families/19-creators.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-22",
       "source": "Owner decision 22",
       "text": "**How evidence is gathered.** Targeted verification happens during implementation, and connected-account data is used when available. No source is invented and no historical benchmark is assumed to apply to Legiit. Where evidence is sparse the system runs a justified, limited, eligible trial, labels the assumption and scales only on verified outcomes. The system then tunes frequency and timing itself from results.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/engine/pipeline/calibrate.ts",
+        "src/engine/pipeline/country-trials.ts",
+        "src/engine/pipeline/learn.ts"
+      ],
+      "tests": [
+        "tests/families/21-international.test.ts",
+        "tests/owner-decisions/priorities-evidence.test.ts",
+        "tests/scenarios/s7-learning.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-23",
       "source": "Owner decision 23",
       "text": "**Simulation stays isolated.** It tests software and decisions. No simulated forecast is required before a campaign. Only verified real results drive production learning.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/types.ts",
+        "supabase/migrations/0033_production_evidence.sql",
+        "src/engine/pipeline/learn.ts"
+      ],
+      "tests": [
+        "tests/db/production-evidence.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-24",
       "source": "Owner decision 24",
       "text": "**Carried forward from earlier corrections.** Proactive listening and discovery run wherever an API or public source gives access. Platform restrictions are verified per operation during implementation, in particular TikTok direct publishing and X automated AI replies, with permitted alternatives where direct automation is unavailable. Missing website analytics holds back only the decisions that depend on it. An unconfirmed action stays unverified, earns no delivery credit and is never retried automatically. Private email and outreach are verified from provider evidence.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/engine/pipeline/discover.ts",
+        "src/engine/pipeline/sources-sync.ts",
+        "src/providers/registry.ts",
+        "src/engine/reconcile.ts"
+      ],
+      "tests": [
+        "tests/families/02-research-listening.test.ts",
+        "tests/unit/providers/registry.test.ts",
+        "tests/unit/providers/contract.test.ts",
+        "tests/scenarios/s4-recovery.test.ts",
+        "tests/families/22-operations-qa.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-25",
       "source": "Owner decision 25",
       "text": "**Chris chooses hosting and APIs.** The proposed stack is a reference where compatible. There is no \"AI Gateway only\" rule and no unsupported vendor, paid-tier, mailbox or Slack requirement. Verified dependencies are documented.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/providers/registry.ts",
+        "src/connections/config.ts",
+        "src/roles/harness.ts",
+        "src/roles/ai-sdk-model.ts"
+      ],
+      "tests": [
+        "tests/unit/providers/contract.test.ts",
+        "tests/db/model-gate.test.ts",
+        "tests/unit/gate/candidates.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-26",
       "source": "Owner decision 26",
       "text": "**Configured services run automatically.** Routine metered use needs no operating budget, per-call approval or monthly reauthorization. Provider changes, billing settings, upgrades and credit purchases are Chris's alone and happen outside Overvoid: they are in no approval path that staff can use, and the system never takes an action, such as an import, that would upgrade a plan automatically. Costs are calculated from actual choices, rates and workload evidence, with estimates and unknowns labelled.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/core/money.ts",
+        "src/engine/pipeline/contacts-sync.ts",
+        "src/core/policy/engine.ts",
+        "src/core/cost-rates.ts",
+        "src/engine/pipeline/ops.ts",
+        "src/engine/pipeline/balances.ts",
+        "src/deploy/deploy.ts",
+        "config/cost-rates.json",
+        "supabase/migrations/0035_provider_balances.sql"
+      ],
+      "tests": [
+        "tests/scenarios/s6-boundaries.test.ts",
+        "tests/families/14-email.test.ts",
+        "src/core/cost-rates.test.ts",
+        "tests/db/costs.test.ts",
+        "tests/db/balances.test.ts",
+        "src/engine/pipeline/balances.test.ts",
+        "tests/scenarios/s8-commissioning.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-27",
       "source": "Owner decision 27",
       "text": "**Every ad campaign, paid promotion or purchase needs its own human approval.** Exact spending limits. Safe reductions or pauses on managed campaigns only. Fresh approval for restarts, increases, extensions or reallocation. Unrelated campaigns are protected.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/engine/pipeline/paid.ts",
+        "src/core/policy/approvals.ts",
+        "src/engine/dispatch.ts",
+        "supabase/migrations/0008_paid.sql"
+      ],
+      "tests": [
+        "tests/db/paid.test.ts",
+        "tests/families/13-paid.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-28",
       "source": "Owner decision 28",
       "text": "**Activation.** Deployment goes only to Chris's authorized isolated target. Credentials, reachability and deployment alone grant no publishing rights. After setup, the standing account grant and successful per-operation checks start eligible work automatically, subject to A, B, C and every other applicable approval.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/deploy/deploy.ts",
+        "src/engine/grants.ts",
+        "scripts/deploy.ts"
+      ],
+      "tests": [
+        "tests/scenarios/s8-commissioning.test.ts"
+      ],
+      "status": "tested",
+      "pending": "Live: deployment to Chris's authorized target waits for that authorization and its credentials."
     },
     {
       "id": "OD-29",
       "source": "Owner decision 29",
       "text": "**Scope.** All 22 marketing families, continuous 24/7 execution and the complete developer handoff after implementation. No unrelated functionality, restriction or approval step is added.",
-      "code": [],
-      "tests": [],
-      "status": "planned"
+      "code": [
+        "src/families/registry.ts",
+        "src/families/all.ts",
+        "src/engine/tick.ts",
+        "scripts/coverage/manifest.ts",
+        "docs/LEGIIT-OVERVOID-DEVELOPER-HANDOFF.md",
+        "scripts/handoff-zip.ts"
+      ],
+      "tests": [
+        "tests/unit/coverage-manifest.test.ts",
+        "tests/scenarios/s1-unattended.test.ts",
+        "tests/unit/handoff-zip.test.ts"
+      ],
+      "status": "tested"
     },
     {
       "id": "OD-30",
@@ -240,7 +527,291 @@
       "text": "**Release.** Plan acceptance or a generic instruction to proceed does not authorize implementation. Only the standalone release phrase does, after Chris turns Ultracode off, switches to Opus at xhigh and leaves planning mode.",
       "code": [],
       "tests": [],
-      "status": "planned"
+      "status": "process record",
+      "evidence": [
+        "CLAUDE.md",
+        "BUILD_STATUS.md"
+      ]
+    },
+    {
+      "id": "B-00",
+      "source": "Brief 0, execution contract",
+      "text": "Release recorded in CLAUDE.md; brief, plan, ledger and BUILD_STATUS.md persisted first; checkpoints pushed. The ledger maps every requirement to code and a test.",
+      "code": [
+        "scripts/ledger.ts"
+      ],
+      "tests": [
+        "tests/unit/ledger.test.ts"
+      ],
+      "status": "tested",
+      "evidence": [
+        "CLAUDE.md",
+        "BUILD_STATUS.md",
+        "docs/BRIEF.md",
+        "docs/PLAN.md"
+      ]
+    },
+    {
+      "id": "B-01",
+      "source": "Brief 1, mission and cycle",
+      "text": "The engine plus 22 lead modules; campaign records require audience, evidence, angle, channel, placement, destination when applicable, measurement period, role and next decision date; link-free mentions supported.",
+      "code": [
+        "src/engine/tick.ts",
+        "src/engine/pipeline/discover.ts",
+        "src/engine/pipeline/select.ts",
+        "src/engine/pipeline/produce.ts",
+        "src/engine/pipeline/measure.ts",
+        "src/engine/pipeline/learn.ts",
+        "src/engine/work-orders.ts",
+        "supabase/migrations/0002_work.sql"
+      ],
+      "tests": [
+        "tests/scenarios/s1-unattended.test.ts",
+        "tests/db/pipeline.test.ts"
+      ],
+      "status": "tested"
+    },
+    {
+      "id": "B-01a",
+      "source": "Brief 1, minimum launch",
+      "text": "An activation checker: the authorized target, one account with write scope under a grant, a certified model, a way to verify. Eligible work starts with $0 ads.",
+      "code": [
+        "src/deploy/deploy.ts",
+        "src/engine/grants.ts",
+        "src/gate/runner.ts"
+      ],
+      "tests": [
+        "tests/scenarios/s8-commissioning.test.ts",
+        "tests/db/model-gate.test.ts"
+      ],
+      "status": "tested",
+      "pending": "Live: activation on the authorized target waits for it."
+    },
+    {
+      "id": "B-02",
+      "source": "Brief 2, Legiit context",
+      "text": "Directory, destination verifier, claims ledger, account binding for Legiit and Chris's personal accounts, the four classification dimensions.",
+      "code": [
+        "src/legiit/crawl.ts",
+        "src/legiit/categories.ts",
+        "src/legiit/render.ts",
+        "src/engine/pipeline/ops.ts",
+        "src/engine/pipeline/facts.ts",
+        "src/families/claims.ts",
+        "src/connections/catalog.ts",
+        "src/measurement/classify.ts"
+      ],
+      "tests": [
+        "tests/families/03-product-marketing.test.ts",
+        "tests/families/08-landing-measurement.test.ts",
+        "tests/unit/providers/legiit.test.ts",
+        "tests/db/directory-seed.test.ts",
+        "tests/db/facts-ledger.test.ts"
+      ],
+      "status": "tested"
+    },
+    {
+      "id": "B-03",
+      "source": "Brief 3, dashboard",
+      "text": "One private mobile-first app: activity, evidence, results, costs, \"Decisions waiting\" (reviews, speaking pitches, purchases), connections and permissions, the owner's two review controls, pause, shared instructions with affected playbooks, optional CMO chat.",
+      "code": [
+        "src/app/page.tsx",
+        "src/app/_ui/sections.tsx",
+        "src/app/actions.ts",
+        "src/web/dashboard/read.ts",
+        "src/web/dashboard/write.ts",
+        "agent/agent.ts",
+        "src/core/export.ts",
+        "src/app/export/activity/route.ts",
+        "src/app/work/[id]/cms/[versionId]/route.ts"
+      ],
+      "tests": [
+        "tests/browser/dashboard.spec.ts",
+        "tests/db/dashboard.test.ts",
+        "tests/db/cmo.test.ts",
+        "tests/db/web-guards.test.ts",
+        "src/core/export.test.ts"
+      ],
+      "status": "tested"
+    },
+    {
+      "id": "B-04",
+      "source": "Brief 4, families 01 to 22",
+      "text": "Plan section 12 and the coverage manifest.",
+      "code": [
+        "src/families/registry.ts",
+        "src/families/all.ts",
+        "scripts/coverage/manifest.ts"
+      ],
+      "tests": [
+        "tests/unit/coverage-manifest.test.ts",
+        "tests/families/01-virtual-cmo.test.ts",
+        "tests/families/02-research-listening.test.ts",
+        "tests/families/03-product-marketing.test.ts",
+        "tests/families/04-seo.test.ts",
+        "tests/families/05-ai-search.test.ts",
+        "tests/families/06-editorial.test.ts",
+        "tests/families/07-free-tools.test.ts",
+        "tests/families/08-landing-measurement.test.ts",
+        "tests/families/09-organic-social.test.ts",
+        "tests/families/10-video-podcasts.test.ts",
+        "tests/families/11-brand-creative.test.ts",
+        "tests/families/12-community.test.ts",
+        "tests/families/13-paid.test.ts",
+        "tests/families/14-email.test.ts",
+        "tests/families/15-outreach.test.ts",
+        "tests/families/16-digital-pr.test.ts",
+        "tests/families/17-partnerships.test.ts",
+        "tests/families/18-affiliate-existing-sellers.test.ts",
+        "tests/families/19-creators.test.ts",
+        "tests/families/20-events.test.ts",
+        "tests/families/21-international.test.ts",
+        "tests/families/22-operations-qa.test.ts"
+      ],
+      "status": "tested",
+      "evidence": [
+        "coverage/manifest.json"
+      ]
+    },
+    {
+      "id": "B-05",
+      "source": "Brief 5, engineering",
+      "text": "Reference stack behind interfaces, data model, harness, loop, graph, states, idempotency, permissions, costs, purchases, safeguards.",
+      "code": [
+        "src/engine/jobs.ts",
+        "src/engine/outbox.ts",
+        "src/engine/reconcile.ts",
+        "src/engine/runner.ts",
+        "src/core/policy/engine.ts",
+        "src/core/states.ts",
+        "src/roles/harness.ts",
+        "supabase/migrations/0004_grants_rls_monitor.sql"
+      ],
+      "tests": [
+        "tests/scenarios/s4-recovery.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts",
+        "tests/db/engine.test.ts",
+        "tests/db/roles.test.ts",
+        "tests/browser/durable-recovery.spec.ts"
+      ],
+      "status": "tested"
+    },
+    {
+      "id": "B-06",
+      "source": "Brief 6, integrations",
+      "text": "Capability registry per operation; native adapters; emulators; Legiit-side clients, ingestion routes, contracts and test service; shared import and export utilities.",
+      "code": [
+        "src/providers/registry.ts",
+        "src/providers/types.ts",
+        "src/providers/http.ts",
+        "packages/emulators/src/index.ts",
+        "src/connections/service.ts",
+        "src/providers/placements"
+      ],
+      "tests": [
+        "tests/unit/providers/contract.test.ts",
+        "tests/unit/providers/registry.test.ts",
+        "tests/unit/providers/placements.test.ts",
+        "tests/db/connections.test.ts"
+      ],
+      "status": "tested",
+      "evidence": [
+        "docs/contracts/placements-api.md"
+      ]
+    },
+    {
+      "id": "B-07",
+      "source": "Brief 7, measurement and learning",
+      "text": "Event contract, filters, versioned metric definitions, attribution, experiments, rule-based learning from verified real results with rollback.",
+      "code": [
+        "src/measurement/contract.ts",
+        "src/measurement/ingest.ts",
+        "src/measurement/funnel.ts",
+        "src/core/measurement.ts",
+        "src/core/learning.ts",
+        "src/engine/pipeline/learn.ts",
+        "packages/tracking-tag"
+      ],
+      "tests": [
+        "src/core/core.test.ts",
+        "tests/unit/measurement/measurement.test.ts",
+        "tests/scenarios/s7-learning.test.ts",
+        "tests/db/measurement.test.ts",
+        "tests/families/22-operations-qa.test.ts"
+      ],
+      "status": "tested"
+    },
+    {
+      "id": "B-08",
+      "source": "Brief 8, running it",
+      "text": "Pulse, monitor, reports, exceptions, pause levels, first activation; the eight example commands as CMO tests.",
+      "code": [
+        "src/engine/tick.ts",
+        "src/engine/exceptions.ts",
+        "src/engine/pipeline/reports.ts",
+        "src/app/api/tick",
+        "src/app/api/recover",
+        "agent/agent.ts",
+        "agent/tools"
+      ],
+      "tests": [
+        "tests/scenarios/s1-unattended.test.ts",
+        "tests/scenarios/s8-commissioning.test.ts",
+        "tests/db/cmo.test.ts",
+        "tests/db/alert-dispatch.test.ts"
+      ],
+      "status": "tested"
+    },
+    {
+      "id": "B-09",
+      "source": "Brief 9, verification",
+      "text": "Plan section 13; operating proof in section 19.",
+      "code": [
+        "vitest.config.ts",
+        "playwright.config.ts",
+        "scripts/coverage-manifest.ts",
+        "scripts/eval-gate.ts",
+        "scripts/verify.ts",
+        "scripts/sim.ts",
+        "scripts/secret-scan.ts"
+      ],
+      "tests": [
+        "tests/scenarios/s1-unattended.test.ts",
+        "tests/scenarios/s1-variants-delivery.test.ts",
+        "tests/scenarios/s4-recovery.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts",
+        "tests/scenarios/s7-learning.test.ts",
+        "tests/scenarios/s8-commissioning.test.ts",
+        "tests/db/model-gate.test.ts",
+        "tests/unit/secret-scan.test.ts"
+      ],
+      "status": "tested",
+      "pending": "The operating proof after activation (section 19) waits for the authorized target and a model provider."
+    },
+    {
+      "id": "B-10",
+      "source": "Brief 10, deliverables",
+      "text": "README, AUTONOMY-REPORT, OWNER-GUIDE, COVERAGE and manifest, OPERATING-COSTS, OWNER-CONNECTIONS, developer handoff and zip, BUILD_STATUS, CLAUDE.md, ledger.",
+      "code": [
+        "scripts/ledger.ts",
+        "scripts/coverage-manifest.ts",
+        "scripts/handoff-zip.ts",
+        "docs/LEGIIT-OVERVOID-DEVELOPER-HANDOFF.md",
+        "docs/AUTONOMY-REPORT.md",
+        "docs/OPERATING-COSTS.md",
+        "docs/OWNER-GUIDE.md"
+      ],
+      "tests": [
+        "tests/unit/ledger.test.ts",
+        "tests/unit/coverage-manifest.test.ts",
+        "tests/unit/handoff-zip.test.ts"
+      ],
+      "status": "tested",
+      "evidence": [
+        "BUILD_STATUS.md",
+        "CLAUDE.md",
+        "coverage/manifest.json"
+      ]
     }
   ]
 }

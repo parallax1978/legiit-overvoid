@@ -1,0 +1,2479 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Legiit blog API (proposed by Overvoid)",
+    "version": "1.0.0",
+    "description": "**Proposed by Overvoid. This interface does not exist on Legiit today.** Every path is marked `x-status: proposed`. Legiit's developers implement it; until their implementation passes the checker below, Overvoid treats the operations that use it as unverified.\n\nSource of truth: the prose contract `docs/contracts/blog-api.md`. This document is generated from `scripts/contracts/openapi/blog.ts` by `pnpm contracts:build` and states nothing the prose does not. Where the prose is silent (for example rate-limit numbers or a maximum page size, which Legiit chooses), this document is silent too.\n\nConventions: fields shown in the prose contract's examples and field tables are required; `null` is allowed only where the prose allows it; servers may add fields unless the prose says unknown fields are refused. Transport is HTTPS only; bodies are JSON (`Content-Type: application/json; charset=utf-8`); times are RFC 3339 in UTC.\n\nRate limits: Legiit chooses them and must answer `429` with `Retry-After` (seconds) so that Overvoid waits exactly as long as asked.\n\nAuthentication: `Authorization: Bearer <token>` on every request. The token is issued by Legiit for the blog collection only, with the scopes `blog.posts:read` (GET endpoints) and `blog.posts:write` (POST and PUT endpoints); it must not grant access to orders, users, messages, services, payments or any other part of Legiit. The checker only reads, so `blog.posts:read` is enough for it.\n\nValidation:\n- Fixtures (one file per example exchange, request and expected response): `docs/contracts/fixtures/blog/`.\n- Read-only checker, Node 18 or later and nothing else: `OV_CONTRACT_TOKEN=<token> node docs/contracts/tools/overvoid-contract-check.mjs --interface blog --base https://legiit.com/api/overvoid/blog/v1`. It prints one PASS or FAIL line per check and exits 0 when every check passes, 1 when any fails, 2 on a usage error. The token is read from the environment and never printed.\n- In Overvoid's repository: `pnpm contracts:build --check` (this document matches its source), `pnpm vitest run --project unit tests/unit/contracts` (examples validate, emulator and connector agree).\n\nThe smallest API that lets Overvoid publish original posts and change published ones safely: a draft is created first and published by a separate call; every change names the revision it was reviewed against, so a post that changed after review is never overwritten; every write can be retried with the same idempotency key without creating a second post or a second change; a post can be found again by Overvoid's own reference or by its public URL when a response was lost.\n\nIdempotency: every POST and PUT carries `Idempotency-Key` (1-255 printable ASCII characters; without it `400 invalid_request`). The server keeps the key with a fingerprint of the request (method, path, body and `If-Match`) and the response for at least 24 hours. The same key with the same request returns the stored response unchanged, with `Idempotency-Replayed: true`, and changes nothing. The same key with a different request returns `422 idempotency_key_reused` and changes nothing. A request that ended in a 5xx is not stored.\n\nA published post must appear on its public page (server-rendered, signed-out) and in the existing blog feed at `https://legiit.com/blogs.xml` like any other post. Out of scope: deleting posts, authors and user accounts, comments, media upload (images are referenced by URL)."
+  },
+  "servers": [
+    {
+      "url": "https://legiit.com/api/overvoid/blog/v1",
+      "description": "Overvoid's proposal; Legiit chooses the base URL (configured in Overvoid as the `blog` host)."
+    }
+  ],
+  "tags": [
+    {
+      "name": "posts",
+      "description": "Blog posts and their revisions."
+    }
+  ],
+  "paths": {
+    "/posts": {
+      "x-status": "proposed",
+      "post": {
+        "operationId": "createDraft",
+        "tags": [
+          "posts"
+        ],
+        "summary": "Create a draft",
+        "description": "`status` must be `\"draft\"`; publishing is its own call. Unknown fields: `400 invalid_request`. Invalid values: `422 validation_failed` with `field`. A slug in use: `409 slug_taken`.",
+        "security": [
+          {
+            "bearerAuth": [
+              "blog.posts:write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The draft.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDraft"
+              },
+              "examples": {
+                "draft": {
+                  "summary": "A new draft with Overvoid's reference",
+                  "value": {
+                    "status": "draft",
+                    "title": "How to brief an SEO freelancer",
+                    "body": "## Start with the goal\n\nTell them ...",
+                    "format": "markdown",
+                    "excerpt": "A one-page brief that gets better audits.",
+                    "categories": [
+                      "SEO"
+                    ],
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                  }
+                },
+                "unknownField": {
+                  "summary": "An unknown field",
+                  "value": {
+                    "status": "draft",
+                    "title": "How to brief an SEO freelancer",
+                    "body": "## Start with the goal\n\nTell them ...",
+                    "format": "markdown",
+                    "excerpt": "A one-page brief that gets better audits.",
+                    "categories": [
+                      "SEO"
+                    ],
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                    "author": "someone"
+                  },
+                  "x-invalid": "unknown field: 400 invalid_request"
+                },
+                "published": {
+                  "summary": "status other than draft",
+                  "value": {
+                    "status": "published",
+                    "title": "How to brief an SEO freelancer",
+                    "body": "## Start with the goal\n\nTell them ...",
+                    "format": "markdown",
+                    "excerpt": "A one-page brief that gets better audits.",
+                    "categories": [
+                      "SEO"
+                    ],
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                  },
+                  "x-invalid": "status must be draft: 422 validation_failed"
+                },
+                "slugInUse": {
+                  "summary": "A slug another post uses",
+                  "value": {
+                    "status": "draft",
+                    "title": "How to brief an SEO freelancer",
+                    "body": "## Start with the goal\n\nTell them ...",
+                    "format": "markdown",
+                    "excerpt": "A one-page brief that gets better audits.",
+                    "categories": [
+                      "SEO"
+                    ],
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+                    "slug": "best-seo-tools-2024"
+                  }
+                },
+                "otherDraft": {
+                  "summary": "Another draft sent with the first draft's key",
+                  "value": {
+                    "status": "draft",
+                    "title": "A different title",
+                    "body": "## Start with the goal\n\nTell them ...",
+                    "format": "markdown",
+                    "excerpt": "A one-page brief that gets better audits.",
+                    "categories": [
+                      "SEO"
+                    ],
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The draft was created (or the stored response of an identical earlier request is replayed).",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostEnvelope"
+                },
+                "examples": {
+                  "created": {
+                    "summary": "Draft created",
+                    "value": {
+                      "post": {
+                        "id": "1042",
+                        "status": "draft",
+                        "slug": "how-to-brief-an-seo-freelancer",
+                        "url": null,
+                        "canonicalUrl": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "title": "How to brief an SEO freelancer",
+                        "body": "## Start with the goal\n\nTell them ...",
+                        "format": "markdown",
+                        "excerpt": "A one-page brief that gets better audits.",
+                        "categories": [
+                          "SEO"
+                        ],
+                        "revision": "rev-118",
+                        "createdAt": "2026-12-19T15:04:05Z",
+                        "updatedAt": "2026-12-19T15:04:05Z",
+                        "publishedAt": null,
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:create"
+                      },
+                      "body": "draft"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8",
+                      "ETag": "\"rev-118\""
+                    }
+                  },
+                  "replayed": {
+                    "summary": "Same key, same request: the stored response, unchanged",
+                    "value": {
+                      "post": {
+                        "id": "1042",
+                        "status": "draft",
+                        "slug": "how-to-brief-an-seo-freelancer",
+                        "url": null,
+                        "canonicalUrl": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "title": "How to brief an SEO freelancer",
+                        "body": "## Start with the goal\n\nTell them ...",
+                        "format": "markdown",
+                        "excerpt": "A one-page brief that gets better audits.",
+                        "categories": [
+                          "SEO"
+                        ],
+                        "revision": "rev-118",
+                        "createdAt": "2026-12-19T15:04:05Z",
+                        "updatedAt": "2026-12-19T15:04:05Z",
+                        "publishedAt": null,
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:create"
+                      },
+                      "body": "draft"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8",
+                      "ETag": "\"rev-118\"",
+                      "Idempotency-Replayed": "true"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON, unknown field or missing `Idempotency-Key`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "unknownField": {
+                    "summary": "Unknown field",
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "unknown field(s): author"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:create-x"
+                      },
+                      "body": "unknownField"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "missingIdempotencyKey": {
+                    "summary": "No Idempotency-Key",
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "Idempotency-Key header (1-255 printable ASCII characters) is required on writes"
+                      }
+                    },
+                    "x-request": {
+                      "body": "draft"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "409": {
+            "description": "Slug already used by another post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "slug_taken"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "slugTaken": {
+                    "summary": "Slug in use",
+                    "value": {
+                      "error": {
+                        "code": "slug_taken",
+                        "message": "slug best-seo-tools-2024 is in use"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:create-slug"
+                      },
+                      "body": "slugInUse"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is invalid (`validation_failed`, with `field`) or the key was used with a different request (`idempotency_key_reused`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableError"
+                },
+                "examples": {
+                  "validationFailed": {
+                    "summary": "status must be draft",
+                    "value": {
+                      "error": {
+                        "code": "validation_failed",
+                        "message": "status must be \"draft\": create makes a draft; publish is its own call",
+                        "field": "status"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:create-pub"
+                      },
+                      "body": "published"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "idempotencyKeyReused": {
+                    "summary": "Same Idempotency-Key with a different request: nothing changes",
+                    "value": {
+                      "error": {
+                        "code": "idempotency_key_reused",
+                        "message": "this Idempotency-Key was used with a different request"
+                      }
+                    },
+                    "x-request": {
+                      "method": "POST",
+                      "path": "/posts",
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:create"
+                      },
+                      "body": "otherDraft"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "get": {
+        "operationId": "findPosts",
+        "tags": [
+          "posts"
+        ],
+        "summary": "Find a post by Overvoid's reference or by its public URL",
+        "description": "One of `externalRef` and `url` is required (`400 invalid_request` otherwise). Returns zero or one post. The URL match ignores a query string, a fragment and a trailing slash.",
+        "security": [
+          {
+            "bearerAuth": [
+              "blog.posts:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "externalRef",
+            "in": "query",
+            "required": false,
+            "description": "The reference the client chose at creation.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "url",
+            "in": "query",
+            "required": false,
+            "description": "The post's public URL; a query string, a fragment and a trailing slash are ignored.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zero or one post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostList"
+                },
+                "examples": {
+                  "byExternalRef": {
+                    "summary": "Found by externalRef",
+                    "value": {
+                      "posts": [
+                        {
+                          "id": "1042",
+                          "status": "published",
+                          "slug": "how-to-brief-an-seo-freelancer",
+                          "url": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                          "canonicalUrl": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                          "title": "How to brief an SEO freelancer",
+                          "body": "## Start with the goal\n\nTell them ...",
+                          "format": "markdown",
+                          "excerpt": "A one-page brief that gets better audits.",
+                          "categories": [
+                            "SEO"
+                          ],
+                          "revision": "rev-118",
+                          "createdAt": "2026-12-19T15:04:05Z",
+                          "updatedAt": "2026-12-19T15:05:00Z",
+                          "publishedAt": "2026-12-19T15:05:00Z",
+                          "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                        }
+                      ]
+                    },
+                    "x-request": {
+                      "query": {
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "byUrl": {
+                    "summary": "Found by public URL, ignoring the trailing slash and query string",
+                    "value": {
+                      "posts": [
+                        {
+                          "id": "1042",
+                          "status": "published",
+                          "slug": "how-to-brief-an-seo-freelancer",
+                          "url": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                          "canonicalUrl": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                          "title": "How to brief an SEO freelancer",
+                          "body": "## Start with the goal\n\nTell them ...",
+                          "format": "markdown",
+                          "excerpt": "A one-page brief that gets better audits.",
+                          "categories": [
+                            "SEO"
+                          ],
+                          "revision": "rev-118",
+                          "createdAt": "2026-12-19T15:04:05Z",
+                          "updatedAt": "2026-12-19T15:05:00Z",
+                          "publishedAt": "2026-12-19T15:05:00Z",
+                          "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                        }
+                      ]
+                    },
+                    "x-request": {
+                      "query": {
+                        "url": "https://legiit.com/blog/how-to-brief-an-seo-freelancer/?utm_source=newsletter"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "none": {
+                    "summary": "Nothing matches",
+                    "value": {
+                      "posts": []
+                    },
+                    "x-request": {
+                      "query": {
+                        "externalRef": "ov-0000000000000000000000000000000000000000"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Neither `externalRef` nor `url` was given.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "missingLookup": {
+                    "summary": "No lookup parameter",
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "url or externalRef is required"
+                      }
+                    },
+                    "x-request": {},
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/posts/{id}": {
+      "x-status": "proposed",
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PostId"
+        }
+      ],
+      "get": {
+        "operationId": "getPost",
+        "tags": [
+          "posts"
+        ],
+        "summary": "Get a post",
+        "security": [
+          {
+            "bearerAuth": [
+              "blog.posts:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The post, with its revision as ETag.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostEnvelope"
+                },
+                "examples": {
+                  "published": {
+                    "summary": "A published post",
+                    "value": {
+                      "post": {
+                        "id": "1042",
+                        "status": "published",
+                        "slug": "how-to-brief-an-seo-freelancer",
+                        "url": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "canonicalUrl": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "title": "How to brief an SEO freelancer",
+                        "body": "## Start with the goal\n\nTell them ...",
+                        "format": "markdown",
+                        "excerpt": "A one-page brief that gets better audits.",
+                        "categories": [
+                          "SEO"
+                        ],
+                        "revision": "rev-118",
+                        "createdAt": "2026-12-19T15:04:05Z",
+                        "updatedAt": "2026-12-19T15:05:00Z",
+                        "publishedAt": "2026-12-19T15:05:00Z",
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                      }
+                    },
+                    "x-request": {},
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8",
+                      "ETag": "\"rev-118\""
+                    }
+                  },
+                  "draft": {
+                    "summary": "A draft (no public URL)",
+                    "value": {
+                      "post": {
+                        "id": "1042",
+                        "status": "draft",
+                        "slug": "how-to-brief-an-seo-freelancer",
+                        "url": null,
+                        "canonicalUrl": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "title": "How to brief an SEO freelancer",
+                        "body": "## Start with the goal\n\nTell them ...",
+                        "format": "markdown",
+                        "excerpt": "A one-page brief that gets better audits.",
+                        "categories": [
+                          "SEO"
+                        ],
+                        "revision": "rev-118",
+                        "createdAt": "2026-12-19T15:04:05Z",
+                        "updatedAt": "2026-12-19T15:04:05Z",
+                        "publishedAt": null,
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                      }
+                    },
+                    "x-request": {},
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8",
+                      "ETag": "\"rev-118\""
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "404": {
+            "description": "No such post, revision or route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_found"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "notFound": {
+                    "summary": "No such post",
+                    "value": {
+                      "error": {
+                        "code": "not_found",
+                        "message": "no such post"
+                      }
+                    },
+                    "x-request": {
+                      "method": "GET",
+                      "path": "/posts/9999"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updatePost",
+        "tags": [
+          "posts"
+        ],
+        "summary": "Change a post",
+        "description": "Fields left out stay as they are. Changing a published post changes the live page immediately. No `If-Match`: `428 precondition_required`. `If-Match` is not the current revision: `412 revision_mismatch` with `currentRevision`; nothing changes.",
+        "security": [
+          {
+            "bearerAuth": [
+              "blog.posts:write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The fields to change.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePost"
+              },
+              "examples": {
+                "change": {
+                  "summary": "A new title",
+                  "value": {
+                    "title": "How to brief an SEO freelancer in 2027"
+                  }
+                },
+                "otherChange": {
+                  "summary": "Another change sent with the first change's key",
+                  "value": {
+                    "title": "Yet another title"
+                  }
+                },
+                "unknownField": {
+                  "summary": "An unknown field",
+                  "value": {
+                    "slug": "new-slug"
+                  },
+                  "x-invalid": "unknown field: 400 invalid_request"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The post carrying the new revision.",
+            "headers": {
+              "ETag": {
+                "description": "The post's new `revision` as an entity tag, when sent (the prose requires it on create and get only).",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"[^\"]*\"$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostEnvelope"
+                },
+                "examples": {
+                  "updated": {
+                    "summary": "Changed at the expected revision",
+                    "value": {
+                      "post": {
+                        "id": "1042",
+                        "status": "published",
+                        "slug": "how-to-brief-an-seo-freelancer",
+                        "url": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "canonicalUrl": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "title": "How to brief an SEO freelancer in 2027",
+                        "body": "## Start with the goal\n\nTell them ...",
+                        "format": "markdown",
+                        "excerpt": "A one-page brief that gets better audits.",
+                        "categories": [
+                          "SEO"
+                        ],
+                        "revision": "rev-119",
+                        "createdAt": "2026-12-19T15:04:05Z",
+                        "updatedAt": "2026-12-20T09:00:00Z",
+                        "publishedAt": "2026-12-19T15:05:00Z",
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:update",
+                        "If-Match": "\"rev-118\""
+                      },
+                      "body": "change"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8",
+                      "ETag": "\"rev-119\""
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON, unknown field or missing `Idempotency-Key`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "unknownField": {
+                    "summary": "Unknown field",
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "unknown field(s): slug"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:update-x",
+                        "If-Match": "\"rev-118\""
+                      },
+                      "body": "unknownField"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "404": {
+            "description": "No such post, revision or route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_found"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "notFound": {
+                    "summary": "No such post",
+                    "value": {
+                      "error": {
+                        "code": "not_found",
+                        "message": "no such post"
+                      }
+                    },
+                    "x-request": {
+                      "method": "PUT",
+                      "path": "/posts/9999",
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:update-404",
+                        "If-Match": "\"rev-1\""
+                      },
+                      "body": "change"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "`If-Match` is not the current revision; nothing changes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "revision_mismatch"
+                              ]
+                            },
+                            "currentRevision": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "currentRevision"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "revisionMismatch": {
+                    "summary": "The post changed since review",
+                    "value": {
+                      "error": {
+                        "code": "revision_mismatch",
+                        "message": "the post changed since the expected revision",
+                        "currentRevision": "rev-120"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:update-stale",
+                        "If-Match": "\"rev-118\""
+                      },
+                      "body": "change"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is invalid (`validation_failed`, with `field`) or the key was used with a different request (`idempotency_key_reused`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableError"
+                },
+                "examples": {
+                  "validationFailed": {
+                    "summary": "An empty title",
+                    "value": {
+                      "error": {
+                        "code": "validation_failed",
+                        "message": "title may not be empty",
+                        "field": "title"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:update-empty",
+                        "If-Match": "\"rev-118\""
+                      },
+                      "body": "change"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "idempotencyKeyReused": {
+                    "summary": "Same Idempotency-Key with a different request: nothing changes",
+                    "value": {
+                      "error": {
+                        "code": "idempotency_key_reused",
+                        "message": "this Idempotency-Key was used with a different request"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:update",
+                        "If-Match": "\"rev-118\""
+                      },
+                      "body": "otherChange"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "`If-Match` is missing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "precondition_required"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "preconditionRequired": {
+                    "summary": "No If-Match",
+                    "value": {
+                      "error": {
+                        "code": "precondition_required",
+                        "message": "If-Match with the expected revision is required"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:update-no-if-match"
+                      },
+                      "body": "change"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/posts/{id}/publish": {
+      "x-status": "proposed",
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PostId"
+        }
+      ],
+      "post": {
+        "operationId": "publishPost",
+        "tags": [
+          "posts"
+        ],
+        "summary": "Publish a draft",
+        "description": "Publishes the post exactly as it is at `expectedRevision`. If the post changed since then: `412 revision_mismatch` with `currentRevision`, and nothing is published. Publishing a post that is already published at that revision returns it unchanged.",
+        "security": [
+          {
+            "bearerAuth": [
+              "blog.posts:write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The revision that was reviewed.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishRequest"
+              },
+              "examples": {
+                "publish": {
+                  "summary": "Publish at the revision the create returned",
+                  "value": {
+                    "expectedRevision": "rev-118"
+                  }
+                },
+                "stale": {
+                  "summary": "A revision that is no longer current",
+                  "value": {
+                    "expectedRevision": "rev-117"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The published post.",
+            "headers": {
+              "ETag": {
+                "description": "The post's new `revision` as an entity tag, when sent (the prose requires it on create and get only).",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"[^\"]*\"$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostEnvelope"
+                },
+                "examples": {
+                  "published": {
+                    "summary": "Published",
+                    "value": {
+                      "post": {
+                        "id": "1042",
+                        "status": "published",
+                        "slug": "how-to-brief-an-seo-freelancer",
+                        "url": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "canonicalUrl": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "title": "How to brief an SEO freelancer",
+                        "body": "## Start with the goal\n\nTell them ...",
+                        "format": "markdown",
+                        "excerpt": "A one-page brief that gets better audits.",
+                        "categories": [
+                          "SEO"
+                        ],
+                        "revision": "rev-118",
+                        "createdAt": "2026-12-19T15:04:05Z",
+                        "updatedAt": "2026-12-19T15:05:00Z",
+                        "publishedAt": "2026-12-19T15:05:00Z",
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:publish"
+                      },
+                      "body": "publish"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8",
+                      "ETag": "\"rev-118\""
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "404": {
+            "description": "No such post, revision or route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_found"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "notFound": {
+                    "summary": "No such post",
+                    "value": {
+                      "error": {
+                        "code": "not_found",
+                        "message": "no such post"
+                      }
+                    },
+                    "x-request": {
+                      "method": "POST",
+                      "path": "/posts/9999/publish",
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:publish-404"
+                      },
+                      "body": "publish"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The post changed since `expectedRevision`; nothing is published.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "revision_mismatch"
+                              ]
+                            },
+                            "currentRevision": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "currentRevision"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "revisionMismatch": {
+                    "summary": "Changed since review",
+                    "value": {
+                      "error": {
+                        "code": "revision_mismatch",
+                        "message": "the post changed since expectedRevision",
+                        "currentRevision": "rev-118"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:publish-stale"
+                      },
+                      "body": "stale"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is invalid (`validation_failed`, with `field`) or the key was used with a different request (`idempotency_key_reused`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableError"
+                },
+                "examples": {
+                  "idempotencyKeyReused": {
+                    "summary": "Same Idempotency-Key with a different request: nothing changes",
+                    "value": {
+                      "error": {
+                        "code": "idempotency_key_reused",
+                        "message": "this Idempotency-Key was used with a different request"
+                      }
+                    },
+                    "x-request": {
+                      "method": "POST",
+                      "path": "/posts/1042/publish",
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:publish"
+                      },
+                      "body": "stale"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/posts/{id}/revisions": {
+      "x-status": "proposed",
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PostId"
+        }
+      ],
+      "get": {
+        "operationId": "listRevisions",
+        "tags": [
+          "posts"
+        ],
+        "summary": "List revisions, newest first",
+        "description": "Every revision since creation is kept.",
+        "security": [
+          {
+            "bearerAuth": [
+              "blog.posts:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The post's revisions, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionList"
+                },
+                "examples": {
+                  "revisions": {
+                    "summary": "Two revisions",
+                    "value": {
+                      "revisions": [
+                        {
+                          "revision": "rev-119",
+                          "createdAt": "2026-12-20T09:00:00Z",
+                          "title": "How to brief an SEO freelancer in 2027",
+                          "note": "updated"
+                        },
+                        {
+                          "revision": "rev-118",
+                          "createdAt": "2026-12-19T15:04:05Z",
+                          "title": "How to brief an SEO freelancer",
+                          "note": "created"
+                        }
+                      ]
+                    },
+                    "x-request": {},
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "404": {
+            "description": "No such post, revision or route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_found"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "notFound": {
+                    "summary": "No such post",
+                    "value": {
+                      "error": {
+                        "code": "not_found",
+                        "message": "no such post"
+                      }
+                    },
+                    "x-request": {
+                      "method": "GET",
+                      "path": "/posts/9999/revisions"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/posts/{id}/rollback": {
+      "x-status": "proposed",
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PostId"
+        }
+      ],
+      "post": {
+        "operationId": "rollbackPost",
+        "tags": [
+          "posts"
+        ],
+        "summary": "Roll back to a revision",
+        "description": "Writes a **new** revision whose title, body and format equal `toRevision`'s (history is never rewritten). The same `412`/`428` rules as PUT apply; an unknown `toRevision` is `404 not_found`.",
+        "security": [
+          {
+            "bearerAuth": [
+              "blog.posts:write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The revision to restore.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackRequest"
+              },
+              "examples": {
+                "rollback": {
+                  "summary": "Restore an earlier revision",
+                  "value": {
+                    "toRevision": "rev-118"
+                  }
+                },
+                "unknownRevision": {
+                  "summary": "A revision the post never had",
+                  "value": {
+                    "toRevision": "rev-1"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The post carrying the new revision.",
+            "headers": {
+              "ETag": {
+                "description": "The post's new `revision` as an entity tag, when sent (the prose requires it on create and get only).",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^\"[^\"]*\"$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostEnvelope"
+                },
+                "examples": {
+                  "rolledBack": {
+                    "summary": "A new revision equal to rev-118",
+                    "value": {
+                      "post": {
+                        "id": "1042",
+                        "status": "published",
+                        "slug": "how-to-brief-an-seo-freelancer",
+                        "url": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "canonicalUrl": "https://legiit.com/blog/how-to-brief-an-seo-freelancer",
+                        "title": "How to brief an SEO freelancer",
+                        "body": "## Start with the goal\n\nTell them ...",
+                        "format": "markdown",
+                        "excerpt": "A one-page brief that gets better audits.",
+                        "categories": [
+                          "SEO"
+                        ],
+                        "revision": "rev-120",
+                        "createdAt": "2026-12-19T15:04:05Z",
+                        "updatedAt": "2026-12-20T10:00:00Z",
+                        "publishedAt": "2026-12-19T15:05:00Z",
+                        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:rollback",
+                        "If-Match": "\"rev-119\""
+                      },
+                      "body": "rollback"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8",
+                      "ETag": "\"rev-120\""
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "404": {
+            "description": "No such post or revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "not_found"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "unknownRevision": {
+                    "summary": "Unknown toRevision",
+                    "value": {
+                      "error": {
+                        "code": "not_found",
+                        "message": "no such revision"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:rollback-404",
+                        "If-Match": "\"rev-119\""
+                      },
+                      "body": "unknownRevision"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "`If-Match` is not the current revision; nothing changes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "revision_mismatch"
+                              ]
+                            },
+                            "currentRevision": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "currentRevision"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "revisionMismatch": {
+                    "summary": "Changed since review",
+                    "value": {
+                      "error": {
+                        "code": "revision_mismatch",
+                        "message": "the post changed since the expected revision",
+                        "currentRevision": "rev-120"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:rollback-stale",
+                        "If-Match": "\"rev-119\""
+                      },
+                      "body": "rollback"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A field is invalid (`validation_failed`, with `field`) or the key was used with a different request (`idempotency_key_reused`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnprocessableError"
+                },
+                "examples": {
+                  "idempotencyKeyReused": {
+                    "summary": "Same Idempotency-Key with a different request: nothing changes",
+                    "value": {
+                      "error": {
+                        "code": "idempotency_key_reused",
+                        "message": "this Idempotency-Key was used with a different request"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:rollback",
+                        "If-Match": "\"rev-119\""
+                      },
+                      "body": "unknownRevision"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "`If-Match` is missing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "precondition_required"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "preconditionRequired": {
+                    "summary": "No If-Match",
+                    "value": {
+                      "error": {
+                        "code": "precondition_required",
+                        "message": "If-Match with the current revision is required"
+                      }
+                    },
+                    "x-request": {
+                      "headers": {
+                        "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:rollback-no-if-match"
+                      },
+                      "body": "rollback"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Token issued by Legiit for the blog collection only. Scopes: `blog.posts:read` (GET endpoints), `blog.posts:write` (POST and PUT endpoints)."
+      }
+    },
+    "parameters": {
+      "PostId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Server-assigned post id.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "1042"
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "1-255 printable ASCII characters. Missing: `400 invalid_request`. Same key and same request within 24 hours: the stored response with `Idempotency-Replayed: true`. Same key, different request: `422 idempotency_key_reused`.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[\\x20-\\x7E]{1,255}$"
+        },
+        "example": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:create"
+      },
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "The revision the change was reviewed against, as an entity tag (`\"rev-118\"`). Missing: `428 precondition_required`; not current: `412 revision_mismatch`.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "\"rev-118\""
+      }
+    },
+    "headers": {
+      "WWW-Authenticate": {
+        "description": "Bearer challenge for realm `legiit-blog`.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^Bearer realm=\"legiit-blog\"(?:,.*)?$"
+        }
+      },
+      "Retry-After": {
+        "description": "Seconds to wait before the next request.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "ETag": {
+        "description": "The post's `revision` as an entity tag (`\"rev-118\"`).",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^\"[^\"]*\"$"
+        }
+      },
+      "Idempotency-Replayed": {
+        "description": "`true` when the stored response of an earlier identical request is returned.",
+        "schema": {
+          "const": "true"
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Missing, unknown, revoked or expired token.",
+        "headers": {
+          "WWW-Authenticate": {
+            "$ref": "#/components/headers/WWW-Authenticate"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthorized"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "default": {
+                "summary": "No token",
+                "value": {
+                  "error": {
+                    "code": "unauthorized",
+                    "message": "missing, invalid or expired token"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/posts",
+                  "query": {
+                    "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+                  },
+                  "auth": false
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "WWW-Authenticate": "Bearer realm=\"legiit-blog\""
+                }
+              }
+            }
+          }
+        }
+      },
+      "InsufficientScope": {
+        "description": "Valid token without the scope this call needs.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "insufficient_scope"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "default": {
+                "summary": "A read-only token used for a write",
+                "value": {
+                  "error": {
+                    "code": "insufficient_scope",
+                    "message": "token lacks blog.posts:write"
+                  }
+                },
+                "x-request": {
+                  "method": "POST",
+                  "path": "/posts",
+                  "headers": {
+                    "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:create"
+                  },
+                  "body": "draft"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8"
+                }
+              }
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Too many requests; `Retry-After` gives the seconds to wait.",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/Retry-After"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "rate_limited"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "default": {
+                "summary": "Rate limited",
+                "value": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "too many requests"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/posts/1042"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Retry-After": "30"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ServerError": {
+        "description": "Server error (any code); a write may or may not have taken effect, so the client looks the post up before doing anything else.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "default": {
+                "summary": "Service unavailable",
+                "value": {
+                  "error": {
+                    "code": "unavailable",
+                    "message": "try again later"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/posts/1042"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8"
+                },
+                "x-response-status": 503
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "Every error has this shape, with an HTTP status that matches. The prose contract's examples carry `message`; its shorthand for some errors shows `code` alone, so only `code` is required here.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Machine-readable error code from the contract's error table."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation."
+              }
+            }
+          }
+        }
+      },
+      "Timestamp": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "(?:[Zz]|[+-]00:00)$",
+        "description": "RFC 3339 date-time in UTC."
+      },
+      "UnprocessableError": {
+        "allOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Error"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "error": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "enum": [
+                          "validation_failed",
+                          "idempotency_key_reused"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "object",
+                "if": {
+                  "properties": {
+                    "code": {
+                      "const": "validation_failed"
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "field"
+                  ],
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "description": "The invalid field."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "Post": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "slug",
+          "url",
+          "canonicalUrl",
+          "title",
+          "body",
+          "format",
+          "revision",
+          "createdAt",
+          "updatedAt",
+          "publishedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Server-assigned, stable."
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published"
+            ],
+            "description": "`draft` (not visible to the public) or `published`."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Path segment of the public URL; unique across the blog."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "pattern": "^https://legiit\\.com/blog/",
+            "description": "Public URL once published (`https://legiit.com/blog/<slug>`), otherwise `null`."
+          },
+          "canonicalUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "The URL the public page declares in `<link rel=\"canonical\">`."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string",
+            "description": "The article, written in `format`."
+          },
+          "format": {
+            "enum": [
+              "html",
+              "markdown"
+            ]
+          },
+          "excerpt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. Legiit's existing blog category names."
+          },
+          "revision": {
+            "type": "string",
+            "description": "Opaque string that changes on every change to title, body, format, excerpt or categories. Also sent as the ETag header."
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "publishedAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "externalRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional reference chosen by the client at creation (Overvoid sends `ov-` plus 40 hex characters); unique; never changes."
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "published"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "url": {
+                  "type": "string"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "url": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PostEnvelope": {
+        "type": "object",
+        "required": [
+          "post"
+        ],
+        "properties": {
+          "post": {
+            "$ref": "#/components/schemas/Post"
+          }
+        }
+      },
+      "PostList": {
+        "type": "object",
+        "required": [
+          "posts"
+        ],
+        "properties": {
+          "posts": {
+            "type": "array",
+            "maxItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            },
+            "description": "Zero or one post."
+          }
+        }
+      },
+      "Revision": {
+        "type": "object",
+        "required": [
+          "revision",
+          "createdAt",
+          "title",
+          "note"
+        ],
+        "properties": {
+          "revision": {
+            "type": "string"
+          },
+          "createdAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "title": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "RevisionList": {
+        "type": "object",
+        "required": [
+          "revisions"
+        ],
+        "properties": {
+          "revisions": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/Revision"
+            },
+            "description": "Newest first; every revision since creation is kept."
+          }
+        }
+      },
+      "CreateDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Unknown fields: `400 invalid_request`.",
+        "required": [
+          "status",
+          "title",
+          "body",
+          "format"
+        ],
+        "properties": {
+          "status": {
+            "const": "draft",
+            "description": "Must be `draft`; publishing is its own call."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "html",
+              "markdown"
+            ]
+          },
+          "slug": {
+            "type": "string",
+            "description": "Optional; unique across the blog (`409 slug_taken`)."
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "Optional."
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional. Legiit's existing blog category names."
+          },
+          "externalRef": {
+            "type": "string",
+            "description": "Optional; unique; never changes. Overvoid sends `ov-` plus 40 hex characters."
+          }
+        }
+      },
+      "UpdatePost": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Fields left out stay as they are. Unknown fields: `400 invalid_request`.",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "html",
+              "markdown"
+            ]
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PublishRequest": {
+        "type": "object",
+        "required": [
+          "expectedRevision"
+        ],
+        "properties": {
+          "expectedRevision": {
+            "type": "string"
+          }
+        }
+      },
+      "RollbackRequest": {
+        "type": "object",
+        "required": [
+          "toRevision"
+        ],
+        "properties": {
+          "toRevision": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

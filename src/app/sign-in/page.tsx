@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import { currentSession, cookieJar } from "../../web/current";
 import { publicBaseUrl, sendSignInLink, supabaseServerClient } from "../../web/auth-supabase";
+import { isInvited } from "../../web/session";
+import { runtime } from "../../runtime/wiring";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +11,8 @@ async function sendLink(form: FormData) {
   const email = String(form.get("email") ?? "").trim();
   const base = publicBaseUrl();
   if (!email || !base) redirect("/sign-in?sent=1");
-  await sendSignInLink(supabaseServerClient(await cookieJar()), email, `${base}/auth/callback`);
+  // Only an invited, active person is sent a link (and, on the first one, given a Supabase account).
+  if (await isInvited((await runtime()).db, email).catch(() => false)) await sendSignInLink(supabaseServerClient(await cookieJar()), email, `${base}/auth/callback`);
   redirect("/sign-in?sent=1");
 }
 

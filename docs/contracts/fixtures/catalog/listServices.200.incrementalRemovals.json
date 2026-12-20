@@ -1,0 +1,70 @@
+{
+  "interface": "catalog",
+  "source": "GET /services 200",
+  "example": "incrementalRemovals",
+  "summary": "Incremental read: a deactivated service and a seller who lost verification come back as records",
+  "request": {
+    "method": "GET",
+    "path": "/services",
+    "query": {
+      "updatedSince": "2026-12-19T12:00:01.000Z"
+    },
+    "target": "/services?updatedSince=2026-12-19T12%3A00%3A01.000Z",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "services": [
+        {
+          "id": "svc-1042",
+          "url": "https://legiit.com/seo-pro/technical-seo-audit",
+          "title": "Technical SEO audit with a prioritised fix list",
+          "category": "SEO",
+          "active": false,
+          "updatedAt": "2026-12-20T09:00:00.000Z",
+          "seller": {
+            "id": "usr-77",
+            "username": "seo-pro",
+            "verifiedSeller": true,
+            "refCode": "seo-pro",
+            "contact": {
+              "email": "owner@example.com",
+              "consent": "seller_updates"
+            },
+            "audiences": [
+              {
+                "url": "https://www.youtube.com/@seo-pro",
+                "platform": "youtube",
+                "followers": 12000
+              }
+            ]
+          }
+        },
+        {
+          "id": "svc-1043",
+          "url": "https://legiit.com/writer/blog-article-writing",
+          "title": "Blog article writing",
+          "category": null,
+          "active": true,
+          "updatedAt": "2026-12-20T09:30:00.000Z",
+          "seller": {
+            "id": "usr-78",
+            "username": "writer",
+            "verifiedSeller": false,
+            "refCode": null,
+            "contact": null,
+            "audiences": []
+          }
+        }
+      ],
+      "nextCursor": null,
+      "serverTime": "2026-12-20T10:00:00.000Z"
+    }
+  }
+}

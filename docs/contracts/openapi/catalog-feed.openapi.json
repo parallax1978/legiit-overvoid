@@ -1,0 +1,987 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Legiit catalog feed (proposed by Overvoid)",
+    "version": "1.0.0",
+    "description": "**Proposed by Overvoid. This interface does not exist on Legiit today.** Every path is marked `x-status: proposed`. Legiit's developers implement it; until their implementation passes the checker below, Overvoid treats the operations that use it as unverified.\n\nSource of truth: the prose contract `docs/contracts/catalog-feed.md`. This document is generated from `scripts/contracts/openapi/catalog.ts` by `pnpm contracts:build` and states nothing the prose does not. Where the prose is silent (for example rate-limit numbers or a maximum page size, which Legiit chooses), this document is silent too.\n\nConventions: fields shown in the prose contract's examples and field tables are required; `null` is allowed only where the prose allows it; servers may add fields unless the prose says unknown fields are refused. Transport is HTTPS only; bodies are JSON (`Content-Type: application/json; charset=utf-8`); times are RFC 3339 in UTC.\n\nRate limits: Legiit chooses them and must answer `429` with `Retry-After` (seconds) so that Overvoid waits exactly as long as asked.\n\nAuthentication: `Authorization: Bearer <token>` on every request. The token is issued by Legiit for this feed only, with the scope `catalog:read`; it must not grant access to orders, buyers, messages, payments, the blog API or any other part of Legiit.\n\nValidation:\n- Fixtures (one file per example exchange, request and expected response): `docs/contracts/fixtures/catalog/`.\n- Read-only checker, Node 18 or later and nothing else: `OV_CONTRACT_TOKEN=<token> node docs/contracts/tools/overvoid-contract-check.mjs --interface catalog --base https://legiit.com/api/overvoid/catalog/v1`. It prints one PASS or FAIL line per check and exits 0 when every check passes, 1 when any fails, 2 on a usage error. The token is read from the environment and never printed.\n- In Overvoid's repository: `pnpm contracts:build --check` (this document matches its source), `pnpm vitest run --project unit tests/unit/contracts` (examples validate, emulator and connector agree).\n\nA read-only feed of Legiit's live services and the sellers who offer them. Overvoid uses it to verify that a seller is an existing Legiit seller before any seller-only work, to link only to existing services, and to keep a seller's own referral parameter on links to their services. It never exposes buyers, orders, messages, payments or revenue, and nothing in it can change anything on Legiit. Only `GET` is defined: any other method answers `405 method_not_allowed` (`#/components/responses/MethodNotAllowed`), and an unknown route `404 not_found` (`#/components/responses/NotFound`)."
+  },
+  "servers": [
+    {
+      "url": "https://legiit.com/api/overvoid/catalog/v1",
+      "description": "Overvoid's proposal; Legiit chooses the base URL (configured in Overvoid as the `catalog` host, OV_HOST_CATALOG)."
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": [
+        "catalog:read"
+      ]
+    }
+  ],
+  "tags": [
+    {
+      "name": "catalog",
+      "description": "Read-only catalog feed."
+    }
+  ],
+  "paths": {
+    "/programme": {
+      "x-status": "proposed",
+      "get": {
+        "operationId": "getProgramme",
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Programme terms (affiliate / promote-link programme)",
+        "description": "Overvoid reads this on every run and reports the terms once when `version` differs from the version last seen.",
+        "security": [
+          {
+            "bearerAuth": [
+              "catalog:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The programme terms.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgrammeEnvelope"
+                },
+                "examples": {
+                  "default": {
+                    "summary": "Programme with a referral link parameter",
+                    "value": {
+                      "programme": {
+                        "version": "2026-12-01",
+                        "updatedAt": "2026-12-01T00:00:00Z",
+                        "link": {
+                          "param": "ref"
+                        },
+                        "terms": {
+                          "summary": "Sellers earn ... when a buyer they refer orders ...",
+                          "url": "https://legiit.com/affiliate-terms"
+                        }
+                      }
+                    },
+                    "x-request": {
+                      "path": "/programme"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "noLinkFormat": {
+                    "summary": "Legiit has no referral link format",
+                    "value": {
+                      "programme": {
+                        "version": "2027-01-01",
+                        "updatedAt": "2027-01-01T00:00:00Z",
+                        "link": null,
+                        "terms": {
+                          "summary": "Sellers earn ... when a buyer they refer orders ...",
+                          "url": "https://legiit.com/affiliate-terms"
+                        }
+                      }
+                    },
+                    "x-request": {
+                      "path": "/programme"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/services": {
+      "x-status": "proposed",
+      "get": {
+        "operationId": "listServices",
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Services and their sellers, in pages, with incremental reads",
+        "description": "Records are ordered by `updatedAt`, then `id`. `nextCursor` is `null` on the last page of a pass. The cursor marks the position after the last record returned (by `updatedAt` and `id`), not an offset, so a record that changes during a pass moves behind the position and appears later in the same pass.\n\n`serverTime` is the server's clock when the page was read. Every change that becomes visible after the response has an `updatedAt` strictly later than it. When a pass ends, the client uses the last page's `serverTime` as its next `updatedSince`.\n\nRemovals are records, not omissions: a service deactivated after `updatedSince` comes back with `active: false`; when a seller stops being a verified seller, each of their services comes back with `seller.verifiedSeller: false` and a new `updatedAt`. Without `updatedSince` the server may leave out services that were already inactive.",
+        "security": [
+          {
+            "bearerAuth": [
+              "catalog:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "updatedSince",
+            "in": "query",
+            "required": false,
+            "description": "Only records whose `updatedAt` is strictly later than this time. Malformed: `400 invalid_request`.",
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "(?:[Zz]|[+-]00:00)$",
+              "description": "RFC 3339 date-time in UTC."
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "The `nextCursor` of the previous page of the same pass. Unknown or expired: `400 invalid_cursor`; the client then restarts the pass from its `updatedSince`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size. The server documents its own maximum page size and reduces a larger `limit` to it (not an error); a `limit` that is not a positive integer is `400 invalid_request`. Overvoid sends no `limit` unless one is configured on its source.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of services.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicesPage"
+                },
+                "examples": {
+                  "firstPage": {
+                    "summary": "First page of a pass (more pages follow)",
+                    "value": {
+                      "services": [
+                        {
+                          "id": "svc-1042",
+                          "url": "https://legiit.com/seo-pro/technical-seo-audit",
+                          "title": "Technical SEO audit with a prioritised fix list",
+                          "category": "SEO",
+                          "active": true,
+                          "updatedAt": "2026-12-18T15:04:05.000Z",
+                          "seller": {
+                            "id": "usr-77",
+                            "username": "seo-pro",
+                            "verifiedSeller": true,
+                            "refCode": "seo-pro",
+                            "contact": {
+                              "email": "owner@example.com",
+                              "consent": "seller_updates"
+                            },
+                            "audiences": [
+                              {
+                                "url": "https://www.youtube.com/@seo-pro",
+                                "platform": "youtube",
+                                "followers": 12000
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "nextCursor": "eyJ1IjoiMjAyNi0xMi0xOFQxNTowNDowNS4wMDBaIiwiaSI6InN2Yy0xMDQyIn0",
+                      "serverTime": "2026-12-19T12:00:00.000Z"
+                    },
+                    "x-request": {
+                      "path": "/services"
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "lastPage": {
+                    "summary": "Last page of the pass: nextCursor is null; the next pass starts from serverTime",
+                    "value": {
+                      "services": [
+                        {
+                          "id": "svc-1043",
+                          "url": "https://legiit.com/writer/blog-article-writing",
+                          "title": "Blog article writing",
+                          "category": null,
+                          "active": true,
+                          "updatedAt": "2026-12-18T16:00:00.000Z",
+                          "seller": {
+                            "id": "usr-78",
+                            "username": "writer",
+                            "verifiedSeller": true,
+                            "refCode": null,
+                            "contact": null,
+                            "audiences": []
+                          }
+                        }
+                      ],
+                      "nextCursor": null,
+                      "serverTime": "2026-12-19T12:00:01.000Z"
+                    },
+                    "x-request": {
+                      "path": "/services",
+                      "query": {
+                        "cursor": "eyJ1IjoiMjAyNi0xMi0xOFQxNTowNDowNS4wMDBaIiwiaSI6InN2Yy0xMDQyIn0"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "incrementalRemovals": {
+                    "summary": "Incremental read: a deactivated service and a seller who lost verification come back as records",
+                    "value": {
+                      "services": [
+                        {
+                          "id": "svc-1042",
+                          "url": "https://legiit.com/seo-pro/technical-seo-audit",
+                          "title": "Technical SEO audit with a prioritised fix list",
+                          "category": "SEO",
+                          "active": false,
+                          "updatedAt": "2026-12-20T09:00:00.000Z",
+                          "seller": {
+                            "id": "usr-77",
+                            "username": "seo-pro",
+                            "verifiedSeller": true,
+                            "refCode": "seo-pro",
+                            "contact": {
+                              "email": "owner@example.com",
+                              "consent": "seller_updates"
+                            },
+                            "audiences": [
+                              {
+                                "url": "https://www.youtube.com/@seo-pro",
+                                "platform": "youtube",
+                                "followers": 12000
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "id": "svc-1043",
+                          "url": "https://legiit.com/writer/blog-article-writing",
+                          "title": "Blog article writing",
+                          "category": null,
+                          "active": true,
+                          "updatedAt": "2026-12-20T09:30:00.000Z",
+                          "seller": {
+                            "id": "usr-78",
+                            "username": "writer",
+                            "verifiedSeller": false,
+                            "refCode": null,
+                            "contact": null,
+                            "audiences": []
+                          }
+                        }
+                      ],
+                      "nextCursor": null,
+                      "serverTime": "2026-12-20T10:00:00.000Z"
+                    },
+                    "x-request": {
+                      "path": "/services",
+                      "query": {
+                        "updatedSince": "2026-12-19T12:00:01.000Z"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "noChanges": {
+                    "summary": "Incremental read with nothing new",
+                    "value": {
+                      "services": [],
+                      "nextCursor": null,
+                      "serverTime": "2026-12-20T11:00:00.000Z"
+                    },
+                    "x-request": {
+                      "path": "/services",
+                      "query": {
+                        "updatedSince": "2026-12-20T10:00:00.000Z"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed `updatedSince` or `limit` (`invalid_request`), or a cursor the server no longer accepts (`invalid_cursor`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "invalid_request",
+                                "invalid_cursor"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "invalidLimit": {
+                    "summary": "limit is not a positive integer",
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "limit must be a positive integer"
+                      }
+                    },
+                    "x-request": {
+                      "path": "/services",
+                      "query": {
+                        "limit": "0"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "invalidUpdatedSince": {
+                    "summary": "updatedSince is not an RFC 3339 time",
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "message": "updatedSince must be an RFC 3339 time"
+                      }
+                    },
+                    "x-request": {
+                      "path": "/services",
+                      "query": {
+                        "updatedSince": "yesterday"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  },
+                  "invalidCursor": {
+                    "summary": "Unknown or expired cursor: restart the pass from updatedSince",
+                    "value": {
+                      "error": {
+                        "code": "invalid_cursor",
+                        "message": "unknown or expired cursor; restart the pass from updatedSince"
+                      }
+                    },
+                    "x-request": {
+                      "path": "/services",
+                      "query": {
+                        "cursor": "expired-cursor"
+                      }
+                    },
+                    "x-response-headers": {
+                      "Content-Type": "application/json; charset=utf-8"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/InsufficientScope"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Token issued by Legiit for this feed only, with the scope `catalog:read`."
+      }
+    },
+    "headers": {
+      "WWW-Authenticate": {
+        "description": "Bearer challenge for realm `legiit-catalog`.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^Bearer realm=\"legiit-catalog\"(?:,.*)?$"
+        }
+      },
+      "Retry-After": {
+        "description": "Seconds to wait before the next request.",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Missing, unknown, revoked or expired token.",
+        "headers": {
+          "WWW-Authenticate": {
+            "$ref": "#/components/headers/WWW-Authenticate"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "unauthorized"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "default": {
+                "summary": "No token",
+                "value": {
+                  "error": {
+                    "code": "unauthorized",
+                    "message": "missing, invalid or expired token"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/programme",
+                  "auth": false
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "WWW-Authenticate": "Bearer realm=\"legiit-catalog\""
+                }
+              }
+            }
+          }
+        }
+      },
+      "InsufficientScope": {
+        "description": "Valid token without `catalog:read`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "insufficient_scope"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "default": {
+                "summary": "Token lacks catalog:read",
+                "value": {
+                  "error": {
+                    "code": "insufficient_scope",
+                    "message": "token lacks catalog:read"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/services"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8"
+                }
+              }
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Too many requests; `Retry-After` gives the seconds to wait.",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/Retry-After"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "rate_limited"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "default": {
+                "summary": "Rate limited",
+                "value": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "too many requests"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/services"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Retry-After": "30"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ServerError": {
+        "description": "Server error (any code); the read is retried later.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "examples": {
+              "default": {
+                "summary": "Service unavailable",
+                "value": {
+                  "error": {
+                    "code": "unavailable",
+                    "message": "try again later"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/services"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8"
+                },
+                "x-response-status": 503
+              }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No such route.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "default": {
+                "summary": "Unknown route",
+                "value": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "no route GET /orders"
+                  }
+                },
+                "x-request": {
+                  "method": "GET",
+                  "path": "/orders"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8"
+                },
+                "x-response-status": 404
+              }
+            }
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "Any method other than `GET` (the feed is read-only).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/Error"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "method_not_allowed"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "default": {
+                "summary": "A write to the read-only feed",
+                "value": {
+                  "error": {
+                    "code": "method_not_allowed",
+                    "message": "the catalog feed is read-only"
+                  }
+                },
+                "x-request": {
+                  "method": "POST",
+                  "path": "/services"
+                },
+                "x-response-headers": {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Allow": "GET"
+                },
+                "x-response-status": 405
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "Every error has this shape, with an HTTP status that matches. The prose contract's examples carry `message`; its shorthand for some errors shows `code` alone, so only `code` is required here.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Machine-readable error code from the contract's error table."
+              },
+              "message": {
+                "type": "string",
+                "description": "Human-readable explanation."
+              }
+            }
+          }
+        }
+      },
+      "Timestamp": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "(?:[Zz]|[+-]00:00)$",
+        "description": "RFC 3339 date-time in UTC."
+      },
+      "ProgrammeEnvelope": {
+        "type": "object",
+        "required": [
+          "programme"
+        ],
+        "properties": {
+          "programme": {
+            "$ref": "#/components/schemas/Programme"
+          }
+        }
+      },
+      "Programme": {
+        "type": "object",
+        "required": [
+          "version",
+          "updatedAt",
+          "link",
+          "terms"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Opaque string that changes whenever the terms or the link format change. Overvoid re-reads the terms only when it changes."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When this version took effect."
+          },
+          "link": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The query parameter that carries a seller's own referral code on a service URL (`https://legiit.com/<seller>/<service>?<param>=<refCode>`). `null` when Legiit has no such link format.",
+            "required": [
+              "param"
+            ],
+            "properties": {
+              "param": {
+                "type": "string"
+              }
+            }
+          },
+          "terms": {
+            "type": "object",
+            "description": "Plain-language summary and the public page of the programme's terms.",
+            "required": [
+              "summary",
+              "url"
+            ],
+            "properties": {
+              "summary": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              }
+            }
+          }
+        }
+      },
+      "ServicesPage": {
+        "type": "object",
+        "required": [
+          "services",
+          "nextCursor",
+          "serverTime"
+        ],
+        "properties": {
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Service"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque position after the last record returned; `null` on the last page of a pass."
+          },
+          "serverTime": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "The server's clock when the page was read; the next pass's `updatedSince` once the pass is complete."
+          }
+        }
+      },
+      "Service": {
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "title",
+          "category",
+          "active",
+          "updatedAt",
+          "seller"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable service id."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://(?:[A-Za-z0-9-]+\\.)*legiit\\.com/",
+            "description": "The public https service page on legiit.com. Overvoid links only to these pages; a record whose URL is not https on legiit.com is skipped."
+          },
+          "title": {
+            "type": "string",
+            "description": "What the service is, for matching it to a buyer's need."
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Legiit's category name, or `null`."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "`false` once the service is no longer offered; Overvoid stops linking to it."
+          },
+          "updatedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When anything in this record (service or seller) last changed. Drives incremental reads."
+          },
+          "seller": {
+            "$ref": "#/components/schemas/Seller"
+          }
+        }
+      },
+      "Seller": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "verifiedSeller",
+          "refCode",
+          "contact",
+          "audiences"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The seller's stable id."
+          },
+          "username": {
+            "type": "string",
+            "description": "The seller's public username."
+          },
+          "verifiedSeller": {
+            "type": "boolean",
+            "description": "`true` when Legiit's own records show an existing seller account with at least one active service. Anything else counts as not verified."
+          },
+          "refCode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The seller's own referral code for `programme.link.param`, or `null`."
+          },
+          "contact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Present only for sellers who agreed to receive Legiit's emails about promoting their services; otherwise `null`.",
+            "required": [
+              "email",
+              "consent"
+            ],
+            "properties": {
+              "email": {
+                "type": "string",
+                "format": "email"
+              },
+              "consent": {
+                "const": "seller_updates"
+              }
+            }
+          },
+          "audiences": {
+            "type": "array",
+            "description": "The public channels the seller lists on their Legiit profile, as Legiit stores them.",
+            "items": {
+              "type": "object",
+              "required": [
+                "url",
+                "platform",
+                "followers"
+              ],
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "platform": {
+                  "type": "string",
+                  "description": "Legiit's label."
+                },
+                "followers": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "Where Legiit has a figure; `null` otherwise."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

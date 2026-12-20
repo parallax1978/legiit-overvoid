@@ -10,7 +10,7 @@
  */
 import type { FailureInfo } from "../../core/recovery";
 import { executeOutcome, failureOf, missingCredential, okResponse, request, sha256Hex, statusOf, type HttpResult } from "../http";
-import type { DiscoveryItem, ExecuteResult, MetricItem, OperationSpec, ProviderAdapter, ProviderContext, ReadResult, ReconcileResult, Restriction } from "../types";
+import type { CreditBalance, DiscoveryItem, ExecuteResult, MetricItem, OperationSpec, ProviderAdapter, ProviderContext, ReadResult, ReconcileResult, Restriction } from "../types";
 
 const READ_AT = "2026-12-19";
 export const SOURCES = {
@@ -54,7 +54,7 @@ const R_REPLY: Restriction = {
   automated: "allowed_with_conditions",
   conditions: [...AUTOMATION_CONDITIONS, "Reply only if the user engaged first; max 1 reply per interaction.", "No auto-replies to keyword mentions (unsolicited interaction).", "Every reply is still held for review A before it is sent."],
   sources: [src(SOURCES.guidelines)],
-  alternative: "Where X will not take a reply by API, the approved reply is recorded as assisted for the reviewer to post by hand.",
+  alternative: "Where X will not take a reply by API, the send fails with X's reason and the approved text stays in the decision record for the reviewer to post by hand; Overvoid counts nothing it did not post.",
 };
 const R_READ: Restriction = { summary: "Reads through the official API.", automated: "allowed", conditions: ["Stay within the documented rate limits."], sources: [src(SOURCES.rateLimits)] };
 
@@ -270,6 +270,19 @@ export const xAdapter: ProviderAdapter = {
       return { items: r.items, cursor: {}, usage: { reads: r.items.length } };
     }
     throw new Error(`x: unknown read operation ${input.operation}`);
+  },
+
+  async balance(ctx): Promise<CreditBalance | null> {
+    // Pay-per-use credits are the developer account's (the payer's), so the app credential reads them.
+    // https://docs.x.com/x-api/usage/get-usage-credits: data.total_balance, USD, max(0, prepaid + free).
+    const token = await ctx.credential(APP_CREDENTIAL);
+    if (!token) return null;
+    const r = await request(ctx, { hostKey: HOST, path: "/2/usage/credits", token });
+    const ok = okResponse(r);
+    if (!ok) throw readFailure(ctx, r);
+    const v = ok.body?.data?.total_balance;
+    if (typeof v !== "number" || !Number.isFinite(v)) throw new Error("x credits: the response carries no numeric data.total_balance");
+    return { amountMinor: Math.round(v * 100), currency: "USD", detail: "X API pay-per-use credits (GET /2/usage/credits, data.total_balance)" };
   },
 
   async metrics(ctx, input): Promise<{ items: MetricItem[] }> {

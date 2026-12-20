@@ -140,6 +140,17 @@ export interface ProviderAdapter {
   /** Read-only per-operation probe: no test posts or emails. `status: "needs_connection"` on a failed probe says the
    * operation is waiting for setup (a key or a configured host), not degraded. */
   probe?(ctx: ProviderContext, input: { operation: string; accountId: string; externalAccountId: string }): Promise<{ ok: boolean; detail: string; status?: "needs_connection" }>;
+  /** The payer's prepaid credit balance, where the provider documents an endpoint for it; null when no credential is
+   *  configured. Read once per cost collection to warn before the credits run out (plan section 4). */
+  balance?(ctx: ProviderContext): Promise<CreditBalance | null>;
+}
+
+/** A prepaid credit balance as the provider reported it, in minor units. */
+export interface CreditBalance {
+  amountMinor: number;
+  currency: string;
+  /** Where the figure came from (endpoint and field). */
+  detail: string;
 }
 
 export async function httpJson(ctx: ProviderContext, url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<{ status: number; body: any; headers: Headers } | { status: 0; error: "timeout" | "network"; detail: string }> {

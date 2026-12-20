@@ -1,0 +1,32 @@
+{
+  "interface": "blog",
+  "source": "PUT /posts/{id} 428",
+  "example": "preconditionRequired",
+  "summary": "No If-Match",
+  "request": {
+    "method": "PUT",
+    "path": "/posts/1042",
+    "query": {},
+    "target": "/posts/1042",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:update-no-if-match"
+    },
+    "body": {
+      "title": "How to brief an SEO freelancer in 2027"
+    }
+  },
+  "response": {
+    "status": 428,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "precondition_required",
+        "message": "If-Match with the expected revision is required"
+      }
+    }
+  }
+}

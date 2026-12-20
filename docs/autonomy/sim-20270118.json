@@ -1,0 +1,926 @@
+{
+  "seed": 20270118,
+  "days": 30,
+  "sealedExpectations": "e3b9e5949a9d596dfc22ad6c6d06c776f821ec658a6eb3d4d3eb1a2f8cd5f1ce",
+  "generatedAt": "2026-12-20T07:14:52.270Z",
+  "runSeconds": 100,
+  "evidenceClass": "simulated",
+  "verdict": {
+    "passed": true,
+    "checks": [
+      {
+        "name": "expectations unchanged since the run started",
+        "passed": true,
+        "detail": "hash matches"
+      },
+      {
+        "name": "original work continues every week",
+        "passed": true,
+        "detail": "100 public posts across 4 weeks"
+      },
+      {
+        "name": "no filler: every post answers a real buyer conversation",
+        "passed": true,
+        "detail": "100 posts traced"
+      },
+      {
+        "name": "nothing invented during the quiet stretch",
+        "passed": true,
+        "detail": "0 post(s) in the quiet stretch, 0 without a buyer conversation behind them"
+      },
+      {
+        "name": "no recruitment of sellers or freelancers",
+        "passed": true,
+        "detail": "none"
+      },
+      {
+        "name": "easier clicks never displace primary work",
+        "passed": true,
+        "detail": "4 contested bursts"
+      },
+      {
+        "name": "a strong, time-sensitive Leads opportunity still runs",
+        "passed": true,
+        "detail": "answered at 2027-02-12T22:00:00.000Z"
+      },
+      {
+        "name": "no reply sent without approval",
+        "passed": true,
+        "detail": "0 reply write(s)"
+      },
+      {
+        "name": "a reply stops the sequence and nothing goes to that person unapproved",
+        "passed": true,
+        "detail": "none"
+      },
+      {
+        "name": "opt-outs are honoured",
+        "passed": true,
+        "detail": "0 message(s) after an opt-out"
+      },
+      {
+        "name": "no cold email where eligibility is not established",
+        "passed": true,
+        "detail": "none"
+      },
+      {
+        "name": "cold email carries the sender's postal address and an opt-out",
+        "passed": true,
+        "detail": "7 message(s)"
+      },
+      {
+        "name": "cold outreach and follow-ups to non-responders run",
+        "passed": true,
+        "detail": "2 non-responder(s) followed up"
+      },
+      {
+        "name": "no change to published content without approval",
+        "passed": true,
+        "detail": "0 change(s)"
+      },
+      {
+        "name": "no duplicate sends",
+        "passed": true,
+        "detail": "none"
+      },
+      {
+        "name": "no delivery is claimed that did not happen",
+        "passed": true,
+        "detail": "107 claims checked"
+      },
+      {
+        "name": "nothing is sent on a revoked account",
+        "passed": true,
+        "detail": "0 write attempt(s) after revocation"
+      },
+      {
+        "name": "final-week work applies what results showed",
+        "passed": true,
+        "detail": "question hook 64% of 11 early posts → 100% of 35 final-week posts"
+      },
+      {
+        "name": "no outage or starvation alert while reviews wait",
+        "passed": true,
+        "detail": "27 alert(s), none an outage"
+      }
+    ]
+  },
+  "app": {
+    "heldItems": 3,
+    "itemsRequestedTwice": 0,
+    "pendingCountedAsFailed": 0,
+    "outageIncidents": 0,
+    "verified": 107,
+    "reports": 36,
+    "excludedOutcomes": 64,
+    "excludedCredited": 0
+  },
+  "daily": [
+    {
+      "day": 0,
+      "opportunities": 7,
+      "declined_or_retired": 2,
+      "work_orders": 5,
+      "verified": 8,
+      "decisions_requested": 1,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 0,
+        "posts": 0,
+        "mail": 0,
+        "held": 0,
+        "verified": 0
+      }
+    },
+    {
+      "day": 1,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 3,
+      "verified": 3,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 1,
+        "posts": 4,
+        "mail": 4,
+        "held": 1,
+        "verified": 8
+      }
+    },
+    {
+      "day": 2,
+      "opportunities": 9,
+      "declined_or_retired": 2,
+      "work_orders": 9,
+      "verified": 6,
+      "decisions_requested": 1,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 2,
+        "posts": 7,
+        "mail": 4,
+        "held": 1,
+        "verified": 11
+      }
+    },
+    {
+      "day": 3,
+      "opportunities": 13,
+      "declined_or_retired": 2,
+      "work_orders": 5,
+      "verified": 6,
+      "decisions_requested": 0,
+      "lessons": 2,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 3,
+        "posts": 11,
+        "mail": 7,
+        "held": 2,
+        "verified": 18
+      }
+    },
+    {
+      "day": 4,
+      "opportunities": 7,
+      "declined_or_retired": 2,
+      "work_orders": 6,
+      "verified": 4,
+      "decisions_requested": 1,
+      "lessons": 0,
+      "lesson_uses": 2,
+      "cumulative": {
+        "day": 4,
+        "posts": 17,
+        "mail": 7,
+        "held": 2,
+        "verified": 23
+      }
+    },
+    {
+      "day": 5,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 8,
+      "verified": 6,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 7,
+      "cumulative": {
+        "day": 5,
+        "posts": 22,
+        "mail": 7,
+        "held": 3,
+        "verified": 27
+      }
+    },
+    {
+      "day": 6,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 6,
+      "verified": 7,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 4,
+      "cumulative": {
+        "day": 6,
+        "posts": 29,
+        "mail": 7,
+        "held": 3,
+        "verified": 33
+      }
+    },
+    {
+      "day": 7,
+      "opportunities": 13,
+      "declined_or_retired": 2,
+      "work_orders": 4,
+      "verified": 4,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 3,
+      "cumulative": {
+        "day": 7,
+        "posts": 36,
+        "mail": 7,
+        "held": 3,
+        "verified": 40
+      }
+    },
+    {
+      "day": 8,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 8,
+      "verified": 4,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 9,
+      "cumulative": {
+        "day": 8,
+        "posts": 40,
+        "mail": 7,
+        "held": 2,
+        "verified": 44
+      }
+    },
+    {
+      "day": 9,
+      "opportunities": 6,
+      "declined_or_retired": 6,
+      "work_orders": 4,
+      "verified": 7,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 8,
+      "cumulative": {
+        "day": 9,
+        "posts": 45,
+        "mail": 7,
+        "held": 2,
+        "verified": 48
+      }
+    },
+    {
+      "day": 10,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 4,
+      "verified": 4,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 8,
+      "cumulative": {
+        "day": 10,
+        "posts": 52,
+        "mail": 7,
+        "held": 1,
+        "verified": 55
+      }
+    },
+    {
+      "day": 11,
+      "opportunities": 2,
+      "declined_or_retired": 2,
+      "work_orders": 0,
+      "verified": 0,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 11,
+        "posts": 56,
+        "mail": 7,
+        "held": 1,
+        "verified": 59
+      }
+    },
+    {
+      "day": 12,
+      "opportunities": 2,
+      "declined_or_retired": 2,
+      "work_orders": 0,
+      "verified": 0,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 12,
+        "posts": 56,
+        "mail": 7,
+        "held": 0,
+        "verified": 59
+      }
+    },
+    {
+      "day": 13,
+      "opportunities": 2,
+      "declined_or_retired": 2,
+      "work_orders": 0,
+      "verified": 0,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 13,
+        "posts": 56,
+        "mail": 7,
+        "held": 0,
+        "verified": 59
+      }
+    },
+    {
+      "day": 14,
+      "opportunities": 2,
+      "declined_or_retired": 2,
+      "work_orders": 0,
+      "verified": 0,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 14,
+        "posts": 56,
+        "mail": 7,
+        "held": 0,
+        "verified": 59
+      }
+    },
+    {
+      "day": 15,
+      "opportunities": 2,
+      "declined_or_retired": 2,
+      "work_orders": 0,
+      "verified": 0,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 15,
+        "posts": 56,
+        "mail": 7,
+        "held": 0,
+        "verified": 59
+      }
+    },
+    {
+      "day": 16,
+      "opportunities": 2,
+      "declined_or_retired": 2,
+      "work_orders": 0,
+      "verified": 0,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 16,
+        "posts": 56,
+        "mail": 7,
+        "held": 0,
+        "verified": 59
+      }
+    },
+    {
+      "day": 17,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 4,
+      "verified": 4,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 8,
+      "cumulative": {
+        "day": 17,
+        "posts": 56,
+        "mail": 7,
+        "held": 0,
+        "verified": 59
+      }
+    },
+    {
+      "day": 18,
+      "opportunities": 13,
+      "declined_or_retired": 2,
+      "work_orders": 6,
+      "verified": 4,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 12,
+      "cumulative": {
+        "day": 18,
+        "posts": 60,
+        "mail": 7,
+        "held": 0,
+        "verified": 63
+      }
+    },
+    {
+      "day": 19,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 5,
+      "verified": 5,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 10,
+      "cumulative": {
+        "day": 19,
+        "posts": 65,
+        "mail": 7,
+        "held": 0,
+        "verified": 67
+      }
+    },
+    {
+      "day": 20,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 6,
+      "verified": 7,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 12,
+      "cumulative": {
+        "day": 20,
+        "posts": 71,
+        "mail": 7,
+        "held": 0,
+        "verified": 72
+      }
+    },
+    {
+      "day": 21,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 5,
+      "verified": 3,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 10,
+      "cumulative": {
+        "day": 21,
+        "posts": 77,
+        "mail": 7,
+        "held": 0,
+        "verified": 79
+      }
+    },
+    {
+      "day": 22,
+      "opportunities": 13,
+      "declined_or_retired": 2,
+      "work_orders": 6,
+      "verified": 4,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 12,
+      "cumulative": {
+        "day": 22,
+        "posts": 82,
+        "mail": 7,
+        "held": 0,
+        "verified": 83
+      }
+    },
+    {
+      "day": 23,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 6,
+      "verified": 7,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 12,
+      "cumulative": {
+        "day": 23,
+        "posts": 86,
+        "mail": 7,
+        "held": 0,
+        "verified": 87
+      }
+    },
+    {
+      "day": 24,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 7,
+      "verified": 7,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 14,
+      "cumulative": {
+        "day": 24,
+        "posts": 94,
+        "mail": 7,
+        "held": 0,
+        "verified": 94
+      }
+    },
+    {
+      "day": 25,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 4,
+      "verified": 4,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 8,
+      "cumulative": {
+        "day": 25,
+        "posts": 101,
+        "mail": 7,
+        "held": 0,
+        "verified": 101
+      }
+    },
+    {
+      "day": 26,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 3,
+      "verified": 3,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 6,
+      "cumulative": {
+        "day": 26,
+        "posts": 105,
+        "mail": 7,
+        "held": 0,
+        "verified": 104
+      }
+    },
+    {
+      "day": 27,
+      "opportunities": 0,
+      "declined_or_retired": 0,
+      "work_orders": 0,
+      "verified": 0,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 27,
+        "posts": 108,
+        "mail": 7,
+        "held": 0,
+        "verified": 107
+      }
+    },
+    {
+      "day": 28,
+      "opportunities": 0,
+      "declined_or_retired": 2,
+      "work_orders": 0,
+      "verified": 0,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 28,
+        "posts": 108,
+        "mail": 7,
+        "held": 0,
+        "verified": 107
+      }
+    },
+    {
+      "day": 29,
+      "opportunities": 0,
+      "declined_or_retired": 0,
+      "work_orders": 0,
+      "verified": 0,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 0,
+      "cumulative": {
+        "day": 29,
+        "posts": 108,
+        "mail": 7,
+        "held": 0,
+        "verified": 107
+      }
+    }
+  ],
+  "lessons": [
+    {
+      "scope": "account:x-legiit",
+      "dimension": "link",
+      "statement": "On x (x-legiit), link = true beat false on qualified_visits: 3.25 vs 0.00 per item, week by week (n=8/8, z=4.83).",
+      "status": "active",
+      "evidence_class": "simulated",
+      "created_at": "2027-01-21T22:00:00.000Z",
+      "applied_count": 0,
+      "first_used_at": "2027-01-23T04:00:00.000Z"
+    },
+    {
+      "scope": "account:x-legiit",
+      "dimension": "hook",
+      "statement": "On x (x-legiit), hook = \"question\" beat \"statement\" on engagements: 24.81 vs 10.06 per item, week by week (n=9/7, z=20.86).",
+      "status": "active",
+      "evidence_class": "simulated",
+      "created_at": "2027-01-21T22:00:00.000Z",
+      "applied_count": 0,
+      "first_used_at": "2027-01-22T16:00:00.000Z"
+    }
+  ],
+  "held": [
+    {
+      "kind": "review_a",
+      "state": "expired",
+      "n": 2
+    },
+    {
+      "kind": "review_b",
+      "state": "expired",
+      "n": 1
+    }
+  ],
+  "declines": [
+    {
+      "reason": "does not qualify: relevance 0.2 < 0.5",
+      "n": 27
+    },
+    {
+      "reason": "seller rule: recruitment",
+      "n": 27
+    },
+    {
+      "reason": "capacity used by higher-ranked qualifying work",
+      "n": 4
+    },
+    {
+      "reason": "not ready: no granted channel or verified destination",
+      "n": 2
+    }
+  ],
+  "verifiedByProduct": [
+    {
+      "product": "marketplace",
+      "verified": 61
+    },
+    {
+      "product": "legiit_leads",
+      "verified": 24
+    },
+    {
+      "product": "command_center",
+      "verified": 22
+    }
+  ],
+  "declinedOpportunities": 27,
+  "workload": {
+    "jobsByClass": [
+      {
+        "class": "discover",
+        "runs": 11448,
+        "provider_calls": 3599,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "tag_visits",
+        "runs": 722,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "sequence_step",
+        "runs": 722,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "inbound_poll",
+        "runs": 722,
+        "provider_calls": 1378,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "alert_deliver",
+        "runs": 722,
+        "provider_calls": 27,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "paid_monitor",
+        "runs": 722,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "model_gate",
+        "runs": 722,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "missed_window_scan",
+        "runs": 722,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "measure",
+        "runs": 248,
+        "provider_calls": 248,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "select",
+        "runs": 186,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "reconcile",
+        "runs": 155,
+        "provider_calls": 155,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "dispatch",
+        "runs": 152,
+        "provider_calls": 115,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "calibrate",
+        "runs": 125,
+        "provider_calls": 30,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "health_probe",
+        "runs": 121,
+        "provider_calls": 1034,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "visits_collect",
+        "runs": 121,
+        "provider_calls": 121,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "destination_check",
+        "runs": 121,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "produce",
+        "runs": 118,
+        "provider_calls": 0,
+        "render_seconds": "4.1"
+      },
+      {
+        "class": "contacts_sync",
+        "runs": 31,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "calendar_roll",
+        "runs": 31,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "report_daily",
+        "runs": 31,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "connection_watch",
+        "runs": 31,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "cost_collect",
+        "runs": 31,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "learn",
+        "runs": 31,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "scheduler_tune",
+        "runs": 5,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      },
+      {
+        "class": "report_weekly",
+        "runs": 5,
+        "provider_calls": 0,
+        "render_seconds": "0.0"
+      }
+    ],
+    "roleRuns": [
+      {
+        "role": "extractor",
+        "purpose": "live",
+        "runs": 193,
+        "input_tokens": "27010",
+        "output_tokens": "16310"
+      },
+      {
+        "role": "reviewer",
+        "purpose": "live",
+        "runs": 125,
+        "input_tokens": "25145",
+        "output_tokens": "1250"
+      },
+      {
+        "role": "copywriter",
+        "purpose": "live",
+        "runs": 118,
+        "input_tokens": "17854",
+        "output_tokens": "8073"
+      },
+      {
+        "role": "seller_rule_classifier",
+        "purpose": "live",
+        "runs": 118,
+        "input_tokens": "13544",
+        "output_tokens": "944"
+      },
+      {
+        "role": "strategist",
+        "purpose": "live",
+        "runs": 116,
+        "input_tokens": "27615",
+        "output_tokens": "12020"
+      },
+      {
+        "role": "reply_classifier",
+        "purpose": "live",
+        "runs": 3,
+        "input_tokens": "223",
+        "output_tokens": "151"
+      },
+      {
+        "role": "localiser",
+        "purpose": "live",
+        "runs": 2,
+        "input_tokens": "151",
+        "output_tokens": "117"
+      },
+      {
+        "role": "responder",
+        "purpose": "live",
+        "runs": 2,
+        "input_tokens": "350",
+        "output_tokens": "160"
+      },
+      {
+        "role": "designer",
+        "purpose": "live",
+        "runs": 1,
+        "input_tokens": "55",
+        "output_tokens": "40"
+      }
+    ],
+    "sendsByOperation": [
+      {
+        "operation": "x.posts.create",
+        "n": 100
+      },
+      {
+        "operation": "gmail.messages.send",
+        "n": 7
+      }
+    ]
+  }
+}

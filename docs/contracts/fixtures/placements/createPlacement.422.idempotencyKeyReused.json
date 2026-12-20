@@ -1,0 +1,43 @@
+{
+  "interface": "placements",
+  "source": "POST /placements 422",
+  "example": "idempotencyKeyReused",
+  "summary": "Same key, different body",
+  "request": {
+    "method": "POST",
+    "path": "/placements",
+    "query": {},
+    "target": "/placements",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47:placement"
+    },
+    "body": {
+      "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+      "audience": {
+        "intents": [
+          "buyers_of_services"
+        ]
+      },
+      "title": "Need links that move rankings?",
+      "body": "A different body.",
+      "ctaLabel": "Browse link building",
+      "url": "https://legiit.com/categories/seo/link-building?ov_c=wo-456",
+      "startsAt": "2026-12-20T10:00:00Z",
+      "endsAt": "2026-12-27T10:00:00Z"
+    }
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "idempotency_key_reused",
+        "message": "this key was used with another request"
+      }
+    }
+  }
+}

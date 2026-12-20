@@ -67,13 +67,33 @@ export async function startApp(extraEnv: Record<string, string> = {}): Promise<A
     const conn = (await t.su.query(`insert into ov.connections (provider, identity, status, auth_kind, products, external_user, display_name) values ('google', $1, 'connected', 'oauth2', '{youtube}', $2, $3) returning id`, [identity, `g-${identity}`, name])).rows[0].id;
     await t.su.query(`insert into ov.connection_candidates (connection_id, provider, channel, external_id, display_name) values ($1, 'youtube', 'youtube', $2, $3)`, [conn, ext, name]);
   }
-  const items = {
+  const items: Record<string, string> = {
     guest: await hold(t, "guest-reply", ["review_a", "rule_c"], { text: "Thanks for asking. Chris would be glad to join the show as a guest to talk about hiring SEO help." }, { recipients: [{ id: "c1", name: "Pat Host", address: "pat@example.test" }] }),
     refresh: await hold(t, "blog-refresh", ["review_b"], { title: "Legiit vs Fiverr for agencies", before: { title: "Legiit vs Fiverr (2024)", text: "Old intro." }, after: { title: "Legiit vs Fiverr for agencies", text: "Updated intro with verified facts." } }, { live: { assetId: "blog:legiit-vs-fiverr", stateHash: "s1", url: "https://legiit.com/blog/legiit-vs-fiverr" }, account: "acct-blog" }),
     fee: await hold(t, "fee-reply", ["review_a", "purchase"], { text: "We can go ahead with the $500 placement fee.", financial: { amountMinor: 50_000, currency: "USD" } }, { recipients: [{ id: "c2", name: "Sam Editor" }] }),
   };
   // One job that ran out of attempts, for the dead-letter list (no scheduler runs here, so a replay only queues it).
   await t.su.query(`insert into ov.jobs (key, class, payload, state, due_at, attempts, last_error) values ('produce:browser-dead', 'produce', '{"workOrderId": "wo-browser"}', 'dead', now(), 5, 'model call timed out')`);
+  // One blog article for its CMS export, whose work carries an angle a spreadsheet would run as a formula, and its
+  // scheduled post, for the activity export.
+  const gate = (await t.su.query(`insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome) values ('work_order', 'work_order', 'fixture', 'h', 'seller-rule/1', true, 'pass') returning id`)).rows[0].id;
+  const article = (
+    await t.su.query(
+      `insert into ov.work_orders (family, channel, kind, audience, evidence, angle, destination_url, measurement, role, next_decision_at, state, work_order_gate_id)
+       values ('06-editorial', 'blog', 'original', '{}', '{}', $1, 'https://legiit.com/categories/seo', '{}', 'copywriter', now(), 'producing', $2) returning id`,
+      ['=HYPERLINK("https://evil.test","hire an SEO freelancer")', gate],
+    )
+  ).rows[0].id;
+  const articleAsset = (await t.su.query(`insert into ov.assets (work_order_id, kind, channel) values ($1, 'article', 'blog') returning id`, [article])).rows[0].id;
+  await t.su.query(`insert into ov.facts (key, value, status, sources, verified_at) values ('browser_orders_total', '"over one million orders since 2018"', 'verified', '[{"url": "https://legiit.com/about", "readAt": "2026-12-19"}]', now()) on conflict (key) do nothing`);
+  const articleVersion = (
+    await t.su.query(`insert into ov.asset_versions (asset_id, version, content, content_hash, quality_passed, claims) values ($1, 1, $2, 'h-article', true, '{browser_orders_total}') returning id`, [
+      articleAsset,
+      { title: "How to hire an SEO freelancer", text: "Start at https://legiit.com/categories/seo. Over one million orders since 2018.", altText: "A hiring checklist", hashtags: ["seo"] },
+    ])
+  ).rows[0].id;
+  await t.su.query(`insert into ov.actions (action_key, channel, operation, account_id, kind, content_hash, state, wake_at, work_order_id) values ('k-article', 'blog', 'blog.posts.create', 'acct-blog', 'original', 'h-article', 'scheduled', $1, $2)`, [new Date(NOW.getTime() + 3600_000), article]);
+  Object.assign(items, { article, articleVersion });
   const port = await freePort();
   const env: NodeJS.ProcessEnv = {
     ...process.env,

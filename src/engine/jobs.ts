@@ -33,13 +33,20 @@ export async function enqueue(c: pg.PoolClient, j: { key: string; class: string;
   return (r.rowCount ?? 0) > 0;
 }
 
-const PAUSED = `exists (select 1 from ov.pause_controls p where p.paused and (
+/** The marker a stop of spend carries on its jobs (dispatch, verification, the monitor run after it): no pause holds it (D-036). */
+export function stopMark(a: { kind?: string | null; spend_effect?: string | null }): { stop?: true } {
+  return (a.kind === "paid_pause" || a.kind === "paid_reduce") && a.spend_effect === "reduce_or_stop" ? { stop: true } : {};
+}
+
+// A pause holds work, never a stop: a job marked as stopping spend on a managed campaign (the dispatch of a pause or
+// reduction, the monitor run a revocation queues) runs while its scope is paused (D-036).
+const PAUSED = `(not coalesce((j.payload->>'stop')::boolean, false) and exists (select 1 from ov.pause_controls p where p.paused and (
   (p.scope_kind = 'org') or
   (p.scope_kind = 'channel' and p.scope_id = j.payload->>'channel') or
   (p.scope_kind = 'account' and p.scope_id = j.payload->>'accountId') or
   (p.scope_kind = 'family' and p.scope_id = j.payload->>'family') or
   (p.scope_kind = 'campaign' and p.scope_id = j.payload->>'campaignId') or
-  (p.scope_kind = 'spend_category' and p.scope_id = j.payload->>'spendCategory'))) or exists (
+  (p.scope_kind = 'spend_category' and p.scope_id = j.payload->>'spendCategory')))) or exists (
   select 1 from ov.job_class_isolation i where i.job_class = j.class and i.released_at is null)`;
 
 /**
@@ -85,10 +92,10 @@ export async function reap(c: pg.PoolClient, now: Date): Promise<number> {
   const orphans = await c.query(
     `update ov.actions a set state = 'uncertain', state_reason = 'dispatch job ended without an outcome'
       where a.state = 'dispatching' and not exists (select 1 from ov.jobs j where j.key = a.job_key and j.state in ('queued', 'running'))
-      returning a.id, a.channel, a.account_id, a.attempts`,
+      returning a.id, a.channel, a.account_id, a.attempts, a.kind, a.spend_effect`,
   );
   for (const o of orphans.rows) {
-    await enqueue(c, { key: `reconcile:${o.id}:${o.attempts}`, class: "reconcile", payload: { actionId: o.id, channel: o.channel, accountId: o.account_id }, dueAt: now, fairnessKey: `reconcile:${o.channel}` });
+    await enqueue(c, { key: `reconcile:${o.id}:${o.attempts}`, class: "reconcile", payload: { actionId: o.id, channel: o.channel, accountId: o.account_id, ...stopMark(o) }, dueAt: now, fairnessKey: `reconcile:${o.channel}` });
   }
   return (r.rowCount ?? 0) + (orphans.rowCount ?? 0);
 }

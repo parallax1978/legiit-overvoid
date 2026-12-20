@@ -7,7 +7,7 @@ import { afterPaidVerified } from "./pipeline/paid";
 import type { Handler } from "./runner";
 import { envClass } from "./deps";
 import { one } from "../db/pool";
-import { enqueue } from "./jobs";
+import { enqueue, stopMark } from "./jobs";
 import { loadChoices, num, numOrNull } from "./choices";
 import type { ActionRow } from "./action-model";
 import { linkFree, recordAwareness } from "../measurement/awareness";
@@ -45,7 +45,7 @@ export const reconcileHandler: Handler = async (ctx) => {
         return { kind: "done" as const, result: { unverified: why } };
       }
       await c.query(`insert into ov.receipts (action_id, kind, evidence, evidence_class) values ($1, 'reconcile_probe', $2, $3)`, [a.id, { why, probe: probeNo }, a.evidence_class]);
-      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}:p${probeNo + 1}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id, probe: probeNo + 1 }, dueAt: new Date(now.getTime() + Math.max(1, probeMin) * 60_000 * (probeNo + 1)), fairnessKey: `reconcile:${a.channel}` });
+      await enqueue(c, { key: `reconcile:${a.id}:${a.attempts}:p${probeNo + 1}`, class: "reconcile", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id, probe: probeNo + 1, ...stopMark(a) }, dueAt: new Date(now.getTime() + Math.max(1, probeMin) * 60_000 * (probeNo + 1)), fairnessKey: `reconcile:${a.channel}` });
       return { kind: "done" as const, result: { probeAgain: why } };
     };
     switch (r.state) {

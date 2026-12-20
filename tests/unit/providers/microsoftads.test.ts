@@ -374,4 +374,18 @@ describe("Microsoft Advertising bulk file", () => {
     expect(all).toMatch(/BroadMatch/);
     expect(all).toMatch(/endDate/);
   });
+
+  it("refuses copy that a spreadsheet would run as a formula instead of writing it into the file", () => {
+    const p = proposal();
+    p.headlines = ["=HYPERLINK(\"https://x.test\")", "Vetted SEO Services", "+1 SEO help"];
+    p.keywords = [{ text: "@seo", matchType: "Exact" }];
+    const r = bulkFile(p);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.defects.filter((x) => /reads as a formula/.test(x))).toEqual([
+      'headline starts with a character a spreadsheet reads as a formula (= + - @): "=HYPERLINK("https://x.test")"',
+      'headline starts with a character a spreadsheet reads as a formula (= + - @): "+1 SEO help"',
+      'keyword starts with a character a spreadsheet reads as a formula (= + - @): "@seo"',
+    ]);
+  });
 });

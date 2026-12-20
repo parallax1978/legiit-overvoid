@@ -1,0 +1,45 @@
+{
+  "interface": "catalog",
+  "source": "GET /services 200",
+  "example": "lastPage",
+  "summary": "Last page of the pass: nextCursor is null; the next pass starts from serverTime",
+  "request": {
+    "method": "GET",
+    "path": "/services",
+    "query": {
+      "cursor": "eyJ1IjoiMjAyNi0xMi0xOFQxNTowNDowNS4wMDBaIiwiaSI6InN2Yy0xMDQyIn0"
+    },
+    "target": "/services?cursor=eyJ1IjoiMjAyNi0xMi0xOFQxNTowNDowNS4wMDBaIiwiaSI6InN2Yy0xMDQyIn0",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "services": [
+        {
+          "id": "svc-1043",
+          "url": "https://legiit.com/writer/blog-article-writing",
+          "title": "Blog article writing",
+          "category": null,
+          "active": true,
+          "updatedAt": "2026-12-18T16:00:00.000Z",
+          "seller": {
+            "id": "usr-78",
+            "username": "writer",
+            "verifiedSeller": true,
+            "refCode": null,
+            "contact": null,
+            "audiences": []
+          }
+        }
+      ],
+      "nextCursor": null,
+      "serverTime": "2026-12-19T12:00:01.000Z"
+    }
+  }
+}

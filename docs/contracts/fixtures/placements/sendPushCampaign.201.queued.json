@@ -1,0 +1,39 @@
+{
+  "interface": "placements",
+  "source": "POST /push/campaigns 201",
+  "example": "queued",
+  "summary": "Queued",
+  "request": {
+    "method": "POST",
+    "path": "/push/campaigns",
+    "query": {},
+    "target": "/push/campaigns",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2:push"
+    },
+    "body": {
+      "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+      "segmentId": "seg_buyers_web",
+      "title": "Hire a technical SEO auditor",
+      "body": "Fixed-price audits from vetted sellers, delivered in days.",
+      "url": "https://legiit.com/categories/seo?ov_c=wo-123"
+    }
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "campaign": {
+        "id": "pc_901",
+        "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+        "segmentId": "seg_buyers_web",
+        "status": "queued",
+        "createdAt": "2026-12-20T10:00:00Z"
+      }
+    }
+  }
+}

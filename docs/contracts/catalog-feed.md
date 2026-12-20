@@ -170,3 +170,43 @@ exactly `true` is never treated as verified.
 The Legiit emulator serves this contract for Overvoid's tests: `packages/emulators/src/legiit.ts` (host
 `catalog.emulator.local`; maximum page size `CATALOG_MAX_PAGE_SIZE` = 2 so tests exercise paging). The contract tests
 are in `tests/unit/providers/catalog.test.ts`, and the connector is `src/providers/catalog/adapter.ts`.
+
+## Machine-readable contract
+
+The same contract, for Legiit's developers to build and test against:
+
+- OpenAPI 3.1: `docs/contracts/openapi/catalog-feed.openapi.json` (every path `x-status: proposed`; this prose stays
+  the source of truth, and the document is generated from `scripts/contracts/openapi/catalog.ts`).
+- Fixtures: `docs/contracts/fixtures/catalog/`, one file per example exchange (request, then the expected status,
+  headers and body), including every error above.
+- Checker: `docs/contracts/tools/overvoid-contract-check.mjs`, one file that runs with Node 18 or later and nothing
+  else. It sends only `GET` requests, reads the token from `OV_CONTRACT_TOKEN` and never prints it:
+
+```
+OV_CONTRACT_TOKEN=<token> node docs/contracts/tools/overvoid-contract-check.mjs --interface catalog --base https://legiit.com/api/overvoid/catalog/v1
+```
+
+Expected output against a conforming implementation (from a run against Overvoid's emulator; the number of pages and
+records depends on the catalog, and `--pages N` follows more pages of the first pass, default 3):
+
+```
+Overvoid contract check: catalog at https://legiit.com/api/overvoid/catalog/v1 (docs/contracts/openapi/catalog-feed.openapi.json; read-only: GET requests only)
+PASS  GET /programme  401: refused without a token, with the Bearer challenge for realm legiit-catalog
+PASS  GET /programme  200: programme terms match the Programme schema
+PASS  GET /services  200: page 1 of the pass, 2 record(s), ordered by updatedAt; nextCursor given
+PASS  GET /services?cursor=eyJ1IjoiMjAy…  200: page 2 of the pass, 1 record(s), ordered by updatedAt; nextCursor null: the pass is complete
+PASS  GET /services?updatedSince=2026-12-20T10%3A00%3A00.000Z  200: incremental read: every record's updatedAt is strictly later than 2026-12-20T10:00:00.000Z
+PASS  GET /services?limit=1  200: limit=1 gives at most one record
+PASS  GET /services?limit=0  400: limit=0 is invalid_request
+PASS  GET /services?updatedSince=not-a-time  400: a malformed updatedSince is invalid_request
+PASS  GET /services?cursor=overvoid-con…  400: an unknown cursor is invalid_cursor
+PASS  GET /overvoid-contract-check-missing  404: an unknown route is not_found
+OK: 10 checks, 10 passed, 0 failed
+```
+
+A failing check prints `FAIL` with the reasons (for example `body (body) must have required property 'serverTime'`).
+Exit code: 0 when every check passes, 1 when any fails, 2 on a usage error (such as a missing token). In Overvoid's
+repository: `pnpm contract:check --interface catalog --base <url>` runs the same checker from source,
+`pnpm contracts:build --check` and `pnpm contract:bundle --check` confirm the generated files are current, and
+`pnpm vitest run --project unit tests/unit/contracts` proves the examples, the emulator and the connector agree with
+the OpenAPI document.

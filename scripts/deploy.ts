@@ -14,18 +14,24 @@
  *   VERCEL_TOKEN             a token for the authorized Vercel account
  *   CRON_SECRET, OV_RECOVERY_TOKEN   optional: otherwise kept in (or generated once into) the database vault
  *   OV_ALERT_URL             the alert destination Chris chose (optional; pending until set)
+ *   OV_OWNER_EMAIL           the owner's sign-in address, recorded once as the dashboard's owner (never changed later)
  *   OV_MODEL_CANDIDATES      model ids for the private gate (optional; see pnpm eval:gate)
- *   Other OV_* settings and AI_GATEWAY_API_KEY, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY are forwarded to the host as set.
+ *
+ * Provider rates come from config/cost-rates.json (each with its source and date) and are installed as cost.rates.
+ *
+ *   Other OV_* settings and AI_GATEWAY_API_KEY, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY (the media
+ *                            store) are forwarded to the host as set; an empty value counts as unset.
  */
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { redact } from "../src/core/redact";
 import { deploy, parseAuthorizedTarget } from "../src/deploy/deploy";
 import { VercelHost } from "../src/deploy/vercel";
 import type { DeployEnv } from "../src/deploy/types";
 
-const DEPLOY_ONLY = new Set(["OV_AUTHORIZED_TARGET", "OV_DEPLOY_DATABASE_URL", "OV_MODEL_CANDIDATES", "OV_DATABASE_URL", "CRON_SECRET", "OV_RECOVERY_TOKEN", "OV_ALERT_URL"]);
-const FORWARDED = new Set(["AI_GATEWAY_API_KEY", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY"]);
+const DEPLOY_ONLY = new Set(["OV_AUTHORIZED_TARGET", "OV_DEPLOY_DATABASE_URL", "OV_MODEL_CANDIDATES", "OV_DATABASE_URL", "CRON_SECRET", "OV_RECOVERY_TOKEN", "OV_ALERT_URL", "OV_OWNER_EMAIL"]);
+const FORWARDED = new Set(["AI_GATEWAY_API_KEY", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY"]);
 
 function envArg(argv: string[]): DeployEnv {
   const i = argv.indexOf("--env");
@@ -54,12 +60,14 @@ async function main(): Promise<number> {
     return 2;
   }
   const runtimeEnv: Record<string, string> = {};
-  for (const [k, v] of Object.entries(e)) if (v !== undefined && !DEPLOY_ONLY.has(k) && (k.startsWith("OV_") || FORWARDED.has(k))) runtimeEnv[k] = v;
+  // An empty value is unset (a CI runner passes every named secret, set or not), so it is never installed on the host.
+  for (const [k, v] of Object.entries(e)) if (v !== undefined && v !== "" && !DEPLOY_ONLY.has(k) && (k.startsWith("OV_") || FORWARDED.has(k))) runtimeEnv[k] = v;
   const host = new VercelHost({ token: e.VERCEL_TOKEN!, projectId: authorized!.project.id, accountId: authorized!.project.accountId, root });
   const report = await deploy(
     {
       env, authorized, adminDatabaseUrl: e.OV_DEPLOY_DATABASE_URL!, runtimeDatabaseUrl: e.OV_DATABASE_URL!, runtimeEnv,
-      cronSecret: e.CRON_SECRET || null, recoveryToken: e.OV_RECOVERY_TOKEN || null, alertUrl: e.OV_ALERT_URL || null, modelCandidates: e.OV_MODEL_CANDIDATES || null,
+      cronSecret: e.CRON_SECRET || null, recoveryToken: e.OV_RECOVERY_TOKEN || null, alertUrl: e.OV_ALERT_URL || null, ownerEmail: e.OV_OWNER_EMAIL || null, modelCandidates: e.OV_MODEL_CANDIDATES || null,
+      costRates: JSON.parse(readFileSync(path.join(root, "config", "cost-rates.json"), "utf8")) as unknown,
       revision: revision(root),
     },
     { host, now: () => new Date(), fetch, log: (l) => console.log(redact(l)) },

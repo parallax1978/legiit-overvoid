@@ -14,6 +14,10 @@
  * - After a verified launch the campaign is registered as managed. The monitor reads spend and results and may only
  *   pause (never move spend elsewhere; refused on shared budgets and portfolio bidding). A pause is final until a
  *   fresh approval: restarts, increases, extensions and reallocation need a new proposal.
+ * - A purchase approval can be revoked from the dashboard by anyone with purchase authority. The revocation is that
+ *   person's own reject decision on the exact purchase scope, so a launch not yet sent is declined at dispatch or at
+ *   retry (the latest decision wins), and a campaign already running is paused by the monitor and shown as pausing
+ *   until the platform confirms the pause.
  * - Declined or unanswered proposals stay inactive and are never requested again. Duplicates are merged. The open
  *   list is sized by the `paid.max_open_proposals` operating choice.
  * - Provider billing, plans and credits are outside Overvoid: nothing here can propose or approve them.
@@ -25,7 +29,7 @@ import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull } from "../choices";
 import { createAction } from "../outbox";
-import { enqueue } from "../jobs";
+import { enqueue, stopMark } from "../jobs";
 import { openException, resolveException } from "../exceptions";
 import { canonicalJson } from "../../core/canonical";
 import { enforcedCap, isSafeReduction } from "../../core/money";
@@ -395,11 +399,12 @@ export const paidMonitorHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
   const env = envClass(deps);
-  const summary = { registered: 0, stopped: 0, ended: 0, read: 0, pauses: 0, lapsed: 0, states: 0, waits: [] as string[] };
+  const summary = { registered: 0, stopped: 0, ended: 0, read: 0, pauses: 0, revoked: 0, lapsed: 0, states: 0, waits: [] as string[] };
 
   await ctx.tx("ov_app", async (c) => {
     summary.registered = await registerLaunches(c, now);
     summary.stopped = await recordPauses(c, now);
+    summary.revoked = await stopRevoked(c, deps, now);
     const s = await syncProposalStates(c, now, await loadChoices(c), env);
     summary.states = s.changed;
     summary.lapsed = s.lapsed;
@@ -473,6 +478,27 @@ async function registerLaunches(c: pg.PoolClient, now: Date): Promise<number> {
   return rows.length;
 }
 
+/**
+ * Whether a launch's purchase approval has been revoked: the latest decision on its entry that names the purchase is
+ * a reject (at the same instant, the reject counts as the later, as in the policy engine). Only ov_web records
+ * decisions, each by the signed-in person, and a reject that comes before any approval declines the launch before it
+ * is sent, so for a launch that went out this is always a revocation.
+ */
+export const REVOKED_SQL = (action: string) =>
+  `coalesce((select d.verdict = 'reject' from ov.approval_decisions d where d.decision_item_id = ${action}.decision_item_id and d.covers @> '[{"kind": "purchase"}]'::jsonb order by d.decided_at desc, d.verdict = 'reject' desc limit 1), false)`;
+
+/** A running campaign whose purchase approval was revoked is paused at the provider; the pause is verified like any other. */
+async function stopRevoked(c: pg.PoolClient, deps: Pick<Deps, "providers">, now: Date): Promise<number> {
+  const rows = await all(
+    c,
+    `select mc.* from ov.managed_campaigns mc join ov.actions a on a.id = mc.launch_action_id
+      where mc.state = 'active' and mc.stop_action_id is null and ${REVOKED_SQL("a")}`,
+  );
+  let n = 0;
+  for (const m of rows) if (await pauseCampaign(c, deps, m, "purchase approval revoked", now)) n++;
+  return n;
+}
+
 /** A verified pause is final until a fresh approval: the campaign is recorded as paused by the system. */
 async function recordPauses(c: pg.PoolClient, now: Date): Promise<number> {
   const r = await c.query(
@@ -508,7 +534,7 @@ async function syncProposalStates(c: pg.PoolClient, now: Date, choices: Choices,
         next = "waiting";
         break;
       case "declined":
-        [next, why] = ["declined", "rejected by the approver"];
+        [next, why] = ["declined", r.state === "approved" ? "approval revoked before launch" : "rejected by the approver"];
         break;
       case "expired":
         [next, why] = ["lapsed", "no decision before it expired; not requested again"];
@@ -617,9 +643,10 @@ export async function pauseCampaign(c: pg.PoolClient, deps: Pick<Deps, "provider
 }
 
 /** After a verified launch or pause, the monitor runs at once (reconcile calls this). */
-export async function afterPaidVerified(c: pg.PoolClient, a: { id: string; kind: string }, now: Date): Promise<void> {
+export async function afterPaidVerified(c: pg.PoolClient, a: { id: string; kind: string; spend_effect?: string | null }, now: Date): Promise<void> {
   if (a.kind !== "paid_launch" && a.kind !== "paid_pause" && a.kind !== "paid_reduce") return;
-  await enqueue(c, { key: `paid_monitor:after:${a.id}`, class: "paid_monitor", payload: { after: a.id }, dueAt: now, fairnessKey: "paid_monitor" });
+  // After a verified stop the monitor records it even while a pause is in force (D-036).
+  await enqueue(c, { key: `paid_monitor:after:${a.id}`, class: "paid_monitor", payload: { after: a.id, ...stopMark(a) }, dueAt: now, fairnessKey: "paid_monitor" });
 }
 
 /**

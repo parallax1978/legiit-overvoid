@@ -1,0 +1,45 @@
+{
+  "interface": "placements",
+  "source": "GET /placements 200",
+  "example": "found",
+  "summary": "Found by externalRef",
+  "request": {
+    "method": "GET",
+    "path": "/placements",
+    "query": {
+      "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47"
+    },
+    "target": "/placements?externalRef=ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "placements": [
+        {
+          "id": "pl_55",
+          "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+          "status": "live",
+          "surfaces": [
+            {
+              "page": "https://legiit.com/categories/seo",
+              "slot": "category_sidebar"
+            }
+          ],
+          "startsAt": "2026-12-20T10:00:00Z",
+          "endsAt": "2026-12-27T10:00:00Z",
+          "stats": {
+            "impressions": 5120,
+            "clicks": 61,
+            "reportedAt": "2026-12-20T16:00:00Z"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -192,3 +192,47 @@ long as asked.
   before-and-after change (review B). The approved revision is sent as `If-Match`; if the live post changed since,
   nothing is written and the change goes back for review.
 - **Lost response**: look the post up by `externalRef` (new posts) or by id (changes) and compare; never resend.
+
+## Machine-readable contract
+
+The same contract, for Legiit's developers to build and test against:
+
+- OpenAPI 3.1: `docs/contracts/openapi/blog-api.openapi.json` (every path `x-status: proposed`; this prose stays the
+  source of truth, and the document is generated from `scripts/contracts/openapi/blog.ts`).
+- Fixtures: `docs/contracts/fixtures/blog/`, one file per example exchange (request, then the expected status,
+  headers and body), including every error above.
+- Checker: `docs/contracts/tools/overvoid-contract-check.mjs`, one file that runs with Node 18 or later and nothing
+  else. It is read-only: it sends only `GET` requests (it never creates, publishes, changes or rolls back a post), so
+  a token with `blog.posts:read` is enough. It reads the token from `OV_CONTRACT_TOKEN` and never prints it. Add
+  `--post-url <public URL>` or `--post-id <id>` to also check an existing post, its `ETag`, its revisions and its
+  lookups; the writes are covered by the fixtures and by Overvoid's tests against its emulator.
+
+```
+OV_CONTRACT_TOKEN=<token> node docs/contracts/tools/overvoid-contract-check.mjs --interface blog --base https://legiit.com/api/overvoid/blog/v1 [--post-url https://legiit.com/blog/<slug>]
+```
+
+Expected output against a conforming implementation (from a run against Overvoid's emulator with `--post-url`):
+
+```
+Overvoid contract check: blog at https://legiit.com/api/overvoid/blog/v1 (docs/contracts/openapi/blog-api.openapi.json; read-only: GET requests only)
+PASS  GET /posts?externalRef=ov-0000000000000000000000000000000000000000  401: refused without a token, with the Bearer challenge for realm legiit-blog
+PASS  GET /posts?externalRef=ov-0000000000000000000000000000000000000000  200: lookup by an unknown externalRef finds no post
+PASS  GET /posts?url=https%3A%2F%2Flegiit.com%2Fblog%2Fovervoid-contract-check-missing  200: lookup by an unknown URL finds no post
+PASS  GET /posts  400: a lookup without externalRef or url is invalid_request
+PASS  GET /posts/overvoid-contract-check-missing  404: an unknown post is not_found
+PASS  GET /posts/overvoid-contract-check-missing/revisions  404: revisions of an unknown post are not_found
+PASS  GET /posts?url=https%3A%2F%2Flegiit.com%2Fblog%2Fhow-to-brief-an-seo-freelancer  200: lookup by the given public URL finds the post
+PASS  GET /posts/1000  200: the post matches the schema, ETag equals its revision
+PASS  GET /posts/1000/revisions  200: revisions newest first, the newest is the current revision
+PASS  GET /posts?url=https%3A%2F%2Flegiit.com%2Fblog%2Fhow-to-brief-an-seo-freelancer  200: lookup by the post's public URL finds it
+PASS  GET /posts?url=https%3A%2F%2Flegiit.com%2Fblog%2Fhow-to-brief-an-seo-freelancer%2F%3Futm_source%3Dcontract-check%23top  200: the URL lookup ignores a trailing slash, a query string and a fragment
+OK: 11 checks, 11 passed, 0 failed
+```
+
+Without `--post-url` or `--post-id` the post checks are reported as `PASS  GET /posts/{id}  skipped: ...`. A post
+created through the API also gets `lookup by the post's externalRef finds it`. A failing check prints `FAIL` with the
+reasons (for example `ETag is "rev-0", expected "rev-7"`). Exit code: 0 when every check passes, 1 when any fails, 2
+on a usage error. In Overvoid's repository: `pnpm contract:check --interface blog --base <url>` runs the same
+checker from source, `pnpm contracts:build --check` and `pnpm contract:bundle --check` confirm the generated files
+are current, and `pnpm vitest run --project unit tests/unit/contracts` proves the examples, the emulator and the
+connector agree with the OpenAPI document.

@@ -1,0 +1,28 @@
+{
+  "interface": "blog",
+  "source": "#/components/responses/Unauthorized",
+  "example": "default",
+  "summary": "No token",
+  "request": {
+    "method": "GET",
+    "path": "/posts",
+    "query": {
+      "externalRef": "ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2"
+    },
+    "target": "/posts?externalRef=ov-3f2a9c41d7e85b06a1c3f9e2d4b7a8c5e1f0d3b2",
+    "headers": {}
+  },
+  "response": {
+    "status": 401,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "WWW-Authenticate": "Bearer realm=\"legiit-blog\""
+    },
+    "body": {
+      "error": {
+        "code": "unauthorized",
+        "message": "missing, invalid or expired token"
+      }
+    }
+  }
+}

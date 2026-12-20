@@ -103,6 +103,18 @@ export async function paidValuesAction(form: FormData) {
   });
 }
 
+export async function revokePurchaseAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const r = await w.revokePurchase(db, s, str(form, "launchActionId"), str(form, "note") || undefined, now);
+    return {
+      notice: r.running
+        ? "Approval revoked. The campaign is being paused at the platform and shows as pausing until the platform confirms it."
+        : "Approval revoked. This launch will not be sent.",
+      anchor: "costs",
+    };
+  });
+}
+
 export async function instructionAction(form: FormData) {
   return run(form, async ({ db, s }) => {
     const id = str(form, "id");

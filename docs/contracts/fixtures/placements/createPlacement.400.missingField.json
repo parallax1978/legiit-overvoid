@@ -1,0 +1,42 @@
+{
+  "interface": "placements",
+  "source": "POST /placements 400",
+  "example": "missingField",
+  "summary": "No endsAt",
+  "request": {
+    "method": "POST",
+    "path": "/placements",
+    "query": {},
+    "target": "/placements",
+    "headers": {
+      "Authorization": "Bearer <token>",
+      "Content-Type": "application/json; charset=utf-8",
+      "Idempotency-Key": "k-missing-end"
+    },
+    "body": {
+      "externalRef": "ov-77c1e4b9a20d6f835c1e7a94b3d2f6081c5a9e47",
+      "audience": {
+        "intents": [
+          "buyers_of_services"
+        ]
+      },
+      "title": "Need links that move rankings?",
+      "body": "Compare vetted link-building services with fixed prices.",
+      "ctaLabel": "Browse link building",
+      "url": "https://legiit.com/categories/seo/link-building?ov_c=wo-456",
+      "startsAt": "2026-12-20T10:00:00Z"
+    }
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "error": {
+        "code": "invalid_request",
+        "message": "endsAt is required"
+      }
+    }
+  }
+}

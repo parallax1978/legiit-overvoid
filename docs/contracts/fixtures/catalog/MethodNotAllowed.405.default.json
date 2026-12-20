@@ -1,0 +1,28 @@
+{
+  "interface": "catalog",
+  "source": "#/components/responses/MethodNotAllowed",
+  "example": "default",
+  "summary": "A write to the read-only feed",
+  "request": {
+    "method": "POST",
+    "path": "/services",
+    "query": {},
+    "target": "/services",
+    "headers": {
+      "Authorization": "Bearer <token>"
+    }
+  },
+  "response": {
+    "status": 405,
+    "headers": {
+      "Content-Type": "application/json; charset=utf-8",
+      "Allow": "GET"
+    },
+    "body": {
+      "error": {
+        "code": "method_not_allowed",
+        "message": "the catalog feed is read-only"
+      }
+    }
+  }
+}
