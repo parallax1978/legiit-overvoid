@@ -19,7 +19,7 @@ import { loadChoices, num, numOrNull } from "./choices";
 import { enqueue, stopMark } from "./jobs";
 import { nextStep } from "../core/recovery";
 import { redact } from "../core/redact";
-import { requireChoice, NoOperatingChoice } from "../core/operating-choices";
+import { requireChoice, NoOperatingChoice, type ChoiceKey } from "../core/operating-choices";
 import { openException } from "./exceptions";
 import { excludedBrandHits, exclusionHits, parseExclusions } from "../core/policy/exclusions";
 import { BULK_EMAIL_KINDS } from "./pipeline/contacts-sync";
@@ -27,6 +27,11 @@ import { offerDefects } from "../families/claims";
 import { RENDER_OPERATION, renderDestinations } from "./pipeline/ops";
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up", "newsletter", "return_campaign"]);
+/** Kinds of new work an opportunity's window applies to at send time (follow-ups are timed by their sequence). */
+const WINDOWED_KINDS = new Set(["original", "newsletter", "return_campaign", "cold_outreach"]);
+const DAY_MS = 24 * 3600_000;
+/** Unsent states that will never go: work in them neither counts toward a catch-up nor is caught up. */
+const NOT_GOING = ["voided", "retired", "declined", "skipped", "expired", "failed"];
 
 export const dispatchHandler: Handler = async (ctx) => {
   const { deps } = ctx;
@@ -65,6 +70,13 @@ export const dispatchHandler: Handler = async (ctx) => {
     if (ctx.job.payload.seq !== undefined && Number(ctx.job.payload.seq) !== a.dispatch_seq) return { stop: "stale dispatch job" as const };
     if (a.wake_at && new Date(a.wake_at).getTime() > now.getTime()) return { stop: "not yet due" as const };
     await c.query(`update ov.actions set dispatch_seq = dispatch_seq + 1 where id = $1`, [a.id]);
+    // Work whose window closed while it waited (an outage, a deferral, a retry) is never sent late: it is retired with
+    // its reason. Nothing that waits or waited for a person is touched here (review expiry handles those).
+    const closed = await windowClosed(c, a, now);
+    if (closed) {
+      await c.query(`update ov.actions set state = 'retired', state_reason = $2 where id = $1`, [a.id, closed]);
+      return { stop: "window closed" as const };
+    }
     // A coupon that expired after this copy was written is removed before sending: the action is voided and its work
     // order written again (writers never receive an expired coupon, and the offer check repairs one stated anyway).
     const expired = await expiredOffersIn(c, a, now);
@@ -245,7 +257,9 @@ type Phase1 = { stop: string } | { action: ActionRow };
 
 const satisfiedIn = (p: PolicyResult): ReadonlySet<RequirementKind> => new Set(p.requirements.filter((r) => r.state === "satisfied").map((r) => r.kind));
 
-async function applyVerdict(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, p: PolicyResult, gate: GateResult | null, rate: { ok: true } | { ok: false; until: Date; why: string }, choices: Awaited<ReturnType<typeof loadChoices>>): Promise<Phase1> {
+type Rate = { ok: true } | { ok: false; until: Date; why: string } | { ok: false; retire: string };
+
+async function applyVerdict(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, p: PolicyResult, gate: GateResult | null, rate: Rate, choices: Awaited<ReturnType<typeof loadChoices>>): Promise<Phase1> {
   const now = ctx.now;
   const env = envClass(ctx.deps);
   const reason = (xs: { code: string; detail: string }[]) => xs.map((x) => `${x.code}: ${x.detail}`).join("; ").slice(0, 1000);
@@ -276,6 +290,10 @@ async function applyVerdict(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, p: Poli
       return { stop: "held" };
     }
     case "allow": {
+      if (!rate.ok && "retire" in rate) {
+        await c.query(`update ov.actions set state = 'retired', state_reason = $2 where id = $1`, [a.id, rate.retire]);
+        return { stop: "caught up" };
+      }
       if (!rate.ok) {
         await c.query(`update ov.actions set state = 'deferred', wake_at = $2, state_reason = $3 where id = $1`, [a.id, rate.until, rate.why]);
         return { stop: "rate" };
@@ -318,8 +336,98 @@ async function requestReview(c: pg.PoolClient, a: ActionRow, kinds: RequirementK
   if (unsatisfied.length) await c.query(`update ov.action_requirements set state = 'open', decision_id = null, updated_at = $3 where action_id = $1 and kind = any($2::text[]) and state <> 'open'`, [a.id, unsatisfied, now]);
 }
 
+/**
+ * The recorded daily ceiling a kind of new work counts against on its own account (OD-02: a ceiling, never a target).
+ * The same records selection reads (select.ts capacityOf). Null where the kind has none or none is recorded; the
+ * policy check refuses work whose required choice is missing (produce.ts requiredChoicesFor).
+ */
+function dailyCeiling(a: ActionRow, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): { key: ChoiceKey; ceiling: number } | null {
+  if (!a.account_id) return null;
+  const key: ChoiceKey | null = a.kind === "original" ? "posting.max_per_day" : a.kind === "cold_outreach" ? "outreach.max_new_per_day" : null;
+  if (!key) return null;
+  const ceiling = numOrNull(choices, key, key === "posting.max_per_day" ? [`account:${a.account_id}`, `channel:${a.channel}`] : [`account:${a.account_id}`], now, env);
+  return ceiling === null ? null : { key, ceiling };
+}
+
+/**
+ * The window an action was made for, when it closed before the action could be sent: the work order's own closing
+ * time (an event milestone), or the opportunity's deadline for work planned to go before it. Work planned from the
+ * start for after its opportunity's deadline keeps the time production gave it. Never for work that waits or waited
+ * for a person.
+ */
+async function windowClosed(c: pg.PoolClient, a: ActionRow, now: Date): Promise<string | null> {
+  if (a.decision_item_id || !a.work_order_id || !WINDOWED_KINDS.has(a.kind)) return null;
+  const w = await one(c, `select w.meta->>'closesAt' as closes, o.deadline from ov.work_orders w left join ov.opportunities o on o.id = w.opportunity_id where w.id = $1`, [a.work_order_id]);
+  if (!w) return null;
+  const closes = w.closes ? new Date(w.closes) : null;
+  if (closes && !Number.isNaN(closes.getTime()) && closes <= now) return `its window closed at ${closes.toISOString()} before it could be sent; it is not sent late`;
+  const planned = plannedAt(a);
+  const deadline = w.deadline ? new Date(w.deadline) : null;
+  if (deadline && deadline <= now && planned < deadline) return `delayed past its opportunity's window (closed ${deadline.toISOString()}, planned for ${planned.toISOString()}); it is not sent late`;
+  return null;
+}
+
+/** When production planned the action to go (its recorded send time; the time it was made where none is recorded). */
+function plannedAt(a: ActionRow): Date {
+  const t = typeof a.payload?.sendAt === "string" ? new Date(a.payload.sendAt) : null;
+  return t && !Number.isNaN(t.getTime()) ? t : new Date(a.created_at ?? 0);
+}
+
+/**
+ * Catch-up after an outage (catchup.max_items_after_outage, recorded in days of the account's daily ceiling). Work that
+ * missed a whole ceiling period (a day past its planned time) is delayed work, and delayed work of one kind on one
+ * account goes freshest first: it is retired once at least that many days' worth of the account's work planned after
+ * it is still waiting, or has gone since it became a day late, so a backlog never pushes stale items ahead of fresh
+ * work in the days after reconnection. Work in flight counts as gone, so the outcome does not depend on the order the
+ * dispatches run in. A wait for the next slot or a retry within the day is not an outage and is never caught up.
+ * Without a record nothing is retired for its age alone: the daily ceiling (rechecked below) and each item's own window
+ * still bound what goes. Nothing that waits or waited for a person is retired or counted.
+ */
+async function caughtUp(c: pg.PoolClient, a: ActionRow, day: { ceiling: number }, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<string | null> {
+  if (a.decision_item_id) return null;
+  const days = numOrNull(choices, "catchup.max_items_after_outage", [`account:${a.account_id}`, `channel:${a.channel}`], now, env);
+  if (days === null) return null;
+  const keep = Math.max(0, Math.floor(days * day.ceiling));
+  const planned = plannedAt(a);
+  if (now.getTime() - planned.getTime() < DAY_MS) return null;
+  // Unsent work whose own window has closed will never go (windowClosed): it takes no place in the catch-up. Work that
+  // went before this item was a day late was ordinary work, not catch-up.
+  const fresher = Number((await one(c,
+    `with x as (
+       select x.id, x.state, x.submitted_at, o.deadline,
+              case when x.payload->>'sendAt' ~ '^[0-9]{4}-' then (x.payload->>'sendAt')::timestamptz else x.created_at end as planned,
+              case when w.meta->>'closesAt' ~ '^[0-9]{4}-' then (w.meta->>'closesAt')::timestamptz end as closes
+         from ov.actions x left join ov.work_orders w on w.id = x.work_order_id left join ov.opportunities o on o.id = w.opportunity_id
+        where x.account_id = $1 and x.kind = $2 and x.id <> $3 and x.decision_item_id is null and x.state <> all($6::text[]))
+     select count(*)::int n from x
+      where (x.planned, x.id) > ($4::timestamptz, $3::uuid) and x.planned <= $5
+        and (x.submitted_at >= $7 or (x.submitted_at is null and x.state not in ('verified', 'delivered_not_public')))
+        and not (x.state in ('eligible', 'scheduled', 'deferred') and (coalesce(x.closes <= $5, false) or coalesce(x.deadline <= $5 and x.planned < x.deadline, false)))`,
+    [a.account_id, a.kind, a.id, planned, now, NOT_GOING, new Date(planned.getTime() + DAY_MS)]))!.n);
+  if (fresher < keep) return null;
+  return `catch-up after a delay: ${fresher} fresher item(s) on this account fell due since it was planned (${planned.toISOString()}); catchup.max_items_after_outage keeps ${days} day(s) of its ceiling (${keep}), freshest first`.slice(0, 1000);
+}
+
 /** Rate ceilings from operating choices (a ceiling, never a quota). */
-async function rateCheck(c: pg.PoolClient, a: ActionRow, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<{ ok: true } | { ok: false; until: Date; why: string }> {
+async function rateCheck(c: pg.PoolClient, a: ActionRow, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<Rate> {
+  // The account's daily ceiling is rechecked at send time against the current record, whichever account the work's
+  // opportunity was planned for alongside: work selected before the ceiling was lowered, dispatches running at the same
+  // time, retries and sends recovered after an interruption all count. Dispatches for one account check and mark one at
+  // a time (the same lock production takes for send times); a send in flight or still being reconciled counts as now.
+  const day = dailyCeiling(a, choices, now, env);
+  if (day) {
+    await c.query(`select pg_advisory_xact_lock(hashtext($1))`, [`send-time:${a.account_id}`]);
+    const stale = await caughtUp(c, a, day, choices, now, env);
+    if (stale) return { ok: false, retire: stale };
+    const sent = await all(c,
+      `select coalesce(submitted_at, $3::timestamptz) as at from ov.actions
+        where account_id = $1 and kind = $4 and id <> $2 and (submitted_at > $5 or (submitted_at is null and state in ('dispatching', 'uncertain')))
+        order by 1`, [a.account_id, a.id, now, a.kind, new Date(now.getTime() - DAY_MS)]);
+    if (sent.length >= day.ceiling) {
+      const until = day.ceiling > 0 ? new Date(new Date(sent[sent.length - day.ceiling]!.at).getTime() + DAY_MS) : new Date(now.getTime() + DAY_MS);
+      return { ok: false, until, why: `${day.key} ${day.ceiling}: ${sent.length} sent on this account in the past 24 hours; waits for its next slot` };
+    }
+  }
   // The minimum gap between original posts on one account is rechecked at send time against the current record, so
   // drafts scheduled before the gap was recorded, or finished together, still go out no closer than it. Dispatches
   // for one account check and mark one at a time; a post being sent right now counts as sent now.

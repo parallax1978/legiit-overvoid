@@ -14,6 +14,9 @@ import { isExcludedOutcome, type OutcomeEventType, type RegistrationType } from 
 import type { DiscoveryItem } from "../../providers/types";
 import { USABLE_CAPABILITY } from "./context";
 import { evidenceClassOfEnv } from "../../core/types";
+import { envClass } from "../deps";
+import { loadChoices, numOrNull } from "../choices";
+import type { ChoiceReader } from "../../core/operating-choices";
 
 const FILTERS = new Set(["bot", "staff", "preview", "synthetic", "link_scanner", "prefetch"]);
 
@@ -102,6 +105,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
     ),
   );
   const def = await ctx.tx("ov_app", (c) => loadDefinition(c));
+  const attribution = { choices: await ctx.tx("ov_app", (c) => loadChoices(c)), now, env: envClass(deps) };
   let inserted = 0;
   let corrected = 0;
   let outcomes = 0;
@@ -125,9 +129,11 @@ export const visitsCollectHandler: Handler = async (ctx) => {
         }
         const opts = { sourceConsentRecorded: typeof r.meta?.consentBasis === "string" && r.meta.consentBasis.trim().length > 0 };
         const pre = classifyVisit(item, def.definition, null, opts);
-        const action = await campaignAction(c, pre.campaignId);
-        const intended = action?.destination_url ? destinationGroup(action.destination_url) : null;
+        const found = await campaignAction(c, pre.campaignId, { ...attribution, occurredAt: pre.occurredAt });
+        const intended = found?.destination_url ? destinationGroup(found.destination_url) : null;
         const row = classifyVisit(item, def.definition, intended, opts);
+        // Credited to the action (its asset and variant) only inside its attribution window; the campaign stays.
+        const action = found?.credited ? found : null;
         const raw = await one(c, `insert into ov.events_raw (event_id, source, received_at, payload) values ($1, $2, $3, $4) on conflict (event_id) do nothing returning id`, [row.eventId, r.operation, now, item]);
         if (!raw) {
           // Replaying the same reading changes nothing; a corrected reading updates the classification only.
@@ -142,7 +148,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
         await c.query(
           `insert into ov.visits (event_id, occurred_at, session_key, filter_reason, measurable, qualified, destination_group, visitor_status, seller_status, campaign_id, asset_id, placement_id, variant_id, action_id, landing_url, metric_version, evidence_class)
            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
-          [row.eventId, row.occurredAt, row.sessionKey, row.filterReason, row.measurable, row.qualified, row.destinationGroup, row.visitorStatus, row.sellerStatus, row.campaignId, asset?.asset_id ?? null, action ? String(action.payload?.request?.form ?? "") || null : null, action ? JSON.stringify(action.payload?.variant ?? {}) : null, action?.id ?? null, row.landingUrl, def.version, action?.evidence_class ?? evidenceClassOfEnv(deps.env.name)],
+          [row.eventId, row.occurredAt, row.sessionKey, row.filterReason, row.measurable, row.qualified, row.destinationGroup, row.visitorStatus, row.sellerStatus, row.campaignId, asset?.asset_id ?? null, action ? String(action.payload?.request?.form ?? "") || null : null, action ? JSON.stringify(action.payload?.variant ?? {}) : null, action?.id ?? null, row.landingUrl, def.version, found?.evidence_class ?? evidenceClassOfEnv(deps.env.name)],
         );
         v++;
       }
@@ -155,10 +161,19 @@ export const visitsCollectHandler: Handler = async (ctx) => {
   return { kind: "done", result: { sources, visits: inserted, corrected, outcomes } };
 };
 
-/** The delivered action a visit's campaign id (ov_c, the work order id) belongs to: attribution only. */
-export async function campaignAction(c: pg.PoolClient, campaignId: string | null): Promise<{ id: string; evidence_class: string; asset_version_id: string | null; payload: any; destination_url: string | null } | null> {
+/**
+ * The delivered action a visit's campaign id (ov_c, the work order id) belongs to: attribution only. `credited` says
+ * whether the visit falls inside the action's attribution window (attribution.window_hours, a channel's own record
+ * first): a visit that starts later than that after the action's delivery keeps its campaign but credits no action,
+ * asset or variant. With no recorded window (or no visit time given) every visit through the action's link is credited.
+ */
+export async function campaignAction(c: pg.PoolClient, campaignId: string | null, at?: { occurredAt: Date; choices: ChoiceReader; now: Date; env: "production" | "other" }): Promise<{ id: string; evidence_class: string; asset_version_id: string | null; payload: any; destination_url: string | null; credited: boolean } | null> {
   if (!campaignId) return null;
-  return (await one(c, `select a.id, a.evidence_class, a.asset_version_id, a.payload, w.destination_url from ov.actions a join ov.work_orders w on w.id = a.work_order_id where w.id::text = $1 and a.state in ('verified', 'delivered_not_public') order by a.verified_at desc limit 1`, [campaignId])) ?? null;
+  const a = await one(c, `select a.id, a.channel, coalesce(a.submitted_at, a.verified_at) as delivered_at, a.evidence_class, a.asset_version_id, a.payload, w.destination_url from ov.actions a join ov.work_orders w on w.id = a.work_order_id where w.id::text = $1 and a.state in ('verified', 'delivered_not_public') order by a.verified_at desc limit 1`, [campaignId]);
+  if (!a) return null;
+  const hours = at ? numOrNull(at.choices, "attribution.window_hours", [`channel:${a.channel}`], at.now, at.env) : null;
+  const credited = hours === null || !a.delivered_at || Number.isNaN(at!.occurredAt.getTime()) || at!.occurredAt.getTime() <= new Date(a.delivered_at).getTime() + hours * 3600_000;
+  return { id: a.id, evidence_class: a.evidence_class, asset_version_id: a.asset_version_id, payload: a.payload, destination_url: a.destination_url, credited };
 }
 
 export async function loadDefinition(c: pg.PoolClient): Promise<{ version: number; definition: QualifiedVisitDefinition } | null> {
