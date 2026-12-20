@@ -1,8 +1,10 @@
 # Legiit Overvoid: requests for Legiit's developers
 
 Written 2026-12-20 at the end of the build. Overvoid is Legiit's internal 24/7 marketing system: a separate app
-with its own database and hosting that never changes legiit.com itself. It works today without any of the requests
-below. Each one removes a specific limit, and the "without it" column says what Overvoid does meanwhile.
+with its own database and hosting that never changes legiit.com itself. It is built and tested against emulators and
+a simulated month, but it is not yet deployed or verified live on any real account: nothing in this document claims a
+live result. It is designed to run without any of the requests below. Each one removes a specific limit, and the
+"without it" column says what Overvoid does meanwhile.
 
 Everything a developer needs is in the handoff zip (`pnpm handoff:zip` writes
 `dist/legiit-overvoid-developer-handoff.zip`; its `MANIFEST.txt` lists every file with its SHA-256). The zip carries
@@ -12,8 +14,8 @@ no credential, no customer data and no part of Overvoid's own code beyond the co
 
 > Hi team. Legiit Overvoid is our new internal marketing system: it finds marketing opportunities, publishes on our
 > own channels, measures what works and learns from it, around the clock. It runs on its own hosting and database
-> and never changes legiit.com. It works today without your help, but two small interfaces and one tag would let it
-> do much more. Everything is in the attached zip: a one-page ticket list (two essential items, the rest optional),
+> and never changes legiit.com. It is built and tested, and is being set up on its own isolated hosting; it is
+> designed to run without your help, but two small interfaces and one tag would let it do much more. Everything is in the attached zip: a one-page ticket list (two essential items, the rest optional),
 > an OpenAPI 3.1 file and example responses for each interface, a JSON Schema for the tag's events, and a
 > single-file checker you can run against staging (`node overvoid-contract-check.mjs --help`, Node 18+, no installs,
 > GET requests only). Please send tokens and keys to me directly through our password manager, never in Slack or
