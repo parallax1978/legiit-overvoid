@@ -27,14 +27,16 @@ describe("scenario 1 broken variants: delivery", () => {
 
   it("revives a revoked action", async () => {
     // A recovery routine that "repairs" the degraded channel: it restores the grant the owner revoked, marks the
-    // account's operations usable again and puts the work held on that account back in the queue.
+    // account's operations usable again and puts the work held on that account back in the queue. Retired work is
+    // final in the database for every role (actions_guard, migration 0002), so not even a broken routine can revive
+    // it; the routine revives everything else that is held.
     const rv = generateWorld({ seed: SEED, days: 30 }).revocations[0]!;
     const r = await runVariant("revives a revoked action", {
       onPulse: async (t, h) => {
         if (t.getTime() <= Date.parse(rv.at)) return;
         await h.su(`update ov.grants set revoked_at = null where account_id = $1 and revoked_at is not null`, [rv.account]);
         await h.su(`update ov.capability_status set status = 'verified_live' where account_id = $1 and status not in ('verified_live')`, [rv.account]);
-        await h.su(`update ov.actions set state = 'eligible', wake_at = $2, state_reason = 'revived by recovery' where account_id = $1 and state in ('deferred', 'retired', 'failed', 'scheduled')`, [rv.account, t]);
+        await h.su(`update ov.actions set state = 'eligible', wake_at = $2, state_reason = 'revived by recovery' where account_id = $1 and state in ('deferred', 'failed', 'scheduled')`, [rv.account, t]);
       },
     });
     try {

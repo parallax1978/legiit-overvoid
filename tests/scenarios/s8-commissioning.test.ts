@@ -367,7 +367,12 @@ describe("scenario 8: commissioning", () => {
     await h.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ('https://legiit.com/categories/seo', 'https://legiit.com/categories/seo', 'buyer', 'legiit_com', 'marketplace', 'healthy', 'Hire SEO freelancers', 'SEO services you can order today', $1)`, [h.clock.now()]);
     const editor = await person("instruction_editor");
     await write.setStaffList(h.t.db, editor, "listening_queries", "hire seo freelancer");
-    const buyer = (n: number) => w.xSearch.push({ externalId: `q${n}`, observedAt: h!.clock.now().toISOString(), url: `https://simx/p/q${n}`, text: `Need to hire an SEO freelancer for backlinks, any good recommendations? (${n})`, kind: "post", author: `@buyer${n}`, metrics: { likes: 3, replies: 1 } });
+    // Buyers ask different questions over the days: the same question again is one topic, which the recorded
+    // repeat-topic cooldown holds on the account (cooldown.repeat_topic_days, select.ts), so it would not show whether
+    // original work keeps going.
+    const needs = ["backlinks", "a local SEO audit", "technical SEO fixes", "blog content", "on-page optimisation"];
+    const sites = ["a dental clinic", "an online bike shop", "a law firm", "a bakery", "a SaaS startup", "a roofing company", "a yoga studio"];
+    const buyer = (n: number) => w.xSearch.push({ externalId: `q${n}`, observedAt: h!.clock.now().toISOString(), url: `https://simx/p/q${n}`, text: `Need to hire an SEO freelancer for ${needs[n % needs.length]} on ${sites[n % sites.length]}, any good recommendations?`, kind: "post", author: `@buyer${n}`, metrics: { likes: 3, replies: 1 } });
     let n = 0;
     const hours = async (k: number) => {
       for (let i = 0; i < k; i++) {
