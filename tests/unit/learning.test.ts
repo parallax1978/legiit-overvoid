@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CHOICE_KEYS, LEARNABLE_CHOICE_KEYS } from "../../src/core/operating-choices";
-import { compareArms, frequencyStep, holdsRecently, NOT_A_RESULT, rankMetrics, weekOf, withinWeeks, type Observation } from "../../src/core/learning";
+import { compareArms, concludeTrial, frequencyStep, holdsRecently, NOT_A_RESULT, rankMetrics, weekOf, withinWeeks, type Observation } from "../../src/core/learning";
 
 const at = (iso: string) => new Date(iso);
 
@@ -117,5 +117,55 @@ describe("what the learning role may write", () => {
     for (const k of LEARNABLE_CHOICE_KEYS) expect(CHOICE_KEYS).toContain(k);
     // Evaluator criteria and limits stay with the owner and the installer.
     for (const k of ["learning.min_sample", "learning.rollout_share", "experiment.share", "paid.max_open_proposals", "retention.raw_events_days"]) expect(LEARNABLE_CHOICE_KEYS).not.toContain(k);
+  });
+
+  it("keeps the trial length and the frequency comparison window with the owner, as recorded operating choices", () => {
+    for (const k of ["learning.trial_days", "learning.compare_window_days"]) {
+      expect(CHOICE_KEYS).toContain(k);
+      expect(LEARNABLE_CHOICE_KEYS).not.toContain(k);
+    }
+  });
+});
+
+describe("concludeTrial: a trial is kept only on a meaningful comparison (OD-20, OD-22)", () => {
+  const steady = [10, 11, 9, 10, 12, 10];
+  it("one supporting result with nothing before it is no comparison: the trial stays limited and labelled", () => {
+    const v = concludeTrial({ trialOutcomes: 1, perItemTrial: [10], perItemBefore: [], fatigueTrial: [], fatigueBefore: [], hasPrevious: false, minSample: 1 });
+    expect(v.action).toBe("extend");
+    expect(v.checks).toMatchObject({ delivered: 1, compared: false, improvement: "not_compared" });
+  });
+
+  it("below the recorded minimum sample on either side nothing is concluded, however steady the results look", () => {
+    expect(concludeTrial({ trialOutcomes: 6, perItemTrial: steady, perItemBefore: [10, 9, 11, 10], fatigueTrial: [], fatigueBefore: [], hasPrevious: true, minSample: 5 }).action).toBe("extend");
+    expect(concludeTrial({ trialOutcomes: 4, perItemTrial: [10, 11, 9, 10], perItemBefore: steady, fatigueTrial: [], fatigueBefore: [], hasPrevious: true, minSample: 5 }).action).toBe("extend");
+    expect(concludeTrial({ trialOutcomes: 6, perItemTrial: steady, perItemBefore: [10, 9, 11, 10, 10], fatigueTrial: [], fatigueBefore: [], hasPrevious: true, minSample: 5 }).action).toBe("keep");
+  });
+
+  it("delivered work without readings on the deciding metric is delivery, not evidence", () => {
+    const v = concludeTrial({ trialOutcomes: 6, perItemTrial: [], perItemBefore: steady, fatigueTrial: [], fatigueBefore: [], hasPrevious: true, minSample: 3 });
+    expect(v.action).toBe("extend");
+    expect(v.checks).toMatchObject({ delivered: 6, compared: false });
+    expect(v.why).toMatch(/minimum sample/);
+  });
+
+  it("is never promoted because no decline was detected: lower results, even not significantly lower, keep it a trial", () => {
+    const v = concludeTrial({ trialOutcomes: 6, perItemTrial: [9, 10, 8, 9, 11, 9], perItemBefore: steady, fatigueTrial: [], fatigueBefore: [], hasPrevious: true, minSample: 5 });
+    expect(v.action).toBe("extend");
+    expect(v.checks).toMatchObject({ compared: true, improvement: "lower" });
+  });
+
+  it("fatigue readings too few to compare hold promotion back, and a significant rise returns the earlier value", () => {
+    expect(concludeTrial({ trialOutcomes: 6, perItemTrial: steady, perItemBefore: steady, fatigueTrial: [0], fatigueBefore: [0, 0, 0, 0, 0], hasPrevious: true, minSample: 5 })).toMatchObject({ action: "extend", checks: { fatigue: "insufficient" } });
+    expect(concludeTrial({ trialOutcomes: 6, perItemTrial: steady, perItemBefore: steady, fatigueTrial: [4, 5, 4, 5, 4], fatigueBefore: [0, 1, 0, 1, 0], hasPrevious: true, minSample: 5 })).toMatchObject({ action: "revert", checks: { fatigue: "rose" } });
+  });
+
+  it("a comparison that meets the sample reports delivery, learning and measured improvement separately", () => {
+    const held = concludeTrial({ trialOutcomes: 6, perItemTrial: steady, perItemBefore: [10, 9, 11, 10, 10, 10], fatigueTrial: [0, 0, 0, 0, 0], fatigueBefore: [0, 0, 0, 0, 0], hasPrevious: true, minSample: 5 });
+    expect(held).toMatchObject({ action: "keep", checks: { delivered: 6, compared: true, improvement: "held", fatigue: "held" } });
+    expect(held.why).not.toMatch(/improv/);
+    const up = concludeTrial({ trialOutcomes: 6, perItemTrial: [20, 21, 19, 20, 22, 20], perItemBefore: steady, fatigueTrial: [], fatigueBefore: [], hasPrevious: true, minSample: 5 });
+    expect(up).toMatchObject({ action: "keep", checks: { improvement: "improved", fatigue: "not_reported" } });
+    expect(up.why).toMatch(/measured improvement/);
+    expect(concludeTrial({ trialOutcomes: 6, perItemTrial: [4, 5, 4, 5, 4, 5], perItemBefore: steady, fatigueTrial: [], fatigueBefore: [], hasPrevious: true, minSample: 5 })).toMatchObject({ action: "revert", checks: { improvement: "fell" } });
   });
 });

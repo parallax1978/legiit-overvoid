@@ -222,24 +222,62 @@ export function frequencyStep(i: { current: number; providerMax: number | null; 
 }
 
 /**
- * Trial conclusion (OD-20, OD-22): a bounded trial is decided before it lapses, so its end never leaves a value
- * missing and work never stops because a trial ran out.
- * - No verified outcome during the trial: nothing to scale on, so it is extended unchanged (still a labelled trial).
- * - Results per item fell, or fatigue signals rose, against the period before the trial: back to the value in force
- *   before it, where there was one; otherwise extended unchanged (the first trial value is already the smallest).
- * - Otherwise the value is kept and recorded as verified on the trial's own outcomes.
+ * The three checks a trial conclusion keeps apart (brief: confirmed delivery, a verified change based on real results,
+ * and a measured improvement are reported separately):
+ * - `delivered`: verified deliveries that used the setting under test (actual delivery);
+ * - `compared`: whether results under the setting and before it each met the recorded minimum sample, so a comparison
+ *   was made at all (learning);
+ * - `improvement`: what that comparison showed on results per item: significantly higher (`improved`), at or above the
+ *   earlier level (`held`), below it but not significantly (`lower`), significantly below (`fell`), or `not_compared`;
+ * - `fatigue`: fatigue and deliverability signals, compared the same way, or not reported for this work at all.
  */
-export function concludeTrial(i: { trialOutcomes: number; perItemTrial: number[]; perItemBefore: number[]; fatigueTrial: number[]; fatigueBefore: number[]; hasPrevious: boolean }): { action: "keep" | "revert" | "extend"; why: string } {
-  if (i.trialOutcomes === 0) return { action: "extend", why: "no verified outcome during the trial: extended unchanged, not scaled" };
-  const t = stats(i.perItemTrial);
-  const b = stats(i.perItemBefore);
-  const ft = stats(i.fatigueTrial);
-  const fb = stats(i.fatigueBefore);
-  const fell = t.n && b.n ? (b.mean - t.mean) / (Math.sqrt(t.sd ** 2 / t.n + b.sd ** 2 / b.n) || 1e-9) >= Z95 : false;
-  const tired = ft.n && fb.n ? (ft.mean - fb.mean) / (Math.sqrt(ft.sd ** 2 / ft.n + fb.sd ** 2 / fb.n) || 1e-9) >= Z95 : false;
-  if (fell || tired) {
-    const why = tired ? "fatigue signals rose during the trial" : "results per item fell during the trial";
-    return i.hasPrevious ? { action: "revert", why: `${why}: back to the value in force before it` } : { action: "extend", why: `${why}, with no earlier value to return to: extended unchanged` };
+export interface TrialChecks {
+  delivered: number;
+  compared: boolean;
+  improvement: "improved" | "held" | "lower" | "fell" | "not_compared";
+  fatigue: "rose" | "held" | "not_reported" | "insufficient";
+}
+
+/**
+ * Trial conclusion (OD-20, OD-22): a bounded trial is decided before it lapses, so its end never leaves a value
+ * missing and work never stops because a trial ran out. Inputs are only the verified results that used the setting
+ * under test (`perItemTrial`) and the same work before it (`perItemBefore`); values that were not reported are left
+ * out, never read as zero.
+ * - No verified delivery under the setting: nothing to scale on, so it is extended unchanged (still a labelled trial).
+ * - Results per item fell, or fatigue signals rose, significantly and on the recorded minimum sample on both sides:
+ *   back to the value in force before it, where there was one; otherwise extended unchanged (the first trial value
+ *   is already the smallest).
+ * - Fewer than the recorded minimum sample (`minSample`, at least one) on either side of the comparison, on results
+ *   or on fatigue signals where any are reported: no meaningful comparison, so it is extended unchanged. A decline that
+ *   could not have been detected is not evidence that the value held.
+ * - Results per item under the setting below the earlier level, even not significantly: not shown to hold, extended.
+ * - Otherwise (the sample met, results at or above the earlier level, no rise in fatigue) the value is kept and
+ *   recorded as verified on that comparison. This is the standard a rolled-out lesson is promoted on (shouldRollBack).
+ *   A measured improvement is reported only where the rise is significant.
+ */
+export function concludeTrial(i: { trialOutcomes: number; perItemTrial: number[]; perItemBefore: number[]; fatigueTrial: number[]; fatigueBefore: number[]; hasPrevious: boolean; minSample?: number }): { action: "keep" | "revert" | "extend"; why: string; checks: TrialChecks } {
+  const min = Math.max(1, i.minSample ?? 1);
+  const t = stats(i.perItemTrial.filter(Number.isFinite));
+  const b = stats(i.perItemBefore.filter(Number.isFinite));
+  const ft = stats(i.fatigueTrial.filter(Number.isFinite));
+  const fb = stats(i.fatigueBefore.filter(Number.isFinite));
+  const compared = t.n >= min && b.n >= min;
+  const fatigueCompared = ft.n >= min && fb.n >= min;
+  const z = compared ? (t.mean - b.mean) / (Math.sqrt(t.sd ** 2 / t.n + b.sd ** 2 / b.n) || 1e-9) : 0;
+  const zf = fatigueCompared ? (ft.mean - fb.mean) / (Math.sqrt(ft.sd ** 2 / ft.n + fb.sd ** 2 / fb.n) || 1e-9) : 0;
+  const improvement: TrialChecks["improvement"] = !compared ? "not_compared" : z <= -Z95 ? "fell" : z < 0 ? "lower" : z >= Z95 ? "improved" : "held";
+  const fatigue: TrialChecks["fatigue"] = ft.n + fb.n === 0 ? "not_reported" : !fatigueCompared ? "insufficient" : zf >= Z95 ? "rose" : "held";
+  const checks: TrialChecks = { delivered: i.trialOutcomes, compared, improvement, fatigue };
+  const sample = `${t.n} reading(s) under the setting and ${b.n} before it, against a minimum sample of ${min} on each side`;
+  if (i.trialOutcomes === 0) return { action: "extend", why: "no verified delivery used the setting during the trial: extended unchanged, not scaled", checks };
+  if (improvement === "fell" || fatigue === "rose") {
+    const why = fatigue === "rose" ? `fatigue signals rose during the trial (${ft.mean.toFixed(3)} vs ${fb.mean.toFixed(3)} per item)` : `results per item fell during the trial (${t.mean.toFixed(2)} vs ${b.mean.toFixed(2)}; ${sample})`;
+    return i.hasPrevious ? { action: "revert", why: `${why}: back to the value in force before it`, checks } : { action: "extend", why: `${why}, with no earlier value to return to: extended unchanged`, checks };
   }
-  return { action: "keep", why: `held on ${i.trialOutcomes} verified outcome(s) during the trial with no fall in results per item and no rise in fatigue signals` };
+  if (!compared) return { action: "extend", why: `insufficient evidence: ${sample}. No comparison was possible, so no decline could be detected; extended unchanged as a limited, labelled trial`, checks };
+  if (fatigue === "insufficient") return { action: "extend", why: `insufficient evidence on fatigue signals: ${ft.n} reading(s) under the setting and ${fb.n} before it, against a minimum sample of ${min} on each side; extended unchanged as a limited, labelled trial`, checks };
+  if (improvement === "lower") return { action: "extend", why: `results per item under the setting were below the earlier level, though not significantly (${t.mean.toFixed(2)} vs ${b.mean.toFixed(2)}; ${sample}): not shown to hold, extended unchanged as a limited, labelled trial`, checks };
+  const result = improvement === "improved" ? `a measured improvement in results per item (${t.mean.toFixed(2)} vs ${b.mean.toFixed(2)}, z=${z.toFixed(2)})` : `results per item held (${t.mean.toFixed(2)} vs ${b.mean.toFixed(2)}, z=${z.toFixed(2)}; no significant difference)`;
+  const tired = fatigue === "held" ? "no rise in fatigue signals" : "no fatigue signals reported for this work";
+  return { action: "keep", why: `verified on a comparison of ${sample}: ${result}, ${tired}`, checks };
 }

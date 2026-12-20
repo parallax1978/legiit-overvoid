@@ -18,6 +18,12 @@
  * longer shows the difference withdraws the lesson; and work that applied a change is judged against the arm it
  * replaced, on all of it and on its recent half, so a change whose advantage faded is rolled back. The database lets
  * the learning role record only the operating choices results tune (LEARNABLE_CHOICE_KEYS).
+ *
+ * A trial of one of those values is concluded only on the evidence that used it (trialEvidence): the work that reads
+ * the value, for the account (and segment) the trial is for, created while this record governed that work with the
+ * trial's value, against the same work before the trial; each side needs the recorded minimum sample (concludeTrial).
+ * Trial lengths and frequency comparison windows are recorded operating choices (learning.trial_days,
+ * learning.compare_window_days), never constants here.
  */
 import type pg from "pg";
 import type { Handler } from "../runner";
@@ -25,7 +31,7 @@ import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull, valueOrNull, writeChoiceVersion } from "../choices";
 import { accrualAgeHours, compareArms, concludeTrial, frequencyStep, guardrailVeto, holdsRecently, rankMetrics, shouldRollBack, stats, withinWeeks, type Comparison, type Observation } from "../../core/learning";
-import { LEARNABLE_CHOICE_KEYS } from "../../core/operating-choices";
+import { LEARNABLE_CHOICE_KEYS, type ChoiceKey, type ChoiceReader } from "../../core/operating-choices";
 import { validateNoRecruitmentSteps } from "../../core/policy/seller-rule";
 import { decideCountryTrials } from "./country-trials";
 import { DIMENSIONS } from "./variants";
@@ -229,6 +235,122 @@ export function fitArms(measured: ReadonlyArray<ActionResult>, metric: string, i
   return out;
 }
 
+/** The action kinds learning reads results for (loadResults). */
+const RESULT_KINDS = ["original", "newsletter", "return_campaign", "cold_outreach", "follow_up"] as const;
+type ReadingWork = Pick<ActionResult, "accountId" | "channel" | "segment">;
+const accountThenChannel = (r: ReadingWork) => [`account:${r.accountId}`, `channel:${r.channel}`, "global"];
+
+/**
+ * Which work reads each value results tune, and the scopes it reads, in order (the first scope with a record in force
+ * governs): posting ceilings and pools in select.ts, send times in timing.ts, follow-ups in sequences.ts, and the
+ * newsletter spacing in select.ts, where a segment's record comes before the account's. Daily new contacts are read
+ * only by first pitches (the sequences opened); follow-ups read their own count and spacing. A value no item of work
+ * reads (a period, a cadence, a scheduler setting) has no per-item results to conclude a trial on.
+ */
+export const READ_BY: Partial<Record<ChoiceKey, { kinds: ReadonlyArray<string>; scopes: (r: ReadingWork) => string[] }>> = {
+  "posting.max_per_day": { kinds: ["original"], scopes: accountThenChannel },
+  "posting.min_gap_minutes": { kinds: ["original"], scopes: accountThenChannel },
+  "timing.active_hours_utc": { kinds: RESULT_KINDS, scopes: accountThenChannel },
+  "timing.quiet_hours_utc": { kinds: RESULT_KINDS, scopes: accountThenChannel },
+  "newsletter.min_days_between_issues": { kinds: ["newsletter", "return_campaign"], scopes: (r) => [`segment:${r.segment ?? "all"}`, `account:${r.accountId}`, "global"] },
+  "outreach.max_new_per_day": { kinds: ["cold_outreach"], scopes: (r) => [`account:${r.accountId}`, "global"] },
+  "outreach.follow_up_max": { kinds: ["follow_up"], scopes: (r) => [`account:${r.accountId}`, "global"] },
+  "outreach.follow_up_gap_days": { kinds: ["follow_up"], scopes: (r) => [`account:${r.accountId}`, "global"] },
+};
+
+export interface ChoiceVersion {
+  scope: string;
+  version: number;
+  value: unknown;
+  createdAt: Date;
+  supersededAt: Date | null;
+}
+
+/** The version of a record at `scope` in force at `at`, from the record's history. */
+export function versionAt(versions: ReadonlyArray<ChoiceVersion>, scope: string, at: Date): ChoiceVersion | null {
+  return versions.find((v) => v.scope === scope && v.createdAt.getTime() <= at.getTime() && (!v.supersededAt || v.supersededAt.getTime() > at.getTime())) ?? null;
+}
+
+/**
+ * The evidence a trial is concluded on (OD-20 to OD-23). The trial side is the verified, matured results of the work
+ * that reads the value (READ_BY), for the account the trial is for and, for a segment record, that segment, created
+ * since the trial began while this record governed that work (the first scope it reads had its record in force) with
+ * the trial's own value. Work of another account, even to a segment with the same name, of another segment, of a kind
+ * that does not read the value, or created under an earlier value is not evidence. The comparison side is the same
+ * work in the period of the same length before the trial, under the value in force before it at this scope where
+ * there was one. A segment record's account is the one named on the trial, else the audience's owner, else the only
+ * account whose work used it; with several and none named, no evidence is matched (unknown stays unknown).
+ */
+export function trialEvidence(i: {
+  key: ChoiceKey;
+  scope: string;
+  value: unknown;
+  startedAt: Date;
+  spanMs: number;
+  /** The account the trial names (or owns its segment), where known. */
+  account: string | null;
+  /** The version of this record in force just before the trial began, if any. */
+  prior: ChoiceVersion | null;
+  versions: ReadonlyArray<ChoiceVersion>;
+  results: ReadonlyArray<ActionResult & { createdAt: Date }>;
+}): { during: ActionResult[]; before: ActionResult[]; account: string | null; why: string | null } {
+  const reads = READ_BY[i.key];
+  if (!reads) return { during: [], before: [], account: i.account, why: `no item of work reads ${i.key}, so no per-item result can conclude it` };
+  const [kind, ...rest] = i.scope.split(":");
+  const id = rest.join(":");
+  const inScope = (r: ActionResult) => (kind === "account" ? r.accountId === id : kind === "segment" ? (r.segment ?? "all") === id : kind === "channel" ? r.channel === id : kind === "global");
+  const governing = (r: ActionResult & { createdAt: Date }) => {
+    for (const s of reads.scopes(r)) {
+      const v = versionAt(i.versions, s, r.createdAt);
+      if (v) return v;
+    }
+    return null;
+  };
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const start = i.startedAt.getTime();
+  const work = i.results.filter((r) => reads.kinds.includes(r.kind) && inScope(r));
+  const during = work.filter((r) => {
+    const g = r.createdAt.getTime() >= start ? governing(r) : null;
+    return !!g && g.scope === i.scope && same(g.value, i.value);
+  });
+  const before = work.filter((r) => {
+    const t = r.createdAt.getTime();
+    if (t >= start || t < start - i.spanMs) return false;
+    if (!i.prior) return true;
+    const g = governing(r);
+    return !!g && g.scope === i.scope && g.version === i.prior.version;
+  });
+  let account = kind === "account" ? id : i.account;
+  if (!account && kind === "segment") {
+    const senders = new Set([...during, ...before].map((r) => r.accountId));
+    if (senders.size > 1) return { during: [], before: [], account: null, why: `${i.scope} is used by ${senders.size} accounts and the trial names none: whose audience it was judged on is unknown` };
+    account = [...senders][0] ?? null;
+  }
+  const mine = (r: ActionResult) => !account || r.accountId === account;
+  return { during: during.filter(mine), before: before.filter(mine), account, why: null };
+}
+
+/** Fatigue and deliverability signals of one item, from the guardrails it reported (none reported: unknown, not zero).
+ * An email issue is read per delivered message, since issues differ in size. */
+export function fatigueOf(r: ActionResult): number | null {
+  const g = GUARDRAILS.map((k) => r.metrics[k]).filter((x): x is number => typeof x === "number" && Number.isFinite(x));
+  if (!g.length) return null;
+  const sum = g.reduce((a, b) => a + b, 0);
+  if (r.kind !== "newsletter" && r.kind !== "return_campaign") return sum;
+  const delivered = r.metrics.delivered;
+  return typeof delivered === "number" && delivered > 0 ? sum / delivered : null;
+}
+
+/** The recorded minimum sample, trial length and comparison window for an account (OD-20); null where none is recorded. */
+function evaluation(choices: ChoiceReader, account: string | null, now: Date, env: "production" | "other") {
+  const scopes = account ? [`account:${account}`] : [];
+  return {
+    minSample: numOrNull(choices, "learning.min_sample", scopes, now, env),
+    trialDays: numOrNull(choices, "learning.trial_days", scopes, now, env),
+    windowDays: numOrNull(choices, "learning.compare_window_days", scopes, now, env),
+  };
+}
+
 export const learnHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
@@ -249,31 +371,51 @@ export const learnHandler: Handler = async (ctx) => {
     summary.expired = expired.length;
 
     // 0. Trials are concluded before they lapse (two learning cycles ahead), so a bounded trial never leaves a value
-    //    missing: kept as verified on its own outcomes, returned to the earlier value, or extended unchanged.
+    //    missing: kept as verified on a comparison that meets the recorded sample, returned to the earlier value,
+    //    or extended unchanged, still labelled. Each is judged only on the evidence that used it (trialEvidence).
     const learnEvery = numOrNull(choices, "schedule.cadence_seconds", ["schedule:learn"], now, env) ?? DAY / 1000;
     // Only trials of what results tune are learning's to conclude; a trial the owner recorded stays his.
     const dueTrials = await all(c, `select * from ov.operating_choices where superseded_at is null and status = 'trial' and (trial->>'expiresAt')::timestamptz <= $1 and key = any($2) order by key, scope`, [new Date(now.getTime() + 2 * learnEvery * 1000), LEARNABLE_CHOICE_KEYS]);
+    // When each result's work was created: the value it read is the one in force then (the version under test).
+    const createdAt = new Map<string, Date>();
+    if (dueTrials.length && results.length) {
+      for (const row of await all(c, `select id::text as id, created_at from ov.actions where id = any($1::uuid[])`, [results.map((r) => r.actionId)])) createdAt.set(row.id, new Date(row.created_at));
+    }
+    const timed = results.flatMap((r) => (createdAt.has(r.actionId) ? [{ ...r, createdAt: createdAt.get(r.actionId)! }] : []));
+    const segmentIds = [...new Set(dueTrials.filter((t) => String(t.scope).startsWith("segment:")).map((t) => String(t.scope).slice("segment:".length)))];
+    const owners = new Map<string, string>();
+    for (const r of segmentIds.length ? await all(c, `select id, account_id from ov.audiences where id = any($1) and account_id is not null`, [segmentIds]) : []) owners.set(r.id, r.account_id);
     for (const t of dueTrials) {
-      const prev = await one(c, `select value, status, trial from ov.operating_choices where key = $1 and scope = $2 and version < $3 order by version desc limit 1`, [t.key, t.scope, t.version]);
+      const versions: ChoiceVersion[] = (await all(c, `select scope, version, value, created_at, superseded_at from ov.operating_choices where key = $1`, [t.key])).map((v) => ({ scope: v.scope, version: v.version, value: v.value, createdAt: new Date(v.created_at), supersededAt: v.superseded_at ? new Date(v.superseded_at) : null }));
       const started = new Date(t.trial?.startedAt ?? t.created_at);
       const span = Math.max(DAY, now.getTime() - started.getTime());
-      const acct = String(t.scope).startsWith("account:") ? String(t.scope).slice("account:".length) : null;
-      const mine = results.filter((r) => !acct || r.accountId === acct);
-      const { metric } = primaryMetric(mine, visitsAvailable);
-      const during = mine.filter((r) => r.verifiedAt >= started);
-      const before = mine.filter((r) => r.verifiedAt < started && r.verifiedAt.getTime() >= started.getTime() - span);
-      const per = (rs: ActionResult[]) => (metric ? rs.map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number") : []);
-      const tired = (rs: ActionResult[]) => rs.map((r) => GUARDRAILS.reduce((a, k) => a + (typeof r.metrics[k] === "number" ? (r.metrics[k] as number) : 0), 0));
-      const verdict = concludeTrial({ trialOutcomes: during.length, perItemTrial: per(during), perItemBefore: per(before), fatigueTrial: tired(during), fatigueBefore: tired(before), hasPrevious: !!prev });
-      const evidence = { metric: metric ?? "verified outcomes", window: `${started.toISOString().slice(0, 10)} to ${now.toISOString().slice(0, 10)}`, n: during.length, summary: verdict.why };
+      // The value in force at this scope just before the trial began (an extension keeps the trial's start, so the
+      // version before it is the same trial, not the earlier value).
+      const prior = versionAt(versions, t.scope, new Date(started.getTime() - 1));
+      const prev = prior ? await one(c, `select value, status, trial from ov.operating_choices where key = $1 and scope = $2 and version = $3`, [t.key, t.scope, prior.version]) : null;
+      const named = typeof t.trial?.accountId === "string" ? t.trial.accountId : String(t.scope).startsWith("segment:") ? (owners.get(String(t.scope).slice("segment:".length)) ?? null) : null;
+      const ev = trialEvidence({ key: t.key, scope: t.scope, value: t.value, startedAt: started, spanMs: span, account: named, prior, versions, results: timed });
+      const { metric } = primaryMetric([...ev.during, ...ev.before], visitsAvailable);
+      const per = (rs: ActionResult[]) => (metric ? rs.map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number" && Number.isFinite(v)) : []);
+      const tired = (rs: ActionResult[]) => rs.map(fatigueOf).filter((v): v is number => v !== null);
+      const { minSample } = evaluation(choices, ev.account, now, env);
+      const verdict =
+        ev.why !== null || minSample === null
+          ? { action: "extend" as const, why: `${ev.why ?? "no minimum sample is recorded for this account, so no comparison can be judged"}: extended unchanged as a limited, labelled trial` }
+          : concludeTrial({ trialOutcomes: ev.during.length, perItemTrial: per(ev.during), perItemBefore: per(ev.before), fatigueTrial: tired(ev.during), fatigueBefore: tired(ev.before), hasPrevious: !!prev, minSample });
+      // The spacing actually applied between the issues that used a newsletter spacing under test.
+      const gaps = t.key === "newsletter.min_days_between_issues" ? ev.during.map((r) => createdAt.get(r.actionId)!.getTime()).sort((a, b) => a - b).flatMap((x, k, xs) => (k ? [(x - xs[k - 1]!) / DAY] : [])) : [];
+      const applied = gaps.length ? `; issues went out a median of ${[...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)]!.toFixed(1)} days apart` : "";
+      const evidence = { metric: metric ?? "verified outcomes", window: `${started.toISOString().slice(0, 10)} to ${now.toISOString().slice(0, 10)}, against the ${Math.round(span / DAY)} days before`, n: ev.during.length, summary: `${verdict.why}${applied}` };
       const basis = { providerRequirements: t.basis?.providerRequirements ?? [], research: t.basis?.research ?? [], firstParty: [...(t.basis?.firstParty ?? []), evidence] };
       const common = { key: t.key, scope: t.scope, unit: t.unit, basis, changeTrigger: t.change_trigger, applicability: t.applicability, evidenceClass: classes[0] as any, createdBy: "learning", now };
+      const accountId = ev.account ?? t.trial?.accountId;
       const w =
         verdict.action === "keep"
-          ? await writeChoiceVersion(c, { ...common, value: t.value, status: "verified", trial: null, method: `Trial concluded: ${t.method}`, rationale: verdict.why, uncertainty: `measured on ${during.length} verified outcome(s)` })
+          ? await writeChoiceVersion(c, { ...common, value: t.value, status: "verified", trial: null, method: `Trial concluded: ${t.method}`, rationale: verdict.why, uncertainty: `measured on ${ev.during.length} verified outcome(s) under the value against ${ev.before.length} before it` })
           : verdict.action === "revert"
-            ? await writeChoiceVersion(c, { ...common, value: prev!.value, status: prev!.status === "trial" ? "trial" : prev!.status, trial: prev!.status === "trial" ? { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + span).toISOString(), bound: prev!.trial?.bound ?? "earlier value" } : null, method: "Trial concluded: returned to the value in force before it.", rationale: verdict.why, uncertainty: t.uncertainty })
-            : await writeChoiceVersion(c, { ...common, value: t.value, status: "trial", trial: { ...t.trial, expiresAt: new Date(new Date(t.trial.expiresAt).getTime() + span).toISOString(), extendedAt: now.toISOString() }, method: t.method, rationale: `${t.rationale} Extended: ${verdict.why}.`, uncertainty: t.uncertainty });
+            ? await writeChoiceVersion(c, { ...common, value: prev!.value, status: prev!.status === "trial" ? "trial" : prev!.status, trial: prev!.status === "trial" ? { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + span).toISOString(), bound: prev!.trial?.bound ?? "earlier value", ...(accountId ? { accountId } : {}) } : null, method: "Trial concluded: returned to the value in force before it.", rationale: verdict.why, uncertainty: t.uncertainty })
+            : await writeChoiceVersion(c, { ...common, value: t.value, status: "trial", trial: { ...t.trial, expiresAt: new Date(new Date(t.trial.expiresAt).getTime() + span).toISOString(), extendedAt: now.toISOString(), ...(accountId ? { accountId } : {}) }, method: t.method, rationale: `${t.rationale} Extended: ${verdict.why}.`, uncertainty: t.uncertainty });
       if (w.written) summary.trials.push({ key: t.key, scope: t.scope, action: verdict.action });
     }
 
@@ -455,23 +597,26 @@ export const learnHandler: Handler = async (ctx) => {
       if (w.written) summary.periods++;
     }
 
-    // 4. Posting ceilings from demonstrated results and fatigue signals.
+    // 4. Posting ceilings from demonstrated results and fatigue signals. The latest window (learning.compare_window_days)
+    //    is compared with the one before it; each needs the recorded minimum sample, and a change is a trial of the
+    //    recorded length (learning.trial_days). Without those records nothing is changed.
     const accts = await all(c, `select distinct account_id, channel from ov.actions where kind = 'original' and state = 'verified' and evidence_class = any($1) and account_id is not null`, [classes]);
     for (const p of accts) {
       const cur = valueOrNull<number>(choices, "posting.max_per_day", [`account:${p.account_id}`], now, env);
       if (cur === null) continue;
-      const recentStart = new Date(now.getTime() - 7 * DAY);
-      const priorStart = new Date(now.getTime() - 14 * DAY);
+      const { minSample, trialDays, windowDays } = evaluation(choices, p.account_id, now, env);
+      if (minSample === null || trialDays === null || windowDays === null) continue;
+      const recentStart = new Date(now.getTime() - windowDays * DAY);
+      const priorStart = new Date(now.getTime() - 2 * windowDays * DAY);
       const mine = results.filter((r) => r.accountId === p.account_id);
       const { metric } = primaryMetric(mine, visitsAvailable);
       if (!metric) continue;
       const perPost = (from: Date, to: Date) => mine.filter((r) => r.verifiedAt >= from && r.verifiedAt < to).map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number");
-      const fatigue = (from: Date, to: Date) => mine.filter((r) => r.verifiedAt >= from && r.verifiedAt < to).map((r) => GUARDRAILS.reduce((a, k) => a + (typeof r.metrics[k] === "number" ? (r.metrics[k] as number) : 0), 0));
+      const fatigue = (from: Date, to: Date) => mine.filter((r) => r.verifiedAt >= from && r.verifiedAt < to).map(fatigueOf).filter((v): v is number => v !== null);
       const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [`post:${p.account_id}:${p.channel}`, recentStart]);
       const reg = deps.providers.adapters;
       let providerMax: number | null = null;
       for (const a of reg.values()) for (const s of a.operations) if (s.channel === p.channel && !s.isRead && s.limits?.perDay) providerMax = providerMax === null ? s.limits.perDay : Math.min(providerMax, s.limits.perDay);
-      const minSample = numOrNull(choices, "learning.min_sample", [`account:${p.account_id}`], now, env) ?? 1;
       const step = frequencyStep({ current: cur, providerMax, capacityLimitedDays: limited?.n ?? 0, perPostRecent: perPost(recentStart, now), perPostPrior: perPost(priorStart, recentStart), fatigueRecent: fatigue(recentStart, now), fatiguePrior: fatigue(priorStart, recentStart), minSample });
       if (step.next === cur) continue;
       // A raise is itself a trial: no further raise until that trial has been concluded on its outcomes (step 0).
@@ -481,13 +626,12 @@ export const learnHandler: Handler = async (ctx) => {
         summary.heldBack.push(`posting.max_per_day:${p.account_id}: raise waits for the running trial`);
         continue;
       }
-      const trialDays = 14;
       const w = await writeChoiceVersion(c, {
         key: "posting.max_per_day", scope: `account:${p.account_id}`, value: step.next, unit: "posts per day (ceiling)", status: "trial",
-        basis: { providerRequirements: [], research: [], firstParty: [{ metric, window: "last 14 days", n: perPost(priorStart, now).length, summary: step.why }] },
+        basis: { providerRequirements: [], research: [], firstParty: [{ metric, window: `last ${2 * windowDays} days`, n: perPost(priorStart, now).length, summary: step.why }] },
         method: "frequencyStep: raise one step when the ceiling held back qualifying work and results per post held; lower one step on fatigue or falling results.",
-        changeTrigger: "Fatigue signals, results per post, or qualifying work held back by the ceiling.", rationale: step.why, uncertainty: "medium: two-week windows", applicability: `account ${p.account_id}`,
-        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + trialDays * DAY).toISOString(), bound: `ceiling ${step.next}; lowered at once on fatigue` },
+        changeTrigger: "Fatigue signals, results per post, or qualifying work held back by the ceiling.", rationale: step.why, uncertainty: `medium: two ${windowDays}-day windows`, applicability: `account ${p.account_id}`,
+        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + trialDays * DAY).toISOString(), bound: `ceiling ${step.next}; lowered at once on fatigue`, accountId: p.account_id },
         evidenceClass: classes[0] as any, createdBy: "learning", now,
       });
       if (w.written) summary.ceilings++;
@@ -496,15 +640,17 @@ export const learnHandler: Handler = async (ctx) => {
     // 4b. Outreach volume per sending account (new contacts a day): raised one step when qualifying prospects waited for
     //     the day's volume while replies per message held, nothing bounced more and nobody complained more; lowered one
     //     step when bounces or complaints rose (deliverability) or replies per message fell. A bounced message is not a
-    //     verified delivery, so it is read from its failure receipt. Last week is compared with the week before.
+    //     verified delivery, so it is read from its failure receipt. The latest window (learning.compare_window_days) is
+    //     compared with the one before it.
     const senders = await all(c, `select distinct account_id from ov.actions where kind = 'cold_outreach' and state in ('verified', 'failed') and evidence_class = any($1) and account_id is not null`, [classes]);
     for (const p of senders) {
       const scope = `account:${p.account_id}`;
       const cur = valueOrNull<number>(choices, "outreach.max_new_per_day", [scope], now, env);
       if (cur === null) continue;
-      const minSample = numOrNull(choices, "learning.min_sample", [scope], now, env) ?? 1;
-      const recentStart = new Date(now.getTime() - 7 * DAY);
-      const priorStart = new Date(now.getTime() - 14 * DAY);
+      const { minSample, trialDays, windowDays } = evaluation(choices, p.account_id, now, env);
+      if (minSample === null || trialDays === null || windowDays === null) continue;
+      const recentStart = new Date(now.getTime() - windowDays * DAY);
+      const priorStart = new Date(now.getTime() - 2 * windowDays * DAY);
       const mine = results.filter((r) => r.accountId === p.account_id && (r.kind === "cold_outreach" || r.kind === "follow_up"));
       const { metric } = primaryMetric(mine, visitsAvailable);
       if (!metric) continue;
@@ -530,10 +676,10 @@ export const learnHandler: Handler = async (ctx) => {
       const why = step.why.replace("fatigue signals rose", "bounces or complaints rose (deliverability)").replace("results per post", "replies per message");
       const w = await writeChoiceVersion(c, {
         key: "outreach.max_new_per_day", scope, value: step.next, unit: "new contacts per day", status: "trial",
-        basis: { providerRequirements: [], research: [], firstParty: [{ metric: `${metric}; bounces and complaints per message`, window: "last 14 days", n: inWindow(priorStart, now).length, summary: why }] },
+        basis: { providerRequirements: [], research: [], firstParty: [{ metric: `${metric}; bounces and complaints per message`, window: `last ${2 * windowDays} days`, n: inWindow(priorStart, now).length, summary: why }] },
         method: "frequencyStep: raise one step when prospects waited for the day's volume and replies held with no rise in bounces or complaints; lower one step on a rise in bounces or complaints or a fall in replies.",
-        changeTrigger: "Bounce, complaint or reply rates; prospects held back by the volume.", rationale: why, uncertainty: "medium: two one-week windows", applicability: `sending account ${p.account_id}`,
-        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 14 * DAY).toISOString(), bound: `volume ${step.next}; lowered at once on bounces or complaints` },
+        changeTrigger: "Bounce, complaint or reply rates; prospects held back by the volume.", rationale: why, uncertainty: `medium: two ${windowDays}-day windows`, applicability: `sending account ${p.account_id}`,
+        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + trialDays * DAY).toISOString(), bound: `volume ${step.next}; lowered at once on bounces or complaints`, accountId: p.account_id },
         evidenceClass: classes[0] as any, createdBy: "learning", now,
       });
       if (w.written) summary.ceilings++;
@@ -543,30 +689,44 @@ export const learnHandler: Handler = async (ctx) => {
     //     spacing while results per issue held and unsubscribes, complaints and bounces per delivered message did not
     //     rise; they are spaced further apart when those rose or results per issue fell. The segment's latest issues
     //     (the recorded minimum sample of them) are compared with the same number before them.
+    //     A segment record ("segment:<id>") does not name its account, and another account's segment with the same name
+    //     is a different audience: the record moves only on the issues of the account it belongs to (the account named
+    //     on its trial, else the audience's owner, else the only account sending to the segment). Issues of any other
+    //     account leave it alone, and with several accounts and none named nothing is moved.
     const segments = new Map<string, ActionResult[]>();
     for (const r of results) {
       if ((r.kind !== "newsletter" && r.kind !== "return_campaign") || !r.segment) continue;
       const k = JSON.stringify([r.accountId, r.segment]);
       segments.set(k, [...(segments.get(k) ?? []), r]);
     }
+    const sendersTo = new Map<string, Set<string>>();
+    for (const k of segments.keys()) {
+      const [a, seg] = JSON.parse(k) as [string, string];
+      sendersTo.set(seg, new Set([...(sendersTo.get(seg) ?? []), a]));
+    }
+    const segmentOwners = new Map<string, string>();
+    for (const r of sendersTo.size ? await all(c, `select id, account_id from ov.audiences where id = any($1) and account_id is not null`, [[...sendersTo.keys()]]) : []) segmentOwners.set(r.id, r.account_id);
     for (const [k, issues] of segments) {
       const [acct, segment] = JSON.parse(k) as [string, string];
       const scope = `segment:${segment}`;
       const cur = valueOrNull<number>(choices, "newsletter.min_days_between_issues", [scope, `account:${acct}`], now, env);
       if (cur === null) continue;
-      const minSample = numOrNull(choices, "learning.min_sample", [`account:${acct}`], now, env) ?? 1;
+      const named = choices.get<number>("newsletter.min_days_between_issues", scope)?.trial?.accountId ?? segmentOwners.get(segment) ?? null;
+      const segmentSenders = sendersTo.get(segment)!;
+      const owner = named ?? (segmentSenders.size === 1 ? acct : null);
+      if (owner !== acct) {
+        summary.heldBack.push(`newsletter.min_days_between_issues:${segment}: ${owner ? `the record is ${owner}'s; issues of ${acct} are not its evidence` : `${segmentSenders.size} accounts send to this segment and its record names none`}`);
+        continue;
+      }
+      const { minSample, trialDays } = evaluation(choices, acct, now, env);
+      if (minSample === null || trialDays === null) continue;
       const { metric } = primaryMetric(issues, visitsAvailable);
       if (!metric) continue;
       const ordered = [...issues].sort((a, b) => b.verifiedAt.getTime() - a.verifiedAt.getTime());
       const recent = ordered.slice(0, minSample);
       const prior = ordered.slice(minSample, 2 * minSample);
       const per = (rs: ActionResult[]) => rs.map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number");
-      const tired = (rs: ActionResult[]) =>
-        rs.flatMap((r) => {
-          const delivered = r.metrics.delivered;
-          if (typeof delivered !== "number" || delivered <= 0) return [];
-          return [GUARDRAILS.reduce((a, g) => a + (typeof r.metrics[g] === "number" ? (r.metrics[g] as number) : 0), 0) / delivered];
-        });
+      const tired = (rs: ActionResult[]) => rs.map(fatigueOf).filter((v): v is number => v !== null);
       const since = recent[recent.length - 1]?.verifiedAt ?? now;
       const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [`newsletter:${acct}:${segment}`, since]);
       // Spacing is the inverse of a rate: a step up in frequency is a step down in days, never below one day.
@@ -584,7 +744,8 @@ export const learnHandler: Handler = async (ctx) => {
         basis: { providerRequirements: [], research: [], firstParty: [{ metric: `${metric}; unsubscribes, complaints and bounces per delivered message`, window: `the segment's last ${recent.length + prior.length} issues`, n: recent.length + prior.length, summary: why }] },
         method: "frequencyStep on the issue rate: sooner when material waited for the spacing and results held with no rise in unsubscribes, complaints or bounces; further apart when those rose or results per issue fell.",
         changeTrigger: "Unsubscribe, complaint or bounce rates per delivered message; results per issue; material held back by the spacing.", rationale: why, uncertainty: "medium: a few issues per window", applicability: `segment ${segment} on ${acct}`,
-        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + Math.max(14, 2 * minSample * next) * DAY).toISOString(), bound: `${next} days; spaced further at once on fatigue` },
+        // At least the recorded trial length, and long enough for twice the minimum sample of issues at the new spacing.
+        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + Math.max(trialDays, 2 * minSample * next) * DAY).toISOString(), bound: `${next} days; spaced further at once on fatigue`, accountId: acct },
         evidenceClass: classes[0] as any, createdBy: "learning", now,
       });
       if (w.written) summary.ceilings++;
