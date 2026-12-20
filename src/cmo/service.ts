@@ -148,7 +148,7 @@ export async function contentEvidence(db: Db, s: WebSession, now: Date, input: u
       ? await all(
           c,
           `select action_id, destination_group, visitor_status, count(*)::int n, count(*) filter (where qualified)::int qualified
-             from ov.visits where action_id = any($1) and filter_reason is null group by 1, 2, 3`,
+             from ov.visits where action_id = any($1) and filter_reason is null and counted group by 1, 2, 3`,
           [ids],
         )
       : [];

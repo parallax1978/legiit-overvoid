@@ -13,13 +13,15 @@
  *
  * Zero and missing denominators read unknown with a reason. Clicks and impressions never create visits: only
  * sessions an analytics source reported are counted. Visits are keyed by event id, so a replayed reading changes
- * nothing here.
+ * nothing here; a visit two sources both reported counts once (counted visits only, visit-sources.ts). A destination
+ * no source has reported reads unknown with the reason, never zero, whatever other destinations show.
  */
 import type pg from "pg";
 import { all, one } from "../db/pool";
 import { funnel, ratio, unknown, type FilterReason, type FunnelMetrics, type Measured, type SessionRecord } from "../core/measurement";
 import { durableEvents, type CostRates } from "../engine/pipeline/ops";
 import { USABLE_CAPABILITY } from "../engine/pipeline/context";
+import { groupCoverage, siteCoverage, siteOf, trackedPaths } from "./visit-sources";
 
 export type DestinationGroup = "legiit_com" | "legiit_leads" | "other";
 const GROUPS: DestinationGroup[] = ["legiit_com", "legiit_leads", "other"];
@@ -48,15 +50,27 @@ function toSessions(rows: VisitRowLite[]): SessionRecord[] {
 export interface PeriodFunnel {
   overall: FunnelMetrics;
   byDestination: Record<DestinationGroup, FunnelMetrics>;
+  /** Destination groups whose visits are not measured in the period, with the reason (their rates read unknown). */
+  unmeasured: Partial<Record<DestinationGroup, string>>;
 }
 
 /** The funnel over visits that occurred in (start, end]. No spend is matched here; see paidCostPerQualifiedVisit. */
 export async function periodFunnel(c: pg.PoolClient, start: Date, end: Date): Promise<PeriodFunnel> {
-  const rows = (await all(c, `select event_id, filter_reason, measurable, qualified, destination_group from ov.visits where occurred_at > $1 and occurred_at <= $2`, [start, end])) as VisitRowLite[];
+  const rows = (await all(c, `select event_id, filter_reason, measurable, qualified, destination_group from ov.visits where occurred_at > $1 and occurred_at <= $2 and counted`, [start, end])) as VisitRowLite[];
   const sessions = toSessions(rows);
   const strip = (f: FunnelMetrics): FunnelMetrics => ({ ...f, costPerQualifiedVisit: unknown("no spend is matched to all visits; see paid campaigns") });
-  const byDestination = Object.fromEntries(GROUPS.map((g) => [g, strip(funnel(sessions.filter((s) => s.destination === g), null))])) as Record<DestinationGroup, FunnelMetrics>;
-  return { overall: strip(funnel(sessions, null)), byDestination };
+  const coverage = await groupCoverage(c, start, end);
+  const unmeasured: Partial<Record<DestinationGroup, string>> = {};
+  const byDestination = Object.fromEntries(
+    GROUPS.map((g) => {
+      const f = strip(funnel(sessions.filter((s) => s.destination === g), null));
+      const why = coverage[g];
+      if (!why) return [g, f];
+      unmeasured[g] = why;
+      return [g, { ...f, coverage: unknown(why), qualifiedVisitRate: unknown(why) }];
+    }),
+  ) as Record<DestinationGroup, FunnelMetrics>;
+  return { overall: strip(funnel(sessions, null)), byDestination, unmeasured };
 }
 
 export interface CostLine {
@@ -93,7 +107,8 @@ const RATE_CURRENCY = "USD"; // operating-cost rates and ov.costs are recorded i
 export async function paidCostPerQualifiedVisit(c: pg.PoolClient, since: Date, until: Date): Promise<PaidCampaignCost[]> {
   const camps = await all(
     c,
-    `select m.id, m.platform, m.external_campaign_id, m.state, m.currency, m.spend_minor, m.spend_reported_at, m.launch_action_id, a.work_order_id
+    `select m.id, m.platform, m.external_campaign_id, m.state, m.currency, m.spend_minor, m.spend_reported_at, m.launch_action_id, a.work_order_id,
+            coalesce(a.verified_at, a.submitted_at, m.created_at) as launched_at, a.payload - 'members' - 'audience' as content
        from ov.managed_campaigns m join ov.actions a on a.id = m.launch_action_id
       where m.created_at <= $2 and (m.state in ('paused_created', 'active') or coalesce(m.spend_reported_at, m.created_at) > $1)
       order by m.created_at`,
@@ -104,18 +119,22 @@ export async function paidCostPerQualifiedVisit(c: pg.PoolClient, since: Date, u
   const measuredVisits = !!(await one(c, `select 1 from ov.capability_status where status = any($1) and (operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') limit 1`, [USABLE_CAPABILITY]));
   const out: PaidCampaignCost[] = [];
   for (const m of camps) {
-    const rows = (await all(c, `select event_id, filter_reason, measurable, qualified, destination_group from ov.visits where action_id = $1 and occurred_at <= $2`, [m.launch_action_id, until])) as VisitRowLite[];
+    const rows = (await all(c, `select event_id, filter_reason, measurable, qualified, destination_group from ov.visits where action_id = $1 and occurred_at <= $2 and counted`, [m.launch_action_id, until])) as VisitRowLite[];
     const spend = m.spend_minor === null ? null : Number(m.spend_minor);
     const f = funnel(toSessions(rows), spend);
-    const noVisits = unknown("visits not measured: no analytics source connected");
-    const cpqv: Measured = !measuredVisits ? noVisits : spend === null ? unknown("spend not reported by the platform yet") : f.costPerQualifiedVisit;
+    // The sites the launched ads send people to (their tracked links) must be measured: a source healthy on another site
+    // does not make this campaign's missing sessions zero.
+    const sites = [...new Set((m.work_order_id ? trackedPaths(m.content, m.work_order_id) : []).map(siteOf).filter((x): x is string => !!x))];
+    const uncovered = [...(await siteCoverage(c, sites, new Date(m.launched_at))).entries()].filter(([, why]) => why !== null);
+    const noVisits = !measuredVisits ? unknown("visits not measured: no analytics source connected") : uncovered.length ? unknown(`visits not measured on ${uncovered.map(([s, why]) => `${s} (${why})`).join("; ")}`) : null;
+    const cpqv: Measured = !measuredVisits ? noVisits! : spend === null ? unknown("spend not reported by the platform yet") : noVisits ?? f.costPerQualifiedVisit;
     const lines = await attributableCosts(c, m, spend, rates, until);
     const unknownLines = lines.filter((l) => l.amountMinor === null);
     const total = unknownLines.length ? null : lines.reduce((s, l) => s + (l.amountMinor ?? 0), 0);
     let loaded: Measured;
     if (unknownLines.length) loaded = unknown(`incomplete cost: ${unknownLines.map((l) => `${l.category} (${l.detail})`).join("; ")}`);
     else if (m.currency && m.currency !== RATE_CURRENCY && lines.some((l) => l.category !== "media" && (l.amountMinor ?? 0) > 0)) loaded = unknown(`incomplete cost: media is in ${m.currency} and operating costs in ${RATE_CURRENCY}, with no exchange rate recorded`);
-    else if (!measuredVisits) loaded = noVisits;
+    else if (noVisits) loaded = noVisits;
     else loaded = ratio(total! / 100, f.qualified, "fully loaded cost per qualified visit");
     out.push({
       managedCampaignId: m.id,
@@ -127,8 +146,8 @@ export async function paidCostPerQualifiedVisit(c: pg.PoolClient, since: Date, u
       spendMinor: spend,
       spendReportedAt: m.spend_reported_at ? new Date(m.spend_reported_at).toISOString() : null,
       sessions: { total: f.total, eligible: f.eligible, measurable: f.measurable, qualified: f.qualified },
-      qualifiedVisitRate: measuredVisits ? f.qualifiedVisitRate : noVisits,
-      coverage: measuredVisits ? f.coverage : noVisits,
+      qualifiedVisitRate: noVisits ?? f.qualifiedVisitRate,
+      coverage: noVisits ?? f.coverage,
       costPerQualifiedVisit: cpqv,
       fullyLoaded: { costPerQualifiedVisit: loaded, totalMinor: total, included: lines, note: "media plus the AI, creative, placement and other costs attributable to this campaign's work, each with its basis" },
     });

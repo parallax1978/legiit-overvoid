@@ -316,7 +316,7 @@ async function components(c: pg.PoolClient, o: OpportunityRow & { components: Re
     `with per as (
        select a.id, count(v.*) filter (where v.qualified) as q
          from ov.actions a join ov.work_orders w on w.id = a.work_order_id
-         left join ov.visits v on v.action_id = a.id
+         left join ov.visits v on v.action_id = a.id and v.counted
         where a.state = 'verified' and a.channel = $2 and a.evidence_class = $3
           and (case when cardinality($4::text[]) > 0 then w.products && $4::text[] else w.family = $1 end)
         group by a.id)

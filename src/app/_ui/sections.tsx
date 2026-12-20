@@ -354,7 +354,7 @@ export function Activity({ a, now }: { a: R<typeof read.activity>; now: Date }) 
 type FunnelView = { eligible: number; measurable: number; qualified: number; coverage: Measured; qualifiedVisitRate: Measured };
 
 function Visits({ v }: { v: unknown }) {
-  const x = v as { status: string; reason?: string; byDestination?: Record<string, { new: number; returning: number; unknown: number; qualified: number; filtered: number }>; funnel?: { overall: FunnelView; byDestination: Record<string, FunnelView> } };
+  const x = v as { status: string; reason?: string; byDestination?: Record<string, { new: number; returning: number; unknown: number; qualified: number; filtered: number } | { unmeasured: string }>; funnel?: { overall: FunnelView; byDestination: Record<string, FunnelView> } };
   if (x.status !== "measured" || !x.byDestination) return <p className="muted">Visits: unknown. {x.reason}</p>;
   const f = x.funnel;
   return (
@@ -374,7 +374,15 @@ function Visits({ v }: { v: unknown }) {
           </tr>
         </thead>
         <tbody>
-          {Object.entries(x.byDestination).map(([g, b]) => (
+          {Object.entries(x.byDestination).map(([g, b]) =>
+            "unmeasured" in b ? (
+              <tr key={g}>
+                <th scope="row">{DESTINATION_LABEL[g] ?? g}</th>
+                <td colSpan={7} className="muted">
+                  Unknown: {b.unmeasured}
+                </td>
+              </tr>
+            ) : (
             <tr key={g}>
               <th scope="row">{DESTINATION_LABEL[g] ?? g}</th>
               <td>{b.new}</td>
@@ -385,7 +393,8 @@ function Visits({ v }: { v: unknown }) {
               <td>{measured(f?.byDestination[g]?.qualifiedVisitRate, pct1)}</td>
               <td>{measured(f?.byDestination[g]?.coverage, pct1)}</td>
             </tr>
-          ))}
+            ),
+          )}
         </tbody>
       </table>
       {f && (

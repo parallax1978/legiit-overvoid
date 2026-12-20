@@ -154,6 +154,20 @@ describe("GA4 adapter: sessions read", () => {
       expect(noLanding.measurable).toBe(false);
     });
   });
+
+  it("a session GA4 reports on a host without a landing page keeps its site, so another source's report of the same visit there is recognised", async () => {
+    seed("2027-01-03", "legiit.com", "(not set)", "new", 1, 1);
+    const items = (await read()).items as DiscoveryItem[];
+    const hostOnly = items.filter((i) => i.url === "" && i.meta!.site === "legiit.com");
+    expect(hostOnly).toHaveLength(1);
+    expect("landingUrl" in hostOnly[0]!.meta!).toBe(false);
+    const def = { engagedSecondsOver: 10, minPageViews: 2, keyEventCounts: true, requireIntendedGroup: true };
+    expect(classifyVisit(hostOnly[0]!, def, null)).toMatchObject({ site: "legiit.com", destinationGroup: "legiit_com", measurable: false, qualified: false, landingUrl: null });
+    // Neither host nor landing page: no site, never guessed.
+    const none = items.filter((i) => i.url === "" && !("site" in i.meta!));
+    expect(none).toHaveLength(1);
+    expect(classifyVisit(none[0]!, def, null)).toMatchObject({ site: null, destinationGroup: "other" });
+  });
 });
 
 describe("GA4 adapter: failures", () => {

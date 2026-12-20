@@ -39,6 +39,9 @@ export const CHOICE_KEYS = [
   "attribution.window_hours", // per channel
   "measurement.evaluate_after_hours", // per channel+format
   "measurement.fast_check_minutes",
+  // Per site or global: the order in which visit sources (operation ids, "tag" for the first-party tag) are trusted where
+  // two of them report the same site on the same days; only the first-ranked source's visits count there.
+  "measurement.visit_source_precedence",
   "paid.max_open_proposals",
   "paid.run_days", // per ads channel: length of a proposed run (end date = start + days)
   "paid.reserve_share", // per ads channel: declared reserve for fees and overdelivery, as a share of the approved maximum

@@ -586,7 +586,7 @@ async function checkCampaign(c: pg.PoolClient, deps: Deps, m: any, items: Array<
   const scopes = [`account:${m.account_id}`, `channel:${m.platform}`, "global"];
   const minSample = numOrNull(choices, "learning.min_sample", scopes, now, env);
   if (minSample === null) return { waits: "no learning.min_sample choice" };
-  const v = await one(c, `select count(*) filter (where qualified and filter_reason is null)::int as q, count(*) filter (where filter_reason is null and measurable)::int as n from ov.visits where action_id = $1`, [m.launch_action_id]);
+  const v = await one(c, `select count(*) filter (where qualified and filter_reason is null)::int as q, count(*) filter (where filter_reason is null and measurable)::int as n from ov.visits where action_id = $1 and counted`, [m.launch_action_id]);
   const base = await organicBaseline(c, m, now);
   const verdict = wasteVerdict({ clicks, qualified: Number(v?.q ?? 0), measuredVisits: Number(v?.n ?? 0), minSample, baseline: base });
   await c.query(`update ov.managed_campaigns set last_check = last_check || $2 where id = $1`, [m.id, { waste: verdict }]);
@@ -604,7 +604,7 @@ async function organicBaseline(c: pg.PoolClient, m: any, now: Date): Promise<{ q
     c,
     `with org as (select a.id from ov.actions a where a.kind = 'original' and a.state = 'verified' and a.payload->'destinations' ? $1 and a.verified_at > $2)
      select (select coalesce(sum(x.v), 0) from (select (select value from ov.action_metrics mm where mm.action_id = org.id and mm.metric = 'clicks' and mm.value is not null order by observed_at desc limit 1) as v from org) x) as clicks,
-            (select count(*) from ov.visits vi where vi.action_id in (select id from org) and vi.qualified and vi.filter_reason is null) as q`,
+            (select count(*) from ov.visits vi where vi.action_id in (select id from org) and vi.qualified and vi.filter_reason is null and vi.counted) as q`,
     [dest, since],
   );
   if (!r || Number(r.clicks) <= 0) return null;

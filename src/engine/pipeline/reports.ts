@@ -9,25 +9,32 @@ import type pg from "pg";
 import type { Handler } from "../runner";
 import { all, one } from "../../db/pool";
 import { moneyText, paidCostPerQualifiedVisit, pctText, periodFunnel, show } from "../../measurement/funnel";
+import { sourceTotals } from "../../measurement/visit-sources";
 
 const DAY = 86_400_000;
 
 async function visitsBlock(c: pg.PoolClient, start: Date, end: Date): Promise<Record<string, unknown>> {
   const source = await one(c, `select 1 from ov.capability_status where (operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') and status in ('implemented_unverified', 'tested_in_sandbox', 'verified_live') limit 1`);
   if (!source) return { status: "unknown", reason: "no analytics source connected; visit metrics read unknown and only visit-dependent decisions wait" };
-  const rows = await all(c, `select destination_group as g, visitor_status as v, count(*) filter (where filter_reason is null)::int as n, count(*) filter (where filter_reason is null and qualified)::int as q, count(*) filter (where filter_reason is not null)::int as filtered from ov.visits where occurred_at > $1 and occurred_at <= $2 group by 1, 2`, [start, end]);
-  const out: Record<string, { new: number; returning: number; unknown: number; qualified: number; filtered: number }> = {};
-  for (const g of ["legiit_com", "legiit_leads", "other"]) out[g] = { new: 0, returning: 0, unknown: 0, qualified: 0, filtered: 0 };
+  // Each real visit once: where two sources report the same site and days, only the counted source's visits.
+  const rows = await all(c, `select destination_group as g, visitor_status as v, count(*) filter (where filter_reason is null)::int as n, count(*) filter (where filter_reason is null and qualified)::int as q, count(*) filter (where filter_reason is not null)::int as filtered from ov.visits where occurred_at > $1 and occurred_at <= $2 and counted group by 1, 2`, [start, end]);
+  // Qualified visit rate with measurement coverage beside it, overall and per destination group (brief section 7).
+  const f = await periodFunnel(c, start, end);
+  const out: Record<string, { new: number; returning: number; unknown: number; qualified: number; filtered: number } | { unmeasured: string }> = {};
+  const counts: Record<string, { new: number; returning: number; unknown: number; qualified: number; filtered: number }> = {};
+  for (const g of ["legiit_com", "legiit_leads", "other"]) counts[g] = { new: 0, returning: 0, unknown: 0, qualified: 0, filtered: 0 };
   for (const r of rows) {
-    const b = out[r.g]!;
+    const b = counts[r.g]!;
     b[r.v as "new" | "returning" | "unknown"] += r.n;
     b.qualified += r.q;
     b.filtered += r.filtered;
   }
-  // Qualified visit rate with measurement coverage beside it, overall and per destination group (brief section 7).
-  const f = await periodFunnel(c, start, end);
+  // A destination no source reported reads unknown with the reason, never zero, while another destination is measured.
+  for (const [g, b] of Object.entries(counts)) out[g] = f.unmeasured[g as keyof typeof f.unmeasured] ? { unmeasured: f.unmeasured[g as keyof typeof f.unmeasured]! } : b;
   const brief = (x: typeof f.overall) => ({ total: x.total, filtered: x.filtered, eligible: x.eligible, measurable: x.measurable, qualified: x.qualified, coverage: x.coverage, qualifiedVisitRate: x.qualifiedVisitRate });
-  return { status: "measured", byDestination: out, funnel: { overall: brief(f.overall), byDestination: Object.fromEntries(Object.entries(f.byDestination).map(([g, x]) => [g, brief(x)])) } };
+  // Each source's own totals per site, counted or not, for diagnosis (which source counts where is the precedence).
+  const bySource = await sourceTotals(c, start, end);
+  return { status: "measured", byDestination: out, funnel: { overall: brief(f.overall), byDestination: Object.fromEntries(Object.entries(f.byDestination).map(([g, x]) => [g, brief(x)])) }, bySource };
 }
 
 /** Paid cost per qualified visit per campaign Overvoid launched, and the separate fully loaded figure (to date). */
@@ -135,7 +142,7 @@ async function common(c: pg.PoolClient, start: Date, end: Date) {
 
 export function summaryText(kind: string, b: Awaited<ReturnType<typeof common>>): string {
   const v = b.visits as any;
-  const visits = v.status === "measured" ? Object.entries(v.byDestination as Record<string, any>).map(([g, x]) => `${g}: ${x.new} new / ${x.returning} returning / ${x.unknown} unknown (${x.qualified} qualified)`).join("; ") : "visits unknown (no analytics source)";
+  const visits = v.status === "measured" ? Object.entries(v.byDestination as Record<string, any>).map(([g, x]) => (typeof x.unmeasured === "string" ? `${g}: unknown (${x.unmeasured})` : `${g}: ${x.new} new / ${x.returning} returning / ${x.unknown} unknown (${x.qualified} qualified)`)).join("; ") : "visits unknown (no analytics source)";
   const rate = v.status === "measured" ? `Qualified visit rate ${show(v.funnel.overall.qualifiedVisitRate, pctText)}, measurement coverage ${show(v.funnel.overall.coverage, pctText)}.` : "";
   const paid = b.paid.campaigns.map((p) => `Paid ${p.platform} ${p.externalCampaignId}: ${show(p.costPerQualifiedVisit, moneyText(p.currency))} per qualified visit (${p.sessions.qualified} qualified); fully loaded ${show(p.fullyLoaded.costPerQualifiedVisit, moneyText(p.currency))}.`).join("\n");
   return [
@@ -182,7 +189,7 @@ export const reportWeeklyHandler: Handler = async (ctx) => {
               count(v.*) filter (where v.qualified and v.filter_reason is null)::int as qualified_visits
          from ov.work_orders w cross join lateral unnest(coalesce(w.products, '{}'::text[])) p(product)
          left join ov.actions a on a.work_order_id = w.id
-         left join ov.visits v on v.action_id = a.id
+         left join ov.visits v on v.action_id = a.id and v.counted
         where w.created_at > $1 and w.created_at <= $2
         group by 1, 2 order by 1, 2`,
       [start, now],
