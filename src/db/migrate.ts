@@ -5,11 +5,15 @@ import { DB_ROLES } from "./pool";
 
 export const MIGRATIONS_DIR = path.resolve(import.meta.dirname, "../../supabase/migrations");
 
-/** Apply migrations in order, once each. Idempotent: running twice changes nothing. */
-export async function migrate(connectionString: string): Promise<string[]> {
+/**
+ * Apply migrations in order, once each. Idempotent: running twice changes nothing. `before` runs on the migration
+ * connection before its first write (the deploy command checks there that it reaches the authorized database).
+ */
+export async function migrate(connectionString: string, opts: { before?: (c: pg.Client) => Promise<void> } = {}): Promise<string[]> {
   const c = new pg.Client({ connectionString });
   await c.connect();
   try {
+    await opts.before?.(c);
     await c.query("create table if not exists public.overvoid_migrations (name text primary key, applied_at timestamptz not null default now())");
     const done = new Set((await c.query("select name from public.overvoid_migrations")).rows.map((r) => r.name as string));
     const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort();

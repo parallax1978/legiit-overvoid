@@ -6,6 +6,7 @@
  * its operations pass their read-only checks.
  */
 import type { HostFacts } from "../core/choice-seed";
+import type { Stage } from "../web/dashboard/read";
 
 export type DeployEnv = "staging" | "production";
 
@@ -17,9 +18,13 @@ export interface AuthorizedTarget {
   project: { id: string; name: string; accountId: string };
   /** The host plan, which sets the scheduler's minimum interval (the host's own documentation, HostPort.facts). */
   plan: string;
-  /** The database's project reference (OV_PROJECT_REF), recorded in ov.env_identity at installation. */
+  /**
+   * The database's project reference (OV_PROJECT_REF), recorded in ov.env_identity at installation: on Supabase the
+   * project reference its connection strings carry, elsewhere the database's own name. Both the migration and the
+   * runtime connection must reach this database before anything is written.
+   */
   databaseRef: string;
-  /** The public origin the app serves this environment at; the pulse, recovery route and activation proof use it. */
+  /** The public origin the app serves this environment at; the pulse, recovery route and installation proof use it. */
   appUrl: string;
   /** Domains the host project may carry. A domain outside this list means the project is not the isolated one. */
   domains: string[];
@@ -60,6 +65,12 @@ export interface DeployReport {
   /** What stays pending, each with what it waits for. Pending items never block other work. */
   pending: string[];
   appUrl: string | null;
+  /**
+   * The operating stages read from the database once the installation is proven (plan sections 14 and 19), each with
+   * its evidence and evidence class or what it waits for; empty when the command stopped before that. A successful
+   * installation normally reports activation, and every stage after it, as pending.
+   */
+  stages: Stage[];
 }
 
 export class DeployRefused extends Error {

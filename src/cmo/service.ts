@@ -71,7 +71,7 @@ export async function overview(db: Db, s: WebSession, now: Date) {
   return tx(db, s, async (c) => {
     // One client runs one query at a time, so the reads go in sequence.
     const st = await read.status(c, now);
-    const stages = await read.stages(c);
+    const stages = await read.stages(c, now);
     const waiting = await read.decisionsWaiting(c, s);
     const exceptions = await read.exceptions(c);
     return plain({

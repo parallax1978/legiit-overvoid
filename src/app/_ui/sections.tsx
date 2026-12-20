@@ -12,7 +12,6 @@ const SHORT: Record<string, string> = { review_a: "review A", review_b: "review 
 const short = (k: string) => SHORT[k] ?? k.replace(/^exception:/, "").replace(/_/g, " ");
 
 export function Status({ st, stages, isolated, dead, s, now }: { st: R<typeof read.status>; stages: R<typeof read.stages>; isolated: R<typeof read.isolatedJobClasses>; dead: R<typeof read.deadJobs>; s: WebSession; now: Date }) {
-  const pulseLate = st.pulse.last && st.pulse.intervalSeconds ? st.pulse.last.ageSeconds > st.pulse.intervalSeconds * 3 : null;
   return (
     <section id="status" aria-labelledby="h-status" className="card">
       <h2 id="h-status">Status</h2>
@@ -21,9 +20,12 @@ export function Status({ st, stages, isolated, dead, s, now }: { st: R<typeof re
         <li>
           Scheduler pulse: {st.pulse.last ? `last ${when(st.pulse.last.at, now)}` : "no pulse recorded yet"}
           {st.pulse.intervalSeconds ? ` · interval ${duration(st.pulse.intervalSeconds)} (${CHOICE_STATUS_LABEL[st.pulse.basis ?? ""] ?? "basis unknown"})` : ""}
-          {pulseLate ? " · late" : ""}
+          {st.health.pulse.state === "late" ? " · late now" : ""}
         </li>
-        <li>Independent monitor: {st.monitor ? `last check ${when(st.monitor.at, now)}` : "no check recorded yet"}</li>
+        <li>
+          Independent monitor: {st.monitor ? `last check ${when(st.monitor.at, now)}` : "no check recorded yet"}
+          {st.health.monitor.state === "unconfigured" ? " · unconfigured: no recorded thresholds" : st.health.monitor.state === "stale" ? " · stale now" : ""}
+        </li>
         {st.reviewControls.map((r) => (
           <li key={r.control}>
             {r.control === "review_a" ? "Review A (replies and requested items)" : "Review B (changes to published content)"}: <strong>{r.enabled ? "on" : "off"}</strong>
@@ -46,7 +48,7 @@ export function Status({ st, stages, isolated, dead, s, now }: { st: R<typeof re
       <ol className="stages">
         {stages.map((x) => (
           <li key={x.key} className={x.state === "done" ? "ok" : "muted"}>
-            {x.label}: {x.state === "done" ? x.evidence : `pending, waiting on ${x.waitingOn}`}
+            {x.label}: {x.state === "done" ? `${x.evidence}${x.evidenceClass ? ` (${x.evidenceClass} evidence)` : ""}` : `pending, waiting on ${x.waitingOn}`}
           </li>
         ))}
       </ol>
@@ -513,7 +515,7 @@ export function Learning({ l, a, now, s }: { l: R<typeof read.learning>; a: R<ty
                 {e.state === "running"
                   ? `running: a labelled assumption, limited to ${e.result?.bound ?? "?"} item(s) until verified results decide it`
                   : e.state === "decided"
-                    ? `${e.result?.scale ? "scaled" : "not scaled"} on ${e.result?.n ?? 0} verified outcome(s): ${e.result?.why ?? ""}`
+                    ? `${e.result?.scale ? "scaled" : "not scaled"} on ${e.result?.n ?? 0} verified outcome(s): ${e.result?.why ?? ""}${e.comparison ? ` · measured: ${e.comparison.verdict === "improved" ? `improved, ${e.comparison.label}` : e.comparison.label}` : ""}`
                     : e.state}
                 {e.decisionAt && <span className="muted"> ({e.state === "running" ? "decision due" : "decided"} {when(e.decisionAt, now)})</span>}
               </li>

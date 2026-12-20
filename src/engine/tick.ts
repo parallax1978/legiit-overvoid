@@ -8,6 +8,7 @@ import { advanceWorkOrders } from "./work-orders";
 import type pg from "pg";
 import { all, one } from "../db/pool";
 import { loadChoices, num, numOrNull } from "./choices";
+import { recordUnattendedProof } from "./operating-proof";
 
 export interface TickResult {
   paused: boolean;
@@ -19,12 +20,16 @@ export interface TickResult {
   monitorStale: boolean;
 }
 
-export async function tick(deps: Deps, via: "pulse" | "recovery" = "pulse"): Promise<TickResult> {
+/**
+ * `via` says who called: the host scheduler ("pulse"), the monitor's recovery route ("recovery"), or a person or the
+ * deploy command by hand ("manual"). Only the scheduler's pulses can count as scheduled cycles (src/engine/operating-proof.ts).
+ */
+export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "pulse"): Promise<TickResult> {
   const now = deps.clock.now();
   const env = envClass(deps);
   const res: TickResult = { paused: false, reaped: 0, scheduled: 0, discovery: 0, dispatchSwept: 0, claimed: 0, monitorStale: false };
   const claimed = await deps.db.tx("ov_app", async (c) => {
-    await c.query(`insert into ov.heartbeats (name, at, detail) values ($1, $2, $3) on conflict (name) do update set at = excluded.at, detail = excluded.detail`, [via === "pulse" ? "tick" : "recovery", now, { via }]);
+    await c.query(`insert into ov.heartbeats (name, at, detail) values ($1, $2, $3) on conflict (name) do update set at = excluded.at, detail = excluded.detail`, [via === "recovery" ? "recovery" : "tick", now, { via }]);
     if (via === "recovery") {
       await c.query(`insert into ov.heartbeats (name, at, detail) values ('tick', $1, '{"via":"recovery"}') on conflict (name) do update set at = excluded.at, detail = excluded.detail`, [now]);
       await c.query(`update ov.recovery_requests set handled_at = $1 where handled_at is null`, [now]);
@@ -77,9 +82,20 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" = "pulse"): Pro
       await c.query(`select ov.close_incident('monitor_missing', 'global', $1)`, [now]);
     }
     const jobs = await claim(c, now, batch, lease);
-    // The pulse log the weekly tuning reads (gaps between pulses, pulses that found nothing due). A paused pulse is not
-    // logged: a deliberate pause must not read as idle pulses.
-    await c.query(`insert into ov.pulse_log (at, via, claimed) values ($1, $2, $3)`, [now, via, jobs.length]);
+    // The pulse log the weekly tuning reads (gaps between pulses, pulses that found nothing due), with the jobs this
+    // cycle claimed and the lease it gave each, so the results they store trace back to this cycle. A paused pulse is
+    // not logged: a deliberate pause must not read as idle pulses.
+    await c.query(`insert into ov.pulse_log (at, via, claimed, jobs) values ($1, $2, $3, $4)`, [now, via, jobs.length, JSON.stringify(jobs.map((j) => ({ id: j.id, lease: j.lease_no })))]);
+    // Unattended operation, once the records prove it, is recorded with its evidence before the log it was read from
+    // is pruned. A failure to record it never costs the cycle: it is tried again at the next one.
+    await c.query("savepoint unattended_proof");
+    try {
+      await recordUnattendedProof(c);
+      await c.query("release savepoint unattended_proof");
+    } catch (e) {
+      await c.query("rollback to savepoint unattended_proof");
+      deps.log("unattended_proof_not_recorded", { error: e instanceof Error ? e.message : String(e) });
+    }
     return jobs;
   });
   res.claimed = claimed.length;

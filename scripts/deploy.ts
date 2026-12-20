@@ -1,14 +1,19 @@
 /**
  * pnpm overvoid:deploy --env staging|production   (plan section 14; logic in src/deploy/deploy.ts)
  *
- * Installs or updates Overvoid in the one isolated target Chris authorized for the environment, then proves activation.
- * Running it again changes nothing; after an interruption it resumes. It records no account grant, so nothing is
- * published until a person grants an account on the dashboard and that account's operations pass their checks.
+ * Installs or updates Overvoid in the one isolated target Chris authorized for the environment, then proves the
+ * installation and reports the operating stages (plan sections 14 and 19). Running it again changes nothing; after an
+ * interruption it resumes. It records no account grant, so a successful installation normally reports activation as
+ * pending: nothing is published until a person grants an account on the dashboard, that account's operations pass their
+ * checks and the models the work needs are certified. The command's own pulse is a manual call and never counts as a
+ * scheduled cycle.
  *
  * Settings (from the environment; values are never printed):
  *   OV_AUTHORIZED_TARGET     JSON: {"env","host":"vercel","plan","project":{"id","name","accountId"},"databaseRef","appUrl","domains":[]}
  *                            "domains" lists every domain the project may serve, including its own *.vercel.app domain
  *                            and the host of appUrl; a project carrying any other domain is refused before any change.
+ *                            "databaseRef" is the Supabase project reference (or, elsewhere, the database's name); both
+ *                            connections below must reach that one database, checked before anything is written.
  *   OV_DEPLOY_DATABASE_URL   direct database connection for migrations and installation
  *   OV_DATABASE_URL          the connection the app uses (for Supabase on Vercel, the transaction pooler)
  *   VERCEL_TOKEN             a token for the authorized Vercel account
@@ -26,7 +31,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { redact } from "../src/core/redact";
-import { deploy, parseAuthorizedTarget } from "../src/deploy/deploy";
+import { deploy, parseAuthorizedTarget, reportLines } from "../src/deploy/deploy";
 import { VercelHost } from "../src/deploy/vercel";
 import type { DeployEnv } from "../src/deploy/types";
 
@@ -56,7 +61,7 @@ async function main(): Promise<number> {
   const authorized = parseAuthorizedTarget(e.OV_AUTHORIZED_TARGET);
   const missing = [!authorized && "OV_AUTHORIZED_TARGET", !e.OV_DEPLOY_DATABASE_URL && "OV_DEPLOY_DATABASE_URL", !e.OV_DATABASE_URL && "OV_DATABASE_URL", !e.VERCEL_TOKEN && "VERCEL_TOKEN"].filter(Boolean);
   if (missing.length) {
-    console.log(`Deploy (${env}): not run. Missing ${missing.join(", ")}. Deployment and activation stay pending until Chris authorizes the isolated target and its credentials are set.`);
+    console.log(`Deploy (${env}): not run. Missing ${missing.join(", ")}. Installation, deployment and activation stay pending until Chris authorizes the isolated target and its credentials are set.`);
     return 2;
   }
   const runtimeEnv: Record<string, string> = {};
@@ -72,8 +77,9 @@ async function main(): Promise<number> {
     },
     { host, now: () => new Date(), fetch, log: (l) => console.log(redact(l)) },
   );
-  console.log(report.ok ? `Deploy (${env}): activated at ${report.appUrl}.` : `Deploy (${env}): not activated.`);
-  for (const p of report.pending) console.log(`Pending: ${p}`);
+  // Installed and deployed is success even while activation and the later stages are pending; each stage is printed
+  // with its evidence and evidence class, or with what it waits for.
+  for (const line of reportLines(report)) console.log(redact(line));
   return report.ok ? 0 : 1;
 }
 
