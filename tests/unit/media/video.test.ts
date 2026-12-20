@@ -18,7 +18,7 @@ try {
   execFileSync(cfg.ffprobe, ["-hide_banner", "-version"], { stdio: "ignore" });
   haveFfmpeg = true;
 } catch {
-  console.warn(`[media] ffmpeg/ffprobe not found (${cfg.ffmpeg}, ${cfg.ffprobe}): video tests skipped. Set OV_FFMPEG_PATH and OV_FFPROBE_PATH to run them.`);
+  console.warn(`[media] ffmpeg/ffprobe not found (${cfg.ffmpeg}, ${cfg.ffprobe}): video tests skipped (they fail instead when OV_REQUIRE_MEDIA_TOOLS is set, as in CI). Set OV_FFMPEG_PATH and OV_FFPROBE_PATH to run them.`);
 }
 
 describe("video helpers (no ffmpeg needed)", () => {
@@ -53,7 +53,7 @@ describe("video helpers (no ffmpeg needed)", () => {
 });
 
 // Encoding is CPU-bound and shares the machine with the other suites, so these jobs get more than the default 5 s.
-describe.skipIf(!haveFfmpeg)("video jobs with ffmpeg", { timeout: 60_000 }, () => {
+describe.skipIf(!haveFfmpeg && !process.env.OV_REQUIRE_MEDIA_TOOLS)("video jobs with ffmpeg", { timeout: 60_000 }, () => {
   let dir: string;
   let source: string;
   beforeAll(() => {

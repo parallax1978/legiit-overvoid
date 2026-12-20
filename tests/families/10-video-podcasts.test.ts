@@ -60,7 +60,7 @@ async function reviewB(w: FamilyWorld) {
 }
 
 describe("family 10: YouTube, podcasts and video", () => {
-  it.skipIf(!haveFfmpeg)("clips a retention peak, classes its visits from evidence, and holds new packaging that follows the channel's results", async () => {
+  it.skipIf(!haveFfmpeg && !process.env.OV_REQUIRE_MEDIA_TOOLS)("clips a retention peak, classes its visits from evidence, and holds new packaging that follows the channel's results", async () => {
     const w = await familyWorld({ media: "video" });
     await w.account("yt-legiit", "youtube", ["youtube.videos.insert", "youtube.videos.update"]);
     await w.account("ig-legiit", "instagram", ["instagram.media.publish"]);

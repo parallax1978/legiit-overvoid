@@ -136,7 +136,7 @@ describe("media in the pipeline", () => {
     expect((await h!.su(`select count(*)::int n from ov.role_runs`))[0].n).toBe(0); // no model call while it waits
   }, 120_000);
 
-  it.skipIf(!haveFfmpeg)("a vertical work order waits for media_render, then publishes a validated text-only reel", async () => {
+  it.skipIf(!haveFfmpeg && !process.env.OV_REQUIRE_MEDIA_TOOLS)("a vertical work order waits for media_render, then publishes a validated text-only reel", async () => {
     await setup();
     const wo = await workOrder({ vertical: true, headline: "Before you hire an SEO freelancer" });
     await runHours(48);
@@ -151,7 +151,7 @@ describe("media in the pipeline", () => {
     expect([...ig.containers.values()][0]).toMatchObject({ mediaType: "REELS", url: m.url });
   }, 300_000);
 
-  it.skipIf(!haveFfmpeg)("a clip is cut only from a recorded source with rights, with captions from its transcript", async () => {
+  it.skipIf(!haveFfmpeg && !process.env.OV_REQUIRE_MEDIA_TOOLS)("a clip is cut only from a recorded source with rights, with captions from its transcript", async () => {
     await setup();
     // An owned source recorded with its rights and transcript (test fixture: a synthetic file).
     const dir = mkdtempSync(join(tmpdir(), "ov-media-db-"));

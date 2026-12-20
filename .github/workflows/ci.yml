@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 90
     env:
       OVERVOID_TEST_PG: postgres://postgres@127.0.0.1:54329/postgres
+      # The media tests run here and fail, rather than skip, if ffmpeg or ffprobe is missing.
+      OV_REQUIRE_MEDIA_TOOLS: "1"
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +43,14 @@ jobs:
           docker run -d --name ov-pg -p 54329:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16 \
             -c max_connections=200 -c fsync=off -c synchronous_commit=off
           for i in $(seq 1 30); do docker exec ov-pg pg_isready -U postgres && break; sleep 2; done
+
+      # The media tests render and probe real video; without these tools they are skipped, not passed.
+      - name: Install ffmpeg and ffprobe for the media tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
 
       - name: Install the browser for the dashboard tests
         run: pnpm exec playwright install --with-deps chromium

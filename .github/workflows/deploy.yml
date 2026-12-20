@@ -68,10 +68,47 @@ jobs:
       OV_OAUTH_PINTEREST_CLIENT_SECRET: ${{ secrets.OV_OAUTH_PINTEREST_CLIENT_SECRET }}
       OV_OAUTH_MICROSOFT_CLIENT_ID: ${{ secrets.OV_OAUTH_MICROSOFT_CLIENT_ID }}
       OV_OAUTH_MICROSOFT_CLIENT_SECRET: ${{ secrets.OV_OAUTH_MICROSOFT_CLIENT_SECRET }}
-      OV_HOST_BLOG: ${{ secrets.OV_HOST_BLOG }}
-      OV_HOST_CATALOG: ${{ secrets.OV_HOST_CATALOG }}
-      OV_HOST_PLACEMENTS: ${{ secrets.OV_HOST_PLACEMENTS }}
+      # Provider hosts, one per host key in src/providers/registry.ts (tests/unit/deploy-workflow-hosts.test.ts keeps
+      # this list complete). In production leave them unset to use each documented host; set only the hosts with no
+      # default (Legiit's blog, catalog and placements interfaces once they exist, the ActiveCampaign account URL).
+      # In staging set each to its emulator's https URL: real provider and Legiit hosts are refused outside production,
+      # and a host left unset keeps only its own operations waiting.
       OV_HOST_ACTIVECAMPAIGN: ${{ secrets.OV_HOST_ACTIVECAMPAIGN }}
+      OV_HOST_ANTHROPIC: ${{ secrets.OV_HOST_ANTHROPIC }}
+      OV_HOST_BING: ${{ secrets.OV_HOST_BING }}
+      OV_HOST_BLOG: ${{ secrets.OV_HOST_BLOG }}
+      OV_HOST_BSKY_APPVIEW: ${{ secrets.OV_HOST_BSKY_APPVIEW }}
+      OV_HOST_BSKY_PDS: ${{ secrets.OV_HOST_BSKY_PDS }}
+      OV_HOST_CATALOG: ${{ secrets.OV_HOST_CATALOG }}
+      OV_HOST_CLICKY: ${{ secrets.OV_HOST_CLICKY }}
+      OV_HOST_DISCOURSE: ${{ secrets.OV_HOST_DISCOURSE }}
+      OV_HOST_GA4: ${{ secrets.OV_HOST_GA4 }}
+      OV_HOST_GETRESPONSE: ${{ secrets.OV_HOST_GETRESPONSE }}
+      OV_HOST_GMAIL: ${{ secrets.OV_HOST_GMAIL }}
+      OV_HOST_GOOGLEADS: ${{ secrets.OV_HOST_GOOGLEADS }}
+      OV_HOST_GRAPH: ${{ secrets.OV_HOST_GRAPH }}
+      OV_HOST_GSC: ${{ secrets.OV_HOST_GSC }}
+      OV_HOST_INSTAGRAM: ${{ secrets.OV_HOST_INSTAGRAM }}
+      OV_HOST_LEGIIT: ${{ secrets.OV_HOST_LEGIIT }}
+      OV_HOST_LINKEDIN: ${{ secrets.OV_HOST_LINKEDIN }}
+      OV_HOST_LINKEDINADS: ${{ secrets.OV_HOST_LINKEDINADS }}
+      OV_HOST_METAADS: ${{ secrets.OV_HOST_METAADS }}
+      OV_HOST_MICROSOFTADS: ${{ secrets.OV_HOST_MICROSOFTADS }}
+      OV_HOST_OPENAI: ${{ secrets.OV_HOST_OPENAI }}
+      OV_HOST_PERPLEXITY: ${{ secrets.OV_HOST_PERPLEXITY }}
+      OV_HOST_PINTEREST: ${{ secrets.OV_HOST_PINTEREST }}
+      OV_HOST_PINTERESTADS: ${{ secrets.OV_HOST_PINTERESTADS }}
+      OV_HOST_PLACEMENTS: ${{ secrets.OV_HOST_PLACEMENTS }}
+      OV_HOST_REDDIT: ${{ secrets.OV_HOST_REDDIT }}
+      OV_HOST_REDDITADS: ${{ secrets.OV_HOST_REDDITADS }}
+      OV_HOST_SITE: ${{ secrets.OV_HOST_SITE }}
+      OV_HOST_THREADS: ${{ secrets.OV_HOST_THREADS }}
+      OV_HOST_TIKTOK: ${{ secrets.OV_HOST_TIKTOK }}
+      OV_HOST_TIKTOKADS: ${{ secrets.OV_HOST_TIKTOKADS }}
+      OV_HOST_X: ${{ secrets.OV_HOST_X }}
+      OV_HOST_XADS: ${{ secrets.OV_HOST_XADS }}
+      OV_HOST_YOUTUBE: ${{ secrets.OV_HOST_YOUTUBE }}
+      OV_HOST_YOUTUBEANALYTICS: ${{ secrets.OV_HOST_YOUTUBEANALYTICS }}
       OV_EVENT_ORIGINS: ${{ secrets.OV_EVENT_ORIGINS }}
       OV_SHORT_LINK_BASE: ${{ secrets.OV_SHORT_LINK_BASE }}
       OV_SITE_ORIGIN: ${{ secrets.OV_SITE_ORIGIN }}

@@ -33,10 +33,8 @@ import path from "node:path";
 import { redact } from "../src/core/redact";
 import { deploy, parseAuthorizedTarget, reportLines } from "../src/deploy/deploy";
 import { VercelHost } from "../src/deploy/vercel";
+import { runtimeEnvFrom } from "../src/deploy/runtime-env";
 import type { DeployEnv } from "../src/deploy/types";
-
-const DEPLOY_ONLY = new Set(["OV_AUTHORIZED_TARGET", "OV_DEPLOY_DATABASE_URL", "OV_MODEL_CANDIDATES", "OV_DATABASE_URL", "CRON_SECRET", "OV_RECOVERY_TOKEN", "OV_ALERT_URL", "OV_OWNER_EMAIL"]);
-const FORWARDED = new Set(["AI_GATEWAY_API_KEY", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY"]);
 
 function envArg(argv: string[]): DeployEnv {
   const i = argv.indexOf("--env");
@@ -64,9 +62,8 @@ async function main(): Promise<number> {
     console.log(`Deploy (${env}): not run. Missing ${missing.join(", ")}. Installation, deployment and activation stay pending until Chris authorizes the isolated target and its credentials are set.`);
     return 2;
   }
-  const runtimeEnv: Record<string, string> = {};
   // An empty value is unset (a CI runner passes every named secret, set or not), so it is never installed on the host.
-  for (const [k, v] of Object.entries(e)) if (v !== undefined && v !== "" && !DEPLOY_ONLY.has(k) && (k.startsWith("OV_") || FORWARDED.has(k))) runtimeEnv[k] = v;
+  const runtimeEnv = runtimeEnvFrom(e);
   const host = new VercelHost({ token: e.VERCEL_TOKEN!, projectId: authorized!.project.id, accountId: authorized!.project.accountId, root });
   const report = await deploy(
     {
