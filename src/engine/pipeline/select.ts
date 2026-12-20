@@ -19,6 +19,7 @@ import type { FamilyContext, OpportunityRow, WorkOrderDraft } from "../../famili
 import { familyContext } from "./context";
 import { learnableClasses, visitSourceAvailable } from "./learn";
 import { countryTrialGate } from "./country-trials";
+import { poolKey, poolParts } from "./capacity-pools";
 import type { Product } from "../../core/types";
 
 const HOUR = 3600_000;
@@ -277,23 +278,6 @@ export async function expireOpportunities(c: pg.PoolClient, now: Date): Promise<
 
 function hoursLeft(c: Candidate): number {
   return c.hoursToClose ?? 0;
-}
-
-/**
- * A capacity pool's key: its kind, then its parts, each URI-encoded so a part holding ":" stays one part. Every account
- * bound through a sign-in or a pasted key is named `<provider>:<external id>` (connections/service.ts bindAsset), so
- * splitting a raw key at ":" would read another account's (or no) limits.
- */
-const poolKey = (kind: string, ...parts: unknown[]): string => [kind, ...parts.map((p) => encodeURIComponent(String(p)))].join(":");
-function poolParts(pool: string): string[] {
-  const [kind, ...parts] = pool.split(":");
-  return [kind ?? "", ...parts.map((p) => {
-    try {
-      return decodeURIComponent(p);
-    } catch {
-      return p;
-    }
-  })];
 }
 
 function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
