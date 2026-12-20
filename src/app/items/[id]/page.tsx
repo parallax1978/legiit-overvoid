@@ -9,6 +9,7 @@ import { plain, when } from "../../_ui/format";
 import type { SitePreview } from "../../../site/preview";
 import { describeRedirect } from "../../../site/render";
 import { PurchaseTerms } from "../../_ui/purchase";
+import { RequestedItems } from "../../_ui/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -126,6 +127,12 @@ export default async function Item({ params, searchParams }: { params: Promise<{
             </>
           )}
           {d.item.purchase && <PurchaseTerms t={d.item.purchase} />}
+          {d.item.preview.items.length > 0 && (
+            <>
+              <h2>Requested item, exactly as it will be sent</h2>
+              <RequestedItems items={d.item.preview.items} />
+            </>
+          )}
           <h2>Recipients</h2>
           <ul>
             {d.item.preview.recipients.map((r) => (

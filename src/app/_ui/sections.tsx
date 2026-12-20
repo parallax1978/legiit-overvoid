@@ -134,6 +134,28 @@ function Requirement({ r }: { r: read.RequirementView }) {
   );
 }
 
+/** A named recipient as the approval binds it: name and address. */
+const named = (r: { id: string; name?: string; address?: string }) => (r.name && r.address ? `${r.name} <${r.address}>` : (r.name ?? r.address ?? r.id));
+
+/** A requested item shown whole, exactly as it will be sent, with whether the outgoing message carries it once. */
+export function RequestedItems({ items }: { items: Array<{ id: string; kind: string; title: string; body: string; inMessage: number }> }) {
+  return (
+    <>
+      {items.map((x) => (
+        <div key={x.id} className="requested-item">
+          <p>
+            <strong>
+              Requested {x.kind}: {x.title}
+            </strong>{" "}
+            · {x.inMessage === 1 ? "in the message once, exactly as shown" : x.inMessage === 0 ? "not in the message: it will not be sent as the delivery" : `in the message ${x.inMessage} times: it will not be sent`}
+          </p>
+          <blockquote className="preview full">{x.body}</blockquote>
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function Decisions({ items, proposals, s, now }: { items: R<typeof read.decisionsWaiting>; proposals: R<typeof read.proposalsNeedingValues>; s: WebSession; now: Date }) {
   const pitches = items.filter((i) => i.requirements.some((r) => r.kind === "rule_c" && r.youCanDecide));
   return (
@@ -147,10 +169,18 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
           <fieldset>
             <legend>Approve several pitches proposing you at once (exact pitch and named recipients)</legend>
             {pitches.map((p) => (
-              <label key={p.id} className="check">
-                <input type="checkbox" name="itemId" value={p.id} /> {p.title}: {p.preview.recipients.map((r) => r.name ?? r.address ?? r.id).join(", ")}
-                {p.action ? <input type="hidden" name="shown" value={`${p.id}:${p.action.id}`} /> : null}
-              </label>
+              <div key={p.id} className="pitch">
+                <label className="check">
+                  <input type="checkbox" name="itemId" value={p.id} aria-describedby={`pitch-${p.id}`} /> {p.title}
+                  {p.action?.accountName ? ` · from ${p.action.accountName}` : ""}
+                  {p.action ? <input type="hidden" name="shown" value={`${p.id}:${p.action.id}`} /> : null}
+                </label>
+                <div id={`pitch-${p.id}`}>
+                  <blockquote className="preview full">{p.preview.text || p.preview.title || p.summary}</blockquote>
+                  <p>To: {p.preview.recipients.map(named).join(", ") || "no named recipient"}</p>
+                  {p.preview.attachments.length > 0 && <p>Attachments: {p.preview.attachments.map((a) => a.name ?? a.hash.slice(0, 8)).join(", ")}</p>}
+                </div>
+              </div>
             ))}
           </fieldset>
           <button type="submit">Approve selected pitches</button>
@@ -171,8 +201,14 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
                 {i.action?.accountName ? ` · ${i.action.accountName}${i.action.identity === "chris_personal" ? " (Chris personal)" : ""}` : ""}
               </p>
               {i.preview.before !== null && i.preview.before !== undefined ? <p className="muted">Change to published content: see the exact before and after.</p> : null}
-              <blockquote className="preview">{i.preview.text.slice(0, 600) || i.preview.title || i.summary}</blockquote>
-              {i.preview.recipients.length > 0 && <p>To: {i.preview.recipients.map((r) => r.name ?? r.address ?? r.id).join(", ")}</p>}
+              {/* A pitch proposing Chris is shown whole: he approves the exact pitch (rule C). */}
+              {i.requirements.some((r) => r.kind === "rule_c") ? (
+                <blockquote className="preview full">{i.preview.text || i.preview.title || i.summary}</blockquote>
+              ) : (
+                <blockquote className="preview">{i.preview.text.slice(0, 600) || i.preview.title || i.summary}</blockquote>
+              )}
+              <RequestedItems items={i.preview.items} />
+              {i.preview.recipients.length > 0 && <p>To: {i.preview.recipients.map(named).join(", ")}</p>}
               {i.preview.attachments.length > 0 && <p>Attachments: {i.preview.attachments.map((a) => a.name ?? a.hash.slice(0, 8)).join(", ")}</p>}
               {i.purchase && <PurchaseTerms t={i.purchase} />}
               <ul className="reqs">

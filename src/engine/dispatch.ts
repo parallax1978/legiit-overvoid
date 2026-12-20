@@ -26,6 +26,7 @@ import { excludedBrandHits, exclusionHits, parseExclusions } from "../core/polic
 import { BULK_EMAIL_KINDS } from "./pipeline/contacts-sync";
 import { offerDefects } from "../families/claims";
 import { RENDER_OPERATION, renderDestinations } from "./pipeline/ops";
+import { outgoingText, recordedItems, requestedItemIssues } from "./requested-items";
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up", "newsletter", "return_campaign"]);
 
@@ -428,6 +429,9 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
   const claims: string[] = (await citedFacts(c, a)).keys;
   const unverified = claims.length ? (await all(c, `select key from ov.facts where key = any($1) and status = 'verified'`, [claims])).map((r) => r.key) : [];
   const rights = ((av?.rights ?? []) as Array<{ id: string; licensed: boolean }>).filter((r) => !r.licensed).map((r) => r.id);
+  // A requested item reaches the text the provider receives exactly as recorded with this version, once; a message that
+  // only says it is attached is never sent as its delivery (requested-items.ts).
+  const itemIssues = a.kind === "read" || a.kind === "internal" ? [] : requestedItemIssues(a.kind, recordedItems(av?.inputs), outgoingText(p));
   const addrs = (a.recipients ?? []).map((r) => r.address.toLowerCase());
   const suppressed = addrs.length ? (await all(c, `select address from ov_contacts.suppressions where address = any($1)`, [addrs])).map((r) => r.address) : [];
   let ineligible: string[] = [];
@@ -520,6 +524,7 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
       sellerGate: gate,
       claims: { unverified: claims.filter((k) => !unverified.includes(k)) },
       rights: { missing: rights },
+      requestedItems: { issues: itemIssues },
       contacts: { suppressed, ineligible },
       operatingChoices: { missing: missingChoices },
       destinations: { failing },

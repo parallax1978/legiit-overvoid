@@ -23,6 +23,8 @@ import { nextSendTime } from "./timing";
 import { openSequence, recontactHold } from "./sequences";
 import { draftPaidProposal, paidCapacity, preflightFrom } from "./paid";
 import { complianceFooter, type Requirement, type SenderIdentity } from "../../core/policy/contact-eligibility";
+import { quotedPitchLines } from "../../core/policy/approvals";
+import { itemInMessageDefects } from "../requested-items";
 import { attachMedia, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
 import { americanSpellings, BRITISH_LOCALES, britishForm } from "../../core/spelling";
 import { claimDefects, creativeFields, eventSummary, factStatement, materialFact, offerDefects, offerExpired } from "../../families/claims";
@@ -231,12 +233,20 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       const feeText = cls.fee ? `Quoted fee: ${cls.fee.amountMinor / 100} ${cls.fee.currency}.` : "";
       conversation = { theirMessage: [String(cls.summary ?? ""), feeText].filter(Boolean).join(" ").slice(0, 2000), ourPitch: respIn.conversation.ourPitchSummary };
       let resp = await runRole(deps, "responder", respIn, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      // The requested item goes out inside the reply, exactly as written and checked, once: a draft that only says it is
+      // attached or included (or repeats it) gets that defect to repair, and what remains blocks the reply. A requested
+      // item with no item prepared cannot be delivered by a reply either (requested-items.ts).
+      const withItem = (r: typeof resp): typeof resp => ({
+        ...r,
+        defects: [...r.defects, ...(item ? itemInMessageDefects(r.output.text, item) : wo.action_kind === "requested_item" ? [{ code: "item_not_prepared", detail: "the person asked for an item and none was prepared; a reply cannot deliver it" }] : [])],
+      });
+      resp = withItem(resp);
       // Targeted repair of the reply's own defects (an invented number, for example) while repairs make progress.
       // A drafted fee acceptance is not repaired away: it stays a defect and the reply is blocked.
       for (let n = 0; resp.defects.length && n < maxRepairs && !resp.output.acceptsFee; n++) {
         const before = resp.defects.length;
         for (const d of resp.defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        resp = await runRole(deps, "responder", { ...respIn, repair: resp.defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        resp = withItem(await runRole(deps, "responder", { ...respIn, repair: resp.defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage }));
         if (resp.defects.length >= before) break;
       }
       if (item && idef.length) resp = { ...resp, defects: [...resp.defects, ...idef.map((d) => ({ code: d.code, detail: `item: ${d.detail}` }))] };
@@ -323,9 +333,9 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         else defects = [...defects, ...loc.defects.map((d) => ({ ...d, code: d.code === "american_spelling" ? "locale_spelling" : `localiser_${d.code}` }))];
       }
       // A follow-up to a pitch proposing Chris keeps that pitch verbatim (rule C: an approved pitch covers its
-      // follow-ups only while it is unchanged).
+      // follow-ups only while it is unchanged and the new text above it proposes nothing; ruleCProposal).
       if (wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch) {
-        const quoted = wo.meta.pitch.split("\n").map((l: string) => `> ${l}`);
+        const quoted = quotedPitchLines(wo.meta.pitch);
         content = { ...content, text: `${content.text}\n\n${quoted.join("\n")}` };
         codeLines = [...codeLines, ...quoted];
       }
@@ -362,6 +372,9 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       ...attachments.flatMap((a) => foreignUrls(`${a.title}\n${written(a.body ?? "")}`, linkable).map((d) => ({ ...d, detail: `item: ${d.detail}` }))),
     ];
     for (const ld of linkDefects) if (!defects.some((x) => x.code === ld.code && (x.detail === ld.detail || x.detail === `item: ${ld.detail}`))) defects.push(ld);
+    // Each requested item is in the text that will be sent exactly as recorded, once (requested-items.ts).
+    const inMessage = attachments.flatMap((a) => (typeof a.body === "string" ? itemInMessageDefects(content.text, { kind: a.kind, title: a.title, body: a.body }) : []));
+    for (const d of inMessage) if (!defects.some((x) => x.code === d.code && x.detail === d.detail)) defects.push(d);
     const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? []), content.captions ?? "", ...[...(content.headlines ?? []), ...(content.descriptions ?? []), content.altText ?? ""].filter(Boolean)].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     // The final asset is reviewed; a review of exactly this title and text inside the repair loop stands for it.
     const review = reviewed && reviewed.title === content.title && reviewed.text === content.text ? reviewed.run : await reviewOf(content, strat.output.angle, strat.output.cta);
