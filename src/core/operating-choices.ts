@@ -64,6 +64,29 @@ export const CHOICE_KEYS = [
 ] as const;
 export type ChoiceKey = (typeof CHOICE_KEYS)[number];
 
+/**
+ * The keys the learning role (learning and calibration) may write: frequency, timing, follow-ups, listening volume,
+ * measurement periods, source cadence and the scheduler values tuned from observed latency (OD-20, OD-22). Evaluator criteria (learning.min_sample, learning.rollout_share),
+ * the experimentation share, paid limits, retention, review expiry and every other key stay with the owner and the
+ * deploy. Migration 0032 enforces the same list in the database; a test keeps the two in step.
+ */
+export const LEARNABLE_CHOICE_KEYS = [
+  "posting.max_per_day",
+  "posting.min_gap_minutes",
+  "newsletter.min_days_between_issues",
+  "outreach.max_new_per_day",
+  "outreach.follow_up_max",
+  "outreach.follow_up_gap_days",
+  "listening.max_reads_per_cycle",
+  "measurement.evaluate_after_hours",
+  "timing.active_hours_utc",
+  "timing.quiet_hours_utc",
+  "schedule.cadence_seconds",
+  "scheduler.pulse_interval_seconds",
+  "monitor.pulse_late_after_seconds",
+  "monitor.incident_after_seconds",
+] as const satisfies ReadonlyArray<ChoiceKey>;
+
 export interface ChoiceBasis {
   providerRequirements: SourceRef[];
   research: SourceRef[];

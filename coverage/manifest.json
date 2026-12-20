@@ -3318,6 +3318,7 @@
         "tests/families/09-organic-social.test.ts",
         "tests/families/11-brand-creative.test.ts",
         "tests/families/21-international.test.ts",
+        "tests/scenarios/s7-learning.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/facebook.test.ts"
       ]
@@ -3465,6 +3466,7 @@
         "tests/families/14-email.test.ts",
         "tests/families/22-operations-qa.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
+        "tests/scenarios/s7-learning.test.ts",
         "tests/unit/providers/ga4.test.ts"
       ]
     },
@@ -3612,6 +3614,7 @@
       "tests": [
         "tests/families/14-email.test.ts",
         "tests/families/20-events.test.ts",
+        "tests/scenarios/s7-learning.test.ts",
         "tests/unit/providers/getresponse.test.ts"
       ]
     },
@@ -3788,6 +3791,7 @@
         "tests/families/18-affiliate-existing-sellers.test.ts",
         "tests/families/19-creators.test.ts",
         "tests/families/20-events.test.ts",
+        "tests/scenarios/s7-learning.test.ts",
         "tests/unit/providers/gmail.test.ts"
       ]
     },
@@ -6200,6 +6204,7 @@
         "tests/families/21-international.test.ts",
         "tests/families/22-operations-qa.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
+        "tests/scenarios/s7-learning.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/x.test.ts",
         "tests/unit/sim-judge.test.ts",
@@ -6814,6 +6819,7 @@
       "tests": [
         "tests/db/connections.test.ts",
         "tests/families/10-video-podcasts.test.ts",
+        "tests/scenarios/s7-learning.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/youtube.test.ts"
       ]

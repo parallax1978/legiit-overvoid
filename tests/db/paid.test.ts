@@ -6,7 +6,7 @@
  * it; an edit voids the approval; a pause that could move spend elsewhere is refused.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { asInstaller, harness, fixtureAccount, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
 import { createModelDouble } from "../../packages/emulators/src/model-double";
 import { recordDecision } from "../../src/engine/decisions";
@@ -60,7 +60,7 @@ function adsDouble(opts: { preflight?: ProviderAdapter["preflight"] } = {}) {
 }
 
 async function choice(key: ChoiceKey, scope: string, value: unknown) {
-  await h!.deps.db.tx("ov_learning", (c) =>
+  await asInstaller(h!, (c) =>
     writeChoiceVersion(c, { key, scope, value, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] }, method: "test fixture", changeTrigger: "test fixture", rationale: "fixture", uncertainty: "fixture", applicability: scope, trial: null, evidenceClass: "simulated", createdBy: "test", now: h!.clock.now() }),
   );
 }

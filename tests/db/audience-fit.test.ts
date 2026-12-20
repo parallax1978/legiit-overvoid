@@ -7,7 +7,7 @@
  * primary product look unfit, while Leads is still judged against the primary work.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { asInstaller, harness, fixtureAccount, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
 import { writeChoiceVersion } from "../../src/engine/choices";
 import type { ChoiceKey } from "../../src/core/operating-choices";
@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 async function choice(key: ChoiceKey, scope: string, value: unknown) {
-  await h!.deps.db.tx("ov_learning", (c) =>
+  await asInstaller(h!, (c) =>
     writeChoiceVersion(c, {
       key, scope, value, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] },
       method: "test fixture", changeTrigger: "test fixture", rationale: "small sample so a test reaches a decision", uncertainty: "fixture", applicability: scope,

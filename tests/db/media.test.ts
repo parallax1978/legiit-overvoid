@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { asInstaller, harness, fixtureAccount, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
 import { createModelDouble } from "../../packages/emulators/src/model-double";
 import { createRouter } from "../../packages/emulators/src/router";
@@ -46,7 +46,7 @@ try {
 }
 
 async function fixtureChoice(key: ChoiceKey, scope: string, value: unknown) {
-  await h!.deps.db.tx("ov_learning", (c) =>
+  await asInstaller(h!, (c) =>
     writeChoiceVersion(c, { key, scope, value, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] }, method: "test fixture", changeTrigger: "test fixture", rationale: "test fixture", uncertainty: "fixture", applicability: scope, trial: null, evidenceClass: "simulated", createdBy: "test", now: h!.clock.now() }),
   );
 }

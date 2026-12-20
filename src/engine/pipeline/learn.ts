@@ -8,15 +8,25 @@
  * the comparisons that need it, and learning continues from the other verified results.
  *
  * What it changes: variant preferences per account (new lessons and playbook versions with a bounded rollout and
- * an automatic rollback trigger), measurement periods from the account's own accrual curves, and posting ceilings
- * from demonstrated results and fatigue signals. Excluded seller outcomes never enter any comparison (OD-11).
+ * an automatic rollback trigger), measurement periods from the account's own accrual curves, and posting ceilings,
+ * outreach volume and newsletter spacing from demonstrated results, fatigue and deliverability signals. Excluded
+ * seller outcomes never enter any comparison (OD-11).
+ *
+ * Quality of what is learned (scenario 7): a comparison is judged on the best-ranked declared metric that decides it
+ * (qualified people before attention, attention before raw reach); like for like in time, so a season or a shifted mix
+ * is not an arm's advantage; an advantage seen only in the earlier results (novelty) waits; a later reading that no
+ * longer shows the difference withdraws the lesson; and work that applied a change is judged against the arm it
+ * replaced, on all of it and on its recent half, so a change whose advantage faded is rolled back. The database lets
+ * the learning role record only the operating choices results tune (LEARNABLE_CHOICE_KEYS).
  */
 import type pg from "pg";
 import type { Handler } from "../runner";
 import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull, valueOrNull, writeChoiceVersion } from "../choices";
-import { accrualAgeHours, compareArms, concludeTrial, frequencyStep, guardrailVeto, shouldRollBack } from "../../core/learning";
+import { accrualAgeHours, compareArms, concludeTrial, frequencyStep, guardrailVeto, holdsRecently, rankMetrics, shouldRollBack, stats, withinWeeks, type Comparison, type Observation } from "../../core/learning";
+import { LEARNABLE_CHOICE_KEYS } from "../../core/operating-choices";
+import { validateNoRecruitmentSteps } from "../../core/policy/seller-rule";
 import { decideCountryTrials } from "./country-trials";
 import { DIMENSIONS } from "./variants";
 import { USABLE_CAPABILITY } from "./context";
@@ -28,7 +38,7 @@ const DAY = 24 * HOUR;
 /** How far back comparisons look, and how long a lesson stands before it must be re-validated: the 30-day horizon of
  * the rolling calendar, so every lesson is rechecked inside the period it shapes. */
 const HORIZON_DAYS = 30;
-const GUARDRAILS = ["complaints", "unsubscribes", "hides", "negative_feedback", "unfollows"];
+const GUARDRAILS = ["complaints", "unsubscribes", "hides", "negative_feedback", "unfollows", "bounces"];
 /** Metrics that need a website-visit source. */
 const VISIT_METRICS = new Set(["qualified_visits", "qualified_visits_new", "qualified_visits_returning", "qualified_visits_unknown", "visits", "registrations"]);
 
@@ -37,6 +47,9 @@ export interface ActionResult {
   accountId: string;
   channel: string;
   family: string;
+  kind: string;
+  /** The email segment of a newsletter or return campaign. */
+  segment: string | null;
   /** The products the work was for (audience fit is judged per account and product). */
   products: string[];
   variant: Record<string, unknown>;
@@ -60,8 +73,9 @@ export async function visitSourceAvailable(c: pg.PoolClient): Promise<boolean> {
 export async function loadResults(c: pg.PoolClient, now: Date, classes: string[], evaluateFor: (accountId: string, channel: string) => number | null, visitsAvailable: boolean): Promise<ActionResult[]> {
   const rows = await all(
     c,
-    `select a.id, a.account_id, a.channel, a.verified_at, w.family, w.variant, w.measurement, w.products,
-            coalesce((select array_agg(lesson_id::text) from ov.lesson_applications la where la.work_order_id = w.id), '{}') as lessons
+    `select a.id, a.account_id, a.channel, a.kind, a.payload->>'segment' as segment, a.verified_at, w.family, w.variant, w.measurement, w.products,
+            coalesce((select array_agg(lesson_id::text) from ov.lesson_applications la where la.work_order_id = w.id), '{}') as lessons,
+            (w.destination_url is not null or exists (select 1 from ov.links l where l.work_order_id = w.id) or exists (select 1 from ov.visits v where v.action_id = a.id)) as linked
        from ov.actions a join ov.work_orders w on w.id = a.work_order_id
       where a.state = 'verified' and a.evidence_class = any($1) and a.verified_at > $2 and a.kind in ('original', 'newsletter', 'return_campaign', 'cold_outreach', 'follow_up')`,
     [classes, new Date(now.getTime() - HORIZON_DAYS * 2 * DAY)],
@@ -75,7 +89,9 @@ export async function loadResults(c: pg.PoolClient, now: Date, classes: string[]
     const mrows = await all(c, `select distinct on (metric) metric, value from ov.action_metrics where action_id = $1 and age_hours >= $2 order by metric, age_hours asc`, [r.id, evalH]);
     const metrics: Record<string, number | null> = {};
     for (const m of mrows) metrics[m.metric] = m.value === null ? null : Number(m.value);
-    if (visitsAvailable) {
+    // Work that carried no link (a link-free post or video) brings no attributable visit: its visit metrics are not
+    // applicable (null), never zero, so a link-free arm is compared with linked work on what both can produce.
+    if (visitsAvailable && r.linked) {
       const v = await one(
         c,
         `select count(*) filter (where qualified and filter_reason is null)::int q, count(*) filter (where filter_reason is null)::int n, count(*) filter (where filter_reason = 'bot')::int bots,
@@ -99,14 +115,20 @@ export async function loadResults(c: pg.PoolClient, now: Date, classes: string[]
       const reg = await one(c, `select count(*)::int n from ov.outcomes where action_id = $1 and type = 'registration' and not excluded`, [r.id]);
       metrics.registrations = reg?.n ?? 0;
     }
-    out.push({ actionId: r.id, accountId: r.account_id, channel: r.channel, family: r.family, products: r.products ?? [], variant: r.variant ?? {}, metrics, declared: r.measurement?.metrics ?? [], verifiedAt, lessons: r.lessons ?? [] });
+    out.push({ actionId: r.id, accountId: r.account_id, channel: r.channel, family: r.family, kind: r.kind, segment: r.segment ?? null, products: r.products ?? [], variant: r.variant ?? {}, metrics, declared: r.measurement?.metrics ?? [], verifiedAt, lessons: r.lessons ?? [] });
   }
   return out;
 }
 
-/** First declared metric with values on this group, skipping metrics whose source is missing. */
+/** Declared metrics a comparison may use, best first (rankMetrics), skipping metrics whose source is missing. */
+export function usableMetrics(group: ReadonlyArray<ActionResult>, visitsAvailable: boolean): { metrics: string[]; heldBack: string[] } {
+  const ranked = rankMetrics(group[0]?.declared ?? []);
+  return { metrics: ranked.filter((m) => visitsAvailable || !VISIT_METRICS.has(m)), heldBack: visitsAvailable ? [] : ranked.filter((m) => VISIT_METRICS.has(m)) };
+}
+
+/** Best-ranked declared metric with values on this group, skipping metrics whose source is missing. */
 export function primaryMetric(group: ActionResult[], visitsAvailable: boolean): { metric: string | null; heldBack: string[] } {
-  const declared = group[0]?.declared ?? [];
+  const declared = rankMetrics(group[0]?.declared ?? []);
   const heldBack: string[] = [];
   for (const m of declared) {
     if (VISIT_METRICS.has(m) && !visitsAvailable) {
@@ -116,6 +138,66 @@ export function primaryMetric(group: ActionResult[], visitsAvailable: boolean): 
     if (group.some((g) => g.metrics[m] !== undefined && g.metrics[m] !== null)) return { metric: m, heldBack };
   }
   return { metric: null, heldBack };
+}
+
+export interface DimensionTrace {
+  metric: string;
+  kind: string;
+  arms: Array<{ arm: string; n: number; mean: number }>;
+  why?: string;
+}
+export type DimensionVerdict =
+  | { kind: "winner"; metric: string; cmp: Extract<Comparison, { kind: "winner" }>; trace: DimensionTrace[] }
+  | { kind: "none"; trace: DimensionTrace[]; noDifference: string[] };
+
+/**
+ * One variant dimension on one account, judged on the best-ranked metric that decides it:
+ * - only results that used an arm of the dimension and have a value on the metric count (unknown is never zero), and
+ *   they are compared week by week (withinWeeks), so a season or a shifted mix is not an arm's advantage;
+ * - a metric on which the arms do not differ, or lack the sample, passes the decision to the next one down;
+ * - a winner whose advantage is gone in the latest week in which both arms ran (novelty, or a season now past) is not
+ *   learned.
+ */
+export function judgeDimension(group: ReadonlyArray<ActionResult>, dim: string, metrics: ReadonlyArray<string>, minSample: number, sign: 1 | -1): DimensionVerdict {
+  const trace: DimensionTrace[] = [];
+  const noDifference: string[] = [];
+  for (const metric of metrics) {
+    const obs: Observation[] = [];
+    for (const r of group) {
+      if (r.variant[dim] === undefined) continue;
+      const v = r.metrics[metric];
+      if (typeof v !== "number" || !Number.isFinite(v)) continue;
+      obs.push({ arm: JSON.stringify(r.variant[dim]), value: v, at: r.verifiedAt });
+    }
+    if (new Set(obs.map((o) => o.arm)).size < 2) continue;
+    const timed = withinWeeks(obs);
+    const arms: Record<string, number[]> = {};
+    for (const o of timed) (arms[o.arm] ??= []).push(o.value);
+    const cmp = compareArms(arms, minSample, sign);
+    const t: DimensionTrace = { metric, kind: cmp.kind, arms: cmp.arms.map((a) => ({ arm: a.arm, n: a.n, mean: Number(a.mean.toFixed(3)) })) };
+    if (cmp.kind === "winner") {
+      const recent = holdsRecently(timed, cmp.winner.arm, cmp.loser.arm, sign);
+      if (recent.holds) {
+        trace.push(t);
+        return { kind: "winner", metric, cmp, trace };
+      }
+      trace.push({ ...t, kind: "held", why: `novelty: ${cmp.winner.arm} led overall but not in the latest results (${recent.detail})` });
+      continue;
+    }
+    trace.push(cmp.kind === "insufficient" ? { ...t, why: cmp.reason } : t);
+    if (cmp.kind === "no_difference") noDifference.push(metric);
+  }
+  return { kind: "none", trace, noDifference };
+}
+
+/** Playbook versions learning writes hold preferences over the closed variant dimensions only, and nothing in them may
+ * read as seller acquisition (OD-09, OD-10). */
+function playbookDefinitionValid(definition: Record<string, any>): boolean {
+  if (Object.keys(definition).some((k) => k !== "preferences")) return false;
+  for (const [dim, arm] of Object.entries(definition.preferences ?? {})) {
+    if (!DIMENSIONS[dim]?.arms.some((a) => JSON.stringify(a) === JSON.stringify(arm))) return false;
+  }
+  return validateNoRecruitmentSteps(Object.entries(definition.preferences ?? {}).map(([dim, arm]) => ({ id: dim, description: String(arm) }))).length === 0;
 }
 
 /**
@@ -161,7 +243,7 @@ export const learnHandler: Handler = async (ctx) => {
     const visitsAvailable = await visitSourceAvailable(c);
     const evaluateFor = (acct: string, ch: string) => numOrNull(choices, "measurement.evaluate_after_hours", [`account:${acct}`, `channel:${ch}`], now, env);
     const results = await loadResults(c, now, classes, evaluateFor, visitsAvailable);
-    const summary = { results: results.length, lessons: 0, rolledBack: 0, promoted: 0, expired: 0, heldBack: [] as string[], periods: 0, ceilings: 0, trials: [] as Array<{ key: string; scope: string; action: string }>, countryTrials: [] as Array<{ subject: string; action: string; why: string }>, comparisons: [] as any[] };
+    const summary = { results: results.length, lessons: 0, withdrawn: 0, rolledBack: 0, promoted: 0, expired: 0, heldBack: [] as string[], periods: 0, ceilings: 0, trials: [] as Array<{ key: string; scope: string; action: string }>, countryTrials: [] as Array<{ subject: string; action: string; why: string }>, comparisons: [] as any[] };
 
     const expired = await all(c, `update ov.lessons set status = 'expired' where status = 'active' and expires_at <= $1 returning id`, [now]);
     summary.expired = expired.length;
@@ -169,7 +251,8 @@ export const learnHandler: Handler = async (ctx) => {
     // 0. Trials are concluded before they lapse (two learning cycles ahead), so a bounded trial never leaves a value
     //    missing: kept as verified on its own outcomes, returned to the earlier value, or extended unchanged.
     const learnEvery = numOrNull(choices, "schedule.cadence_seconds", ["schedule:learn"], now, env) ?? DAY / 1000;
-    const dueTrials = await all(c, `select * from ov.operating_choices where superseded_at is null and status = 'trial' and (trial->>'expiresAt')::timestamptz <= $1 order by key, scope`, [new Date(now.getTime() + 2 * learnEvery * 1000)]);
+    // Only trials of what results tune are learning's to conclude; a trial the owner recorded stays his.
+    const dueTrials = await all(c, `select * from ov.operating_choices where superseded_at is null and status = 'trial' and (trial->>'expiresAt')::timestamptz <= $1 and key = any($2) order by key, scope`, [new Date(now.getTime() + 2 * learnEvery * 1000), LEARNABLE_CHOICE_KEYS]);
     for (const t of dueTrials) {
       const prev = await one(c, `select value, status, trial from ov.operating_choices where key = $1 and scope = $2 and version < $3 order by version desc limit 1`, [t.key, t.scope, t.version]);
       const started = new Date(t.trial?.startedAt ?? t.created_at);
@@ -198,57 +281,101 @@ export const learnHandler: Handler = async (ctx) => {
     //     other verified work; until then it stays bounded and labelled, and a country scales only on that decision.
     summary.countryTrials = await decideCountryTrials(c, results, now, HORIZON_DAYS, (r) => GUARDRAILS.reduce((a, k) => a + (typeof r.metrics[k] === "number" ? (r.metrics[k] as number) : 0), 0));
 
-    // 1. Variant preferences per account.
+    // 1. Rollout and automatic rollback of active lessons, judged on the work that applied them against the arm they
+    //    replaced (audience-fit lessons are judged afresh in 2b instead: no work applies them). The reference is the
+    //    replaced arm running beside the change where the rollout left it enough work (same weeks, same season), else
+    //    the replaced arm as it was when the lesson was made. All the applied work and its recent half are both judged,
+    //    so a change whose advantage faded (novelty) rolls back even while its early results hold the average up.
+    //    Judged before new comparisons, which then hold a preference the latest week no longer supports (novelty), so a
+    //    rolled-back preference is not re-learned from the same results.
     const byAccount = new Map<string, ActionResult[]>();
     for (const r of results) byAccount.set(r.accountId, [...(byAccount.get(r.accountId) ?? []), r]);
+    const active = await all(c, `select * from ov.lessons where status = 'active' and dimension is not null and dimension not like 'fit:%' and evidence_class = any($1)`, [classes]);
+    for (const l of active) {
+      const acct = String(l.scope).replace(/^account:/, "");
+      const minSample = numOrNull(choices, "learning.min_sample", [`account:${acct}`], now, env);
+      if (minSample === null) continue;
+      const mine = byAccount.get(acct) ?? [];
+      const valueOf = (r: ActionResult) => r.metrics[l.metric];
+      const applied = mine.filter((r) => r.lessons.includes(l.id) && typeof valueOf(r) === "number").sort((a, b) => a.verifiedAt.getTime() - b.verifiedAt.getTime()).map((r) => valueOf(r) as number);
+      const replacedArm = l.rollback_trigger?.belowArm ?? l.baseline?.loser?.arm ?? null;
+      const beside = mine.filter((r) => !r.lessons.includes(l.id) && replacedArm !== null && JSON.stringify(r.variant[l.dimension]) === replacedArm && r.verifiedAt >= new Date(l.created_at) && typeof valueOf(r) === "number").map((r) => valueOf(r) as number);
+      const reference = beside.length >= minSample ? { ...stats(beside), source: "the replaced arm running beside it" } : { ...(l.baseline?.loser ?? { mean: 0, sd: 0, n: 1 }), source: "the replaced arm when the lesson was made" };
+      const whole = shouldRollBack(applied, reference, minSample, sign);
+      const recent = shouldRollBack(applied.slice(Math.floor(applied.length / 2)), reference, minSample, sign);
+      if (whole.rollBack || recent.rollBack) {
+        const detail = whole.rollBack ? whole.detail : `recent applied work: ${recent.detail}`;
+        await c.query(`update ov.lessons set status = 'rolled_back', evidence = evidence || $2 where id = $1`, [l.id, { rollback: `${detail}, against ${reference.source}`, at: now.toISOString() }]);
+        if (l.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'rolled_back' where id = $1`, [l.playbook_version_id]);
+        summary.rolledBack++;
+      } else if (whole.promote && recent.promote && Number(l.baseline?.rolloutShare ?? 1) < 1) {
+        await c.query(`update ov.lessons set baseline = baseline || '{"rolloutShare": 1}'::jsonb, evidence = evidence || $2 where id = $1`, [l.id, { promoted: `${whole.detail}, against ${reference.source}`, at: now.toISOString() }]);
+        if (l.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'active', rollout_share = 1 where id = $1`, [l.playbook_version_id]);
+        summary.promoted++;
+      }
+    }
+
+    // 2. Variant preferences per account, each dimension judged on the best-ranked metric that decides it
+    //    (judgeDimension). A later reading (late attribution, a correction) that no longer shows the difference a lesson
+    //    was made on withdraws it, and its playbook version is rolled back: new work explores again.
     for (const [acct, group] of byAccount) {
-      const { metric, heldBack } = primaryMetric(group, visitsAvailable);
+      const { metrics, heldBack } = usableMetrics(group, visitsAvailable);
       if (heldBack.length) summary.heldBack.push(...heldBack.map((m) => `${acct}:${m}`));
-      if (!metric) continue;
+      if (!metrics.length) continue;
       const minSample = numOrNull(choices, "learning.min_sample", [`account:${acct}`, `family:${group[0]!.family}`], now, env);
       if (minSample === null) continue;
       const rollout = numOrNull(choices, "learning.rollout_share", [`account:${acct}`], now, env);
       if (rollout === null) continue; // a validated change needs a recorded rollout share before it is applied
       const evidenceClass = classes[0]!;
+      const scope = `account:${acct}`;
       for (const dim of Object.keys(DIMENSIONS)) {
-        const arms: Record<string, number[]> = {};
+        const verdict = judgeDimension(group, dim, metrics, minSample, sign);
+        if (!verdict.trace.length) continue;
+        const lead = verdict.kind === "winner" ? verdict.trace[verdict.trace.length - 1]! : verdict.trace[0]!;
+        summary.comparisons.push({ acct, dim, metric: lead.metric, kind: verdict.kind === "winner" ? "winner" : lead.kind, arms: lead.arms, trace: verdict.trace });
+        const current = await one(c, `select id, prefer, metric, playbook_version_id from ov.lessons where scope = $1 and dimension = $2 and status = 'active'`, [scope, dim]);
+        if (verdict.kind !== "winner") {
+          if (current && verdict.noDifference.includes(current.metric)) {
+            await c.query(`update ov.lessons set status = 'superseded', evidence = evidence || $2 where id = $1`, [current.id, { withdrawn: `later readings no longer show the difference on ${current.metric}`, at: now.toISOString() }]);
+            if (current.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'rolled_back' where id = $1`, [current.playbook_version_id]);
+            summary.withdrawn++;
+          }
+          continue;
+        }
+        const { cmp, metric } = verdict;
         const guard: Record<string, number[]> = {};
         for (const r of group) {
-          if (r.variant[dim] === undefined) continue;
-          const v = r.metrics[metric];
-          if (v === null || v === undefined) continue;
-          const arm = JSON.stringify(r.variant[dim]);
-          (arms[arm] ??= []).push(v);
+          if (r.variant[dim] === undefined || typeof r.metrics[metric] !== "number") continue;
           const g = GUARDRAILS.map((k) => r.metrics[k]).filter((x): x is number => typeof x === "number");
-          if (g.length) (guard[arm] ??= []).push(g.reduce((a, b) => a + b, 0));
+          if (g.length) (guard[JSON.stringify(r.variant[dim])] ??= []).push(g.reduce((a, b) => a + b, 0));
         }
-        if (Object.keys(arms).length < 2) continue;
-        const cmp = compareArms(arms, minSample, sign);
-        summary.comparisons.push({ acct, dim, metric, kind: cmp.kind, arms: cmp.arms.map((a) => ({ arm: a.arm, n: a.n, mean: Number(a.mean.toFixed(3)) })) });
-        if (cmp.kind !== "winner") continue;
         const veto = guardrailVeto(guard, cmp.winner.arm, cmp.loser.arm);
         if (veto.veto) continue;
-        const scope = `account:${acct}`;
         const arm = JSON.parse(cmp.winner.arm);
-        const current = await one(c, `select id, prefer from ov.lessons where scope = $1 and dimension = $2 and status = 'active'`, [scope, dim]);
         if (current && JSON.stringify(current.prefer?.arm) === JSON.stringify(arm)) continue;
-        if (current) await c.query(`update ov.lessons set status = 'superseded' where id = $1`, [current.id]);
         const playbookId = `${group[0]!.family}/${group[0]!.channel}/${acct}`;
+        const prev = await one(c, `select id, version from ov.playbook_versions where playbook_id = $1 order by version desc limit 1`, [playbookId]);
+        // The version holds the account's preferences still in force (withdrawn and rolled-back ones are left out).
+        const kept = await all(c, `select dimension, prefer from ov.lessons where scope = $1 and status = 'active' and dimension is not null and dimension not like 'fit:%' and dimension <> $2`, [scope, dim]);
+        const definition = { preferences: { ...Object.fromEntries(kept.map((k) => [k.dimension, k.prefer?.arm])), [dim]: arm } };
+        if (!playbookDefinitionValid(definition)) continue;
+        if (current) {
+          await c.query(`update ov.lessons set status = 'superseded' where id = $1`, [current.id]);
+          if (current.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'retired' where id = $1 and status in ('trial', 'active')`, [current.playbook_version_id]);
+        }
         await c.query(`insert into ov.playbooks (id, family, name) values ($1, $2, $3) on conflict (id) do nothing`, [playbookId, group[0]!.family, `${group[0]!.family} on ${group[0]!.channel} (${acct})`]);
-        const prev = await one(c, `select id, version, definition from ov.playbook_versions where playbook_id = $1 order by version desc limit 1`, [playbookId]);
-        const definition = { ...prev?.definition, preferences: { ...prev?.definition?.preferences, [dim]: arm } };
         const pv = await one(c, `insert into ov.playbook_versions (playbook_id, version, definition, status, rollout_share, rollback_trigger, evidence, parent_version_id) values ($1,$2,$3,'trial',$4,$5,$6,$7) returning id`, [
           playbookId, (prev?.version ?? 0) + 1, definition, Math.min(1, rollout),
           { metric, dimension: dim, below: { arm: cmp.loser.arm, mean: cmp.loser.mean, sd: cmp.loser.sd, n: cmp.loser.n } },
-          JSON.stringify([{ metric, z: cmp.z, arms: cmp.arms, evidenceClass, at: now.toISOString() }]), prev?.id ?? null,
+          JSON.stringify([{ metric, z: cmp.z, arms: cmp.arms, evidenceClass, at: now.toISOString(), judged: verdict.trace }]), prev?.id ?? null,
         ]);
         await c.query(
           `insert into ov.lessons (scope, statement, evidence, status, expires_at, dimension, prefer, metric, baseline, evidence_class, rollback_trigger, playbook_version_id, created_at)
            values ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
           [
             scope,
-            `On ${group[0]!.channel} (${acct}), ${dim} = ${cmp.winner.arm} beat ${cmp.loser.arm} on ${metric}: ${cmp.winner.mean.toFixed(2)} vs ${cmp.loser.mean.toFixed(2)} per item (n=${cmp.winner.n}/${cmp.loser.n}, z=${cmp.z.toFixed(2)}).`,
-            { arms: cmp.arms, z: cmp.z, liftShare: cmp.liftShare, actions: group.length, guardrail: veto.detail },
+            `On ${group[0]!.channel} (${acct}), ${dim} = ${cmp.winner.arm} beat ${cmp.loser.arm} on ${metric}: ${cmp.winner.mean.toFixed(2)} vs ${cmp.loser.mean.toFixed(2)} per item, week by week (n=${cmp.winner.n}/${cmp.loser.n}, z=${cmp.z.toFixed(2)}).`,
+            { arms: cmp.arms, z: cmp.z, liftShare: cmp.liftShare, actions: group.length, guardrail: veto.detail, judged: verdict.trace },
             new Date(now.getTime() + HORIZON_DAYS * DAY), dim, { arm }, metric,
             { winner: cmp.winner, loser: cmp.loser, rolloutShare: Math.min(1, rollout) }, evidenceClass,
             { metric, belowArm: cmp.loser.arm, belowMean: cmp.loser.mean }, pv!.id, now,
@@ -258,7 +385,7 @@ export const learnHandler: Handler = async (ctx) => {
       }
     }
 
-    // 1b. Audience fit per account and product: an account whose own work for one product drew significantly less of
+    // 2b. Audience fit per account and product: an account whose own work for one product drew significantly less of
     //     its primary metric than its other work has a poor fit for that product, recorded as an expiring lesson that
     //     planning reads: the product's original work goes to its other accounts, and where that account is its only
     //     placement it ranks after same-class work there (never giving its slot to lower-priority work), so results
@@ -307,27 +434,6 @@ export const learnHandler: Handler = async (ctx) => {
       }
     }
 
-    // 2. Rollout and automatic rollback of active lessons, judged on the work that applied them (audience-fit
-    //    lessons are judged afresh in 1b instead: no work applies them).
-    const active = await all(c, `select * from ov.lessons where status = 'active' and dimension is not null and dimension not like 'fit:%' and evidence_class = any($1)`, [classes]);
-    for (const l of active) {
-      const applied = results.filter((r) => r.lessons.includes(l.id)).map((r) => r.metrics[l.metric]).filter((v): v is number => typeof v === "number");
-      const acct = String(l.scope).replace(/^account:/, "");
-      const minSample = numOrNull(choices, "learning.min_sample", [`account:${acct}`], now, env);
-      if (minSample === null) continue;
-      const loser = l.baseline?.loser ?? { mean: 0, sd: 0, n: 1 };
-      const verdict = shouldRollBack(applied, loser, minSample, sign);
-      if (verdict.rollBack) {
-        await c.query(`update ov.lessons set status = 'rolled_back', evidence = evidence || $2 where id = $1`, [l.id, { rollback: verdict.detail, at: now.toISOString() }]);
-        if (l.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'rolled_back' where id = $1`, [l.playbook_version_id]);
-        summary.rolledBack++;
-      } else if (verdict.promote && Number(l.baseline?.rolloutShare ?? 1) < 1) {
-        await c.query(`update ov.lessons set baseline = baseline || '{"rolloutShare": 1}'::jsonb, evidence = evidence || $2 where id = $1`, [l.id, { promoted: verdict.detail, at: now.toISOString() }]);
-        if (l.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'active', rollout_share = 1 where id = $1`, [l.playbook_version_id]);
-        summary.promoted++;
-      }
-    }
-
     // 3. Measurement periods from the account's own accrual curves.
     const pairs = await all(c, `select distinct a.account_id, a.channel from ov.actions a where a.state = 'verified' and a.evidence_class = any($1) and a.account_id is not null`, [classes]);
     for (const p of pairs) {
@@ -365,7 +471,8 @@ export const learnHandler: Handler = async (ctx) => {
       const reg = deps.providers.adapters;
       let providerMax: number | null = null;
       for (const a of reg.values()) for (const s of a.operations) if (s.channel === p.channel && !s.isRead && s.limits?.perDay) providerMax = providerMax === null ? s.limits.perDay : Math.min(providerMax, s.limits.perDay);
-      const step = frequencyStep({ current: cur, providerMax, capacityLimitedDays: limited?.n ?? 0, perPostRecent: perPost(recentStart, now), perPostPrior: perPost(priorStart, recentStart), fatigueRecent: fatigue(recentStart, now), fatiguePrior: fatigue(priorStart, recentStart) });
+      const minSample = numOrNull(choices, "learning.min_sample", [`account:${p.account_id}`], now, env) ?? 1;
+      const step = frequencyStep({ current: cur, providerMax, capacityLimitedDays: limited?.n ?? 0, perPostRecent: perPost(recentStart, now), perPostPrior: perPost(priorStart, recentStart), fatigueRecent: fatigue(recentStart, now), fatiguePrior: fatigue(priorStart, recentStart), minSample });
       if (step.next === cur) continue;
       // A raise is itself a trial: no further raise until that trial has been concluded on its outcomes (step 0).
       // Lowering on fatigue or falling results is never held back.
@@ -381,6 +488,103 @@ export const learnHandler: Handler = async (ctx) => {
         method: "frequencyStep: raise one step when the ceiling held back qualifying work and results per post held; lower one step on fatigue or falling results.",
         changeTrigger: "Fatigue signals, results per post, or qualifying work held back by the ceiling.", rationale: step.why, uncertainty: "medium: two-week windows", applicability: `account ${p.account_id}`,
         trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + trialDays * DAY).toISOString(), bound: `ceiling ${step.next}; lowered at once on fatigue` },
+        evidenceClass: classes[0] as any, createdBy: "learning", now,
+      });
+      if (w.written) summary.ceilings++;
+    }
+
+    // 4b. Outreach volume per sending account (new contacts a day): raised one step when qualifying prospects waited for
+    //     the day's volume while replies per message held, nothing bounced more and nobody complained more; lowered one
+    //     step when bounces or complaints rose (deliverability) or replies per message fell. A bounced message is not a
+    //     verified delivery, so it is read from its failure receipt. Last week is compared with the week before.
+    const senders = await all(c, `select distinct account_id from ov.actions where kind = 'cold_outreach' and state in ('verified', 'failed') and evidence_class = any($1) and account_id is not null`, [classes]);
+    for (const p of senders) {
+      const scope = `account:${p.account_id}`;
+      const cur = valueOrNull<number>(choices, "outreach.max_new_per_day", [scope], now, env);
+      if (cur === null) continue;
+      const minSample = numOrNull(choices, "learning.min_sample", [scope], now, env) ?? 1;
+      const recentStart = new Date(now.getTime() - 7 * DAY);
+      const priorStart = new Date(now.getTime() - 14 * DAY);
+      const mine = results.filter((r) => r.accountId === p.account_id && (r.kind === "cold_outreach" || r.kind === "follow_up"));
+      const { metric } = primaryMetric(mine, visitsAvailable);
+      if (!metric) continue;
+      const sent = await all(c,
+        `select a.id, a.submitted_at, exists (select 1 from ov.receipts r where r.action_id = a.id and r.kind = 'failed' and r.evidence ? 'bounce') as bounced
+           from ov.actions a where a.account_id = $1 and a.kind in ('cold_outreach', 'follow_up') and a.evidence_class = any($2) and a.submitted_at >= $3 and a.state in ('verified', 'failed')`,
+        [p.account_id, classes, priorStart]);
+      const byId = new Map(mine.map((r) => [r.actionId, r]));
+      const inWindow = (from: Date, to: Date) => sent.filter((m) => new Date(m.submitted_at) >= from && new Date(m.submitted_at) < to);
+      const perMessage = (from: Date, to: Date) => inWindow(from, to).map((m) => byId.get(m.id)?.metrics[metric]).filter((v): v is number => typeof v === "number");
+      const delivery = (from: Date, to: Date) =>
+        inWindow(from, to).filter((m) => m.bounced || byId.has(m.id)).map((m) => (m.bounced ? 1 : 0) + (typeof byId.get(m.id)?.metrics.complaints === "number" ? (byId.get(m.id)!.metrics.complaints as number) : 0));
+      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [`outreach:${p.account_id}`, recentStart]);
+      let providerMax: number | null = null;
+      for (const a of deps.providers.adapters.values()) for (const s of a.operations) if (s.channel === "outreach" && !s.isRead && s.limits?.perDay) providerMax = providerMax === null ? s.limits.perDay : Math.min(providerMax, s.limits.perDay);
+      const step = frequencyStep({ current: cur, providerMax, capacityLimitedDays: limited?.n ?? 0, perPostRecent: perMessage(recentStart, now), perPostPrior: perMessage(priorStart, recentStart), fatigueRecent: delivery(recentStart, now), fatiguePrior: delivery(priorStart, recentStart), minSample });
+      if (step.next === cur) continue;
+      const rec = choices.get<number>("outreach.max_new_per_day", scope);
+      if (step.next > cur && rec?.status === "trial" && rec.trial && new Date(rec.trial.expiresAt) > now) {
+        summary.heldBack.push(`outreach.max_new_per_day:${p.account_id}: raise waits for the running trial`);
+        continue;
+      }
+      const why = step.why.replace("fatigue signals rose", "bounces or complaints rose (deliverability)").replace("results per post", "replies per message");
+      const w = await writeChoiceVersion(c, {
+        key: "outreach.max_new_per_day", scope, value: step.next, unit: "new contacts per day", status: "trial",
+        basis: { providerRequirements: [], research: [], firstParty: [{ metric: `${metric}; bounces and complaints per message`, window: "last 14 days", n: inWindow(priorStart, now).length, summary: why }] },
+        method: "frequencyStep: raise one step when prospects waited for the day's volume and replies held with no rise in bounces or complaints; lower one step on a rise in bounces or complaints or a fall in replies.",
+        changeTrigger: "Bounce, complaint or reply rates; prospects held back by the volume.", rationale: why, uncertainty: "medium: two one-week windows", applicability: `sending account ${p.account_id}`,
+        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 14 * DAY).toISOString(), bound: `volume ${step.next}; lowered at once on bounces or complaints` },
+        evidenceClass: classes[0] as any, createdBy: "learning", now,
+      });
+      if (w.written) summary.ceilings++;
+    }
+
+    // 4c. Newsletter spacing per segment (days between issues): issues come sooner when verified material waited for the
+    //     spacing while results per issue held and unsubscribes, complaints and bounces per delivered message did not
+    //     rise; they are spaced further apart when those rose or results per issue fell. The segment's latest issues
+    //     (the recorded minimum sample of them) are compared with the same number before them.
+    const segments = new Map<string, ActionResult[]>();
+    for (const r of results) {
+      if ((r.kind !== "newsletter" && r.kind !== "return_campaign") || !r.segment) continue;
+      const k = JSON.stringify([r.accountId, r.segment]);
+      segments.set(k, [...(segments.get(k) ?? []), r]);
+    }
+    for (const [k, issues] of segments) {
+      const [acct, segment] = JSON.parse(k) as [string, string];
+      const scope = `segment:${segment}`;
+      const cur = valueOrNull<number>(choices, "newsletter.min_days_between_issues", [scope, `account:${acct}`], now, env);
+      if (cur === null) continue;
+      const minSample = numOrNull(choices, "learning.min_sample", [`account:${acct}`], now, env) ?? 1;
+      const { metric } = primaryMetric(issues, visitsAvailable);
+      if (!metric) continue;
+      const ordered = [...issues].sort((a, b) => b.verifiedAt.getTime() - a.verifiedAt.getTime());
+      const recent = ordered.slice(0, minSample);
+      const prior = ordered.slice(minSample, 2 * minSample);
+      const per = (rs: ActionResult[]) => rs.map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number");
+      const tired = (rs: ActionResult[]) =>
+        rs.flatMap((r) => {
+          const delivered = r.metrics.delivered;
+          if (typeof delivered !== "number" || delivered <= 0) return [];
+          return [GUARDRAILS.reduce((a, g) => a + (typeof r.metrics[g] === "number" ? (r.metrics[g] as number) : 0), 0) / delivered];
+        });
+      const since = recent[recent.length - 1]?.verifiedAt ?? now;
+      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [`newsletter:${acct}:${segment}`, since]);
+      // Spacing is the inverse of a rate: a step up in frequency is a step down in days, never below one day.
+      const step = frequencyStep({ current: cur, providerMax: null, capacityLimitedDays: limited?.n ?? 0, perPostRecent: per(recent), perPostPrior: per(prior), fatigueRecent: tired(recent), fatiguePrior: tired(prior), minSample });
+      const next = Math.max(1, cur - (step.next - cur));
+      if (next === cur) continue;
+      const rec = choices.get<number>("newsletter.min_days_between_issues", scope);
+      if (next < cur && rec?.status === "trial" && rec.trial && new Date(rec.trial.expiresAt) > now) {
+        summary.heldBack.push(`newsletter.min_days_between_issues:${segment}: sooner issues wait for the running trial`);
+        continue;
+      }
+      const why = step.why.replace("fatigue signals rose", "unsubscribes, complaints or bounces per delivered message rose").replace("results per post", "results per issue").replace("held back by the ceiling", "held back by the spacing");
+      const w = await writeChoiceVersion(c, {
+        key: "newsletter.min_days_between_issues", scope, value: next, unit: "days", status: "trial",
+        basis: { providerRequirements: [], research: [], firstParty: [{ metric: `${metric}; unsubscribes, complaints and bounces per delivered message`, window: `the segment's last ${recent.length + prior.length} issues`, n: recent.length + prior.length, summary: why }] },
+        method: "frequencyStep on the issue rate: sooner when material waited for the spacing and results held with no rise in unsubscribes, complaints or bounces; further apart when those rose or results per issue fell.",
+        changeTrigger: "Unsubscribe, complaint or bounce rates per delivered message; results per issue; material held back by the spacing.", rationale: why, uncertainty: "medium: a few issues per window", applicability: `segment ${segment} on ${acct}`,
+        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + Math.max(14, 2 * minSample * next) * DAY).toISOString(), bound: `${next} days; spaced further at once on fatigue` },
         evidenceClass: classes[0] as any, createdBy: "learning", now,
       });
       if (w.written) summary.ceilings++;

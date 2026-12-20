@@ -9,7 +9,7 @@
  */
 import { createWorld, generateWorld, type World } from "@overvoid/sim-world";
 import { judge, seal, type Verdict } from "@overvoid/sim-judge";
-import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { asInstaller, harness, fixtureAccount, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
 import { MemoryMediaStore } from "../../src/media/store";
 import { createModelDouble, type ModelDoubleOptions } from "../../packages/emulators/src/model-double";
@@ -98,7 +98,7 @@ export async function runScenario1(o: S1Options): Promise<S1Result> {
   await h.su(`insert into ov.settings (key, value) values ('outreach.sender', $1)`, [exp.sender]);
   await h.su(`insert into ov.alert_destinations (id, kind, secret_ref) values ('owner-alerts', 'webhook', 'alert:owner-alerts')`);
   const choice = (key: ChoiceKey, scope: string, value: unknown) =>
-    h.deps.db.tx("ov_learning", (c) =>
+    asInstaller(h, (c) =>
       writeChoiceVersion(c, {
         key, scope, value, unit: "simulation", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] },
         method: "simulation fixture", changeTrigger: "simulation fixture", rationale: "small values so a simulated month reaches decisions", uncertainty: "simulation only", applicability: scope,

@@ -3,7 +3,7 @@
  * opportunities and cost, and the monitor's thresholds from the host's measured lateness and recovery time.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { harness, type Harness } from "../support/harness";
+import { asInstaller, harness, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
 import { pulseDue } from "../../src/engine/tick";
 import { writeChoiceVersion } from "../../src/engine/choices";
@@ -78,7 +78,7 @@ describe("scheduler tuning (OD-20)", () => {
 
   it("lengthens the pulse when nearly every pulse finds nothing and twice the pickup still meets the need; a paused pulse is not observed", async () => {
     await setup();
-    await h!.deps.db.tx("ov_learning", (c) =>
+    await asInstaller(h!, (c) =>
       writeChoiceVersion(c, {
         key: "scheduler.pulse_interval_seconds", scope: "global", value: 120, unit: "seconds", status: "verified", trial: null, evidenceClass: "simulated", createdBy: "test", now: h!.clock.now(), applicability: "test",
         basis: { providerRequirements: [], research: [], firstParty: [{ metric: "fixture", window: "test", n: 1, summary: "120s" }] },

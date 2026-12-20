@@ -365,8 +365,10 @@ export function createWorld(exp: Expectations): World {
 
   /** The audience rewards a question hook; the engagement differs by a margin the app can learn from. */
   function engagementOf(text: string): number {
-    const question = /^[^.?!]*\?/.test(text);
-    return Math.round((question ? 24 : 9) * (0.85 + 0.3 * r()));
+    return Math.round((isQuestion(text) ? 24 : 9) * (0.85 + 0.3 * r()));
+  }
+  function isQuestion(text: string): boolean {
+    return /^[^.?!]*\?/.test(text);
   }
 
   // ------------------------------------------------------------------------------------------- mail
@@ -419,8 +421,9 @@ export function createWorld(exp: Expectations): World {
   // ------------------------------------------------------------------------------------- analytics
   function scheduleSessions(link: string, text: string) {
     const leads = /legiitleads\.com/.test(link) || /lead lists?|B2B leads/i.test(text);
-    // Lead-list posts draw many easy clicks; buyer posts draw fewer, more engaged visits.
-    const count = leads ? 6 + Math.floor(r() * 5) : 2 + Math.floor(r() * 3);
+    // Lead-list posts draw many easy clicks; buyer posts draw fewer, more engaged visits. The hook this audience
+    // rewards with engagement also brings more of the relevant people to the page (the world stays one audience).
+    const count = leads ? 6 + Math.floor(r() * 5) : (isQuestion(text) ? 3 : 1) + Math.floor(r() * 3);
     for (let k = 0; k < count; k++) {
       const consent = r() < 0.7 ? "granted" : "denied";
       const seenBefore = r() < 0.3;

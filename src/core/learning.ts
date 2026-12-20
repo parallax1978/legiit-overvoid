@@ -9,6 +9,10 @@
  * - Guardrail metrics (complaints, unsubscribes, hides, bot share) veto a winner that is worse on them.
  * - A validated change rolls out to a bounded share of new work and rolls back automatically when the work that
  *   applied it falls below the arm it replaced.
+ * - Relevant people over volume (OD-03): a comparison is judged on the best-ranked declared metric that decides it
+ *   (rankMetrics); raw reach and traffic decide only where nothing better does.
+ * - Comparisons are like for like in time (withinWeeks), and an advantage must still hold in the latest week in which
+ *   both arms ran (holdsRecently), so a season or a novelty burst is not learned as an arm's advantage.
  */
 
 export interface ArmStats {
@@ -26,12 +30,96 @@ export type Comparison =
 
 const Z95 = 1.959964;
 
-function stats(xs: number[]): { n: number; mean: number; sd: number } {
+export function stats(xs: number[]): { n: number; mean: number; sd: number } {
   const n = xs.length;
   if (!n) return { n: 0, mean: 0, sd: 0 };
   const mean = xs.reduce((a, b) => a + b, 0) / n;
   const v = n > 1 ? xs.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1) : 0;
   return { n, mean, sd: Math.sqrt(v) };
+}
+
+/**
+ * Which declared metrics a comparison may be judged on, best first (OD-03: relevant people over volume). Outcomes that
+ * show relevant people acting (qualified visits, a buyer registration, a placement, a reply, a tool use, a citation)
+ * rank first, then attention (engagement and the like), then raw reach and traffic (views, impressions, clicks,
+ * unfiltered visits). Guardrails, cost and verification checks are never maximised: guardrails veto a winner instead.
+ * Within a class the work order's declared order holds.
+ */
+const OUTCOMES = new Set(["qualified_visits", "qualified_visits_returning", "qualified_visits_new", "registrations", "placement_found", "reply", "tool_uses", "ai_citations"]);
+const REACH = new Set(["views", "impressions", "reach", "clicks", "unique_clicks", "visits", "opens", "sessions"]);
+export const NOT_A_RESULT = new Set(["complaints", "unsubscribes", "hides", "negative_feedback", "unfollows", "bounces", "bot_share", "spend_minor", "delivered", "post_still_up", "disclosure_found"]);
+
+export function rankMetrics(declared: ReadonlyArray<string>): string[] {
+  const cls = (m: string) => (OUTCOMES.has(m) ? 0 : REACH.has(m) ? 2 : 1);
+  return declared
+    .map((m, i) => ({ m, i }))
+    .filter((x) => !NOT_A_RESULT.has(x.m))
+    .sort((a, b) => cls(a.m) - cls(b.m) || a.i - b.i)
+    .map((x) => x.m);
+}
+
+export interface Observation {
+  arm: string;
+  value: number;
+  at: Date;
+}
+
+/** Monday 00:00 UTC of the calendar week holding `at`. */
+export function weekOf(at: Date): string {
+  const d = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()));
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Like for like in time (seasonality). Each value is taken relative to its calendar week (the mean of the arm means that
+ * week) and put back on the metric's scale with the overall mean; a week in which only one arm ran compares nothing and
+ * is left out. A season, a holiday or a burst that lifted every item in some weeks then cannot favour whichever arm
+ * happened to run more in those weeks, as after a rollout shifts the mix. The calendar week is the shortest period that
+ * holds each weekday once, so the weekday mix within it stays comparable.
+ */
+export function withinWeeks(obs: ReadonlyArray<Observation>): Observation[] {
+  const weeks = new Map<string, Observation[]>();
+  for (const o of obs) if (Number.isFinite(o.value)) weeks.set(weekOf(o.at), [...(weeks.get(weekOf(o.at)) ?? []), o]);
+  const mixed = [...weeks.values()].filter((w) => new Set(w.map((o) => o.arm)).size >= 2);
+  if (!mixed.length) return [];
+  const center = (w: Observation[]) => {
+    const by = new Map<string, number[]>();
+    for (const o of w) by.set(o.arm, [...(by.get(o.arm) ?? []), o.value]);
+    const means = [...by.values()].map((xs) => xs.reduce((a, b) => a + b, 0) / xs.length);
+    return means.reduce((a, b) => a + b, 0) / means.length;
+  };
+  const all = mixed.flat();
+  const grand = all.reduce((a, o) => a + o.value, 0) / all.length;
+  return mixed.flatMap((w) => {
+    const m = center(w);
+    return w.map((o) => ({ ...o, value: o.value - m + grand }));
+  });
+}
+
+/**
+ * Novelty (or a season now past): a winner's advantage must still be there in the latest calendar week in which both
+ * arms ran, compared within that week. An advantage seen only in earlier weeks is not learned yet. With a single such
+ * week, its later half (split at the median time) is the recent part. Taking whole weeks keeps the check like for
+ * like: a split that cut through a week would mix the end of one week with the next, and a reversal in the latest week
+ * could be hidden by the week before it.
+ */
+export function holdsRecently(obs: ReadonlyArray<Observation>, winner: string, loser: string, sign: 1 | -1 = 1): { holds: boolean; detail: string } {
+  const weeks = new Map<string, Observation[]>();
+  for (const o of obs) if ((o.arm === winner || o.arm === loser) && Number.isFinite(o.value)) weeks.set(weekOf(o.at), [...(weeks.get(weekOf(o.at)) ?? []), o]);
+  const both = [...weeks.entries()].filter(([, w]) => w.some((o) => o.arm === winner) && w.some((o) => o.arm === loser)).sort((a, b) => a[0].localeCompare(b[0]));
+  if (!both.length) return { holds: true, detail: "no week in which both arms ran" };
+  const [week, last] = both[both.length - 1]!;
+  const ordered = [...last].sort((a, b) => a.at.getTime() - b.at.getTime());
+  const single = both.length === 1;
+  const recent = single ? ordered.slice(Math.floor(ordered.length / 2)) : ordered;
+  const label = single ? `later half of the week of ${week}` : `week of ${week}`;
+  const w = recent.filter((o) => o.arm === winner).map((o) => o.value);
+  const l = recent.filter((o) => o.arm === loser).map((o) => o.value);
+  if (!w.length || !l.length) return { holds: true, detail: `${label} holds one arm only` };
+  const mw = stats(w).mean;
+  const ml = stats(l).mean;
+  return { holds: sign * (mw - ml) > 0, detail: `${label}: ${mw.toFixed(2)} vs ${ml.toFixed(2)}` };
 }
 
 /**
@@ -109,21 +197,23 @@ export function accrualAgeHours(series: ReadonlyArray<{ actionId: string; ageHou
 }
 
 /**
- * Frequency rule: raise the posting ceiling one step when qualifying work was held back by the ceiling and
- * results per post held up at the current rate with no fatigue signal; lower it one step on a fatigue or
- * deliverability signal or when results per post fell. Otherwise keep it.
+ * Frequency rule: raise the rate one step when qualifying work was held back by it and results per item held up at
+ * the current rate with no fatigue signal; lower it one step on a fatigue or deliverability signal (hides, unfollows,
+ * unsubscribes, complaints, bounces) or when results per item fell. Otherwise keep it. A signal needs the recorded
+ * minimum sample in both windows compared (`minSample`, default 1), so one unlucky item moves nothing.
  */
-export function frequencyStep(i: { current: number; providerMax: number | null; capacityLimitedDays: number; perPostRecent: number[]; perPostPrior: number[]; fatigueRecent: number[]; fatiguePrior: number[] }): { next: number; why: string } {
+export function frequencyStep(i: { current: number; providerMax: number | null; capacityLimitedDays: number; perPostRecent: number[]; perPostPrior: number[]; fatigueRecent: number[]; fatiguePrior: number[]; minSample?: number }): { next: number; why: string } {
   const r = stats(i.perPostRecent);
   const p = stats(i.perPostPrior);
   const fr = stats(i.fatigueRecent);
   const fp = stats(i.fatiguePrior);
+  const min = Math.max(1, i.minSample ?? 1);
   const step = Math.max(1, Math.round(i.current * 0.25));
-  const fatigueUp = fr.n && fp.n ? (fr.mean - fp.mean) / (Math.sqrt(fr.sd ** 2 / fr.n + fp.sd ** 2 / fp.n) || 1e-9) >= Z95 : false;
-  const perPostDown = r.n && p.n ? (p.mean - r.mean) / (Math.sqrt(r.sd ** 2 / r.n + p.sd ** 2 / p.n) || 1e-9) >= Z95 : false;
+  const fatigueUp = fr.n >= min && fp.n >= min ? (fr.mean - fp.mean) / (Math.sqrt(fr.sd ** 2 / fr.n + fp.sd ** 2 / fp.n) || 1e-9) >= Z95 : false;
+  const perPostDown = r.n >= min && p.n >= min ? (p.mean - r.mean) / (Math.sqrt(r.sd ** 2 / r.n + p.sd ** 2 / p.n) || 1e-9) >= Z95 : false;
   if (fatigueUp) return { next: Math.max(1, i.current - step), why: "fatigue signals rose at the current rate" };
   if (perPostDown) return { next: Math.max(1, i.current - step), why: "results per post fell at the current rate" };
-  if (i.capacityLimitedDays > 0 && r.n > 0 && (!p.n || r.mean >= p.mean - (p.sd / Math.sqrt(p.n || 1)) * Z95)) {
+  if (i.capacityLimitedDays > 0 && r.n >= min && (!p.n || r.mean >= p.mean - (p.sd / Math.sqrt(p.n || 1)) * Z95)) {
     const cap = i.providerMax ?? Number.POSITIVE_INFINITY;
     const next = Math.min(cap, i.current + step);
     return next > i.current ? { next, why: "qualifying work was held back by the ceiling and results per post held up" } : { next: i.current, why: "at the provider's limit" };

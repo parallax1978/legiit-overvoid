@@ -6,7 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
-import { fixtureAccount, harness, type Harness } from "../support/harness";
+import { asInstaller, fixtureAccount, harness, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
 import { siteAdapter, siteExternalRefFor } from "../../src/providers/site";
 import { provideSitePort } from "../../src/site/port";
@@ -77,7 +77,7 @@ const reconcile = (operation: string, payload: Record<string, unknown>, actionKe
 const stats = async (slug: string) => h.su(`select s.version_hash, s.views, s.cta_clicks, s.tool_uses, s.filtered from ov.site_page_stats s join ov.site_pages p on p.id = s.page_id where p.slug = $1`, [slug]);
 const total = (rows: any[], k: string) => rows.reduce((a, r) => a + Number(r[k]), 0);
 const choice = (key: ChoiceKey, scope: string, value: number) =>
-  h.deps.db.tx("ov_learning", (c) => writeChoiceVersion(c, { key, scope, value, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] }, method: "test fixture", changeTrigger: "test fixture", rationale: "test fixture", uncertainty: "fixture", applicability: scope, trial: null, evidenceClass: "simulated", createdBy: "test", now: h.clock.now() }));
+  asInstaller(h, (c) => writeChoiceVersion(c, { key, scope, value, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] }, method: "test fixture", changeTrigger: "test fixture", rationale: "test fixture", uncertainty: "fixture", applicability: scope, trial: null, evidenceClass: "simulated", createdBy: "test", now: h.clock.now() }));
 
 beforeAll(async () => {
   h = await harness({ adapters: [siteAdapter], handlers: coreHandlers, model: null, fetch: network, credential: async (id) => KEYS[id] ?? null });

@@ -5,7 +5,7 @@
  * under a fake clock, against deterministic doubles at the external boundary only.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { asInstaller, harness, fixtureAccount, type Harness } from "../support/harness";
 import { simAdapters, simWorld, type SimWorld } from "../support/sim-adapters";
 import { coreHandlers, SCHEDULED_CLASSES_HANDLED } from "../../src/engine/handlers";
 import { createModelDouble } from "../../packages/emulators/src/model-double";
@@ -25,7 +25,7 @@ const DEST = "https://legiit.com/categories/seo";
 
 async function fixtureChoice(key: ChoiceKey, scope: string, value: unknown) {
   const now = h!.clock.now();
-  await h!.deps.db.tx("ov_learning", (c) =>
+  await asInstaller(h!, (c) =>
     writeChoiceVersion(c, {
       key, scope, value, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] },
       method: "test fixture", changeTrigger: "test fixture", rationale: "small values so a short simulated run reaches decisions", uncertainty: "fixture", applicability: scope,

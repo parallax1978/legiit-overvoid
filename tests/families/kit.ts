@@ -11,7 +11,7 @@
  * against its emulator (tests/unit/providers).
  */
 import { afterEach, expect } from "vitest";
-import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { asInstaller, harness, fixtureAccount, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
 import { createModelDouble, type ModelDoubleOptions } from "../../packages/emulators/src/model-double";
 import { ADAPTERS } from "../../src/providers/registry";
@@ -323,7 +323,7 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
       await fixtureAccount(h.t.su, id, identity, channel, channel === "overvoid_site" && opts.site ? "site" : "double", ops);
     },
     async choice(key, scope, value) {
-      await h.deps.db.tx("ov_learning", (c) =>
+      await asInstaller(h, (c) =>
         writeChoiceVersion(c, {
           key, scope, value, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] },
           method: "acceptance fixture", changeTrigger: "acceptance fixture", rationale: "small values so a short offline case reaches its decisions", uncertainty: "fixture", applicability: scope,

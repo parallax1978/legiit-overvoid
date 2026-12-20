@@ -97,6 +97,26 @@ export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Rec
 }
 
 /** Superuser fixture helpers (never used by application code). */
+/**
+ * A fixture write recorded the way the installer or the owner records it (one transaction on the fake clock), never as
+ * a worker role: the learning role may set only the operating choices it tunes (migration 0032).
+ */
+export async function asInstaller<T>(h: { t: TestDb; clock: FakeClock }, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  const c = await h.t.su.connect();
+  try {
+    await c.query("begin");
+    await c.query("select set_config('ov.now', $1, true)", [h.clock.now().toISOString()]);
+    const out = await fn(c);
+    await c.query("commit");
+    return out;
+  } catch (e) {
+    await c.query("rollback").catch(() => undefined);
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
 export async function fixtureAccount(su: pg.Pool, id: string, identity: "legiit" | "chris_personal", channel: string, provider: string, operations: string[]) {
   const owner = (await su.query(`insert into ov.users (email, display_name, is_owner) values ('owner@example.test', 'Owner', true) on conflict (email) do update set display_name = excluded.display_name returning id`)).rows[0].id;
   await su.query(`insert into ov.user_roles (user_id, role) values ($1, 'owner') on conflict do nothing`, [owner]);
