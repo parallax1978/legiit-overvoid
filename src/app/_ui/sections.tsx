@@ -156,6 +156,26 @@ export function RequestedItems({ items }: { items: Array<{ id: string; kind: str
   );
 }
 
+/** What a pitch proposing Chris changes against the message he approved, part by part (rule C). */
+export function PitchChanges({ changes }: { changes: Array<{ part: string; before: string | null; after: string }> }) {
+  if (!changes.length) return null;
+  return (
+    <div className="pitch-changes">
+      <p>
+        <strong>Changed from the pitch you approved:</strong>
+      </p>
+      <ul>
+        {changes.map((x, n) => (
+          <li key={n}>
+            {x.part}: {x.before !== null ? <del>{x.before}</del> : null} {x.before !== null ? "→ " : "new: "}
+            <ins>{x.after}</ins>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function Decisions({ items, proposals, s, now }: { items: R<typeof read.decisionsWaiting>; proposals: R<typeof read.proposalsNeedingValues>; s: WebSession; now: Date }) {
   const pitches = items.filter((i) => i.requirements.some((r) => r.kind === "rule_c" && r.youCanDecide));
   return (
@@ -176,6 +196,7 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
                   {p.action ? <input type="hidden" name="shown" value={`${p.id}:${p.action.id}`} /> : null}
                 </label>
                 <div id={`pitch-${p.id}`}>
+                  <PitchChanges changes={p.preview.ruleCChanges} />
                   {p.preview.subject ? <p>Subject: {p.preview.subject}</p> : null}
                   <blockquote className="preview full">{p.preview.text || p.preview.title || p.summary}</blockquote>
                   <p>To: {p.preview.recipients.map(named).join(", ") || "no named recipient"}</p>
@@ -202,7 +223,8 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
                 {i.action?.accountName ? ` · ${i.action.accountName}${i.action.identity === "chris_personal" ? " (Chris personal)" : ""}` : ""}
               </p>
               {i.preview.before !== null && i.preview.before !== undefined ? <p className="muted">Change to published content: see the exact before and after.</p> : null}
-              {/* A pitch proposing Chris is shown whole: he approves the exact pitch (rule C). */}
+              {/* A pitch proposing Chris is shown whole, with what it changes against the pitch he approved (rule C). */}
+              <PitchChanges changes={i.preview.ruleCChanges} />
               {i.preview.subject ? <p>Subject: {i.preview.subject}</p> : null}
               {i.requirements.some((r) => r.kind === "rule_c") ? (
                 <blockquote className="preview full">{i.preview.text || i.preview.title || i.summary}</blockquote>

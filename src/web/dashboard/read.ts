@@ -50,7 +50,7 @@ export interface DecisionView {
   requestedAt: string;
   expiresAt: string | null;
   requestCount: number;
-  preview: { text: string; title: string | null; subject: string | null; before: unknown; after: unknown; recipients: Array<{ id: string; name?: string; address?: string }>; attachments: Array<{ name?: string; hash: string }>; channel: string; account: string | null; site: SitePreview | null; items: Array<{ id: string; kind: string; title: string; body: string; inMessage: number }> };
+  preview: { text: string; title: string | null; subject: string | null; before: unknown; after: unknown; recipients: Array<{ id: string; name?: string; address?: string }>; attachments: Array<{ name?: string; hash: string }>; channel: string; account: string | null; site: SitePreview | null; items: Array<{ id: string; kind: string; title: string; body: string; inMessage: number }>; ruleCChanges: Array<{ part: string; before: string | null; after: string }> };
   action: { id: string; channel: string; operation: string; kind: string; accountId: string | null; accountName: string | null; identity: string | null } | null;
   requirements: RequirementView[];
   /**
@@ -95,6 +95,8 @@ export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise
       account: i.preview?.account ?? i.a_account ?? null,
       site: (i.preview?.site as SitePreview | undefined) ?? null,
       items: Array.isArray(i.preview?.items) ? i.preview.items : [],
+      // What a pitch proposing Chris changes against the message he approved (rule C), shown with it.
+      ruleCChanges: Array.isArray(i.preview?.ruleCChanges) ? i.preview.ruleCChanges : [],
     },
     action: i.a_id ? { id: i.a_id, channel: i.a_channel, operation: i.a_operation, kind: i.a_kind, accountId: i.a_account, accountName: i.a_account_name, identity: i.a_identity } : null,
     requirements: reqs

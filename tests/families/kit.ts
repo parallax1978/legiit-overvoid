@@ -80,13 +80,15 @@ export const REAL_SPECS: Map<string, OperationSpec> = new Map(ADAPTERS.flatMap((
  * shared HTTP failure mapping answers that provider response; `crash_after_write` writes and then ends the run without
  * recording anything, as a worker that dies mid-call does; `corrupt_read` returns malformed items on a read.
  * `accountId` or `key` narrows a fault to one account's calls, or to one action's (by its action key), where several
- * accounts or actions share the operation; unset, the fault takes the operation's next calls, whoever makes them.
+ * accounts or actions share the operation; `match` narrows a write fault to calls whose request it accepts (one
+ * recipient's follow-up, for example), for an action whose key is not known before it is made; unset, the fault takes
+ * the operation's next calls, whoever makes them.
  */
 export type DoubleFault = (
   | { op: string; kind: "timeout_after_success" | "crash_after_write" | "hard_refusal" | "auth_expired" | "missing_credential"; times?: number }
   | { op: string; kind: "rate_limited" | "transient"; times?: number; retryAfterSeconds?: number }
   | { op: string; kind: "corrupt_read"; times?: number; items: unknown[] }
-) & { accountId?: string; key?: string };
+) & { accountId?: string; key?: string; match?: (request: Record<string, any>) => boolean };
 
 /**
  * The provider boundary double: real declarations, a ledger of writes, queued inbound items per read operation,
@@ -115,8 +117,8 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
   /** Faults still to inject, and every write call the provider received with what it answered. */
   const faults: Array<DoubleFault & { left: number }> = [];
   const calls: Array<{ op: string; key: string; answer: string; at: string }> = [];
-  const takeFault = (op: string, accountId?: string | null, key?: string) => {
-    const f = faults.find((x) => x.op === op && x.left > 0 && (!x.accountId || x.accountId === accountId) && (!x.key || x.key === key));
+  const takeFault = (op: string, accountId?: string | null, key?: string, request?: Record<string, any>) => {
+    const f = faults.find((x) => x.op === op && x.left > 0 && (!x.accountId || x.accountId === accountId) && (!x.key || x.key === key) && (!x.match || (!!request && x.match(request))));
     if (f) f.left--;
     return f ?? null;
   };
@@ -137,7 +139,7 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
     },
     async execute(_ctx, input) {
       const spec = byId.get(input.operation)!;
-      const fault = takeFault(input.operation, input.accountId, input.actionKey);
+      const fault = takeFault(input.operation, input.accountId, input.actionKey, (input.payload ?? {}) as Record<string, any>);
       const answer = (a: string) => calls.push({ op: input.operation, key: input.actionKey, answer: a, at: now().toISOString() });
       if (fault && fault.kind !== "timeout_after_success" && fault.kind !== "crash_after_write" && fault.kind !== "corrupt_read") {
         answer(fault.kind);

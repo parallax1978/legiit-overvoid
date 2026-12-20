@@ -24,7 +24,7 @@ import { nextSendTime } from "./timing";
 import { openSequence, recontactHold } from "./sequences";
 import { draftPaidProposal, paidCapacity, preflightFrom } from "./paid";
 import { complianceFooter, type Requirement, type SenderIdentity } from "../../core/policy/contact-eligibility";
-import { quotedPitchLines } from "../../core/policy/approvals";
+import { neutralReminder, quotedPitchLines } from "../../core/policy/approvals";
 import { itemInMessageDefects } from "../requested-items";
 import { attachMedia, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
 import { americanSpellings, BRITISH_LOCALES, britishForm } from "../../core/spelling";
@@ -201,6 +201,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     const reviewOf = (cnt: AssetDraftContent, angle: string, cta: string) =>
       runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(cnt.headlines?.length ? { headlines: cnt.headlines } : {}), ...(cnt.descriptions?.length ? { descriptions: cnt.descriptions } : {}), ...(cnt.altText ? { altText: cnt.altText } : {}), ...(codeLines.length ? { requiredLines: codeLines } : {}) }, ...(conversation ? { conversation } : {}), brief: { angle, audience: (wo.audience?.intents ?? []).join(","), cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     let reviewed: { title: string | null; text: string; run: Awaited<ReturnType<typeof reviewOf>> } | null = null;
+    // A follow-up to a first pitch that proposed Chris (its sequence recorded the approved pitch) is built in code.
+    const ruleCFollowUp = wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch.trim().length > 0;
 
     if (wo.role === "responder") {
       // A reply or requested item: drafted from the typed classification (never the raw reply), held at dispatch.
@@ -261,6 +263,20 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       const replyText = wo.meta?.disclose === true ? `${linked}\n\n${disclosureLine(account?.identity)}` : linked;
       content = { channel: wo.channel, form: wo.form, title: null, text: replyText, links: (replyText.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
       defects = [...resp.defects, ...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
+    } else if (ruleCFollowUp) {
+      // A follow-up to a pitch proposing Chris is written in code, never by a model (OD-13, OD-17): a known neutral
+      // reminder above the approved pitch quoted unchanged, then the sender's required lines. Made only of parts that
+      // carry no proposal, it stays covered by his approval of that pitch, its subject and its named recipients and
+      // goes on its own. A new offer can reach it only by a change to the message itself, which rule C then holds for
+      // his fresh approval at dispatch and at every retry (approvals.ts ruleCReading).
+      const reminder = neutralReminder(Number(wo.meta?.followUpStep ?? 1));
+      const quoted = quotedPitchLines(String(wo.meta.pitch));
+      strat = { output: { angle: wo.angle, objective: wo.objective ?? "awareness", cta: "reply" }, runId: null, certHash: null };
+      copy = { runId: null, certHash: null, defects: [], output: { title: null, text: reminder, altText: null, factIds: [] } } as unknown as RoleRun<any>;
+      content = { channel: wo.channel, form: wo.form, title: null, text: reminder, links: [] };
+      defects = [...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
+      content = { ...content, text: [reminder, quoted.join("\n"), ...(footer.length ? [footer.join("\n")] : [])].join("\n\n") };
+      codeLines = [reminder, ...quoted, ...footer];
     } else {
       // Strategy, with validated lessons applied (the strategist may move fit and angle quality one bounded step).
       const s1 = await runRole(deps, "strategist", {
@@ -332,13 +348,6 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         }
         if (!loc.defects.length) content = { ...content, text: loc.output.text };
         else defects = [...defects, ...loc.defects.map((d) => ({ ...d, code: d.code === "american_spelling" ? "locale_spelling" : `localiser_${d.code}` }))];
-      }
-      // A follow-up to a pitch proposing Chris keeps that pitch verbatim (rule C: an approved pitch covers its
-      // follow-ups only while it is unchanged and the new text above it proposes nothing; ruleCProposal).
-      if (wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch) {
-        const quoted = quotedPitchLines(wo.meta.pitch);
-        content = { ...content, text: `${content.text}\n\n${quoted.join("\n")}` };
-        codeLines = [...codeLines, ...quoted];
       }
       if (footer.length) {
         content = { ...content, text: `${content.text}\n\n${footer.join("\n")}` };

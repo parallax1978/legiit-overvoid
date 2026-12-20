@@ -9,7 +9,7 @@ import { plain, when } from "../../_ui/format";
 import type { SitePreview } from "../../../site/preview";
 import { describeRedirect } from "../../../site/render";
 import { PurchaseTerms } from "../../_ui/purchase";
-import { RequestedItems } from "../../_ui/sections";
+import { PitchChanges, RequestedItems } from "../../_ui/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -122,6 +122,7 @@ export default async function Item({ params, searchParams }: { params: Promise<{
             </div>
           ) : (
             <>
+              <PitchChanges changes={d.item.preview.ruleCChanges} />
               {d.item.preview.title && <h2>{d.item.preview.title}</h2>}
               {d.item.preview.subject && d.item.preview.subject !== d.item.preview.title ? <p>Subject: {d.item.preview.subject}</p> : null}
               <blockquote className="preview full">{d.item.preview.text}</blockquote>

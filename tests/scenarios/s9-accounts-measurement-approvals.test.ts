@@ -120,11 +120,14 @@ const NEUTRAL = "Just checking whether my note below reached you.";
 const FOLLOW_UP: Record<Show, string> = { A: SERIES, B: NEUTRAL };
 /** A follow-up quotes the approved pitch beneath its own text, line by line. */
 const quoted = (pitch: string) => pitch.split("\n").map((l) => `> ${l}`).join("\n");
+/** A provider request for the follow-up to one address (a fault narrowed to it leaves every other send alone). */
+const followUpTo = (addr: string) => (r: Record<string, any>) => r.form === "follow_up" && Array.isArray(r.recipients) && r.recipients.some((x: any) => x.address === addr);
 
 /**
  * The drafting model at the model boundary. Copy: each first pitch to a show offers Chris for a single guest interview;
- * the follow-up to show A offers a three-episode series instead, the one to show B is a neutral reminder; all other copy
- * is drafted as usual. Replies: asked for the article on vetting, it only ever says the article is attached; asked for
+ * asked for the follow-up to show A it would offer a three-episode series instead, for show B a neutral reminder (a
+ * follow-up to a pitch proposing Chris is written in code from known neutral text, so neither is ever sent); all other
+ * copy is drafted as usual. Replies: asked for the article on vetting, it only ever says the article is attached; asked for
  * the article on auditing, it says so until the repair names the missing item; every other request gets the item.
  */
 const copywriter = (i: any) => {
@@ -434,7 +437,9 @@ describe("scenario 9: accounts, measurement and approvals in one world", () => {
     editors.forEach((e, i) =>
       w.pushInbound(INBOX, { externalId: `s9-r${i + 1}`, observedAt: nowIso(), url: `gmail:message/s9-r${i + 1}`, text: `Thanks for the note. Could you send ${asks[i]}?`, kind: "message", author: e, meta: { from: e, threadId: threadOf(e), subject: "Re: your note" } }),
     );
-    // Chris approves both guest pitches at once; each goes once, exactly as approved, to its named recipient only.
+    // Chris approves both guest pitches at once; each goes once, exactly as approved, to its named recipient only. The
+    // first attempt of the follow-up to show A (phase 6) will meet a transient provider error.
+    w.inject({ op: SEND, kind: "transient", times: 1, retryAfterSeconds: 1800, match: followUpTo(ADDR.A) });
     await w.decide(pitches.map((x) => x.id), "approve", "owner");
     expect(await until(w, 4, () => (["A", "B"] as Show[]).every((k) => to(w, ADDR[k]).length === 1))).toBe(true);
     for (const k of ["A", "B"] as Show[]) {
@@ -489,30 +494,54 @@ describe("scenario 9: accounts, measurement and approvals in one world", () => {
     const actionTo = async (addr: string, kind: string) => (await w.q(`select id, action_key, state, payload from ov.actions where kind = $2 and recipients @> $1::jsonb order by created_at desc`, [JSON.stringify([{ address: addr }]), kind]))[0];
     const approvedA = (await actionTo(ADDR.A, "cold_outreach")).payload;
     const approvedB = (await actionTo(ADDR.B, "cold_outreach")).payload;
-    // The neutral reminder to B, above the unchanged quote, is covered by Chris's approval of that pitch: it goes alone.
+    const transientsFor = (key: string) => w.calls.filter((c) => c.key === key && c.answer === "transient").length;
+    // The follow-up to A is written from known neutral text, not from the drafting model's series offer: it quotes the
+    // approved pitch unchanged, and its first attempt meets the transient provider error.
+    const followAMet = async () => { const f = await actionTo(ADDR.A, "follow_up"); return !!f && transientsFor(f.action_key) === 1; };
+    expect(await until(w, 40, followAMet), `A's follow-up\n${await dump(w)}`).toBe(true);
+    const followA = await actionTo(ADDR.A, "follow_up");
+    expect(transientsFor(followA.action_key)).toBe(1);
+    expect(followA.payload.pitch).toBe(approvedA.pitch);
+    expect(followA.payload.text).toContain(`${NEUTRAL}\n\n${quoted(approvedA.pitch)}`);
+    expect(followA.payload.text).not.toContain(SERIES);
+    expect(to(w, ADDR.A)).toHaveLength(1);
+    // Before its retry, the series offer is put above the unchanged quote in A's outgoing message (recipient, subject,
+    // quote and footer untouched).
+    const offer = String(followA.payload.text).replace(NEUTRAL, SERIES);
+    expect(offer).toContain(`${SERIES}\n\n${quoted(approvedA.pitch)}`);
+    await w.q(`update ov.actions set payload = jsonb_set(jsonb_set(payload, '{text}', to_jsonb($2::text)), '{request,text}', to_jsonb($2::text)) where id = $1`, [followA.id, offer]);
+    // The neutral reminder to B, above the unchanged quote, is covered by Chris's approval of that pitch: it goes alone,
+    // with exactly one provider call.
     expect(await until(w, 40, () => to(w, ADDR.B).length === 2), `B's reminder\n${await dump(w)}`).toBe(true);
     expect((to(w, ADDR.B)[1]!.payload as any).text).toContain(`${NEUTRAL}\n\n${quoted(approvedB.pitch)}`);
     expect(await entryFor(w, ADDR.B)).toBeUndefined();
+    const followB = await actionTo(ADDR.B, "follow_up");
+    expect(w.calls.filter((c) => c.key === followB.action_key).map((c) => c.answer)).toEqual(["submitted"]);
+    // The drafting model's series offer is in no body and no subject the provider was sent.
+    for (const sent of w.writes.filter((x) => x.op === SEND)) {
+      expect(String((sent.payload as any).text), sent.key).not.toContain("three-episode");
+      expect(String((sent.payload as any).subject ?? ""), sent.key).not.toContain("three-episode");
+    }
     // The series offer quotes the same pitch but proposes something Chris never approved: it waits for him alone.
-    const followA = await actionTo(ADDR.A, "follow_up");
-    expect(followA.payload.pitch).toBe(approvedA.pitch);
-    expect(followA.payload.text).toContain(`${SERIES}\n\n${quoted(approvedA.pitch)}`);
+    await w.run(4);
+    expect(to(w, ADDR.A)).toHaveLength(1);
     const heldA = (await w.waiting("outreach")).filter((x) => x.kind === "follow_up");
     expect(heldA.map((x) => [x.action_id, x.requirements])).toEqual([[followA.id, ["rule_c"]]]);
     const shownA = (await w.q(`select preview from ov.decision_items where id = $1`, [heldA[0]!.id]))[0].preview;
-    expect(shownA.text).toBe(followA.payload.text);
+    expect(shownA.text).toBe(offer);
     expect(shownA.recipients.map((r: any) => r.address)).toEqual([ADDR.A]);
+    expect(shownA.ruleCChanges).toEqual([{ part: "body", before: null, after: SERIES }]);
     await expect(w.decide([heldA[0]!.id], "approve", "reviewer")).rejects.toThrow(/no authority/);
     await w.run(6);
     expect(to(w, ADDR.A)).toHaveLength(1);
-    // Chris approves; the first attempt fails on a transient provider error and, before the retry, the offer becomes a
+    // Chris approves; the next attempt fails on a transient provider error and, before the retry, the offer becomes a
     // five-episode series above the same quote. The retry rechecks rule C on the actual text: nothing goes, the entry
     // returns once, and a reviewer still cannot release it.
     w.inject({ op: SEND, kind: "transient", times: 1, retryAfterSeconds: 1800, key: followA.action_key });
     await w.decide([heldA[0]!.id], "approve", "owner");
-    expect(await until(w, 3, () => w.calls.some((c) => c.key === followA.action_key && c.answer === "transient"))).toBe(true);
+    expect(await until(w, 3, () => transientsFor(followA.action_key) === 2)).toBe(true);
     expect(to(w, ADDR.A)).toHaveLength(1);
-    const five = String(followA.payload.text).replace("three-episode", "five-episode");
+    const five = offer.replace("three-episode", "five-episode");
     await w.q(`update ov.actions set payload = jsonb_set(jsonb_set(payload, '{text}', to_jsonb($2::text)), '{request,text}', to_jsonb($2::text)) where id = $1`, [followA.id, five]);
     await w.run(4);
     expect(to(w, ADDR.A)).toHaveLength(1);
