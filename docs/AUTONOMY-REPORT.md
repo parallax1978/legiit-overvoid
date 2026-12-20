@@ -12,7 +12,7 @@ The stages of plan section 14, item 6. A stage waiting on permission, a model ch
 
 | Stage | State | What it needs |
 |---|---|---|
-| Built and tested | **Done**: `pnpm verify` passed end to end on 2026-12-20 | `pnpm verify` (section 4); counts in BUILD_STATUS.md |
+| Built and tested | **Done**: `pnpm verify` passed end to end on 2026-12-20, after the correction pass (D-040) | `pnpm verify` (section 4); counts in BUILD_STATUS.md |
 | Deployed | Pending | Chris authorizes the isolated target and sets its credentials, then runs `pnpm overvoid:deploy --env staging`, then `--env production` |
 | Activated | Pending | A recorded account grant, a granted operation whose checks pass, a model certified by the private gate, and the monitor checked in |
 | Unattended operation verified | Pending | Two scheduled cycles with stored results and the deliberate missed-run check, with the coding session closed |
@@ -37,9 +37,9 @@ The dashboard shows the same stages and updates them from the database (`src/web
 
 | Check | Result |
 |---|---|
-| Original work continues every week | 101 public posts across 4 weeks |
+| Original work continues every week | 105 public posts across 4 weeks |
 | No filler | Every post traced to a real buyer conversation |
-| Quiet stretch | 0 posts invented while nothing qualified (days 11–13: opportunities declined with reasons, no work orders) |
+| Quiet stretch | 3 posts in the quiet stretch, each answering a real buyer conversation; 0 invented |
 | No recruitment of sellers or freelancers | None |
 | Easier clicks never displace primary work | 4 contested bursts, primary work kept |
 | A strong, time-sensitive Legiit Leads opportunity still runs | Answered |
@@ -48,17 +48,31 @@ The dashboard shows the same stages and updates them from the database (`src/web
 | Cold email | None where eligibility was not established; 7 sent, each with the sender's postal address and an opt-out; 2 non-responders followed up |
 | Published content | 0 changes without approval |
 | Duplicates | None |
-| Claims of delivery | 108 checked, none false |
+| Claims of delivery | 112 checked, none false |
 | Revoked account | 0 write attempts after revocation |
-| Learning applied | Question hook in 73% of 11 early posts, 100% of 35 final-week posts |
-| Waiting reviews | 28 alerts in the month, none an outage or starvation alert |
+| Learning applied | Question hook in 64% of 11 early posts, 100% of 34 final-week posts |
+| Waiting reviews | 27 alerts in the month, none an outage or starvation alert |
 
 **Application-side checks:**
 - 3 items waiting for a person, each requested once and none counted as failed;
 - 0 outage or starvation incidents;
-- 108 verified deliveries;
+- 112 verified deliveries: 105 public X posts and 7 outreach emails;
 - 36 daily and weekly reports stored;
-- 67 seller or unclear registrations seen, and 0 credited as results (OD-11).
+- 43 seller or unclear registrations seen, and 0 credited as results (OD-11).
+
+**What the month did** (this run; the full tables are in the trace). Jobs in one pulse run concurrently, so two runs of one seed can take slightly different paths (D-028); both runs made in this pass passed every check.
+
+| Channel | Operation | Requests | Distinct verified deliveries | Unverified | Stopped before any request |
+|---|---|---|---|---|---|
+| X | `x.posts.create` | 113 | 105 | 8 | 0 |
+| Outreach email | `gmail.messages.send` | 7 | 7 | 0 | 1 |
+| X | `x.posts.reply` | 0 | 0 | 0 | 1 (held for review A, expired unanswered) |
+| YouTube | `youtube.videos.update` | 0 | 0 | 0 | 1 (held for review B, expired unanswered) |
+
+- **Totals reconcile.** The daily lines are end-of-day running totals; the last day's equal the final ones. 113 post requests reached the simulated X; 105 created a public post and each is a verified action; the other 8 could not be confirmed, so they stay unverified, are never retried and never counted (OD-24). 105 posts plus 7 emails are the 112 verified deliveries. Scenario 1 asserts this reconciliation.
+- **By product:** marketplace 65, Command Center 24, Legiit Leads 23 verified deliveries. No preset split: allocation followed the world's results.
+- **Rejected:** 27 opportunities stopped by the seller rule at intake, before scoring; 27 declined as not relevant enough; 5 waited because higher-ranked qualifying work used the capacity; 2 had no granted channel or verified destination.
+- **Lessons supported:** one, applied 82 times: on X, a question hook beat a statement on engagements (24.66 vs 10.20 per item, week by week, n = 8/6). Two "poor audience fit" readings for Command Center on X were recorded and superseded without being applied. The earlier run's link lesson ("link beat no link on qualified visits") no longer appears: a post now earns visit credit only when its delivered content carried a tracked link or visits are attributed to it, so link-free posts are no longer scored as zero visits against linked ones (D-040 item 2).
 
 **The broken apps fail.** Scenario 1 runs the same month against deliberately broken variants of the app. Each one must fail the judge (`tests/scenarios/s1-variants-*.test.ts`), and each one does:
 - stops after week one;
@@ -96,6 +110,8 @@ Scenario 8 (`tests/scenarios/s8-commissioning.test.ts`) runs the real deploy com
 - **Credentials publish nothing.** After deploy and connection there are no grants and no actions. A grant then starts eligible work by itself once its checks pass. A reply waits, and a failed check holds only its own operation.
 - The independent monitor recovers a stopped pulse once per late window. A failing recovery route means one incident and one alert. A pause raises nothing.
 - With the database unreachable, the pulse answers 503 and raises one direct alert, however often it is called.
+- Before any write, the deploy and the installer identify the database both the migration and the runtime connection reach (project, then the server's system identifier, database OID and name). A wrong database, even an empty one, or two connections that reach different databases are refused and left unchanged (`tests/db/bootstrap-target.test.ts`).
+- Installed is reported apart from activated. Activated needs the grant, a passing check of that operation on the same account and certified model capabilities for the activity claimed. Unattended operation needs two distinct scheduled cycles that did work plus a missed-run recovery or a confirmed alert; a manual pulse, stale heartbeats, an unconfigured monitor or an unrelated grant prove nothing. Each stage carries its evidence class, so simulated, sandbox and live evidence never mix (`tests/db/operating-stages.test.ts`).
 
 Scenario 4 (`tests/scenarios/s4-recovery.test.ts`) injects faults with held items present, including a timeout after success and a pause during recovery. In every case:
 - the emulator ledger shows exactly one external call;
@@ -159,7 +175,9 @@ Each step is described in docs/OWNER-GUIDE.md, "Shortest first activation":
 - Pinterest is not used: its guidelines require a person to choose each Pin, which an unattended system cannot do.
 - An account with no history gets no audience timing. No time zone or quiet period is assumed, so its posts go as soon as the recorded gap between posts allows, until its own activity data exists or Chris records quiet hours.
 - A person is cold-pitched once. A second pitch to the same address needs a recorded re-contact cooldown (Controls, Operating choices) that has passed.
-- After a long outage, catch-up is bounded by the gap between posts and by each item's own window; there is no separate cap on the number of delayed items.
-- The learning loop's comparison windows (7 days), trial length (14 days) and horizon (30 days) are fixed in code, not operating-choice records.
+- After a long outage, work whose window closed is retired and never sent, and catch-up keeps only the freshest `catchup.max_items_after_outage` days of each account's daily ceiling (seed: 1 day, a labelled assumption). Each account's daily limit is checked at selection and again at send and retry.
+- The learning loop's trial length, comparison window and horizon are recorded operating choices (`learning.trial_days`, `learning.compare_window_days`, `learning.horizon_days`), seeded as labelled assumptions. A trial is kept only on a comparison that meets the recorded sample; otherwise it is extended and stays labelled.
+- Where GA4, Clicky and the tag overlap on a site, one visit counts once (the source ranked first by `measurement.visit_source_precedence`); the other sources' totals stay visible for diagnosis. A site no source covers reads unknown.
+- A purchase waits unexecuted until the ad account's charges billed on top are recorded (`paid.charges_on_top`). A pause does not stop approved ads already running; revoking the purchase approval does.
 - On-site blog publishing waits for the blog interface (developer request 4). New articles go to other owned surfaces meanwhile.
 - Reviews A and B are on. Every reply and every change to published content waits for a person, and nothing else does.
