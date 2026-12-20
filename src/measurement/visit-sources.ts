@@ -4,8 +4,13 @@
  * GA4, Clicky and the first-party tag can each report the same visit, under ids that have nothing in common: a GA4
  * session is one of the sessions of an aggregate row, a Clicky session carries Clicky's session id, a tag visit its
  * landing event's id. No identity is invented across them. Instead each site is decided as a whole:
- * - a source covers a site from the first to the last UTC day on which it reported a visit there (GA4 reports dates in
- *   its property's time zone; they are read as those days);
+ * - a source covers a site from the first to the last day on which it reported a visit there, in its own calendar: UTC
+ *   days for sources that time each visit (the tag, Clicky), the property's reporting days for GA4, which dates its
+ *   aggregate sessions in its property's time zone;
+ * - when one source's days are set aside because another covers them, the other's coverage is converted into the first
+ *   one's calendar rounding outward, so a visit both saw is never counted twice where the calendars meet (a session GA4
+ *   dates 5 January in New York may be one the tag timed at 02:00 UTC on 6 January). On the first and last day of an
+ *   overlap the lower-ranked source's visits that day are set aside whole, as they are when both calendars are UTC;
  * - where two sources cover the same days of a site, only the visits of the source ranked first by the operating choice
  *   measurement.visit_source_precedence (scope site:<host>, else global) count. The other source's visits stay in the
  *   ledger, marked not counted, so each source's own totals remain available for diagnosis (sourceTotals);
@@ -32,6 +37,11 @@ export interface SourceSpan {
   source: string;
   first: string;
   last: string;
+  /**
+   * The calendar `first` and `last` are days in: an IANA time zone ("UTC" for sources that time each visit), or null
+   * for a source that reports days in a zone nobody recorded. Unset reads as "UTC".
+   */
+  calendar?: string | null;
 }
 export interface SiteResolution {
   /** Per source, the days on which its visits are kept but not counted. */
@@ -43,6 +53,58 @@ export interface SiteResolution {
 export const utcDay = (d: Date): string => d.toISOString().slice(0, 10);
 const dayStart = (day: string): Date => new Date(`${day}T00:00:00.000Z`);
 const addDays = (day: string, n: number): string => new Date(dayStart(day).getTime() + n * DAY_MS).toISOString().slice(0, 10);
+
+const HOUR_MS = 3_600_000;
+// Every time zone in use is between 12 hours behind UTC and 14 ahead: the bounds for a calendar nobody recorded.
+const MAX_BEHIND_MS = 12 * HOUR_MS;
+const MAX_AHEAD_MS = 14 * HOUR_MS;
+const formats = new Map<string, Intl.DateTimeFormat>();
+function zoneParts(t: number, zone: string): Record<string, number> {
+  let f = formats.get(zone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    formats.set(zone, f);
+  }
+  return Object.fromEntries(f.formatToParts(new Date(t)).filter((p) => p.type !== "literal").map((p) => [p.type, Number(p.value)]));
+}
+/** The day an instant falls on in a time zone. */
+export function dayIn(t: number, zone: string): string {
+  const p = zoneParts(t, zone);
+  return `${String(p.year).padStart(4, "0")}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+}
+/** The instant a day begins in a time zone. */
+export function dayStartIn(day: string, zone: string): number {
+  const guess = dayStart(day).getTime();
+  const offsetAt = (t: number) => {
+    const p = zoneParts(t, zone);
+    return Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!, p.second!) - Math.floor(t / 1000) * 1000;
+  };
+  const first = guess - offsetAt(guess);
+  return guess - offsetAt(first);
+}
+const isZone = (z: string | null | undefined): z is string => {
+  if (typeof z !== "string" || !z) return false;
+  try {
+    zoneParts(0, z);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/**
+ * Days [from, to] of one calendar as the days of another that share any instant with them (rounded outward). The same
+ * recorded calendar on both sides leaves the days as they are; an unrecorded calendar (null) is bounded by the widest
+ * offsets in use.
+ */
+export function convertDays([from, to]: Range, fromCal: string | null | undefined, toCal: string | null | undefined): Range {
+  const a = fromCal === undefined ? "UTC" : fromCal;
+  const b = toCal === undefined ? "UTC" : toCal;
+  if (isZone(a) && isZone(b) && a === b) return [from, to];
+  const start = isZone(a) ? dayStartIn(from, a) : dayStart(from).getTime() - MAX_AHEAD_MS;
+  const end = isZone(a) ? dayStartIn(addDays(to, 1), a) : dayStart(addDays(to, 1)).getTime() + MAX_BEHIND_MS; // exclusive
+  if (isZone(b)) return [dayIn(start, b), dayIn(end - 1, b)];
+  return [utcDay(new Date(start - MAX_BEHIND_MS)), utcDay(new Date(end - 1 + MAX_AHEAD_MS))];
+}
 
 /** The site a URL is on: its lower-cased host without a leading "www.", or null for anything but an http(s) URL. */
 export function siteOf(url: unknown): string | null {
@@ -98,8 +160,10 @@ export function resolveSite(spans: ReadonlyArray<SourceSpan>, precedence: Readon
   for (const x of spans)
     for (const y of spans) {
       if (x.source === y.source) continue;
-      const from = x.first > y.first ? x.first : y.first;
-      const to = x.last < y.last ? x.last : y.last;
+      // y's days in x's calendar: the days of x that y's coverage touches.
+      const [yFirst, yLast] = convertDays([y.first, y.last], y.calendar, x.calendar);
+      const from = x.first > yFirst ? x.first : yFirst;
+      const to = x.last < yLast ? x.last : yLast;
       if (from > to) continue;
       const rx = rank(x.source);
       const ry = rank(y.source);
@@ -164,17 +228,27 @@ export async function reconcileVisitSources(c: pg.PoolClient, touched: ReadonlyA
   let changed = 0;
   for (const site of [...days.keys()].sort()) {
     await c.query(`select pg_advisory_xact_lock(hashtext('ov.visit_sources'), hashtext($1))`, [site]);
+    const prevRow = await one(c, `select suppressed, spans from ov.visit_sites where site = $1`, [site]);
+    const prev = prevRow?.suppressed as Record<string, Range[]> | undefined;
+    const prevCalendar = new Map(((prevRow?.spans ?? []) as SourceSpan[]).filter((x) => "calendar" in x).map((x) => [x.source, x.calendar ?? null]));
+    // Each source's days are in its own calendar: a visit's occurred_at holds a UTC instant for sources that time each
+    // visit, and the reporting day at 00:00 UTC for a source that reports days (GA4). The zone is read from the reading
+    // and kept on the site's record, since raw payloads are pruned after their retention period.
     const spans: SourceSpan[] = (
       await all(
         c,
-        `select e.source, to_char(min(v.occurred_at at time zone 'UTC'), 'YYYY-MM-DD') as first, to_char(max(v.occurred_at at time zone 'UTC'), 'YYYY-MM-DD') as last
+        `select e.source, to_char(min(v.occurred_at at time zone 'UTC'), 'YYYY-MM-DD') as first, to_char(max(v.occurred_at at time zone 'UTC'), 'YYYY-MM-DD') as last,
+                max(e.payload -> 'meta' ->> 'reportingTimeZone') as zone, bool_or(coalesce(e.payload -> 'meta' ->> 'reportingDay', '') = 'true') as reporting_day
            from ov.visits v join ov.events_raw e on e.event_id = v.event_id where v.site = $1 group by e.source order by e.source`,
         [site],
       )
-    ).map((r) => ({ source: r.source, first: r.first, last: r.last }));
+    ).map((r) => {
+      const before = prevCalendar.has(r.source) ? prevCalendar.get(r.source)! : undefined;
+      const calendar = isZone(r.zone) ? r.zone : r.reporting_day ? (isZone(before) && before !== "UTC" ? before : null) : before !== undefined ? before : "UTC";
+      return { source: r.source, first: r.first, last: r.last, calendar };
+    });
     const precedence = precedenceFor(choices, site, now, env);
     const res = resolveSite(spans, precedence);
-    const prev = (await one(c, `select suppressed from ov.visit_sites where site = $1`, [site]))?.suppressed as Record<string, Range[]> | undefined;
     // The days whose decision may have changed: where a source's suppressed days changed, and the days visits arrived on.
     const touchedDays = [...days.get(site)!].map((d): Range => [d, d]);
     const affected: Record<string, Range[]> = {};

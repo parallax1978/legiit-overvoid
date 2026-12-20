@@ -206,6 +206,13 @@ export const ga4Adapter: ProviderAdapter = {
       if (!rows.length || offset >= total) break;
     }
 
+    // A GA4 date is a day in the property's reporting time zone, not a UTC day: the visit ledger needs that calendar to
+    // tell which of these sessions another source, timed in UTC, may also have seen (src/measurement/visit-sources.ts).
+    for (const it of items) {
+      it.meta!.reportingDay = true;
+      if (timeZone) it.meta!.reportingTimeZone = timeZone;
+    }
+
     // Days older than the late-data window are complete; they are not read again.
     const today = dateIn(timeZone ?? "UTC", ctx.now());
     const completeThrough = addDays(today, -(LATE_DATA_DAYS + 1));

@@ -5,7 +5,7 @@
  * tests/db/visit-sources.test.ts.
  */
 import { describe, expect, it } from "vitest";
-import { mergeRanges, precedenceFor, PRECEDENCE_KEY, resolveSite, siteOf, trackedPaths } from "../../../src/measurement/visit-sources";
+import { convertDays, dayIn, dayStartIn, mergeRanges, precedenceFor, PRECEDENCE_KEY, resolveSite, siteOf, trackedPaths } from "../../../src/measurement/visit-sources";
 import { seedChoices } from "../../../src/core/choice-seed";
 import { validateChoice, type ChoiceReader, type OperatingChoice } from "../../../src/core/operating-choices";
 import { trackedUrl } from "../../../src/engine/pipeline/produce";
@@ -61,6 +61,42 @@ describe("resolveSite", () => {
     expect(r.unresolved).toEqual([{ from: "2027-01-05", to: "2027-01-10", sources: ["a.read", "b.read"] }]);
     // With no precedence recorded at all, nothing is ranked: any overlap reads unknown rather than counting twice.
     expect(resolveSite([{ source: "tag", first: "2027-01-01", last: "2027-01-02" }, { source: "ga4.sessions.read", first: "2027-01-02", last: "2027-01-03" }], []).unresolved).toEqual([{ from: "2027-01-02", to: "2027-01-02", sources: ["ga4.sessions.read", "tag"] }]);
+  });
+
+  it("a source that reports days in its own time zone is compared on the days the other source's coverage touches, so a visit both saw never counts twice", () => {
+    // The tag (UTC) starts on 6 January. 00:00 UTC that day is 19:00 on 5 January in New York, so GA4's 5 January (its
+    // property's day) may hold a session the tag timed on 6 January: that day is set aside too.
+    const ny = resolveSite(
+      [
+        { source: "ga4.sessions.read", first: "2027-01-01", last: "2027-01-05", calendar: "America/New_York" },
+        { source: "tag", first: "2027-01-06", last: "2027-01-06", calendar: "UTC" },
+      ],
+      P,
+    );
+    expect(ny.suppressed).toEqual({ "ga4.sessions.read": [["2027-01-05", "2027-01-05"]] });
+    // East of UTC the edge falls the other way: the tag's last UTC day reaches into Berlin's next day.
+    const berlin = resolveSite(
+      [
+        { source: "ga4.sessions.read", first: "2027-01-01", last: "2027-01-20", calendar: "Europe/Berlin" },
+        { source: "tag", first: "2027-01-06", last: "2027-01-10", calendar: "UTC" },
+      ],
+      P,
+    );
+    expect(berlin.suppressed).toEqual({ "ga4.sessions.read": [["2027-01-06", "2027-01-11"]] });
+    // Same calendar on both sides (unset reads as UTC): exactly the shared days, as before.
+    expect(resolveSite([{ source: "ga4.sessions.read", first: "2027-01-01", last: "2027-01-10", calendar: "UTC" }, { source: "tag", first: "2027-01-05", last: "2027-01-12" }], P).suppressed).toEqual({ "ga4.sessions.read": [["2027-01-05", "2027-01-10"]] });
+    // A reporting zone nobody recorded is bounded by the widest offsets in use: a day either side.
+    expect(resolveSite([{ source: "ga4.sessions.read", first: "2027-01-01", last: "2027-01-20", calendar: null }, { source: "tag", first: "2027-01-06", last: "2027-01-10" }], P).suppressed).toEqual({ "ga4.sessions.read": [["2027-01-05", "2027-01-11"]] });
+  });
+
+  it("converts days between calendars by the instants they share, across a daylight-saving change", () => {
+    expect(dayIn(Date.parse("2027-01-06T02:00:00Z"), "America/New_York")).toBe("2027-01-05");
+    expect(new Date(dayStartIn("2027-01-05", "America/New_York")).toISOString()).toBe("2027-01-05T05:00:00.000Z");
+    expect(new Date(dayStartIn("2027-07-05", "America/New_York")).toISOString()).toBe("2027-07-05T04:00:00.000Z");
+    expect(new Date(dayStartIn("2027-03-14", "America/New_York")).toISOString()).toBe("2027-03-14T05:00:00.000Z"); // the change is at 02:00 local
+    expect(convertDays(["2027-01-05", "2027-01-05"], "America/New_York", "UTC")).toEqual(["2027-01-05", "2027-01-06"]);
+    expect(convertDays(["2027-01-06", "2027-01-06"], "UTC", "America/New_York")).toEqual(["2027-01-05", "2027-01-06"]);
+    expect(convertDays(["2027-01-06", "2027-01-08"], "Asia/Tokyo", "Asia/Tokyo")).toEqual(["2027-01-06", "2027-01-08"]);
   });
 
   it("mergeRanges joins overlapping and adjacent days", () => {

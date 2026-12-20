@@ -49,11 +49,11 @@ afterEach(async () => {
 });
 
 /** GA4 (adapter + emulator) and the tag (events route), on a fresh database; recurring schedules moved out of the way. */
-async function world(): Promise<Ga4Emulator> {
+async function world(start?: string): Promise<Ga4Emulator> {
   const router = createRouter();
   const ga4 = createGa4Emulator({ now: () => h!.clock.now() });
   router.register(ga4.host, ga4.handle);
-  h = await harness({ adapters: [ga4Adapter], handlers: coreHandlers, model: null, fetch: router.fetch, credential: async () => "ga-token" });
+  h = await harness({ adapters: [ga4Adapter], handlers: coreHandlers, model: null, fetch: router.fetch, credential: async () => "ga-token", ...(start ? { start } : {}) });
   ga4.grant("ga-token", PROPERTY);
   await fixtureAccount(h.t.su, "ga-legiit", "legiit", "analytics", "ga4", ["ga4.sessions.read"]);
   await h.su(`update ov.accounts set external_id = $1 where id = 'ga-legiit'`, [PROPERTY]);
@@ -243,6 +243,32 @@ describe("visit sources: one real visit counts once", () => {
     expect(v.funnel.overall.qualified).toBe(4);
     const r = (await results()).find((x) => x.actionId === p.action)!;
     expect(r.metrics.qualified_visits).toBe(2);
+  });
+
+  it("a visit GA4 dates by its property's day and the tag by UTC, on the tag's first day, counts once; earlier GA4-only days keep their count", async () => {
+    // 02:00 UTC on 6 January is 21:00 on 5 January in New York, the GA4 property's reporting time zone.
+    const ga4 = await world("2027-01-06T02:00:00Z");
+    const start = new Date(h!.clock.now().getTime() - 7 * DAY);
+    const p = await post({ destination: SEO, at: new Date(h!.clock.now().getTime() - 13 * HOUR) });
+    // The tag's first visit ever: this person, now. GA4 reports the same session under its own date, 5 January, and an
+    // earlier visit on 3 January that only GA4 saw (the tag was not yet installed).
+    await deliver(visitor(p.link!));
+    await job("tag_visits");
+    ga4Row(ga4, "2027-01-05", p.link!, 1);
+    ga4Row(ga4, "2027-01-03", "https://legiit.com/", 1, 1, "returning");
+    await job("visits_collect");
+    expect(await h!.su(`select e.source, count(*)::int n from ov.visits v join ov.events_raw e on e.event_id = v.event_id group by 1 order by 1`)).toEqual([{ source: "ga4.sessions.read", n: 2 }, { source: "tag", n: 1 }]);
+
+    // Two real visits: the tag's (once) and GA4's earlier one. Not three.
+    const v = (await summary(start)).visits as any;
+    expect(v.funnel.overall.qualified).toBe(2);
+    expect(v.byDestination.legiit_com).toEqual({ new: 1, returning: 0, unknown: 1, qualified: 2, filtered: 0 });
+    expect(v.bySource).toEqual([
+      { site: "legiit.com", source: "ga4.sessions.read", visits: 2, qualified: 2, counted: 1, countedQualified: 1 },
+      { site: "legiit.com", source: "tag", visits: 1, qualified: 1, counted: 1, countedQualified: 1 },
+    ]);
+    const r = (await results()).find((x) => x.actionId === p.action)!;
+    expect(r.metrics.qualified_visits).toBe(1);
   });
 
   it("a healthy source for legiit.com does not turn missing data on legiitleads.com into zero visits", async () => {
