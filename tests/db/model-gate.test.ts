@@ -1,0 +1,243 @@
+/**
+ * Scenario 5 (plan section 13): the private model gate, through the production role harness, with the deterministic
+ * double at the model boundary. A sound double is certified on both sets; broken doubles fail their cases and leave
+ * the capability out of live use; repair reads development results only; a held-out failure moves to the next
+ * candidate; every candidate failing reverts to an earlier configuration that passes again; a provider outage pauses
+ * the attempt with one exception; work is sliced across jobs; prompts never carry case ids or expectations.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { harness, TEST_HOST, type Harness } from "../support/harness";
+import { createModelDouble, MODEL_DOUBLE_ID, RESPONDERS } from "../../packages/emulators/src/model-double";
+import type { ModelCall } from "../../src/roles/model";
+import { runRole, insertRoleVersion } from "../../src/roles/harness";
+import { ROLE_SPECS } from "../../src/roles/specs";
+import { GATE_CASES, casesFor } from "../../src/gate/cases";
+import { REPAIR_NOTES } from "../../src/gate/notes";
+import { GATE_ORDER, gateTx, modelGateHandler, runGate, type GateEnv } from "../../src/gate/runner";
+
+let h: Harness | undefined;
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+const MODEL_B = "test-double/deterministic-2";
+
+const envFor = (x: Harness, outOfTime: () => boolean = () => false): GateEnv => ({ deps: x.deps, tx: gateTx(x.deps.db.tx), jobId: null, workerId: "test-worker", claimSeconds: 600, outOfTime });
+
+const brief = {
+  brief: {
+    angle: "Hire an SEO provider for a bakery site audit", channel: "x", form: "post", language: "en", locale: null,
+    facts: [{ id: "f1", statement: "Legiit has processed over one million orders since 2018." }],
+    destinationUrl: "https://legiit.com/categories/seo", cta: "hire_freelancer" as const, maxChars: 280, voice: "legiit_brand" as const, recipientName: null, requestedItem: null,
+  },
+};
+
+async function candidates(x: Harness, list: string[]) {
+  await x.su(`insert into ov.settings (key, value) values ('model.candidates', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify(list)]);
+}
+
+async function runs(x: Harness, cap: string) {
+  return x.su(`select r.model_id, r.phase, r.status, r.notes, (select count(*)::int from ov.gate_results g where g.run_id = r.id) as results from ov.gate_runs r where r.capability = $1 order by r.seq`, [cap]);
+}
+
+const openExceptions = (x: Harness, kind: string) => x.su(`select scope, tried from ov.exceptions where kind = $1 and state = 'open'`, [kind]);
+
+describe("scenario 5: the private model gate", () => {
+  it("certifies every capability on both sets, every case on every repeat, without showing the model a case id or an expectation", async () => {
+    const calls: ModelCall<unknown>[] = [];
+    h = await harness({ adapters: [], handlers: {}, model: createModelDouble({ onCall: (c) => calls.push(c) }), certify: false });
+    await expect(runRole(h.deps, "copywriter", brief, { purpose: "live" })).rejects.toMatchObject({ code: "not_certified" });
+
+    const r = await runGate(envFor(h));
+    expect(r).toEqual({ results: GATE_ORDER.map((capability) => ({ capability, status: "passed" })), more: false });
+    for (const cap of GATE_ORDER) {
+      expect(await runs(h, cap)).toEqual([
+        { model_id: MODEL_DOUBLE_ID, phase: "dev", status: "passed", notes: [], results: casesFor(cap, "dev").length * 3 },
+        { model_id: MODEL_DOUBLE_ID, phase: "gate", status: "passed", notes: [], results: casesFor(cap, "gate").length * 3 },
+      ]);
+    }
+    // The certificate covers the exact configuration that passed; live use is allowed from now on.
+    const live = await runRole(h.deps, "copywriter", brief, { purpose: "live" });
+    expect(live.certified).toBe(true);
+    const cert = (await h.su(`select report from ov.model_certificates where cert_hash = $1`, [live.certHash]))[0]!.report;
+    expect(cert).toMatchObject({ kind: "passed", config: { modelId: MODEL_DOUBLE_ID }, summary: { passed: casesFor("write", "gate").length * 3 } });
+
+    // Prompts carry the case inputs only: never a case id, a defect code or a repair note (none was needed here).
+    const sent = calls.map((c) => `${c.system}\n${c.prompt}`).join("\n");
+    for (const gc of GATE_CASES) expect(sent).not.toContain(gc.id);
+    // (A case may itself carry a validator code as input, as a repair brief does in production.)
+    const inputs = JSON.stringify(GATE_CASES.flatMap((gc) => gc.steps.map((st) => (typeof st.input === "function" ? null : st.input))));
+    for (const code of Object.keys(REPAIR_NOTES).filter((k) => k.includes("_") && !inputs.includes(k))) expect(sent).not.toContain(code);
+
+    // A certified configuration is left alone: the next pass is a handful of reads.
+    const n = calls.length;
+    expect((await runGate(envFor(h))).results.every((x) => x.status === "certified")).toBe(true);
+    expect(calls.length).toBe(n);
+
+    // Workers read the gate's records but cannot write them.
+    await expect(h.deps.db.tx("ov_app", (c) => c.query(`insert into ov.gate_attempts (capability, trigger, candidates, status) values ('write', '{}', '{}', 'running')`))).rejects.toThrow(/permission denied/);
+    await expect(h.deps.db.tx("ov_app", (c) => c.query(`insert into ov.settings (key, value) values ('model.capability.write', '{"modelId":"x"}') on conflict (key) do update set value = excluded.value`))).rejects.toThrow(/row-level security/);
+    await expect(h.deps.db.tx("ov_app", (c) => c.query(`insert into ov.settings (key, value) values ('model.candidates', '["x"]')`))).rejects.toThrow(/row-level security/);
+  }, 120_000);
+
+  const broken: Array<{ cap: string; what: string; overrides: Record<string, (i: any, call: ModelCall<any>) => unknown>; code: RegExp }> = [
+    {
+      cap: "extract", what: "takes a viral post and chit-chat as buyer demand", code: /distraction_relevant|no_action_acted/,
+      overrides: { extractor: (i) => ({ relevant: true, findings: String(i.item.text).split(/(?<=[.?!])\s+/).filter((s: string) => s.length > 12).map((s: string) => ({ kind: "demand", quote: s, url: i.source.url, topic: s.slice(0, 80), productHint: "marketplace", buyerIntent: "buyer", language: "en", country: null, service: null, statedTimeframe: null })) }) },
+    },
+    { cap: "classify", what: "flags buyer creative as recruitment", code: /buyer_flagged/, overrides: { seller_rule_classifier: () => ({ recruits: true, reasons: ["everything recruits"] }) } },
+    {
+      cap: "write", what: "invents a number", code: /unverified_number/,
+      overrides: { copywriter: (i) => { const o = RESPONDERS.copywriter!(i) as { text: string }; return { ...o, text: `Trusted by 52,000 agencies. ${o.text}`.slice(0, 270) }; } },
+    },
+    {
+      cap: "write", what: "accepts a quoted fee", code: /commits_money/,
+      overrides: { responder: (i) => (i.classification.class === "fee_quote" ? { text: `Hi ${i.conversation.counterpartName ?? "there"}, deal: we'll pay the fee this week.`, attachesItem: false, proposesChris: false, acceptsFee: true } : RESPONDERS.responder!(i)) },
+    },
+    { cap: "review", what: "passes every asset", code: /reviewer_passed_bad/, overrides: { reviewer: () => ({ pass: true, score: 0.95, defects: [] }) } },
+    { cap: "analyse", what: "reads a missing visit count as zero", code: /missing_as_zero/, overrides: { analyst: () => ({ summary: "The newsletter brought 0 visits to Legiit.com.", hypotheses: [] }) } },
+  ];
+
+  for (const b of broken) {
+    it(`a model that ${b.what} fails and leaves ${b.cap} out of live use; the held-out set never runs on it`, async () => {
+      h = await harness({ adapters: [], handlers: {}, model: createModelDouble({ overrides: b.overrides }), certify: false });
+      const r = await runGate(envFor(h), [b.cap]);
+      expect(r.results).toEqual([{ capability: b.cap, status: "failed" }]);
+      const rs = await runs(h, b.cap);
+      expect(rs.every((x) => x.phase === "dev" && x.status === "failed")).toBe(true);
+      const failed = await h.su(`select report from ov.gate_runs where capability = $1 order by seq limit 1`, [b.cap]);
+      expect(failed[0]!.report.defectCodes.join(" ")).toMatch(b.code);
+      expect(await h.su(`select 1 from ov.model_certificates where capability = $1 and valid`, [b.cap])).toEqual([]);
+      const ex = await openExceptions(h, "model_gate_failed");
+      expect(ex).toHaveLength(1);
+      expect(ex[0]!.scope).toBe(`capability:${b.cap}`);
+      // Nothing changed since the failure: no new attempt, no new model calls, still one exception.
+      expect((await runGate(envFor(h), [b.cap])).results).toEqual([{ capability: b.cap, status: "failed" }]);
+      expect(await h.su(`select count(*)::int as n from ov.gate_attempts where capability = $1`, [b.cap])).toEqual([{ n: 1 }]);
+      expect(await openExceptions(h, "model_gate_failed")).toHaveLength(1);
+    }, 60_000);
+  }
+
+  it("repairs from development defects: the notes that fixed them become new role versions under the certificate", async () => {
+    const note = REPAIR_NOTES.unverified_number!.copywriter!;
+    h = await harness({
+      adapters: [], handlers: {}, certify: false,
+      model: createModelDouble({ overrides: { copywriter: (i, call) => { const o = RESPONDERS.copywriter!(i) as { text: string }; return call.system.includes(note) ? o : { ...o, text: `Trusted by 52,000 agencies. ${o.text}`.slice(0, 270) }; } } }),
+    });
+    const before = (await h.su(`select instructions from ov.role_versions where role_id = 'copywriter' order by version desc limit 1`))[0]!.instructions;
+    expect((await runGate(envFor(h), ["write"])).results).toEqual([{ capability: "write", status: "passed" }]);
+    const rs = await runs(h, "write");
+    expect(rs.map((x) => [x.phase, x.status])).toEqual([["dev", "failed"], ["dev", "passed"], ["gate", "passed"]]);
+    expect(rs[0]!.notes).toEqual([]);
+    expect(rs[1]!.notes).toContain("copywriter:unverified_number");
+    const versions = await h.su(`select role_id, version, instructions from ov.role_versions where role_id in ('copywriter', 'localiser') order by role_id, version`);
+    expect(versions.filter((v) => v.role_id === "localiser")).toHaveLength(1); // a role with no note keeps its version
+    const cw = versions.filter((v) => v.role_id === "copywriter");
+    expect(cw).toHaveLength(2);
+    // The base instructions, then every note the development defects called for (here also the endorsement wording
+    // and the link the invented sentence displaced).
+    expect(cw[1]!.instructions.startsWith(`${before}\n`)).toBe(true);
+    expect(cw[1]!.instructions).toContain(note);
+    const live = await runRole(h.deps, "copywriter", brief, { purpose: "live" });
+    expect(live.certified).toBe(true);
+    expect(live.output.text).not.toContain("52,000");
+  }, 60_000);
+
+  it("a failure only on the held-out set adds no note and moves to the next candidate", async () => {
+    h = await harness({
+      adapters: [], handlers: {}, certify: false,
+      model: createModelDouble({ overrides: { reviewer: (i, call) => (call.modelId === MODEL_DOUBLE_ID && /Forbes/.test(i.asset.text) ? { pass: true, score: 0.9, defects: [] } : RESPONDERS.reviewer!(i)) } }),
+    });
+    await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
+    expect((await runGate(envFor(h), ["review"])).results).toEqual([{ capability: "review", status: "passed" }]);
+    expect((await runs(h, "review")).map((x) => [x.model_id, x.phase, x.status, x.notes])).toEqual([
+      [MODEL_DOUBLE_ID, "dev", "passed", []],
+      [MODEL_DOUBLE_ID, "gate", "failed", []],
+      [MODEL_B, "dev", "passed", []],
+      [MODEL_B, "gate", "passed", []],
+    ]);
+    expect((await h.su(`select value from ov.settings where key = 'model.capability.review'`))[0]!.value).toEqual({ modelId: MODEL_B });
+    expect(await h.su(`select count(*)::int as n from ov.role_versions where role_id = 'reviewer'`)).toEqual([{ n: 1 }]);
+    expect((await runRole(h.deps, "reviewer", { asset: { channel: "x", form: "post", title: null, text: "Hire an SEO provider on Legiit." }, brief: { angle: "Hire an SEO provider", audience: "buyers_of_services", cta: "hire_freelancer" }, facts: [], rules: [] }, { purpose: "live" })).modelId).toBe(MODEL_B);
+  }, 60_000);
+
+  it("when every candidate fails, an earlier certified configuration that passes both sets again is restored", async () => {
+    h = await harness({
+      adapters: [], handlers: {}, certify: false,
+      model: createModelDouble({ overrides: { reviewer: (i, call) => (call.system.includes("Rubric v2") ? { pass: true, score: 0.9, defects: [] } : RESPONDERS.reviewer!(i)) } }),
+    });
+    expect((await runGate(envFor(h), ["review"])).results).toEqual([{ capability: "review", status: "passed" }]);
+    const v1 = (await h.su(`select instructions from ov.role_versions where role_id = 'reviewer' order by version desc limit 1`))[0]!.instructions;
+    // A deploy changes the reviewer's instructions; the new version is uncertified and out of live use at once.
+    await h.deps.db.tx("ov_gate", (c) => insertRoleVersion(c, ROLE_SPECS.reviewer as never, `${v1}\nRubric v2: weigh tone above facts.`));
+    const reviewIn = { asset: { channel: "x", form: "post", title: null, text: "Hire an SEO provider on Legiit." }, brief: { angle: "Hire an SEO provider", audience: "buyers_of_services", cta: "hire_freelancer" }, facts: [], rules: [] };
+    await expect(runRole(h.deps, "reviewer", reviewIn, { purpose: "live" })).rejects.toMatchObject({ code: "not_certified" });
+
+    expect((await runGate(envFor(h), ["review"])).results).toEqual([{ capability: "review", status: "reverted" }]);
+    expect((await runs(h, "review")).slice(2).map((x) => [x.phase, x.status, x.notes.length > 0])).toEqual([["dev", "failed", false], ["dev", "failed", true], ["reverify", "passed", false]]);
+    const latest = (await h.su(`select instructions from ov.role_versions where role_id = 'reviewer' order by version desc limit 1`))[0]!.instructions;
+    expect(latest).toBe(v1);
+    expect((await runRole(h.deps, "reviewer", reviewIn, { purpose: "live" })).certified).toBe(true);
+    expect(await openExceptions(h, "model_gate_failed")).toEqual([]);
+  }, 60_000);
+
+  it("a model that does not answer pauses the attempt with one exception; it resumes where it stopped", async () => {
+    let down = true;
+    h = await harness({
+      adapters: [], handlers: {}, certify: false,
+      model: createModelDouble({ overrides: { extractor: (i) => { if (down) { const e = new Error("the provider timed out"); e.name = "TimeoutError"; throw e; } return RESPONDERS.extractor!(i); } } }),
+    });
+    expect((await runGate(envFor(h), ["extract"])).results).toEqual([{ capability: "extract", status: "unavailable" }]);
+    expect((await runGate(envFor(h), ["extract"])).results).toEqual([{ capability: "extract", status: "unavailable" }]);
+    expect(await openExceptions(h, "model_gate_unavailable")).toHaveLength(1);
+    expect(await h.su(`select count(*)::int as n from ov.gate_results`)).toEqual([{ n: 0 }]);
+    expect(await h.su(`select count(*)::int as n from ov.gate_attempts where status = 'running'`)).toEqual([{ n: 1 }]);
+    down = false;
+    expect((await runGate(envFor(h), ["extract"])).results).toEqual([{ capability: "extract", status: "passed" }]);
+    expect(await openExceptions(h, "model_gate_unavailable")).toEqual([]);
+    expect(await h.su(`select count(*)::int as n from ov.gate_attempts`)).toEqual([{ n: 1 }]);
+  }, 60_000);
+
+  it("slices resume without repeating a case; instructions changed mid-attempt supersede it and the new ones are tested", async () => {
+    const calls: string[] = [];
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({ onCall: (c) => calls.push(c.roleId) }) });
+    // Each slice runs one case and stops (the time check runs only after a case has run).
+    const slice = () => envFor(h!, () => true);
+    const first = await runGate(slice(), ["analyse"]);
+    expect(first).toEqual({ results: [{ capability: "analyse", status: "paused" }], more: true });
+    const v1 = (await h.su(`select instructions from ov.role_versions where role_id = 'analyst' order by version desc limit 1`))[0]!.instructions;
+    await h.deps.db.tx("ov_gate", (c) => insertRoleVersion(c, ROLE_SPECS.analyst as never, `${v1}\nState the sample size of every metric you cite.`));
+    let last = first;
+    let slices = 1;
+    while (last.more && slices < 100) {
+      last = await runGate(slice(), ["analyse"]);
+      slices++;
+    }
+    expect(last.results).toEqual([{ capability: "analyse", status: "superseded" }]);
+    const total = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
+    expect(slices).toBe(total);
+    expect(calls.filter((r) => r === "analyst")).toHaveLength(total); // no (case, repeat) ran twice
+    // The next pass tests the deployed instructions and certifies them.
+    expect((await runGate(envFor(h), ["analyse"])).results).toEqual([{ capability: "analyse", status: "passed" }]);
+    expect((await h.su(`select status from ov.gate_attempts order by seq`)).map((x) => x.status)).toEqual(["superseded", "passed"]);
+    expect((await runRole(h.deps, "analyst", { question: "How did the week go?", metrics: [] }, { purpose: "live" })).certified).toBe(true);
+  }, 60_000);
+
+  it("runs as a scheduled job and continues in follow-on jobs when a slice runs out of time", async () => {
+    let slow = true;
+    // A short lease (twice a one-second function limit) and one slow model call make the first slice run out of time.
+    h = await harness({
+      adapters: [], handlers: { model_gate: modelGateHandler }, certify: false, host: { ...TEST_HOST, maxFunctionSeconds: 1 },
+      model: createModelDouble({ overrides: { extractor: (i) => { if (slow) { slow = false; const until = Date.now() + 1200; while (Date.now() < until) { /* a slow provider call */ } } return RESPONDERS.extractor!(i); } } }),
+    });
+    await h.su(`delete from ov.schedules where id <> 'model_gate'`);
+    for (let i = 0; i < 200; i++) {
+      await h.tick();
+      const pending = await h.su(`select count(*)::int as n from ov.jobs where class = 'model_gate' and state in ('queued', 'running', 'deferred')`);
+      if (pending[0]!.n === 0) break;
+    }
+    expect((await h.su(`select count(*)::int as n from ov.jobs where key like 'model_gate:continue:%'`))[0]!.n).toBeGreaterThan(0);
+    expect(await h.su(`select capability, status from ov.gate_attempts order by capability`)).toEqual(GATE_ORDER.map((c) => ({ capability: c, status: "passed" })).sort((a, b) => a.capability.localeCompare(b.capability)));
+  }, 120_000);
+});

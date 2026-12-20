@@ -5,7 +5,7 @@
 import pg from "pg";
 
 /** Every database role the application switches into. A new role must be added here so the migrator can grant it. */
-export const DB_ROLES = ["ov_app", "ov_reconciler", "ov_learning", "ov_web", "ov_monitor", "ov_ingest"] as const;
+export const DB_ROLES = ["ov_app", "ov_reconciler", "ov_learning", "ov_web", "ov_monitor", "ov_ingest", "ov_gate"] as const;
 export type DbRole = (typeof DB_ROLES)[number];
 
 export interface Db {

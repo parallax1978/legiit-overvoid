@@ -169,7 +169,14 @@ const AnalystIn = z.object({ question: z.string(), metrics: z.array(z.object({ k
 const AnalystOut = z.object({ summary: z.string().max(1200), hypotheses: z.array(z.object({ statement: z.string().max(300), metric: z.string(), direction: z.enum(["up", "down"]) })).max(5) });
 
 // Reviewer: fresh context, deterministic scoring first; the model adds judgement.
-const ReviewIn = z.object({ asset: z.object({ channel: z.string(), form: z.string(), title: z.string().nullable(), text: z.string() }), brief: z.object({ angle: z.string(), audience: z.string(), cta: z.string() }), facts: z.array(Fact), rules: z.array(z.string()) });
+const ReviewIn = z.object({
+  asset: z.object({
+    channel: z.string(), form: z.string(), title: z.string().nullable(), text: z.string(),
+    /** Lines at the end of the text written in code, not by a writer: the lines a recipient's rules require (sender, postal address, opt-out) and a quoted approved pitch. */
+    requiredLines: z.array(z.string()).optional(),
+  }),
+  /** For a reply: what the person wrote and what we pitched them. Figures they stated are theirs to restate. */
+  conversation: z.object({ theirMessage: z.string().max(2000), ourPitch: z.string().max(600) }).optional(), brief: z.object({ angle: z.string(), audience: z.string(), cta: z.string() }), facts: z.array(Fact), rules: z.array(z.string()) });
 const ReviewOut = z.object({ pass: z.boolean(), score: z.number().min(0).max(1), defects: z.array(z.object({ code: z.string(), detail: z.string().max(300) })).max(10) });
 
 // Responder: drafts a reply from typed fields only. Every draft waits for review A (and rule C when it proposes Chris).
@@ -299,6 +306,8 @@ export const ROLE_SPECS = {
     instructions: [
       "You review one asset in fresh context against its brief, the verified facts and the channel rules.",
       "Fail it for: any claim not in the facts, any seller or freelancer recruitment, misleading urgency, impersonation, wrong language or locale, a call to action that does not match the brief, or text that ignores the channel's form.",
+      "Lines listed in asset.requiredLines are written in code to meet the recipient's rules or an approved pitch (sender identity, postal address, opt-out notice); they are not claims. Review the rest of the text as usual.",
+      "For a reply, conversation holds what the person wrote and what we pitched them: restating their own figures, dates or fees is not a claim.",
       "Return machine-readable defects so the writer can repair exactly those.",
     ].join("\n"),
     input: ReviewIn, output: ReviewOut, validatorsVersion: "reviewer/1", timeLimitSeconds: 60, qualityBar: { minScore: 0.7 },

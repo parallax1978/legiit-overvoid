@@ -59,7 +59,7 @@ describe("image forms", () => {
       expect(a.ok && b.ok).toBe(true);
       if (a.ok && b.ok) expect(a.image.sha256).toBe(b.image.sha256);
     }
-  });
+  }, 30_000); // four full-size renders: about 2 s on an idle machine, over 6 s with other suites on the same CPUs
 
   it("uses only the bundled font: rendered glyphs stay inside the measured advance width", () => {
     const text = "Hire a vetted SEO freelancer";

@@ -74,7 +74,8 @@ export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Rec
   executor.deps = deps;
   if (opts.model !== null && opts.model !== undefined) {
     // Choose the double for every capability. With certify, stand in for a passed private gate (test fixture only).
-    await t.db.tx("ov_app", async (mc) => {
+    // Certificates are the gate's to write (its own database role); a worker role cannot certify itself.
+    await t.db.tx("ov_gate", async (mc) => {
       for (const cap of capabilities()) {
         await mc.query(`insert into ov.settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value`, [`model.capability.${cap}`, { modelId: MODEL_DOUBLE_ID }]);
         if (opts.certify) await issueCertificates(mc, { capability: cap, modelId: MODEL_DOUBLE_ID, report: { fixture: "test harness" }, at: clock.now() });

@@ -186,8 +186,14 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     let responderFlags = { proposesChris: false, acceptsFee: false };
     let media: Pick<ImageStepResult, "rights" | "designerRuns"> = { rights: [], designerRuns: [] };
     // Review in fresh context: the reviewer sees the asset, the brief, the verified facts and the channel's rules only.
+    // Lines appended in code after the writers (an approved pitch quoted in a follow-up, the recipient's required
+    // lines) are named to the reviewer so they are not read as claims.
+    let codeLines: string[] = [];
+    // A reply is reviewed with what the person wrote and what we pitched, as the responder's own check is: figures they
+    // stated (a quoted fee, a date) are theirs to restate.
+    let conversation: { theirMessage: string; ourPitch: string } | null = null;
     const reviewOf = (cnt: AssetDraftContent, angle: string, cta: string) =>
-      runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text }, brief: { angle, audience: (wo.audience?.intents ?? []).join(","), cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(codeLines.length ? { requiredLines: codeLines } : {}) }, ...(conversation ? { conversation } : {}), brief: { angle, audience: (wo.audience?.intents ?? []).join(","), cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     let reviewed: { title: string | null; text: string; run: Awaited<ReturnType<typeof reviewOf>> } | null = null;
 
     if (wo.role === "responder") {
@@ -219,6 +225,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // A reply links a buyer destination only when its work order planned one (a community that bans promotion has none).
       destination = wo.variant?.link === false ? null : wo.destination_url ? trackedUrl(wo.destination_url, wo) : null;
       const respIn = { classification: cls, conversation: { channel: wo.channel, counterpartName: wo.meta?.counterpartName ?? null, ourPitchSummary: String(wo.meta?.ourPitchSummary ?? "").slice(0, 600) }, facts, item, destinationUrl: destination };
+      const feeText = cls.fee ? `Quoted fee: ${cls.fee.amountMinor / 100} ${cls.fee.currency}.` : "";
+      conversation = { theirMessage: [String(cls.summary ?? ""), feeText].filter(Boolean).join(" ").slice(0, 2000), ourPitch: respIn.conversation.ourPitchSummary };
       let resp = await runRole(deps, "responder", respIn, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
       // Targeted repair of the reply's own defects (an invented number, for example) while repairs make progress.
       // A drafted fee acceptance is not repaired away: it stays a defect and the reply is blocked.
@@ -313,9 +321,14 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // A follow-up to a pitch proposing Chris keeps that pitch verbatim (rule C: an approved pitch covers its
       // follow-ups only while it is unchanged).
       if (wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch) {
-        content = { ...content, text: `${content.text}\n\n${wo.meta.pitch.split("\n").map((l: string) => `> ${l}`).join("\n")}` };
+        const quoted = wo.meta.pitch.split("\n").map((l: string) => `> ${l}`);
+        content = { ...content, text: `${content.text}\n\n${quoted.join("\n")}` };
+        codeLines = [...codeLines, ...quoted];
       }
-      if (footer.length) content = { ...content, text: `${content.text}\n\n${footer.join("\n")}` };
+      if (footer.length) {
+        content = { ...content, text: `${content.text}\n\n${footer.join("\n")}` };
+        codeLines = [...codeLines, ...footer];
+      }
       // An item a person asked for and that is written whole here (a journalist's quote) is recorded as the item, so
       // its approval covers it and a later read can recognise it where it is published.
       if (wo.action_kind === "requested_item" && wo.meta?.requestedItem) {

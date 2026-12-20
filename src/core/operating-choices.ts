@@ -59,6 +59,8 @@ export const CHOICE_KEYS = [
   "events.milestones",
   // Per source host or global: hours after its last read before a staff-recorded fact's source page is read again.
   "facts.reverify_hours",
+  // How many times the private model gate runs every case for one configuration; each repeat must pass.
+  "gate.repeats",
 ] as const;
 export type ChoiceKey = (typeof CHOICE_KEYS)[number];
 

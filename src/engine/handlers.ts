@@ -21,11 +21,13 @@ import { mediaRenderHandler } from "../media/pipeline";
 import { connectionWatch } from "../connections/watch";
 import { factVerifyHandler } from "./pipeline/facts";
 import { schedulerTuneHandler } from "./pipeline/scheduler-tune";
+import { modelGateHandler } from "../gate/runner";
 
 /** Job class → handler. Every job class the engine or a schedule creates has exactly one handler here. */
 export const coreHandlers: Record<string, Handler> = {
   dispatch: dispatchHandler,
   scheduler_tune: schedulerTuneHandler,
+  model_gate: modelGateHandler,
   reconcile: reconcileHandler,
   discover: discoverHandler,
   select: selectHandler,

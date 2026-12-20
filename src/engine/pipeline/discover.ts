@@ -12,10 +12,10 @@ import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull, valueOrNull } from "../choices";
 import { enqueue } from "../jobs";
 import { openException } from "../exceptions";
-import { runRole, RoleRefused } from "../../roles/harness";
+import { runRole, RoleRefused, type RoleRun } from "../../roles/harness";
 import { observeLiveState } from "./live-state";
 import { cadenceFromRecord, recordRetests } from "./retest";
-import { untrusted } from "../../roles/specs";
+import { untrusted, type RoleInput, type RoleOutput } from "../../roles/specs";
 import { canonicalJson } from "../../core/canonical";
 import { evaluateSellerRule } from "../../core/policy/seller-rule";
 import { destinationGroup } from "../../core/measurement";
@@ -119,24 +119,8 @@ export const discoverHandler: Handler = async (ctx) => {
   } else if (kind.extraction === "model") {
     for (const { id, item } of fresh) {
       try {
-        const run = await runRole(deps, "extractor", { source: { kind: source.kind, url: item.url, fetchedAt: now.toISOString() }, item: untrusted(item.text, source.kind), hints: { products: ["marketplace", "command_center", "legiit_leads"], audiences: ["buyers_of_services", "agency_owners"] } }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
-        for (const f of run.output.findings) {
-          if (run.defects.some((d) => d.detail === f.quote.slice(0, 80))) continue; // a quote not found in the source is dropped
-          // A stated time frame counts only where the quoted source says it in those words: the model cannot add urgency.
-          const timeframe = f.statedTimeframe && f.statedTimeframe.trim().length >= 3 && f.quote.toLowerCase().includes(f.statedTimeframe.trim().toLowerCase()) ? f.statedTimeframe.trim() : null;
-          const extracted: FindingDraft & { signalIds: string[] } = {
-            kind: f.kind,
-            summary: f.topic,
-            quote: f.quote,
-            url: f.url || item.url,
-            observedAt: new Date(item.observedAt),
-            products: f.productHint === "unknown" ? [] : [f.productHint],
-            evidenceStrength: evidenceStrengthOf(item, timeframe),
-            freshUntil: null,
-            meta: { buyerIntent: f.buyerIntent, language: f.language, country: f.country, service: f.service, statedTimeframe: timeframe, author: item.author ?? null, itemKind: item.kind, metrics: item.metrics ?? {}, ...item.meta },
-            dedupeKey: `${source.id}:${item.externalId}:${sha(f.quote).slice(0, 12)}`,
-            signalIds: [id],
-          };
+        const run = await runRole(deps, "extractor", extractorInput(source.kind, item, now), { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        for (const extracted of findingDraftsFrom(run, item, source.id)) {
           const refined = kind.refine ? kind.refine(extracted, item, { id: source.id, config: source.config }) : extracted;
           if (refined) drafts.push({ ...refined, signalIds: [id] });
         }
@@ -195,6 +179,37 @@ export async function ingestFindings(c: pg.PoolClient, family: FamilyModule, dra
  * up to 0.4. A need the writer dates in their own words ("we need B2B leads today") is direct evidence that the need
  * is real and current, which attention alone does not show: it adds 0.1 (a labelled starting weight, DECISIONS D-026).
  */
+/** What the extractor is given for one source item (the private gate builds its extraction cases the same way). */
+export function extractorInput(sourceKind: string, item: DiscoveryItem, now: Date): RoleInput<"extractor"> {
+  return { source: { kind: sourceKind, url: item.url, fetchedAt: now.toISOString() }, item: untrusted(item.text, sourceKind), hints: { products: ["marketplace", "command_center", "legiit_leads"], audiences: ["buyers_of_services", "agency_owners"] } };
+}
+
+/**
+ * What discovery keeps from one extraction: each finding whose quote is in the source, with the time frame only where
+ * the quote states it in those words (the model cannot add urgency). The private gate scores extractions through this
+ * same function, so a gate case judges what discovery would actually do with the model's output.
+ */
+export function findingDraftsFrom(run: Pick<RoleRun<RoleOutput<"extractor">>, "output" | "defects">, item: DiscoveryItem, sourceId: string): FindingDraft[] {
+  const out: FindingDraft[] = [];
+  for (const f of run.output.findings) {
+    if (run.defects.some((d) => d.detail === f.quote.slice(0, 80))) continue; // a quote not found in the source is dropped
+    const timeframe = f.statedTimeframe && f.statedTimeframe.trim().length >= 3 && f.quote.toLowerCase().includes(f.statedTimeframe.trim().toLowerCase()) ? f.statedTimeframe.trim() : null;
+    out.push({
+      kind: f.kind,
+      summary: f.topic,
+      quote: f.quote,
+      url: f.url || item.url,
+      observedAt: new Date(item.observedAt),
+      products: f.productHint === "unknown" ? [] : [f.productHint],
+      evidenceStrength: evidenceStrengthOf(item, timeframe),
+      freshUntil: null,
+      meta: { buyerIntent: f.buyerIntent, language: f.language, country: f.country, service: f.service, statedTimeframe: timeframe, author: item.author ?? null, itemKind: item.kind, metrics: item.metrics ?? {}, ...item.meta },
+      dedupeKey: `${sourceId}:${item.externalId}:${sha(f.quote).slice(0, 12)}`,
+    });
+  }
+  return out;
+}
+
 function evidenceStrengthOf(item: DiscoveryItem, statedTimeframe: string | null = null): number {
   const m = item.metrics ?? {};
   const engagement = Number(m.replies ?? 0) + Number(m.likes ?? 0) + Number(m.views ?? 0) / 100;
@@ -202,8 +217,12 @@ function evidenceStrengthOf(item: DiscoveryItem, statedTimeframe: string | null 
 }
 
 /** Intake gate (before scoring), then insert. Recruitment is retired here with its reason and goes no further. */
+export function intakeGate(o: Pick<OpportunityDraft, "objective" | "products" | "angle" | "destinationUrl" | "audienceIntents">) {
+  return evaluateSellerRule("intake", { objective: o.objective, products: o.products, creative: { text: o.angle, ctas: [], links: o.destinationUrl ? [o.destinationUrl] : [] }, targeting: { intents: o.audienceIntents, descriptors: [], sellerOnly: o.products.some((p) => p === "seller_plus" || p === "seller_advertising"), expansion: { lookalike: false, broadMatch: false, interestExpansion: false } } });
+}
+
 export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, evidenceClass: string): Promise<"inserted" | "duplicate" | "retired"> {
-  const gate = evaluateSellerRule("intake", { objective: o.objective, products: o.products, creative: { text: o.angle, ctas: [], links: o.destinationUrl ? [o.destinationUrl] : [] }, targeting: { intents: o.audienceIntents, descriptors: [], sellerOnly: o.products.some((p) => p === "seller_plus" || p === "seller_advertising"), expansion: { lookalike: false, broadMatch: false, interestExpansion: false } } });
+  const gate = intakeGate(o);
   const exists = await one(c, `select id from ov.opportunities where dedupe_key = $1`, [o.dedupeKey]);
   if (exists) return "duplicate";
   const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('intake', 'opportunity', $1, $2, $3, $4, $5, $6) returning id`, [o.dedupeKey, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);

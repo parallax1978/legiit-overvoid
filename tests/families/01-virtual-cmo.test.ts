@@ -110,14 +110,17 @@ describe("family 01: Virtual CMO", () => {
     expect(new Date(held.next_check_at).getTime()).toBe(firstMade + 24 * HOUR);
     expect(held.decision.slotOpensAt).toBe(new Date(firstMade + 24 * HOUR).toISOString());
 
-    // New primary work arrives just before that slot opens; both compete for it in one run and the Leads item goes
-    // first by the override rule, while the primary item waits for the following slot (it is not declined).
+    // New primary work arrives just before that slot opens; both compete when it opens. The Leads item is selected
+    // and goes out inside its own window, and the primary item is not declined (it is selected or waits for the next
+    // slot). Which of two selected posts takes the earlier send time is not the rule: each goes inside its window.
     const untilJustBefore = firstMade + 24 * HOUR - 30 * 60_000 - w.h.clock.now().getTime();
     if (untilJustBefore > 0) w.h.clock.advance(untilJustBefore / 1000);
     await ingestAt(w, [q("PRIMARY-C hiring a technical SEO freelancer for a site migration next month", ["marketplace"], 24 * 6)]);
-    await w.run(4);
+    const deadline = new Date((await w.q(`select deadline from ov.opportunities where angle like 'LATE-LEADS%'`))[0].deadline).getTime();
+    while (!sentWith(w, "LATE-LEADS").length && w.h.clock.now().getTime() < deadline) await w.run(1);
     if (process.env.OV_FAMILY_DEBUG) console.log(await dump(w));
     expect(sentWith(w, "LATE-LEADS")).toHaveLength(1);
+    expect(new Date(sentWith(w, "LATE-LEADS")[0]!.at).getTime()).toBeLessThan(deadline);
     const late = (await w.q(`select decision from ov.opportunities where angle like 'LATE-LEADS%'`))[0];
     expect(late.decision.selected).toBe(true);
     const primary = (await w.q(`select state from ov.opportunities where angle like 'PRIMARY-C%'`))[0];

@@ -187,6 +187,23 @@ describe("engine (plan sections 9 and 11)", () => {
     expect(runs).toBe(60);
   });
 
+  it("a pulse claims across job classes, so a due send is not held behind one class's backlog", async () => {
+    await setup();
+    const now = h!.clock.now();
+    const claimed = await h!.deps.db.tx("ov_app", async (c) => {
+      // Thirty discovery jobs on thirty sources, all due an hour earlier, and one send due now.
+      for (let i = 0; i < 30; i++) await enqueue(c, { key: `discover:s${i}`, class: "discover", dueAt: new Date(now.getTime() - 3600_000), fairnessKey: `discover:s${i}` });
+      await enqueue(c, { key: "dispatch:a1:0", class: "dispatch", dueAt: now, fairnessKey: "dispatch:x" });
+      await enqueue(c, { key: "dispatch:a2:0", class: "dispatch", dueAt: now, fairnessKey: "dispatch:newsletter" });
+      return claim(c, now, 5, 60);
+    });
+    const keys = claimed.map((j) => j.key);
+    expect(keys).toHaveLength(5);
+    // One round takes a job from each class: both sends (two channels of one class) go in the first two rounds.
+    expect(keys).toEqual(expect.arrayContaining(["dispatch:a1:0", "dispatch:a2:0"]));
+    expect(keys.filter((k) => k.startsWith("discover:"))).toHaveLength(3);
+  });
+
   it("a stalled run cannot write after its lease is reassigned", async () => {
     await setup();
     const now = h!.clock.now();

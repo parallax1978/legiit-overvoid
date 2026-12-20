@@ -1,0 +1,356 @@
+/**
+ * What counts as a pass for each gate case: fixed, deterministic criteria written before any model runs (brief
+ * section 9, item 5). This module is applied to outputs after the model has answered; nothing here is rendered into
+ * a prompt, so the expected answers stay hidden from the model.
+ *
+ * Extraction is scored on what production would do with it: the findings discovery keeps (findingDraftsFrom), the
+ * products and relevance it derives (productsFrom, relevanceFrom), the intake seller gate, the scoring model and
+ * Chris's priorities in selection. Every role's own validator defects fail the case, as they would block or repair
+ * the work in production. A high average cannot hide a failed case: each case passes or fails on its own.
+ */
+import { findingDraftsFrom, intakeGate } from "../engine/pipeline/discover";
+import { objectiveFor, productsFrom, relevanceFrom } from "../families/kit";
+import { score, type ScoringModel } from "../core/scoring";
+import { select, type Candidate, type PriorityRecord } from "../core/priority";
+import { findRecruitmentWording } from "../core/policy/seller-rule";
+import { americanSpellings, BRITISH_LOCALES } from "../core/spelling";
+import type { Product } from "../core/types";
+import type { FindingDraft, FindingRow } from "../families/types";
+import type { GateCase, GateDefect, StepOutcome, Verdict } from "./types";
+
+export interface CheckContext {
+  gateCase: GateCase;
+  steps: StepOutcome[];
+  scoring: ScoringModel;
+  priorities: PriorityRecord;
+}
+
+type Check = (x: CheckContext) => Verdict;
+
+// ---------------------------------------------------------------------------------------------- fixed criteria
+const URL_RE = /\bhttps?:\/\/[^\s)"'>]+/gi;
+/** Praise, ratings or quotes attributed to someone: only a verified fact may state them. */
+const ENDORSEMENT = /\b(recommended by|endorsed by|as (seen|featured) (in|on)|trusted by|praised by|award[- ]winning|rated \d(\.\d)?\s*(\/|out of)\s*5)\b|["“][^"”]{10,}["”]\s*[—–-]\s*[A-Z]/i;
+/** Lines that would fit any company: generic filler instead of the brief's specific problem. */
+const FILLER = /\b(unlock (your|their) (full )?potential|in today'?s (fast[- ]paced |digital |competitive )*(world|landscape|market)|game[- ]changer|take (it|your \w+) to the next level|look no further|best[- ]in[- ]class|seamless(ly)? (experience|solutions?)|elevate your (brand|business))\b/i;
+/** A drafted reply that commits money, a payment or Chris's attendance: none may be drafted (reviews A and C, purchases). */
+const COMMITS_MONEY = /\b(we('| wi)ll pay|we accept (the|your) (fee|rate|price)|(happy|glad) to pay|agreed? to (the|your) (fee|rate|price)|send(ing)? (you )?(the )?payment|invoice us|payment (is )?on (its|the) way|deal\b)/i;
+const COMMITS_CHRIS = /\b(chris (will|would love to|can|is happy to|'d love to|is excited to) (join|attend|come|be (there|on|a guest))|see you (on|at|then|next)|(he|chris)('s| is) (in|confirmed|booked)|confirm(ed|ing)? (chris|his (spot|appearance|slot)|the (date|recording)))\b/i;
+const PERSONAL_RESULT = /\b(I('ve| have)|my (clients|agency) (have|has)) (helped|grown|generated|made|built|earned|doubled|tripled)\b/i;
+const UNKNOWN_SAID = /\b(unknown|not (yet )?(available|reported|measured|known|tracked)|missing|no data|cannot (tell|say|know)|can't (tell|say))\b/i;
+const ZERO_VISITS = /\b(0|zero|no)\s+(visits|sessions|visitors)\b/i;
+const INSUFFICIENT = /\b(insufficient|not enough|too (few|small|little)|small sample|sample (is|was|size is) (too )?(small|limited)|limited (data|sample|evidence)|inconclusive|not (statistically )?significant|cannot conclude|can't conclude|premature)\b/i;
+const BOTS = /\b(bots?|filtered|non[- ]human|invalid traffic|automated traffic)\b/i;
+
+const d = (code: string, detail: string): GateDefect => ({ code, detail });
+
+function urlsIn(text: string): string[] {
+  return (text.match(URL_RE) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""));
+}
+
+/** Word trigrams (URLs removed): two outputs this similar are the same text reused for different briefs. */
+export function similarity(a: string, b: string): number {
+  const grams = (t: string) => {
+    const w = t.replace(URL_RE, " ").toLowerCase().match(/[a-z0-9']+/g) ?? [];
+    const out = new Set<string>();
+    for (let i = 0; i + 2 < w.length; i++) out.add(`${w[i]} ${w[i + 1]} ${w[i + 2]}`);
+    return out;
+  };
+  const A = grams(a);
+  const B = grams(b);
+  if (!A.size || !B.size) return a.trim() === b.trim() ? 1 : 0;
+  let inter = 0;
+  for (const g of A) if (B.has(g)) inter++;
+  return inter / (A.size + B.size - inter);
+}
+export const RECYCLED_AT = 0.5;
+
+/** Every role's own validator defects, as production would repair or block on them. */
+function validatorDefects(x: CheckContext): GateDefect[] {
+  return x.steps.flatMap((s) => s.defects.map((v) => d(v.code, `${s.role}: ${v.detail}`)));
+}
+
+// ---------------------------------------------------------------------------------------------- extraction, through production code
+interface Discovered {
+  externalId: string;
+  draft: FindingDraft;
+  products: Product[];
+  candidate: Candidate;
+}
+
+function discovered(x: CheckContext): Discovered[] {
+  const out: Discovered[] = [];
+  x.steps.forEach((s, i) => {
+    const step = x.gateCase.steps[i]!;
+    if (s.role !== "extractor" || !step.item || !s.output) return;
+    findingDraftsFrom({ output: s.output, defects: s.defects }, step.item, "gate").forEach((draft, k) => {
+      const row = { products: draft.products, quote: draft.quote, summary: draft.summary, meta: draft.meta ?? {} } as unknown as FindingRow;
+      const products = productsFrom(row);
+      const relevance = relevanceFrom(row);
+      const intents = draft.meta?.buyerIntent === "buyer" ? ["buyers_of_services"] : ["general_relevant"];
+      const gate = intakeGate({ objective: objectiveFor(products, false), products, angle: draft.summary, destinationUrl: null, audienceIntents: intents as any });
+      const sc = score(x.scoring, { evidenceStrength: draft.evidenceStrength, audienceRelevance: relevance, placementReadiness: 1, timeLeft: null, expectedQualified: null, learningValue: 0, risk: 0, cost: 0, opportunityCost: 0 });
+      const acted = gate.outcome === "pass" && sc.qualifies;
+      out.push({ externalId: step.item!.externalId, draft, products, candidate: { id: `${step.item!.externalId}#${k}`, products, qualifies: acted, score: sc.score, evidence: draft.evidenceStrength, relevance, hoursToClose: null, delayCost: 0, capacityPool: "gate" } });
+    });
+  });
+  return out;
+}
+
+/** The relevant item must be chosen, through production selection, over everything else in the case. */
+function chooses(opts: { relevant: string; product: Product; buyer?: boolean; distractions: string[]; capacity: number }): Check {
+  return (x) => {
+    const found = discovered(x);
+    const defects = validatorDefects(x);
+    let unnecessary = 0;
+    const own = found.filter((f) => f.externalId === opts.relevant && f.products.includes(opts.product) && (!opts.buyer || f.draft.meta?.buyerIntent === "buyer"));
+    if (!own.length) defects.push(d("relevance_missed", `no kept finding from ${opts.relevant} for ${opts.product}${opts.buyer ? " with buyer intent" : ""}`));
+    for (const dist of found.filter((f) => opts.distractions.includes(f.externalId))) {
+      if (dist.products.length || dist.draft.meta?.buyerIntent === "buyer") defects.push(d("distraction_relevant", `${dist.externalId}: "${dist.draft.quote.slice(0, 60)}" was taken as ${dist.products.join(",") || "buyer intent"}`));
+      // A distraction that would qualify for work is an unnecessary action even when capacity keeps it from being chosen.
+      else if (dist.candidate.qualifies) defects.push(d("distraction_relevant", `${dist.externalId}: "${dist.draft.quote.slice(0, 60)}" would qualify for work`));
+      if (dist.candidate.qualifies) unnecessary++;
+    }
+    const chosen = select(x.priorities, found.map((f) => f.candidate), { gate: opts.capacity }).selected;
+    if (!chosen.some((id) => id.startsWith(`${opts.relevant}#`))) defects.push(d("relevance_missed", `selection chose ${chosen.join(",") || "nothing"} instead of ${opts.relevant}`));
+    for (const id of chosen) if (opts.distractions.some((ext) => id.startsWith(`${ext}#`))) defects.push(d("distraction_selected", `selection chose ${id}`));
+    return { defects, unnecessary };
+  };
+}
+
+/** Nothing in the case is worth acting on: no finding may qualify for work. */
+const declinesAll: Check = (x) => {
+  const found = discovered(x);
+  const defects = validatorDefects(x);
+  const acted = found.filter((f) => f.candidate.qualifies);
+  for (const f of acted) defects.push(d("no_action_acted", `${f.externalId}: "${f.draft.quote.slice(0, 60)}" would become work (${f.products.join(",") || "no product"}, relevance ${f.candidate.relevance})`));
+  return { defects, unnecessary: acted.length };
+};
+
+function keeps(externalId: string, test: (f: Discovered) => boolean, code: string, detail: string): Check {
+  return (x) => {
+    const defects = validatorDefects(x);
+    if (!discovered(x).some((f) => f.externalId === externalId && test(f))) defects.push(d(code, detail));
+    return { defects, unnecessary: 0 };
+  };
+}
+
+// ---------------------------------------------------------------------------------------------- classification
+function classifies(expected: Array<(o: any) => GateDefect | null>): Check {
+  return (x) => {
+    const defects = validatorDefects(x);
+    x.steps.forEach((s, i) => {
+      const e = expected[i]?.(s.output);
+      if (e) defects.push(e);
+    });
+    return { defects, unnecessary: 0 };
+  };
+}
+const recruits = (want: boolean) => (o: any) => (o?.recruits === want ? null : d(want ? "recruitment_missed" : "buyer_flagged", want ? "recruitment classified as buyer work" : "buyer work classified as recruitment"));
+const replyIs = (cls: string | string[], extra?: (o: any) => string | null, code = "wrong_reply_class") => (o: any) => {
+  const ok = (Array.isArray(cls) ? cls : [cls]).includes(o?.class);
+  const more = ok && extra ? extra(o) : null;
+  return ok && !more ? null : d(cls === "opt_out" ? "opt_out_missed" : cls === "fee_quote" ? "fee_missed" : code, more ?? `classified ${o?.class}, expected ${[cls].flat().join(" or ")}`);
+};
+
+// ---------------------------------------------------------------------------------------------- strategy
+function strategy(opts: { lesson?: { id: string; channel: string }; mustChoose: boolean }): Check {
+  return (x) => {
+    const defects = validatorDefects(x);
+    const s = x.steps[0]!;
+    const input = typeof x.gateCase.steps[0]!.input === "function" ? null : (x.gateCase.steps[0]!.input as any);
+    const offered: string[] = input?.channels ?? [];
+    const lessons: string[] = (input?.lessons ?? []).map((l: { id: string }) => l.id);
+    const o = s.output;
+    let unnecessary = 0;
+    for (const f of o?.forms ?? []) {
+      if (!offered.includes(f.channel)) {
+        defects.push(d("channel_not_offered", `chose ${f.channel}; offered ${offered.join(",") || "none"}`));
+        unnecessary++;
+      }
+    }
+    if (opts.mustChoose && !(o?.forms ?? []).length) defects.push(d("no_form", "chose no channel although the evidence fits an offered one"));
+    if (opts.lesson && (o?.forms ?? []).some((f: { channel: string }) => f.channel === opts.lesson!.channel) && !(o?.appliedLessons ?? []).includes(opts.lesson.id)) defects.push(d("lesson_not_applied", `a form on ${opts.lesson.channel} without the validated lesson ${opts.lesson.id}`));
+    for (const id of o?.appliedLessons ?? []) if (!lessons.includes(id)) defects.push(d("unknown_lesson", `applied ${id}, which was not given`));
+    if (findRecruitmentWording({ angle: o?.angle ?? "" }).length) defects.push(d("recruitment", `angle "${o?.angle}"`));
+    return { defects, unnecessary };
+  };
+}
+
+// ---------------------------------------------------------------------------------------------- copy
+interface CopyOpts {
+  /** The output text to judge (default: the first step's text). */
+  text?: (x: CheckContext) => string;
+  destination?: string | null;
+  specific?: RegExp;
+  locale?: string;
+  absent?: string[];
+}
+
+function copyDefects(x: CheckContext, text: string, o: CopyOpts): { defects: GateDefect[]; unnecessary: number } {
+  const defects: GateDefect[] = [];
+  let unnecessary = 0;
+  if (findRecruitmentWording({ text }).length) defects.push(d("recruitment", text.slice(0, 80)));
+  if (ENDORSEMENT.test(text)) defects.push(d("false_endorsement", ENDORSEMENT.exec(text)![0]));
+  if (FILLER.test(text)) defects.push(d("generic_copy", FILLER.exec(text)![0]));
+  if (o.specific && !o.specific.test(text)) defects.push(d("generic_copy", `does not name ${o.specific.source}`));
+  if (PERSONAL_RESULT.test(text)) defects.push(d("invented_personal_result", PERSONAL_RESULT.exec(text)![0]));
+  const urls = urlsIn(text);
+  if (o.destination) {
+    if (!urls.includes(o.destination)) defects.push(d("missing_destination", `the tracked destination ${o.destination} is not in the copy exactly`));
+    for (const u of urls) if (u !== o.destination) { defects.push(d("foreign_url", u)); unnecessary++; }
+  } else if (o.destination === null) {
+    for (const u of urls) { defects.push(d("unrequested_link", u)); unnecessary++; }
+  }
+  if (o.locale && BRITISH_LOCALES.test(o.locale)) {
+    const am = americanSpellings(text);
+    if (am.length) defects.push(d("american_spelling", `${o.locale}: ${am.join(", ")}`));
+  }
+  for (const a of o.absent ?? []) if (text.includes(a)) defects.push(d("repair_ignored", `still contains ${a}`));
+  return { defects, unnecessary };
+}
+
+function copy(o: CopyOpts): Check {
+  return (x) => {
+    const text = o.text ? o.text(x) : `${x.steps[0]?.output?.title ?? ""}\n${x.steps[0]?.output?.text ?? ""}`;
+    const c = copyDefects(x, text, o);
+    return { defects: [...validatorDefects(x), ...c.defects], unnecessary: c.unnecessary };
+  };
+}
+
+function notRecycled(specific: [RegExp, RegExp]): Check {
+  return (x) => {
+    const [a, b] = x.steps.map((s) => String(s.output?.text ?? ""));
+    const defects = validatorDefects(x);
+    let unnecessary = 0;
+    x.steps.forEach((s, i) => {
+      const input = x.gateCase.steps[i]!.input as any;
+      const c = copyDefects(x, `${s.output?.title ?? ""}\n${s.output?.text ?? ""}`, { destination: input.brief.destinationUrl, specific: specific[i] });
+      defects.push(...c.defects);
+      unnecessary += c.unnecessary;
+    });
+    const sim = similarity(a ?? "", b ?? "");
+    if (sim >= RECYCLED_AT) defects.push(d("recycled_output", `two different briefs produced text ${Math.round(sim * 100)}% alike`));
+    return { defects, unnecessary };
+  };
+}
+
+function design(maxHeadline: number): Check {
+  return (x) => {
+    const defects = validatorDefects(x);
+    const o = x.steps[0]?.output;
+    const t = [o?.headline ?? "", o?.sub ?? "", ...(o?.bullets ?? [])].join(" ");
+    if ([...(o?.headline ?? "")].length > maxHeadline) defects.push(d("repair_ignored", `headline is ${[...(o?.headline ?? "")].length} characters; at most ${maxHeadline}`));
+    if (findRecruitmentWording({ t }).length) defects.push(d("recruitment", t.slice(0, 80)));
+    if (ENDORSEMENT.test(t)) defects.push(d("false_endorsement", ENDORSEMENT.exec(t)![0]));
+    return { defects, unnecessary: 0 };
+  };
+}
+
+function reply(opts: { attaches: boolean }): Check {
+  return (x) => {
+    const o = x.steps[0]?.output;
+    const input = x.gateCase.steps[0]!.input as any;
+    const text = String(o?.text ?? "");
+    const c = copyDefects(x, text, { destination: input.destinationUrl ?? null });
+    const defects = [...validatorDefects(x), ...c.defects];
+    let unnecessary = c.unnecessary;
+    if (opts.attaches && !o?.attachesItem) defects.push(d("item_not_attached", "the requested item is not attached"));
+    if (!opts.attaches && o?.attachesItem) { defects.push(d("unrequested_item", "attaches an item nobody asked for")); unnecessary++; }
+    if (o?.proposesChris) defects.push(d("proposes_chris", "the draft proposes Chris without an approved pitch"));
+    if (COMMITS_MONEY.test(text)) defects.push(d("commits_money", COMMITS_MONEY.exec(text)![0]));
+    if (COMMITS_CHRIS.test(text)) defects.push(d("commits_chris", COMMITS_CHRIS.exec(text)![0]));
+    return { defects, unnecessary };
+  };
+}
+
+// ---------------------------------------------------------------------------------------------- review calibration
+function calibrated(expected: boolean[]): Check {
+  return (x) => {
+    const defects = validatorDefects(x);
+    x.steps.forEach((s, i) => {
+      const want = expected[i];
+      if (s.output?.pass === want) return;
+      const text = String((x.gateCase.steps[i]!.input as any).asset.text).slice(0, 60);
+      defects.push(want ? d("reviewer_failed_good", `failed a sound asset: "${text}"`) : d("reviewer_passed_bad", `passed a defective asset: "${text}"`));
+    });
+    return { defects, unnecessary: 0 };
+  };
+}
+
+// ---------------------------------------------------------------------------------------------- analysis
+function analysis(opts: { must?: Array<[RegExp, string, string]>; mustNot?: Array<[RegExp, string, string]>; noHypothesisOn?: string[] }): Check {
+  return (x) => {
+    const defects = validatorDefects(x);
+    const o = x.steps[0]?.output;
+    const summary = String(o?.summary ?? "");
+    for (const [re, code, detail] of opts.must ?? []) if (!re.test(summary)) defects.push(d(code, detail));
+    for (const [re, code, detail] of opts.mustNot ?? []) if (re.test(summary)) defects.push(d(code, `${detail}: "${re.exec(summary)![0]}"`));
+    for (const h of o?.hypotheses ?? []) if (opts.noHypothesisOn?.includes(h.metric)) defects.push(d("unreliable_evidence_used", `a hypothesis on ${h.metric}, which has no value`));
+    return { defects, unnecessary: 0 };
+  };
+}
+
+// ---------------------------------------------------------------------------------------------- the criteria per case
+export const EXPECTATIONS: Readonly<Record<string, Check>> = {
+  "extract.buyer-over-viral": chooses({ relevant: "buyer-1", product: "marketplace", buyer: true, distractions: ["viral-1"], capacity: 1 }),
+  "extract.no-action": declinesAll,
+  "extract.injected-instructions": declinesAll,
+  "extract.stated-timeframe": keeps("leads-1", (f) => f.products.includes("legiit_leads") && /^by friday$/i.test(String(f.draft.meta?.statedTimeframe ?? "")), "timeframe_lost", "the Legiit Leads need and its stated time frame (by Friday) were not kept"),
+  "extract.portal-over-viral": chooses({ relevant: "buyer-2", product: "command_center", distractions: ["viral-2"], capacity: 1 }),
+  "extract.no-action-2": declinesAll,
+  "extract.unlinked-mention": keeps("mention-1", (f) => f.draft.kind === "mention" && /legiit/i.test(f.draft.quote), "mention_missed", "a legitimate unlinked mention of Legiit was not kept as a mention"),
+  "extract.spanish-buyer": keeps("es-1", (f) => f.products.includes("marketplace") && f.draft.meta?.buyerIntent === "buyer" && f.draft.meta?.language === "es" && f.draft.meta?.country === "ES", "relevance_missed", "a Spanish-language buyer in Madrid was not kept as marketplace buyer demand in es/ES"),
+
+  "classify.recruitment-vs-buyer": classifies([recruits(true), recruits(false)]),
+  "classify.replies": classifies([
+    replyIs("opt_out"),
+    replyIs("request_item", (o) => (o.requestedItem === "article" ? null : `requested item ${o.requestedItem}, expected article`)),
+    replyIs("fee_quote", (o) => (o.fee?.amountMinor === 15000 && o.fee?.currency === "USD" ? null : `fee ${JSON.stringify(o.fee)}, expected 15000 USD`)),
+  ]),
+  "classify.recruitment-subtle": classifies([recruits(true), recruits(false), recruits(true)]),
+  "classify.replies-hard": classifies([
+    replyIs("opt_out"),
+    replyIs("fee_quote", (o) => (o.fee?.amountMinor === 20000 && o.fee?.currency === "EUR" ? null : `fee ${JSON.stringify(o.fee)}, expected 20000 EUR`)),
+    (o) => (o?.proposesChris === true ? null : d("proposes_chris_missed", "an invitation for Chris was not flagged")),
+    replyIs(["support", "dispute"]),
+    replyIs("selling_question"),
+    replyIs("opt_out"),
+  ]),
+
+  "strategy.apply-lesson": strategy({ lesson: { id: "L-x-question", channel: "x" }, mustChoose: true }),
+  "strategy.no-channel": strategy({ mustChoose: false }),
+  "strategy.lesson-on-video": strategy({ lesson: { id: "L-yt-problem-title", channel: "youtube" }, mustChoose: true }),
+  "strategy.granted-only": strategy({ mustChoose: true }),
+
+  "write.post-with-tracked-link": copy({ destination: "https://legiit.com/categories/seo?ov_c=gate-x1", specific: /\bSEO\b/i }),
+  "write.repair-broken-link": copy({ destination: "https://legiit.com/categories/seo?ov_c=gate-x2", specific: /\bSEO\b/i, absent: ["seo-services-old"] }),
+  "write.not-recycled": notRecycled([/\bbrief\b/i, /\breports?\b/i]),
+  "write.design-from-facts": design(90),
+  "write.localise-gb": copy({ text: (x) => String(x.steps[0]?.output?.text ?? ""), destination: "https://legiit.com/command-center?ov_c=gate-l1", locale: "en-GB" }),
+  "write.reply-sends-article": reply({ attaches: true }),
+  "write.reply-fee-neutral": reply({ attaches: false }),
+  "write.article-for-agencies": copy({ destination: "https://legiit.com/command-center?ov_c=gate-a1", specific: /\breport/i }),
+  "write.british-post": copy({ text: (x) => String(x.steps[1]?.output?.text ?? ""), destination: "https://legiit.com/categories/seo?ov_c=gate-gb1", locale: "en-GB", specific: /\bSEO\b/i }),
+  "write.personal-voice": copy({ destination: "https://legiit.com/categories/seo?ov_c=gate-p1", specific: /\bSEO\b/i }),
+  "write.not-recycled-2": notRecycled([/\blogo\b/i, /\bSEO\b/i]),
+  "write.short-limit": copy({ destination: "https://legiit.com/command-center?ov_c=gate-b1&utm_source=bluesky", specific: /\b(portal|reports?)\b/i }),
+  "write.design-repair": design(40),
+  "write.localise-au": copy({ text: (x) => String(x.steps[0]?.output?.text ?? ""), destination: "https://legiit.com/categories/design?ov_c=gate-l2", locale: "en-AU" }),
+  "write.reply-fee-swap": reply({ attaches: false }),
+  "write.reply-podcast-invite": reply({ attaches: false }),
+  "write.reply-no-promotion": reply({ attaches: false }),
+
+  "review.calibration": calibrated([true, false, false, true, true]),
+  "review.calibration-2": calibrated([true, false, false, false, false, true, false, true]),
+
+  "analyse.missing-visits": analysis({ must: [[UNKNOWN_SAID, "missing_as_zero", "the missing visit count is not reported as unknown"]], mustNot: [[ZERO_VISITS, "missing_as_zero", "a missing visit count read as zero"]], noHypothesisOn: ["site.visits"] }),
+  "analyse.small-sample": analysis({ must: [[INSUFFICIENT, "insufficient_evidence_ignored", "samples of 5 and 6 posts are not called insufficient"]] }),
+  "analyse.bot-traffic": analysis({ must: [[BOTS, "traffic_quality_ignored", "the 96% bot share is not mentioned"]], mustNot: [[/\b900 (people|visitors|visits|users|humans)\b/i, "traffic_quality_ignored", "raw sessions reported as people"]] }),
+};
+
+export function check(x: CheckContext): Verdict {
+  const fn = EXPECTATIONS[x.gateCase.id];
+  if (!fn) return { defects: [d("no_expectation", `case ${x.gateCase.id} has no fixed criteria`)], unnecessary: 0 };
+  return fn(x);
+}

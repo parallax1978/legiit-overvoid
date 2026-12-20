@@ -43,22 +43,29 @@ const PAUSED = `exists (select 1 from ov.pause_controls p where p.paused and (
   select 1 from ov.job_class_isolation i where i.job_class = j.class and i.released_at is null)`;
 
 /**
- * Claim up to `n` due jobs, round-robin across fairness keys, oldest due first. Ties break on the job's stable key, so
- * the same queue is claimed in the same order on every run (a seeded simulation reproduces). Paused scopes are skipped.
+ * Claim up to `n` due jobs, round-robin across job classes and, inside each class, across its fairness keys (its
+ * channels or sources), oldest due first. One class with many keys (discovery has one per source) therefore cannot
+ * fill a pulse while a send that is due waits behind it. Ties break on the job's stable key, so the same queue is
+ * claimed in the same order on every run (a seeded simulation reproduces). Paused scopes are skipped.
  */
 export async function claim(c: pg.PoolClient, now: Date, n: number, leaseSeconds: number): Promise<JobRow[]> {
   return all<JobRow>(
     c,
-    `with due as (
-       select j.id, row_number() over (partition by j.fairness_key order by j.due_at, j.key) as rn, j.due_at, j.fairness_key, j.key
+    `with keyed as (
+       select j.id, j.class, j.due_at, j.fairness_key, j.key,
+              row_number() over (partition by j.fairness_key order by j.due_at, j.key) as rk
        from ov.jobs j
        where j.state in ('queued', 'deferred') and j.due_at <= $1 and not (${PAUSED})
-       order by rn, j.due_at, j.fairness_key, j.key
+     ), due as (
+       select k.id, k.class, k.due_at, k.key,
+              row_number() over (partition by k.class order by k.rk, k.due_at, k.fairness_key, k.key) as rc
+       from keyed k
+       order by rc, due_at, class, key
        limit $2 * 4
      ), picked as (
        select j.id from ov.jobs j join due d on d.id = j.id
        where j.state in ('queued', 'deferred')
-       order by d.rn, d.due_at, d.fairness_key, d.key
+       order by d.rc, d.due_at, d.class, d.key
        limit $2
        for update of j skip locked
      )

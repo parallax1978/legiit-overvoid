@@ -45,7 +45,12 @@ describe("role harness (plan section 9, items 11, 13, 14)", () => {
     // The gate itself may run uncertified.
     const g = await runRole(h.deps, "copywriter", brief(), { purpose: "gate" });
     expect(g.certified).toBe(false);
-    await h.deps.db.tx("ov_app", (c) => issueCertificates(c, { capability: "write", modelId: MODEL_DOUBLE_ID, report: {}, at: h!.clock.now() }));
+    // A worker cannot certify itself: certificates and role versions belong to the gate's database role.
+    await expect(h.deps.db.tx("ov_app", (c) => issueCertificates(c, { capability: "write", modelId: MODEL_DOUBLE_ID, report: {}, at: h!.clock.now() }))).rejects.toThrow(/permission denied/);
+    await expect(h.deps.db.tx("ov_app", (c) => c.query(`insert into ov.role_versions (role_id, version, instructions, model_config, input_schema, output_schema, time_limit_seconds, hash) values ('copywriter', 9, 'x', '{}', '{}', '{}', 60, 'x')`))).rejects.toThrow(/permission denied/);
+    // A candidate configuration runs only inside the gate.
+    await expect(runRole(h.deps, "copywriter", brief(), { purpose: "live", candidate: { modelId: MODEL_DOUBLE_ID, instructions: "other" } })).rejects.toThrow(/only in the private gate/);
+    await h.deps.db.tx("ov_gate", (c) => issueCertificates(c, { capability: "write", modelId: MODEL_DOUBLE_ID, report: {}, at: h!.clock.now() }));
     expect((await runRole(h.deps, "copywriter", brief(), { purpose: "live" })).certified).toBe(true);
     // A changed instruction version is a different certificate hash: out of live use again.
     await h.su(`insert into ov.role_versions (role_id, version, instructions, model_config, input_schema, output_schema, time_limit_seconds, hash) values ('copywriter', 2, 'changed instructions', '{}', '{}', '{}', 60, 'x')`);

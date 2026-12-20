@@ -211,12 +211,16 @@ describe("pipeline (plan sections 5, 6, 10 and 17)", () => {
   it("classes each visit from its own evidence: one campaign link brings new, returning and unknown visitors", async () => {
     const w = await setup();
     await fixtureAccount(h!.t.su, "ga-legiit", "legiit", "analytics", "simga", ["ga4.sessions.read"]);
-    for (let i = 0; i < 6; i++) {
-      if (i === 0) buyerPost(w, h!.clock.now(), "Need to hire an SEO freelancer for backlinks, any good recommendations?");
+    // Until a verified post links Legiit: whether a post carries a link is an explored variant (a seeded draw), so a
+    // fresh buyer question arrives every few hours until the link arm has been drawn and the post verified.
+    const linked = async () => (await h!.su(`select id, work_order_id, payload->>'text' as text from ov.actions where account_id = 'x-legiit' and kind = 'original' and state = 'verified' and payload->>'text' like '%https://legiit.com%' order by created_at limit 1`))[0];
+    const asks = ["Need to hire an SEO freelancer for backlinks, any good recommendations?", "Who can recommend a local SEO freelancer for a bakery site?", "Looking for someone to fix our site's technical SEO, any good freelancer?", "Need help with link building for an agency client, who do you hire?"];
+    for (let i = 0; i < 36 && !(await linked()); i++) {
+      if (i % 6 === 0) buyerPost(w, h!.clock.now(), asks[(i / 6) % asks.length]!);
       await h!.tick();
       h!.clock.advance(HOUR);
     }
-    const post = (await h!.su(`select id, work_order_id, payload->>'text' as text from ov.actions where account_id = 'x-legiit' and kind = 'original' and state = 'verified' limit 1`))[0];
+    const post = await linked();
     expect(post).toBeTruthy();
     const link = /https:\/\/legiit\.com\S+/.exec(post.text)![0];
     expect(new URL(link).searchParams.get("ov_c")).toBe(post.work_order_id);

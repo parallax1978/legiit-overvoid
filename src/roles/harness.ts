@@ -73,13 +73,19 @@ export async function seedRoles(c: pg.PoolClient | pg.Client): Promise<void> {
     const hash = roleVersionHash(spec, spec.instructions);
     const exists = await c.query(`select 1 from ov.role_versions where role_id = $1 and hash = $2`, [spec.id, hash]);
     if (exists.rowCount) continue;
-    const next = (await c.query(`select coalesce(max(version), 0) + 1 as v from ov.role_versions where role_id = $1`, [spec.id])).rows[0].v;
-    await c.query(
-      `insert into ov.role_versions (role_id, version, instructions, model_config, tool_allowlist, input_schema, output_schema, quality_bar, time_limit_seconds, hash)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [spec.id, next, spec.instructions, { capability: spec.capability }, spec.tools, z.toJSONSchema(spec.input as z.ZodType, { unrepresentable: "any" }), z.toJSONSchema(spec.output as z.ZodType, { unrepresentable: "any" }), spec.qualityBar, spec.timeLimitSeconds, hash],
-    );
+    await insertRoleVersion(c, spec, spec.instructions);
   }
+}
+
+/** A new, immutable version of a role with these instructions (its tools, schemas and limits come from the spec). */
+export async function insertRoleVersion(c: pg.PoolClient | pg.Client, spec: RoleSpec, instructions: string): Promise<number> {
+  const next = Number((await c.query(`select coalesce(max(version), 0) + 1 as v from ov.role_versions where role_id = $1`, [spec.id])).rows[0].v);
+  await c.query(
+    `insert into ov.role_versions (role_id, version, instructions, model_config, tool_allowlist, input_schema, output_schema, quality_bar, time_limit_seconds, hash)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [spec.id, next, instructions, { capability: spec.capability }, spec.tools, z.toJSONSchema(spec.input as z.ZodType, { unrepresentable: "any" }), z.toJSONSchema(spec.output as z.ZodType, { unrepresentable: "any" }), spec.qualityBar, spec.timeLimitSeconds, roleVersionHash(spec, instructions)],
+  );
+  return next;
 }
 
 /** The model chosen for a capability by the private gate (a settings row). */
@@ -116,6 +122,12 @@ export interface RunRoleOptions {
   jobId?: string | null;
   /** Usage counters of the calling job, if any. */
   usage?: { inputTokens: number; outputTokens: number };
+  /**
+   * The private gate only: a configuration under test (a candidate model, candidate instructions) run without
+   * becoming the role's version or the capability's model choice. The certificate hash is computed for it, so a gate
+   * run records exactly which configuration it scored.
+   */
+  candidate?: { modelId: string; instructions?: string };
 }
 
 export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: RoleInput<R>, opts: RunRoleOptions): Promise<RoleRun<RoleOutput<R>>> {
@@ -133,10 +145,11 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
     const choice = await modelChoice(c, spec.capability);
     return { ver, choice };
   });
-  const instructions = ctx.ver?.instructions ?? spec.instructions;
+  if (opts.candidate && opts.purpose !== "gate") throw new Error("a candidate configuration runs only in the private gate");
+  const instructions = opts.candidate?.instructions ?? ctx.ver?.instructions ?? spec.instructions;
   const version = ctx.ver?.version ?? spec.version;
-  if (!ctx.choice) throw new RoleRefused("no_model_choice", `no model chosen for capability ${spec.capability}; the private gate sets it`);
-  const modelId = ctx.choice.modelId;
+  if (!ctx.choice && !opts.candidate) throw new RoleRefused("no_model_choice", `no model chosen for capability ${spec.capability}; the private gate sets it`);
+  const modelId = opts.candidate?.modelId ?? ctx.choice!.modelId;
   const certHash = certHashFor({ capability: spec.capability, modelId, instructionsHash: instructionsHash(instructions), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion) });
   const cert = await deps.db.tx("ov_app", (c) => one(c, `select valid from ov.model_certificates where cert_hash = $1`, [certHash]));
   const certified = !!cert?.valid;
@@ -152,7 +165,7 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
   let defects: Array<{ code: string; detail: string }> = [];
   let failure: RoleRefused | null = null;
   try {
-    const res = await deps.model.generate({ roleId, modelId, system: instructions, prompt, schema: spec.output as z.ZodType<RoleOutput<R>>, timeoutMs: ctx.choice.timeoutMs ?? spec.timeLimitSeconds * 1000 });
+    const res = await deps.model.generate({ roleId, modelId, system: instructions, prompt, schema: spec.output as z.ZodType<RoleOutput<R>>, timeoutMs: (ctx.choice?.modelId === modelId ? ctx.choice.timeoutMs : undefined) ?? spec.timeLimitSeconds * 1000 });
     served = res.servedModelId;
     usage = res.usage;
     const parsedOut = spec.output.safeParse(res.output);
@@ -194,7 +207,34 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
   return { runId: run!.id, output: output!, defects, certHash, certified, modelId, servedModelId: served!, usage, outputHash: outputHash! };
 }
 
-/** Record a passed gate for one capability and model: the certificate covers the exact current role versions. */
+/** The roles one capability's certificate covers (one model choice per capability). */
+export function rolesOf(capability: string): RoleSpec[] {
+  return (Object.values(ROLE_SPECS) as RoleSpec[]).filter((s) => s.capability === capability);
+}
+
+/** The instructions each role of a capability runs with now: its latest version, or the seed before one exists. */
+export async function currentInstructions(c: pg.PoolClient, capability: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const spec of rolesOf(capability)) {
+    const ver = await one<RoleVersionRow>(c, `select instructions from ov.role_versions where role_id = $1 order by version desc limit 1`, [spec.id]);
+    out[spec.id] = ver?.instructions ?? spec.instructions;
+  }
+  return out;
+}
+
+/** Certificate hashes a configuration of one capability needs: one per role. */
+export function certHashesFor(capability: string, modelId: string, instructions: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const spec of rolesOf(capability)) {
+    out[spec.id] = certHashFor({ capability, modelId, instructionsHash: instructionsHash(instructions[spec.id] ?? spec.instructions), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion) });
+  }
+  return out;
+}
+
+/**
+ * Record a passed gate for one capability and model: the certificate covers the exact current role versions. Only the
+ * gate's database role can write certificates (migration 0031), so no worker can certify itself.
+ */
 export async function issueCertificates(c: pg.PoolClient, input: { capability: string; modelId: string; report: Record<string, unknown>; at: Date }): Promise<string[]> {
   const hashes: string[] = [];
   for (const spec of Object.values(ROLE_SPECS) as RoleSpec[]) {

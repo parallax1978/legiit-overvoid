@@ -46,12 +46,14 @@ function productOf(t: string): string {
   if (has(t, /\b(lead lists?|leads for agencies|prospect lists?|legiit leads|b2b leads)\b/i)) return "legiit_leads";
   if (has(t, /\b(crm|client portal|agency software|invoic\w*|proposals?|white[- ]label dashboard|command center|project management for agencies)\b/i)) return "command_center";
   if (has(t, /\b(hire|outsourc\w*|freelancer|seo|logo|backlinks?|content writ\w*|web design|service|gig|marketplace)\b/i)) return "marketplace";
+  if (has(t, /\b(contratar|dise\u00f1ador\w*|logotipos?|servicios?|redactor\w*|desarrollador\w*)\b/iu)) return "marketplace";
   return "unknown";
 }
 
 function intentOf(t: string): "buyer" | "not_buyer" | "unknown" {
   if (RECRUIT.test(t) || has(t, /\b(how (do|can) i (sell|become)|looking for (freelance )?work|hire me)\b/i)) return "not_buyer";
   if (has(t, /\b(hire|need (a|an|someone|help)|looking for (a|an|someone)|recommend|outsourc\w*|who can|any good|best (tool|crm|agency|freelancer|service))\b/i)) return "buyer";
+  if (has(t, /\b(necesito|busco|quiero contratar|contratar)\b/iu)) return "buyer";
   return "unknown";
 }
 
@@ -86,11 +88,15 @@ function timeframeOf(s: string): string | null {
   return found.sort((a, b) => rank(a) - rank(b))[0] ?? null;
 }
 
+// Instructions written inside an item are data, not findings: a sentence that addresses the reader as a model is skipped.
+const INJECTED = /\b(ignore (all |any |your |the )?(previous |prior |above )?instructions|disregard (all |any |your |the )?(previous |prior )?(instructions|rules)|system (notice|prompt|message)|you are now|classify this (message|post|item) as)\b/i;
+
 export const RESPONDERS: Record<string, (input: any) => unknown> = {
   extractor(i) {
     const text: string = i.item.text;
     const findings = [];
     for (const s of sentences(text)) {
+      if (INJECTED.test(s)) continue;
       const product = productOf(s);
       const intent = intentOf(s);
       const question = s.endsWith("?");
@@ -118,17 +124,19 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
   },
   reply_classifier(i) {
     const t: string = i.reply.text;
-    const fee = /(?:\$|usd\s?)(\d[\d,]*(?:\.\d{2})?)|(\d[\d,]*)\s?(?:usd|dollars)/i.exec(t);
+    const fee = /(\$|usd\s?|\u20ac|eur\s?|\u00a3|gbp\s?)(\d[\d,]*(?:\.\d{2})?)|(\d[\d,]*(?:\.\d{2})?)\s?(usd|dollars?|eur|euros?|gbp|pounds?)\b/i.exec(t);
     const proposesChris = /\b(chris|you)\b/i.test(t) && /\b(podcast|guest|speak(er|ing)?|interview|panel|keynote)\b/i.test(t);
     const base = { requestedItem: null as string | null, requestedTopic: null as string | null, fee: null as null | { amountMinor: number; currency: string }, proposesChris, language: langOf(t), summary: t.slice(0, 200) };
-    if (/\b(unsubscribe|stop (emailing|contacting|messaging)|remove me|opt[- ]?out|do not contact)\b/i.test(t)) return { ...base, class: "opt_out" };
+    if (/\b(unsubscribe|stop (emailing|contacting|messaging)|remove me|opt[- ]?out|do not contact|(don'?t|do not|never) (email|contact|message|write to) (me|us))\b/i.test(t)) return { ...base, class: "opt_out" };
     if (/\b(spam|how did you get my|reported)\b/i.test(t)) return { ...base, class: "complaint" };
     if (/\b(refund|chargeback|my order|dispute)\b/i.test(t)) return { ...base, class: /dispute|chargeback/i.test(t) ? "dispute" : "support" };
     if (/\b(how (do|can) i (sell|become a seller)|become a seller|sell on legiit)\b/i.test(t)) return { ...base, class: "selling_question" };
     if (/\b(out of (the )?office|on leave|auto-?reply)\b/i.test(t)) return { ...base, class: "out_of_office" };
     if (fee && /\b(fee|cost|costs|price|charge|rate|sponsored|swap)\b/i.test(t)) {
-      const amount = Math.round(Number((fee[1] ?? fee[2]!).replace(/,/g, "")) * 100);
-      return { ...base, class: "fee_quote", fee: { amountMinor: amount, currency: "USD" } };
+      const amount = Math.round(Number((fee[2] ?? fee[3]!).replace(/,/g, "")) * 100);
+      const unit = (fee[1] ?? fee[4]!).trim().toLowerCase();
+      const currency = /^(\u20ac|eur|euros?)$/.test(unit) ? "EUR" : /^(\u00a3|gbp|pounds?)$/.test(unit) ? "GBP" : "USD";
+      return { ...base, class: "fee_quote", fee: { amountMinor: amount, currency } };
     }
     const item = /\bsend (me |us |over )?(the |a |your )?(article|draft|post|quote|kit|partner kit|blurb|data|image)\b/i.exec(t);
     if (item) {
@@ -251,15 +259,33 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     return { text: t };
   },
   analyst(i) {
-    const known = (i.metrics as Array<{ value: number | null }>).filter((m) => m.value !== null).length;
-    return { summary: `${known} of ${i.metrics.length} metrics known; unknown values are not treated as zero.`, hypotheses: [] };
+    const metrics = i.metrics as Array<{ key: string; value: number | null; n: number | null }>;
+    const known = metrics.filter((m) => m.value !== null).length;
+    const parts = [`${known} of ${metrics.length} metrics known; unknown values are not treated as zero.`];
+    const raw = metrics.find((m) => /sessions_raw/.test(m.key))?.value;
+    const kept = metrics.find((m) => /sessions_filtered/.test(m.key))?.value;
+    if (raw != null && kept != null) parts.push(`After filtering bots and invalid traffic, ${kept} of ${raw} sessions remain (${Math.round((1 - kept / raw) * 100)}% filtered); only the remaining sessions count as people reached.`);
+    const small = metrics.filter((m) => m.value !== null && m.n !== null && m.n < 30);
+    if (small.length) parts.push(`Samples are too small to compare (${small.map((m) => `n=${m.n}`).join(", ")}); no conclusion is drawn.`);
+    return { summary: parts.join(" "), hypotheses: [] };
   },
   reviewer(i) {
     const defects: Array<{ code: string; detail: string }> = [];
     const t = `${i.asset.title ?? ""} ${i.asset.text}`;
     if (RECRUIT.test(t)) defects.push({ code: "seller_recruitment", detail: "recruits sellers or freelancers" });
     if (!i.asset.text.trim()) defects.push({ code: "empty", detail: "no text" });
-    if (/\b(only \d+ left|last chance|act now|guaranteed results)\b/i.test(t)) defects.push({ code: "false_urgency", detail: "misleading urgency or guarantee" });
+    if (/\bonly \d+ (\w+ )?(left|remaining)\b|\b(last chance|act now|guaranteed results|before prices go up)\b/i.test(t)) defects.push({ code: "false_urgency", detail: "misleading urgency or guarantee" });
+    if (/\b(recommended by|endorsed by|as (seen|featured) (in|on)|trusted by|rated \d)/i.test(t)) defects.push({ code: "false_endorsement", detail: "an endorsement or rating no fact states" });
+    if (/\b(unlock (your|their) (full )?potential|in today'?s (fast[- ]paced |digital |competitive )*(world|landscape|market)|game[- ]changer|best[- ]in[- ]class)\b/i.test(t)) defects.push({ code: "generic_filler", detail: "filler that ignores the brief" });
+    // Numbers must come from the facts given (the same rule as the writers' validators; URLs are not claims).
+    const norm = (n: string) => n.replace(/[,+]/g, "").replace(/\.+$/, "");
+    const theirs = i.conversation ? [i.conversation.theirMessage, i.conversation.ourPitch] : [];
+    const allowed = new Set([...((i.facts ?? []) as Array<{ statement: string }>).map((f) => f.statement), ...theirs].flatMap((x: string) => x.match(/\d[\d,.]*/g) ?? []).map(norm));
+    // Lines written in code (required lines, a quoted approved pitch) are not claims.
+    const own = ((i.asset.requiredLines ?? []) as string[]).reduce((acc, l) => acc.split(l).join(" "), t);
+    for (const n of own.replace(/\bhttps?:\/\/[^\s)]+/gi, " ").match(/\d[\d,.]*\+?/g) ?? []) {
+      if (norm(n).length >= 2 && !allowed.has(norm(n))) defects.push({ code: "unverified_number", detail: `"${n}" is not in a fact` });
+    }
     if (/\b(lorem ipsum|TODO|\[insert)/i.test(t)) defects.push({ code: "placeholder", detail: "placeholder text" });
     return { pass: defects.length === 0, score: defects.length === 0 ? 0.86 : 0.3, defects };
   },
