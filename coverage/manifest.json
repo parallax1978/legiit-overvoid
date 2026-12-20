@@ -2496,7 +2496,9 @@
       },
       "code": "src/providers/ai-answers",
       "tests": [
+        "tests/db/clean-install.test.ts",
         "tests/db/found-pages.test.ts",
+        "tests/db/setup-settings.test.ts",
         "tests/db/sources.test.ts",
         "tests/families/05-ai-search.test.ts"
       ]
@@ -3720,6 +3722,7 @@
       },
       "code": "src/providers/gmail",
       "tests": [
+        "tests/db/clean-install.test.ts",
         "tests/db/found-pages.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/families/10-video-podcasts.test.ts",
@@ -3800,6 +3803,7 @@
       },
       "code": "src/providers/gmail",
       "tests": [
+        "tests/db/clean-install.test.ts",
         "tests/db/found-pages.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/pipeline.test.ts",
@@ -4489,6 +4493,7 @@
       },
       "code": "src/providers/legiit",
       "tests": [
+        "tests/db/clean-install.test.ts",
         "tests/unit/providers/legiit.test.ts"
       ]
     },

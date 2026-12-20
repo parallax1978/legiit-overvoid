@@ -245,7 +245,8 @@
         "tests/scenarios/s1-unattended.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/families/15-outreach.test.ts",
-        "tests/db/pipeline.test.ts"
+        "tests/db/pipeline.test.ts",
+        "tests/db/clean-install.test.ts"
       ],
       "status": "tested"
     },
@@ -323,7 +324,8 @@
         "tests/owner-decisions/rule-c-follow-ups.test.ts",
         "src/core/policy/approvals.test.ts",
         "tests/browser/decision-previews.spec.ts",
-        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
+        "tests/db/clean-install.test.ts"
       ],
       "status": "tested"
     },
@@ -383,7 +385,8 @@
         "supabase/migrations/0025_owner_operating_choices.sql",
         "src/engine/pipeline/sequences.ts",
         "src/engine/pipeline/retention.ts",
-        "src/engine/pipeline/newsletter-spacing.ts"
+        "src/engine/pipeline/newsletter-spacing.ts",
+        "src/engine/pipeline/capacity-pools.ts"
       ],
       "tests": [
         "tests/families/22-operations-qa.test.ts",
@@ -396,7 +399,9 @@
         "tests/db/catch-up.test.ts",
         "tests/db/repeat-topic.test.ts",
         "tests/db/daily-limits.test.ts",
-        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
+        "tests/db/pipeline.test.ts",
+        "src/engine/pipeline/capacity-pools.test.ts"
       ],
       "status": "tested"
     },
@@ -460,7 +465,8 @@
         "src/engine/pipeline/sources-sync.ts",
         "src/providers/registry.ts",
         "src/engine/reconcile.ts",
-        "src/engine/pipeline/found-pages.ts"
+        "src/engine/pipeline/found-pages.ts",
+        "src/providers/x/adapter.ts"
       ],
       "tests": [
         "tests/families/02-research-listening.test.ts",
@@ -468,7 +474,11 @@
         "tests/unit/providers/contract.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/families/22-operations-qa.test.ts",
-        "tests/db/found-pages.test.ts"
+        "tests/db/found-pages.test.ts",
+        "tests/db/clean-install.test.ts",
+        "tests/db/setup-settings.test.ts",
+        "tests/db/engine.test.ts",
+        "tests/unit/providers/x.test.ts"
       ],
       "status": "tested"
     },
@@ -544,13 +554,18 @@
         "scripts/deploy.ts",
         "src/engine/operating-proof.ts",
         "src/deploy/runtime-env.ts",
-        ".github/workflows/deploy.yml"
+        ".github/workflows/deploy.yml",
+        "src/core/setup-settings.ts",
+        "src/web/dashboard/write.ts"
       ],
       "tests": [
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/db/bootstrap-target.test.ts",
         "tests/db/operating-stages.test.ts",
-        "tests/unit/deploy-workflow-hosts.test.ts"
+        "tests/unit/deploy-workflow-hosts.test.ts",
+        "tests/db/clean-install.test.ts",
+        "tests/db/setup-settings.test.ts",
+        "src/core/setup-settings.test.ts"
       ],
       "status": "tested",
       "pending": "Live: deployment to Chris's authorized target waits for that authorization and its credentials."
@@ -631,11 +646,14 @@
       "code": [
         "src/deploy/deploy.ts",
         "src/engine/grants.ts",
-        "src/gate/runner.ts"
+        "src/gate/runner.ts",
+        "src/core/setup-settings.ts"
       ],
       "tests": [
         "tests/scenarios/s8-commissioning.test.ts",
-        "tests/db/model-gate.test.ts"
+        "tests/db/model-gate.test.ts",
+        "tests/db/clean-install.test.ts",
+        "tests/db/setup-settings.test.ts"
       ],
       "status": "tested",
       "pending": "Live: activation on the authorized target waits for it."
