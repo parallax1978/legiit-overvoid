@@ -506,7 +506,8 @@
         "src/providers/x/adapter.ts",
         "src/measurement/visit-sources.ts",
         "src/engine/pipeline/learn.ts",
-        "src/engine/pipeline/paid.ts"
+        "src/engine/pipeline/paid.ts",
+        "src/web/dashboard/write.ts"
       ],
       "tests": [
         "tests/families/02-research-listening.test.ts",
