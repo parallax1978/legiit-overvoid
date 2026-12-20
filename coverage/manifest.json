@@ -110,6 +110,8 @@
         "microsoftads.reporting.read",
         "pinterest.pins.analytics",
         "pinterestads.reporting.read",
+        "placements.read",
+        "push.campaigns.read",
         "redditads.reporting.read",
         "threads.media.insights",
         "tiktok.video.query",
@@ -223,6 +225,7 @@
         "file": "tests/families/01-virtual-cmo.test.ts",
         "cases": [
           "easier clicks alone never displace primary work; a strong, time-sensitive Leads opportunity still runs",
+          "a learned poor fit on the only account moves slots to same-priority work, never to Legiit Leads",
           "a strong Leads opportunity arriving after the day's slots are used competes for the next slot that opens",
           "a strong, time-sensitive Leads item takes the slot of a committed primary post that has not gone out and can wait",
           "unsent posts on one account go out earliest deadline first, and none is moved past its own window",
@@ -1258,18 +1261,23 @@
         }
       ],
       "channels": [
-        "email"
+        "email",
+        "push"
       ],
       "writes": [
         "activecampaign.campaigns.send",
         "getresponse.contacts.import",
         "getresponse.newsletters.send",
-        "gmail.messages.send"
+        "gmail.messages.send",
+        "placements.create",
+        "push.campaigns.send"
       ],
       "reads": [
         "ga4.sessions.read",
         "getresponse.contacts.read",
-        "gmail.inbox.read"
+        "gmail.inbox.read",
+        "placements.read",
+        "push.campaigns.read"
       ],
       "receipts": [
         {
@@ -1286,7 +1294,9 @@
         "qualified_visits",
         "clicks",
         "complaints",
-        "unsubscribes"
+        "unsubscribes",
+        "push",
+        "impressions"
       ],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
@@ -1304,7 +1314,8 @@
       "acceptance": {
         "file": "tests/families/14-email.test.ts",
         "cases": [
-          "sends each issue to exactly its chosen contacts, keeps visitor classes apart, blocks plan-tier imports, removes expired coupons and holds replies"
+          "sends each issue to exactly its chosen contacts, keeps visitor classes apart, blocks plan-tier imports, removes expired coupons and holds replies",
+          "sends an issue for a push audience as one push to its segment with an on-site placement, keeps email and push audiences apart, and waits on an unrecorded segment"
         ],
         "operationsExercised": [
           "ga4.sessions.read",
@@ -1312,7 +1323,11 @@
           "getresponse.contacts.read",
           "getresponse.newsletters.send",
           "gmail.inbox.read",
-          "gmail.messages.send"
+          "gmail.messages.send",
+          "placements.create",
+          "placements.read",
+          "push.campaigns.read",
+          "push.campaigns.send"
         ]
       }
     },
@@ -2185,7 +2200,7 @@
       "providers": [],
       "operations": [],
       "coveredBy": [],
-      "limitation": "Discord allows automation only as a bot in servers that install it (plan section 3). No adapter yet."
+      "limitation": "No adapter, by Discord's own rules (D-029). Automation is allowed only as a bot that a server's admins install, and Discord's Developer Policy says \"Do not target users with advertisements or marketing\" and forbids automated messages that keep a community active (policy effective 2022-10-01 read in Discord's docs repository; the same marketing rule is indexed for the 2024-07-08 version, whose page refuses automated reads). Reading message content also needs Discord's privileged Message Content intent, granted only for an app's stated purpose. Nothing is posted on Discord and nothing is queued for a person."
     },
     {
       "channel": "email",
@@ -2321,10 +2336,17 @@
     },
     {
       "channel": "push",
-      "providers": [],
-      "operations": [],
+      "providers": [
+        "placements"
+      ],
+      "operations": [
+        "placements.create",
+        "placements.read",
+        "push.campaigns.read",
+        "push.campaigns.send"
+      ],
       "coveredBy": [],
-      "limitation": "Web or app push and on-site placements need a Legiit-side interface. No contract or client yet."
+      "limitation": null
     },
     {
       "channel": "events",
@@ -5106,6 +5128,171 @@
       ]
     },
     {
+      "id": "placements.create",
+      "provider": "placements",
+      "kind": "write",
+      "readKind": null,
+      "title": "Show an on-site placement for a stated period",
+      "endpoint": {
+        "method": "POST",
+        "url": "https://legiit.com/api/overvoid/placements/v1/placements",
+        "docs": "docs/contracts/placements-api.md"
+      },
+      "spendEffect": "none",
+      "actionKinds": [
+        "original"
+      ],
+      "receipt": {
+        "verification": "provider_read",
+        "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
+      },
+      "restriction": {
+        "automated": "unverified",
+        "summary": "Legiit has no push or on-site placement interface today; this connector implements docs/contracts/placements-api.md (contract defined by Overvoid, awaiting Legiit implementation). It stays unverified until Legiit implements the contract and a probe succeeds.",
+        "alternative": null,
+        "sources": [
+          {
+            "url": "docs/contracts/placements-api.md",
+            "readAt": "2026-12-20"
+          }
+        ]
+      },
+      "status": {
+        "coded": true,
+        "provenOnFixtures": true,
+        "acceptedBySandbox": false,
+        "verifiedLive": false
+      },
+      "code": "src/providers/placements",
+      "tests": [
+        "tests/families/14-email.test.ts",
+        "tests/unit/providers/placements.test.ts"
+      ]
+    },
+    {
+      "id": "placements.read",
+      "provider": "placements",
+      "kind": "read",
+      "readKind": "metrics",
+      "title": "On-site placement results",
+      "endpoint": {
+        "method": "GET",
+        "url": "https://legiit.com/api/overvoid/placements/v1/placements/{id}",
+        "docs": "docs/contracts/placements-api.md"
+      },
+      "spendEffect": "none",
+      "actionKinds": [],
+      "receipt": {
+        "verification": "none",
+        "what": "none: a read"
+      },
+      "restriction": {
+        "automated": "unverified",
+        "summary": "Legiit has no push or on-site placement interface today; this connector implements docs/contracts/placements-api.md (contract defined by Overvoid, awaiting Legiit implementation). It stays unverified until Legiit implements the contract and a probe succeeds.",
+        "alternative": null,
+        "sources": [
+          {
+            "url": "docs/contracts/placements-api.md",
+            "readAt": "2026-12-20"
+          }
+        ]
+      },
+      "status": {
+        "coded": true,
+        "provenOnFixtures": true,
+        "acceptedBySandbox": false,
+        "verifiedLive": false
+      },
+      "code": "src/providers/placements",
+      "tests": [
+        "tests/families/14-email.test.ts",
+        "tests/unit/providers/placements.test.ts"
+      ]
+    },
+    {
+      "id": "push.campaigns.read",
+      "provider": "placements",
+      "kind": "read",
+      "readKind": "metrics",
+      "title": "Push campaign results",
+      "endpoint": {
+        "method": "GET",
+        "url": "https://legiit.com/api/overvoid/placements/v1/push/campaigns/{id}",
+        "docs": "docs/contracts/placements-api.md"
+      },
+      "spendEffect": "none",
+      "actionKinds": [],
+      "receipt": {
+        "verification": "none",
+        "what": "none: a read"
+      },
+      "restriction": {
+        "automated": "unverified",
+        "summary": "Legiit has no push or on-site placement interface today; this connector implements docs/contracts/placements-api.md (contract defined by Overvoid, awaiting Legiit implementation). It stays unverified until Legiit implements the contract and a probe succeeds.",
+        "alternative": null,
+        "sources": [
+          {
+            "url": "docs/contracts/placements-api.md",
+            "readAt": "2026-12-20"
+          }
+        ]
+      },
+      "status": {
+        "coded": true,
+        "provenOnFixtures": true,
+        "acceptedBySandbox": false,
+        "verifiedLive": false
+      },
+      "code": "src/providers/placements",
+      "tests": [
+        "tests/families/14-email.test.ts",
+        "tests/unit/providers/placements.test.ts"
+      ]
+    },
+    {
+      "id": "push.campaigns.send",
+      "provider": "placements",
+      "kind": "write",
+      "readKind": null,
+      "title": "Send a web or app push to a segment",
+      "endpoint": {
+        "method": "POST",
+        "url": "https://legiit.com/api/overvoid/placements/v1/push/campaigns",
+        "docs": "docs/contracts/placements-api.md"
+      },
+      "spendEffect": "none",
+      "actionKinds": [
+        "newsletter",
+        "return_campaign"
+      ],
+      "receipt": {
+        "verification": "private_evidence",
+        "what": "the provider's send records: message and thread ids, delivery statistics, bounce notices and replies"
+      },
+      "restriction": {
+        "automated": "unverified",
+        "summary": "Legiit has no push or on-site placement interface today; this connector implements docs/contracts/placements-api.md (contract defined by Overvoid, awaiting Legiit implementation). It stays unverified until Legiit implements the contract and a probe succeeds.",
+        "alternative": null,
+        "sources": [
+          {
+            "url": "docs/contracts/placements-api.md",
+            "readAt": "2026-12-20"
+          }
+        ]
+      },
+      "status": {
+        "coded": true,
+        "provenOnFixtures": true,
+        "acceptedBySandbox": false,
+        "verifiedLive": false
+      },
+      "code": "src/providers/placements",
+      "tests": [
+        "tests/families/14-email.test.ts",
+        "tests/unit/providers/placements.test.ts"
+      ]
+    },
+    {
       "id": "reddit.comments.reply",
       "provider": "reddit",
       "kind": "write",
@@ -6015,6 +6202,7 @@
         "tests/scenarios/s4-recovery.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/x.test.ts",
+        "tests/unit/sim-judge.test.ts",
         "src/core/core.test.ts",
         "src/core/policy/approvals.test.ts"
       ]
@@ -6689,13 +6877,13 @@
   "summary": {
     "families": 22,
     "networks": 35,
-    "networksWithOwnOperations": 27,
+    "networksWithOwnOperations": 28,
     "operations": {
-      "write": 35,
-      "read": 51
+      "write": 37,
+      "read": 53
     },
-    "coded": 86,
-    "provenOnFixtures": 86,
+    "coded": 90,
+    "provenOnFixtures": 90,
     "acceptedBySandbox": 0,
     "verifiedLive": 0
   }

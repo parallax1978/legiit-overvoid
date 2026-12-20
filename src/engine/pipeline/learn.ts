@@ -20,6 +20,8 @@ import { accrualAgeHours, compareArms, concludeTrial, frequencyStep, guardrailVe
 import { decideCountryTrials } from "./country-trials";
 import { DIMENSIONS } from "./variants";
 import { USABLE_CAPABILITY } from "./context";
+import { priorityClass, type PriorityClass, type PriorityRecord } from "../../core/priority";
+import type { Product } from "../../core/types";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -116,12 +118,44 @@ export function primaryMetric(group: ActionResult[], visitsAvailable: boolean): 
   return { metric: null, heldBack };
 }
 
+/**
+ * The two arms of an audience-fit comparison, like for like: results are grouped by the variant arms they used (hook,
+ * link and the other tested dimensions), only groups holding both the product's work and comparison work count, and
+ * each value is taken relative to its group's mean (put back on the metric's scale with the overall mean). Otherwise a
+ * product whose posts happened to use a weaker hook would look like a poor fit for the audience.
+ */
+export function fitArms(measured: ReadonlyArray<ActionResult>, metric: string, isProduct: (r: ActionResult) => boolean, comparable: (r: ActionResult) => boolean): { product: number[]; other: number[] } {
+  const strata = new Map<string, { product: number[]; other: number[] }>();
+  for (const r of measured) {
+    const side = isProduct(r) ? "product" : comparable(r) ? "other" : null;
+    if (!side) continue;
+    const key = JSON.stringify(Object.keys(DIMENSIONS).filter((d) => r.variant?.[d] !== undefined).map((d) => [d, r.variant[d]]));
+    const s = strata.get(key) ?? { product: [], other: [] };
+    s[side].push(r.metrics[metric] as number);
+    strata.set(key, s);
+  }
+  const mixed = [...strata.values()].filter((s) => s.product.length && s.other.length);
+  const pooled = mixed.flatMap((s) => [...s.product, ...s.other]);
+  const grand = pooled.length ? pooled.reduce((a, b) => a + b, 0) / pooled.length : 0;
+  const out = { product: [] as number[], other: [] as number[] };
+  for (const s of mixed) {
+    const xs = [...s.product, ...s.other];
+    const m = xs.reduce((a, b) => a + b, 0) / xs.length;
+    out.product.push(...s.product.map((v) => v - m + grand));
+    out.other.push(...s.other.map((v) => v - m + grand));
+  }
+  return out;
+}
+
 export const learnHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
   const env = envClass(deps);
   const sign = deps.strategies.feedbackSign;
   return ctx.tx("ov_learning", async (c) => {
+    // One learning run at a time: two runs due in the same pulse would otherwise both find no lesson and both record
+    // it. The second waits here, then reads what the first committed.
+    await c.query(`select pg_advisory_xact_lock(hashtext('ov.learn'))`);
     const choices = await loadChoices(c);
     const classes = learnableClasses(env, deps.env.name);
     const visitsAvailable = await visitSourceAvailable(c);
@@ -226,8 +260,15 @@ export const learnHandler: Handler = async (ctx) => {
 
     // 1b. Audience fit per account and product: an account whose own work for one product drew significantly less of
     //     its primary metric than its other work has a poor fit for that product, recorded as an expiring lesson that
-    //     planning reads (no new original work for that product there until it expires or the evidence changes).
+    //     planning reads: the product's original work goes to its other accounts, and where that account is its only
+    //     placement it ranks after same-class work there (never giving its slot to lower-priority work), so results
+    //     keep arriving and a later run can withdraw the lesson.
     //     Without enough results on both sides nothing is recorded: the account stays eligible, as a limited trial.
+    //     The hierarchy governs learning (OD-02): a product is compared only with work of the same or a higher priority
+    //     class, so lower-priority work drawing more attention (easier clicks) never makes a primary product look unfit.
+    const priorities = (await one(c, `select record from ov.priorities order by version desc limit 1`))?.record as PriorityRecord | undefined;
+    const RANK: PriorityClass[] = ["primary", "distant_third", "eligible", "low"];
+    const rankOf = (products: ReadonlyArray<string>) => (priorities ? RANK.indexOf(priorityClass(priorities, products as Product[])) : 0);
     for (const [acct, group] of byAccount) {
       const { metric } = primaryMetric(group, visitsAvailable);
       if (!metric) continue;
@@ -235,8 +276,8 @@ export const learnHandler: Handler = async (ctx) => {
       if (minSample === null) continue;
       const measured = group.filter((r) => typeof r.metrics[metric] === "number");
       for (const product of new Set(measured.flatMap((r) => r.products))) {
-        const arms: Record<string, number[]> = { product: [], other: [] };
-        for (const r of measured) arms[r.products.includes(product) ? "product" : "other"]!.push(r.metrics[metric] as number);
+        const own = rankOf([product]);
+        const arms = fitArms(measured, metric, (r) => r.products.includes(product), (r) => rankOf(r.products) <= own);
         const cmp = compareArms(arms, minSample, sign);
         if (cmp.kind === "insufficient") continue;
         const scope = `account:${acct}`;
@@ -256,8 +297,8 @@ export const learnHandler: Handler = async (ctx) => {
            values ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11)`,
           [
             scope,
-            `On ${group[0]!.channel} (${acct}), work for ${product} drew ${p.mean.toFixed(2)} ${metric} per item against ${o.mean.toFixed(2)} for its other work (n=${p.n}/${o.n}, z=${cmp.z.toFixed(2)}): a poor audience fit for ${product} there.`,
-            { arms: cmp.arms, z: cmp.z, actions: measured.length },
+            `On ${group[0]!.channel} (${acct}), work for ${product} drew ${p.mean.toFixed(2)} ${metric} per item against ${o.mean.toFixed(2)} for its other work of the same or a higher priority, like for like on the account's variant arms (n=${p.n}/${o.n}, z=${cmp.z.toFixed(2)}): a poor audience fit for ${product} there.`,
+            { arms: cmp.arms, z: cmp.z, actions: measured.length, comparedWith: "work of the same or a higher priority class, within the same variant arms" },
             new Date(now.getTime() + HORIZON_DAYS * DAY), dim, { arm: false, product }, metric,
             { product: p, other: o }, classes[0]!, { metric, reopenAfter: "expiry or results no longer below other work" }, now,
           ],

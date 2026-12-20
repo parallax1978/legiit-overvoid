@@ -81,6 +81,8 @@ const PAYLOAD: Record<string, Record<string, unknown>> = {
   "pinterest.pins.create": { chosenBy: "staff reviewer", boardId: "549755885175", board_id: "549755885175" },
   "getresponse.newsletters.send": { fromFieldId: "V", campaignId: "Zx", campaignIds: ["Zx"], contactIds: ["c1"] },
   "getresponse.contacts.import": { campaignId: "Zx", contacts: [{ email: "buyer@example.test", name: "Buyer" }] },
+  "push.campaigns.send": { segmentIds: ["seg-buyers"] },
+  "placements.create": { intents: ["hire_seo"], endsAt: "2027-01-19T00:00:00.000Z" },
   "activecampaign.campaigns.send": { fromName: "Legiit", fromEmail: "news@legiit.com", replyTo: "news@legiit.com", listIds: ["1"], listId: "1" },
   "googleads.campaigns.create": launch("google_ads", { network: "search" }, { form: "search_ad", headlines: ["Hire an SEO freelancer", "SEO audits on Legiit", "Compare SEO services"], descriptions: ["Browse SEO services with fixed prices and real reviews.", "Order an SEO audit in minutes and track delivery."] }, ["US", "GB"]),
   "googleads.campaigns.pause": { campaignId: "111", managedCampaignIds: ["111"] },

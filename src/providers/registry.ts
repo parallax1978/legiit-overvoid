@@ -7,8 +7,8 @@
  * with a concrete fix) until it is set through OV_HOST_<KEY>:
  * - per-account hosts whose documented form contains a placeholder (ActiveCampaign's account URL);
  * - Legiit-side contracts that Legiit's developers have not implemented yet (the blog API in
- *   docs/contracts/blog-api.md and the catalog feed in docs/contracts/catalog-feed.md are Overvoid's proposals, not
- *   existing endpoints);
+ *   docs/contracts/blog-api.md, the catalog feed in docs/contracts/catalog-feed.md and push and on-site placements in
+ *   docs/contracts/placements-api.md are Overvoid's proposals, not existing endpoints);
  * - the site API this deployment serves itself (docs/contracts/site-api.md), derived from OV_PUBLIC_URL;
  * - any host the owner moves (a Bluesky account on its own PDS).
  * Emulator hosts are refused in production and real hosts elsewhere (src/core/policy/engine.ts).
@@ -35,6 +35,7 @@ import { linkedinadsAdapter, HOSTS as LINKEDIN_ADS } from "./linkedinads";
 import { metaAdsAdapter, HOSTS as META_ADS } from "./metaads";
 import { microsoftadsAdapter, HOSTS as MICROSOFT_ADS } from "./microsoftads";
 import { pinterestAdapter, HOSTS as PINTEREST } from "./pinterest";
+import { placementsAdapter } from "./placements";
 import { pinterestadsAdapter, HOSTS as PINTEREST_ADS } from "./pinterestads";
 import { redditAdapter, HOSTS as REDDIT } from "./reddit";
 import { redditadsAdapter, HOSTS as REDDIT_ADS } from "./redditads";
@@ -53,7 +54,7 @@ export const ADAPTERS: ProviderAdapter[] = [
   ga4Adapter, gscAdapter, bingAdapter, clickyAdapter, aiAnswersAdapter,
   youtubeAdapter, xAdapter, facebookAdapter, instagramAdapter, threadsAdapter, linkedinAdapter, blueskyAdapter,
   tiktokAdapter, pinterestAdapter, redditAdapter,
-  getresponseAdapter, activecampaignAdapter, gmailAdapter,
+  getresponseAdapter, activecampaignAdapter, gmailAdapter, placementsAdapter,
   googleAdsAdapter, metaAdsAdapter, microsoftadsAdapter, linkedinadsAdapter, xadsAdapter, tiktokadsAdapter, redditadsAdapter, pinterestadsAdapter,
 ];
 
@@ -65,6 +66,7 @@ export const CONFIGURED_HOSTS: Record<string, string> = {
   activecampaign: "the account's own API URL from ActiveCampaign Settings > Developer (https://<account>.api-us1.com)",
   blog: "the base URL of Legiit's implementation of docs/contracts/blog-api.md, once it exists",
   catalog: "the base URL of Legiit's implementation of docs/contracts/catalog-feed.md, once it exists",
+  placements: "the base URL of Legiit's implementation of docs/contracts/placements-api.md, once it exists",
   site: "this deployment's own site API, <OV_PUBLIC_URL>/api/site/v1 (docs/contracts/site-api.md); it is derived from OV_PUBLIC_URL when that is set",
 };
 

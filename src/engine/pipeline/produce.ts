@@ -104,7 +104,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
   // Without a recorded audience or a completed membership pass it waits; with nobody eligible it is not sent.
   const sellerOnlyIssue = !!wo.audience?.sellerOnly || !!audienceRow?.seller_only || ((wo.products ?? []) as Product[]).some((p) => SELLER_ONLY_PRODUCTS.has(p));
   let issue: Extract<RecipientChoice, { kind: "ok" }> | null = null;
-  if (BULK_EMAIL_KINDS.has(wo.action_kind)) {
+  if (BULK_EMAIL_KINDS.has(wo.action_kind) && wo.channel !== "push") {
     const choice = await ctx.tx("ov_app", (c) => chooseRecipients(c, { accountId: wo.account_id, audience: audienceRow, segment: wo.audience?.segment ?? null, sellerOnly: sellerOnlyIssue }));
     if (choice.kind === "wait") {
       await ctx.tx("ov_app", async (c) => {
@@ -119,6 +119,34 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       return { kind: "done", result: { retired: choice.reason } };
     }
     issue = choice;
+  }
+  // A push or an on-site placement goes to the audience recorded on the grant of Legiit's push interface: one of
+  // Legiit's opted-in segments and its intents (docs/contracts/placements-api.md). Legiit defines the segment's members,
+  // so Overvoid chooses none; without that record the work waits, and an audience the grant no longer names is not sent to.
+  const pushAudience = wo.channel === "push" ? audienceRow : null;
+  if (wo.channel === "push") {
+    const segments = ((audienceRow?.lists ?? []) as string[]).filter((l) => l.startsWith("segment:"));
+    if (audienceRow && audienceRow.account_id === wo.account_id && !segments.length && audienceRow.verification?.removedAt) {
+      await ctx.tx("ov_app", (c) => c.query(`update ov.work_orders set state = 'retired', meta = meta || $2, updated_at = $3 where id = $1`, [wo.id, { retired: `audience ${audienceRow.id} was removed from the push account's grant` }, now]));
+      return { kind: "done", result: { retired: "push audience removed" } };
+    }
+    const why = !audienceRow
+      ? `segment "${wo.audience?.segment ?? "none"}" is not an audience recorded on the push account's grant`
+      : audienceRow.account_id !== wo.account_id
+        ? `audience ${audienceRow.id} is not recorded on this push account`
+        : !segments.length
+          ? `audience ${audienceRow.id} names no push segment`
+          : wo.operation === "push.campaigns.send" && segments.length > 1
+            ? `audience ${audienceRow.id} names ${segments.length} push segments; a push goes to one`
+            : null;
+    if (why) {
+      await ctx.tx("ov_app", async (c) => {
+        await c.query(`update ov.work_orders set state = 'queued', updated_at = $2 where id = $1`, [wo.id, now]);
+        await openException(c, { kind: "push_audience", scope: `audience:${wo.audience?.segment ?? "none"}`, summary: `Push or on-site work waits: ${why}.`, tried: [wo.id], ifNoAnswer: "This work waits; every other kind of work continues.", smallestFix: "Record the audience on the push account's grant: one Legiit push segment (segment:<id>) and its intents." });
+      });
+      const wait = num(choices, "scheduler.pulse_interval_seconds", [], now, env);
+      return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "setup", reason: why };
+    }
   }
   // Paid drafts: the open-proposal list is sized by its operating choice; a full list spends no model call.
   if (wo.action_kind === "paid_launch") {
@@ -330,13 +358,13 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // Audience gate: targeting, segments, prospect lists, community choice.
       // An issue's audience is the one recorded on the grant: its intents are the targeting, and a seller-only audience
       // makes the issue seller-only (never widened, skipped without a first-party seller record).
-      const sellerOnly = !!wo.audience?.sellerOnly || (!!issue && sellerOnlyIssue);
+      const sellerOnly = !!wo.audience?.sellerOnly || (!!(issue || pushAudience) && sellerOnlyIssue);
       // Seller-only work to named people (a share pack to an existing seller): each recipient's status is read now
       // from the first-party record that set it, never taken from the plan (seller-status.ts).
       const named = sellerOnly && !issue && !audienceRow?.seller_only ? await namedSellerStatus(c, draft.recipients ?? []) : null;
       const sellerVerification = audienceRow?.seller_only ? { source: (audienceRow.verification?.source ?? "none") as "first_party_seller_record" | "none", verifiedAt: audienceRow.verification?.verifiedAt, allMembersVerified: !!audienceRow.verification?.allMembersVerified } : named ? named.verification : undefined;
       const recipients = issue ? issue.recipients.map((r) => ({ id: r.contactId, sellerStatus: r.sellerStatus as any })) : named ? named.recipients : (draft.recipients ?? []).map((r) => ({ id: r.id, sellerStatus: (r.sellerStatus ?? "unknown") as any }));
-      const targeting = { intents: issue && audienceRow ? (audienceRow.intents ?? []) : (wo.audience?.intents ?? []), descriptors: wo.audience?.descriptors ?? [], sellerOnly, sellerVerification, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } };
+      const targeting = { intents: (issue || pushAudience) && audienceRow ? (audienceRow.intents ?? []) : (wo.audience?.intents ?? []), descriptors: wo.audience?.descriptors ?? [], sellerOnly, sellerVerification, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } };
       const gate = evaluateSellerRule("audience", { objective: wo.objective ?? strat.output.objective, products: (wo.products ?? []) as Product[], targeting, recipients: sellerOnly ? recipients : undefined, creative: { text: content.text, title: content.title ?? undefined, imageText: content.imageText, captions: content.captions, ctas: [{ type: strat.output.cta, text: strat.output.cta }], links: content.links } });
       const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('audience', 'work_order', $1, $2, $3, $4, $5, $6) returning id`, [wo.id, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);
       if (!gate.passed) {
@@ -378,7 +406,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         requiredChoices: requiredChoicesFor(wo),
         // The chosen contacts, kept so send time can drop an address suppressed since (dispatch).
         ...(issue ? { audience: { id: audienceRow?.id ?? null, lists: issue.lists, chosen: issue.recipients.length, excluded: issue.excluded, membershipReadAt: issue.syncedAt }, members: issue.recipients.map((r) => ({ contactId: r.contactId, address: r.address })) } : {}),
-        request: { ...providerRequest(wo, content, draft, { destination, ctaType: strat.output.cta }), ...(issue ? emailRequest(issue, account?.meta) : {}) },
+        request: { ...providerRequest(wo, content, draft, { destination, ctaType: strat.output.cta }), ...(issue ? emailRequest(issue, account?.meta) : {}), ...(pushAudience ? pushRequest(wo.operation, pushAudience, { sellerOnly, endsAt: deadline }) : {}) },
         before: wo.meta?.before ?? null,
         after: wo.action_kind === "modify_published" ? content : null,
         proposesChris,
@@ -507,6 +535,15 @@ function emailRequest(issue: Extract<RecipientChoice, { kind: "ok" }>, meta: Rec
     ...(typeof gr.fromFieldId === "string" ? { fromFieldId: gr.fromFieldId } : {}),
     ...(typeof gr.replyToFieldId === "string" ? { replyToFieldId: gr.replyToFieldId } : {}),
   };
+}
+
+/**
+ * Legiit's request for a push or an on-site placement to an audience recorded on the push interface's grant: the push
+ * goes to its one segment; the placement is for the audience's intents and ends when the work's own window closes.
+ */
+function pushRequest(operation: string, audience: { lists?: string[] | null; intents?: string[] | null }, o: { sellerOnly: boolean; endsAt: Date | null }): Record<string, unknown> {
+  if (operation === "placements.create") return { intents: audience.intents ?? [], sellerOnly: o.sellerOnly, endsAt: o.endsAt ? o.endsAt.toISOString() : null };
+  return { segmentIds: (audience.lists ?? []).filter((l) => l.startsWith("segment:")).map((l) => l.slice("segment:".length)) };
 }
 
 /** Stable campaign, asset and variant ids on every link; existing parameters (affiliate ids, Legiit tracking) are kept. */

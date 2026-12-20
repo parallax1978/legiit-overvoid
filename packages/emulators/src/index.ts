@@ -35,3 +35,4 @@ export * from "./discourse";
 export * from "./rss";
 export * from "./web";
 export * from "./site";
+export * from "./placements";

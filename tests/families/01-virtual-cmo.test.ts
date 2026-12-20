@@ -67,6 +67,29 @@ describe("family 01: Virtual CMO", () => {
     expect(Object.keys(rec).sort()).toEqual(["basis", "classes", "override", "version", "weights"]);
   }, 300_000);
 
+  it("a learned poor fit on the only account moves slots to same-priority work, never to Legiit Leads", async () => {
+    const w = await cmoWorld(2);
+    // This account's own results: Command Center work drew less than its marketplace work (learning, section 1b).
+    await w.h.su(
+      `insert into ov.lessons (scope, statement, evidence, status, expires_at, dimension, prefer, metric, baseline, evidence_class) values ('account:x-legiit', $1, '{"fixture":true}', 'active', $2, 'fit:command_center', '{"arm":false,"product":"command_center"}', 'engagements', '{}', 'simulated')`,
+      ["On x (x-legiit), work for command_center drew 6.00 engagements per item against 11.00 for its other work of the same or a higher priority: a poor audience fit for command_center there.", new Date(w.h.clock.now().getTime() + 30 * 24 * HOUR)],
+    );
+    await ingestAt(w, [
+      q("FIT-M agency owners hiring an SEO freelancer for link building this month", ["marketplace"], 96),
+      q("FIT-C agency owner asking for a client reporting portal for twelve accounts", ["command_center"], 96),
+      q("FIT-LEADS where to buy lists of local businesses for SEO prospecting", ["legiit_leads"], 24 * 10, {}, 0.9),
+    ]);
+    await w.run(10);
+    if (process.env.OV_FAMILY_DEBUG) console.log(await dump(w));
+    // The lesson is relative to work of the same or a higher priority: it ranks Command Center after the marketplace
+    // on this account, but the slot it would free never goes to Legiit Leads, and the account keeps producing results.
+    expect(sentWith(w, "FIT-M")).toHaveLength(1);
+    expect(sentWith(w, "FIT-C")).toHaveLength(1);
+    expect(sentWith(w, "FIT-LEADS")).toHaveLength(0);
+    const wo = (await w.q(`select meta from ov.work_orders where angle like 'FIT-C%'`))[0];
+    expect(wo.meta.poorFitOn).toEqual([expect.objectContaining({ accountId: "x-legiit", product: "command_center" })]);
+  }, 300_000);
+
   it("a strong Leads opportunity arriving after the day's slots are used competes for the next slot that opens", async () => {
     const w = await cmoWorld(2);
     await ingestAt(w, [

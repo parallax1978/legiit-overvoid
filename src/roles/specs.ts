@@ -120,8 +120,9 @@ const CopyIn = z.object({
   }),
   repair: z.array(z.object({ code: z.string(), detail: z.string() })).optional(),
 });
-/** Forms whose asset carries a title (for an ad, its headline; for a page on Overvoid's site, the page's heading). */
-export const TITLED_FORMS: readonly string[] = ["article", "video", "video_metadata", "search_campaign", "social_campaign", "landing_page", "tool_page", "event_page"];
+/** Forms whose asset carries a title (for an ad, its headline; for a page on Overvoid's site, the page's heading; for a
+ * push or an on-site placement on Legiit, the line shown above its body). */
+export const TITLED_FORMS: readonly string[] = ["article", "video", "video_metadata", "search_campaign", "social_campaign", "landing_page", "tool_page", "event_page", "push_notification", "onsite_placement"];
 /** Title lengths the destination stores without cutting (a site page's title: LIMITS.title in src/site/document.ts). */
 // YouTube video titles: at most 100 characters (videos resource, snippet.title).
 export const TITLE_MAX: Readonly<Record<string, number>> = { landing_page: 120, tool_page: 120, event_page: 120, video: 100, video_metadata: 100 };
@@ -253,10 +254,10 @@ export const ROLE_SPECS = {
       "No invented results, statistics, testimonials, scarcity or endorsements. Nothing that invites anyone to sell or freelance on Legiit.",
       "In Chris's personal voice, state nothing he has not verifiably said or done. Respect maxChars when it is set.",
       "When repair defects are given, fix exactly those and keep the valid parts.",
-      "Articles, videos, ad campaigns and site pages (forms article, video, search_campaign, social_campaign, landing_page, tool_page, event_page) need a title; for an ad it is the headline; a site page's title is at most 120 characters.",
+      "Articles, videos, ad campaigns, site pages, pushes and on-site placements (forms article, video, search_campaign, social_campaign, landing_page, tool_page, event_page, push_notification, onsite_placement) need a title; for an ad it is the headline; a site page's title is at most 120 characters.",
       "When the brief gives ad limits, also write headlines and descriptions within exactly those counts and lengths; each must stand on its own.",
     ].join("\n"),
-    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/4", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
+    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/5", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
     validate: (o: z.infer<typeof CopyOut>, i: z.infer<typeof CopyIn>) => {
       const d: Array<{ code: string; detail: string }> = [];
       if (i.brief.maxChars !== null && o.text.length > i.brief.maxChars) d.push({ code: "too_long", detail: `${o.text.length} > ${i.brief.maxChars}` });

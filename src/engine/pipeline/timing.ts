@@ -31,7 +31,9 @@ export async function nextSendTime(c: pg.PoolClient, i: { accountId: string | nu
     // Producers for one account take their send times one at a time (until their transaction commits), so two
     // drafts finished together cannot both read the same last send and land closer than the recorded gap.
     await c.query(`select pg_advisory_xact_lock(hashtext($1))`, [`send-time:${i.accountId}`]);
-    const last = await one(c, `select max(coalesce(submitted_at, wake_at)) at from ov.actions where account_id = $1 and kind = 'original' and state not in ('voided', 'retired', 'declined', 'skipped', 'expired')`, [i.accountId]);
+    // A post being sent right now has no send time left on its row (dispatch clears it): it counts as sent now, as the
+    // send-time recheck counts it (dispatch.ts rateCheck), so a draft finished while it is in flight still keeps the gap.
+    const last = await one(c, `select max(case when state = 'dispatching' then $2::timestamptz else coalesce(submitted_at, wake_at) end) at from ov.actions where account_id = $1 and kind = 'original' and state not in ('voided', 'retired', 'declined', 'skipped', 'expired')`, [i.accountId, i.now]);
     if (last?.at) t = Math.max(t, new Date(last.at).getTime() + gap * 60_000);
     ordered = true;
   }

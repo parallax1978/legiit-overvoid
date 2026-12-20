@@ -2,7 +2,9 @@
  * Audience fit per account and product, learned from the account's own verified results (OD-21, OD-22): a product
  * whose work drew significantly less than the account's other work is recorded as a poor fit (an expiring lesson
  * that planning reads); below the minimum sample nothing is recorded (the account stays eligible as a trial); when
- * the evidence no longer shows the gap, the lesson is withdrawn.
+ * the evidence no longer shows the gap, the lesson is withdrawn. The hierarchy governs learning (OD-02): a product is
+ * compared only with work of the same or a higher priority class, so Legiit Leads drawing more attention never makes a
+ * primary product look unfit, while Leads is still judged against the primary work.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { harness, fixtureAccount, type Harness } from "../support/harness";
@@ -27,7 +29,7 @@ async function choice(key: ChoiceKey, scope: string, value: unknown) {
 }
 
 /** Verified posts from earlier work on the account, each with its matured engagement reading (fixture rows). */
-async function results(product: string, values: number[]) {
+async function results(product: string, values: number[], variant: Record<string, unknown> = {}) {
   const now = h!.clock.now();
   const c = await h!.t.su.connect();
   try {
@@ -37,8 +39,8 @@ async function results(product: string, values: number[]) {
     for (const v of values) {
       const wo = (await c.query(
         `insert into ov.work_orders (family, channel, account_id, kind, audience, evidence, angle, destination_url, measurement, role, next_decision_at, state, work_order_gate_id, operation, form, action_kind, variant, meta, products, objective, evidence_class)
-         values ('09-organic-social', 'facebook', 'fb-legiit', 'original', '{"intents":[],"descriptors":[],"sellerOnly":false}', '{}', $1, null, '{"metrics":["engagements"]}', 'copywriter', $2, 'closed', $3, 'facebook.page.posts.create', 'post', 'original', '{}', '{}', $4, 'buyer_acquisition', 'simulated') returning id`,
-        [`${product} post`, now, gate, [product]],
+         values ('09-organic-social', 'facebook', 'fb-legiit', 'original', '{"intents":[],"descriptors":[],"sellerOnly":false}', '{}', $1, null, '{"metrics":["engagements"]}', 'copywriter', $2, 'closed', $3, 'facebook.page.posts.create', 'post', 'original', $5, '{}', $4, 'buyer_acquisition', 'simulated') returning id`,
+        [`${product} post`, now, gate, [product], variant],
       )).rows[0].id;
       const a = (await c.query(
         `insert into ov.actions (action_key, work_order_id, channel, operation, account_id, kind, content_hash, state, send_gate_id, verified_at, submitted_at, external_id, evidence_class)
@@ -58,7 +60,7 @@ async function learn() {
   await h!.tick();
 }
 
-const fit = () => h!.su(`select status, prefer, evidence_class, statement from ov.lessons where scope = 'account:fb-legiit' and dimension = 'fit:marketplace' order by created_at`);
+const fit = (product = "marketplace") => h!.su(`select status, prefer, evidence_class, statement from ov.lessons where scope = 'account:fb-legiit' and dimension = $1 order by created_at`, [`fit:${product}`]);
 
 describe("audience fit per account and product", () => {
   it("records a poor fit only on a significant gap at the minimum sample, and withdraws it when the gap closes", async () => {
@@ -84,5 +86,58 @@ describe("audience fit per account and product", () => {
     await results("marketplace", [24, 26, 23, 25, 22, 27, 24, 25, 23, 26, 24, 25, 22, 26, 25, 24, 23, 26, 25, 24]);
     await learn();
     expect((await fit()).map((l) => l.status)).toEqual(["superseded"]);
+  }, 120_000);
+
+  it("never judges a primary product against lower-priority work that draws easier attention, and still judges Leads", async () => {
+    h = await harness({ adapters: [], handlers: coreHandlers, model: null, certify: false });
+    await fixtureAccount(h.t.su, "fb-legiit", "legiit", "facebook", "double", ["facebook.page.posts.create"]);
+    await choice("learning.min_sample", "account:fb-legiit", 5);
+    await choice("measurement.evaluate_after_hours", "account:fb-legiit", 12);
+
+    // Lead-list posts draw far more engagement than marketplace posts, and there is no other primary work to compare
+    // with: the marketplace is not marked a poor fit (an easier source of attention never overrules the hierarchy).
+    await results("legiit_leads", [40, 44, 38, 42, 41, 39]);
+    await results("marketplace", [6, 5, 7, 6, 5, 6]);
+    await learn();
+    expect(await fit("marketplace")).toEqual([]);
+    expect(await fit("legiit_leads")).toEqual([]);
+
+    // Command Center work (primary) does far better than the marketplace's: the comparison between the primaries stands,
+    // because effort between them follows results (OD-01).
+    await results("command_center", [30, 32, 29, 31, 33, 30]);
+    await learn();
+    const [mp] = await fit("marketplace");
+    expect(mp).toMatchObject({ status: "active", prefer: { arm: false, product: "marketplace" } });
+    expect(mp.statement).toMatch(/other work of the same or a higher priority/);
+  }, 120_000);
+
+  it("compares like for like: a product whose posts used a weaker hook is not marked a poor fit for that", async () => {
+    h = await harness({ adapters: [], handlers: coreHandlers, model: null, certify: false });
+    await fixtureAccount(h.t.su, "fb-legiit", "legiit", "facebook", "double", ["facebook.page.posts.create"]);
+    await choice("learning.min_sample", "account:fb-legiit", 5);
+    await choice("measurement.evaluate_after_hours", "account:fb-legiit", 12);
+    // Every marketplace post used a statement hook and every Command Center post a question: the gap is the hook's,
+    // and no variant arm holds both products, so there is no like-for-like evidence about the audience.
+    await results("command_center", [24, 25, 23, 24, 26, 22], { hook: "question" });
+    await results("marketplace", [9, 8, 10, 9, 9, 8], { hook: "statement" });
+    await learn();
+    expect(await fit("marketplace")).toEqual([]);
+
+    // Within the same hook the marketplace still draws far less: now the evidence is like for like.
+    await results("marketplace", [3, 2, 4, 3, 2, 3], { hook: "question" });
+    await learn();
+    expect(await fit("marketplace")).toMatchObject([{ status: "active", prefer: { arm: false, product: "marketplace" } }]);
+  }, 120_000);
+
+  it("judges Legiit Leads against the primary work on the account", async () => {
+    h = await harness({ adapters: [], handlers: coreHandlers, model: null, certify: false });
+    await fixtureAccount(h.t.su, "fb-legiit", "legiit", "facebook", "double", ["facebook.page.posts.create"]);
+    await choice("learning.min_sample", "account:fb-legiit", 5);
+    await choice("measurement.evaluate_after_hours", "account:fb-legiit", 12);
+    await results("marketplace", [22, 25, 19, 24, 21, 23]);
+    await results("legiit_leads", [2, 1, 2, 1, 2]);
+    await learn();
+    expect(await fit("legiit_leads")).toMatchObject([{ status: "active", prefer: { arm: false, product: "legiit_leads" } }]);
+    expect(await fit("marketplace")).toEqual([]);
   }, 120_000);
 });

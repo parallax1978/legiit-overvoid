@@ -1,5 +1,7 @@
 /**
  * Who an email issue goes to (family 14; OD-08, OD-12, OD-14; plan section 3 "selects eligible contacts").
+ * A push audience is recorded the same way on the account of Legiit's push interface: its lists are Legiit's opted-in
+ * push segments (segment:<id>), which Legiit itself defines, so no member is chosen here (docs/contracts/placements-api.md).
  *
  * An audience is one or more of the email provider's lists, recorded on the account's grant by the person granting it:
  * its intents and, where it is one, the first-party Legiit record it is. A list recorded as the existing-seller record
@@ -21,7 +23,10 @@ import { AUDIENCE_INTENTS } from "./policy/seller-rule";
 export const AUDIENCE_RECORDS = ["first_party_seller_record", "first_party_customer_record"] as const;
 export type AudienceRecord = (typeof AUDIENCE_RECORDS)[number];
 
-const ListRef = z.string().trim().regex(/^campaign:[A-Za-z0-9_-]{1,64}$/, "a list is written campaign:<list id>");
+const ListRef = z.string().trim().regex(/^(campaign|segment):[A-Za-z0-9_-]{1,64}$/, "a list is written campaign:<list id> (an email list) or segment:<segment id> (a Legiit push segment)");
+
+/** The kind of list each account channel sends to: an email provider's lists, or Legiit's push segments. */
+export const LIST_PREFIX_BY_CHANNEL: Record<string, string> = { email: "campaign:", push: "segment:" };
 
 export const AudienceDefZ = z
   .object({

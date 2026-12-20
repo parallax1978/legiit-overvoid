@@ -167,14 +167,14 @@ export const WITHOUT_OWN_OPERATIONS: Record<string, { coveredBy: string[]; limit
   },
   discord: {
     coveredBy: [],
-    limitation: "Discord allows automation only as a bot in servers that install it (plan section 3). No adapter yet.",
+    limitation:
+      "No adapter, by Discord's own rules (D-029). Automation is allowed only as a bot that a server's admins install, and Discord's Developer Policy says \"Do not target users with advertisements or marketing\" and forbids automated messages that keep a community active (policy effective 2022-10-01 read in Discord's docs repository; the same marketing rule is indexed for the 2024-07-08 version, whose page refuses automated reads). Reading message content also needs Discord's privileged Message Content intent, granted only for an app's stated purpose. Nothing is posted on Discord and nothing is queued for a person.",
   },
   sponsorships: {
     coveredBy: [],
     limitation:
       "No buying API is used: a newsletter, podcast or creator sponsorship is a purchase proposal with exact terms that a person with the purchase-approver role approves and buys; nothing is bought by Overvoid.",
   },
-  push: { coveredBy: [], limitation: "Web or app push and on-site placements need a Legiit-side interface. No contract or client yet." },
   events: {
     coveredBy: ["youtube.live.upcoming", "getresponse.newsletters.send", "gmail.messages.send"],
     limitation:

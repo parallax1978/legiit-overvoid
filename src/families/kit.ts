@@ -154,6 +154,8 @@ export const WRITE_OPS: Record<string, { kinds: ActionKind[]; form: string; role
   "site.redirects.set": { kinds: ["modify_published"], form: "redirect", role: "copywriter" },
   "getresponse.newsletters.send": { kinds: ["newsletter", "return_campaign"], form: "newsletter", role: "copywriter" },
   "activecampaign.campaigns.send": { kinds: ["newsletter", "return_campaign"], form: "newsletter", role: "copywriter" },
+  "push.campaigns.send": { kinds: ["newsletter", "return_campaign"], form: "push_notification", role: "copywriter" },
+  "placements.create": { kinds: ["original"], form: "onsite_placement", role: "copywriter" },
   "gmail.messages.send": { kinds: ["cold_outreach", "follow_up", "reply", "requested_item"], form: "email", role: "copywriter" },
   "googleads.campaigns.create": { kinds: ["paid_launch"], form: "search_campaign", role: "copywriter" },
   "googleads.campaigns.pause": { kinds: ["paid_pause"], form: "pause", role: "analyst" },
@@ -195,8 +197,13 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
   }
   const wantIdentity = opp.meta?.identity === "chris_personal" ? "chris_personal" : "legiit";
   const granted = grantedWrites(ctx, spec.channels, spec.actionKind, opSupports).filter((g) => (opp.account_id ? g.accountId === opp.account_id : g.identity === wantIdentity));
-  // Original work goes only where the audience fits: an account whose own results show a poor fit for one of the
-  // work's products is left out (with the lesson recorded on the plan). No result yet is no evidence of poor fit.
+  // Original work goes where the audience fits. An account whose own results show a poor fit for one of the work's
+  // products (its work there drew less than work of the same or a higher priority class) is left out while the work
+  // has another account to go to, with the lesson recorded on the plan. Where every remaining account is a poor fit,
+  // the work is still planned there and marked, so selection ranks it after same-class work in that account's pool:
+  // the lesson moves effort toward the better-performing work of the same priority, never hands the slot to
+  // lower-priority work (OD-02), and the account keeps producing the results that can overturn it. No result yet is
+  // no evidence of poor fit.
   const products: string[] = opp.products ?? [];
   const unfit = spec.actionKind === "original" ? (ctx.poorFit ?? []).filter((x) => products.includes(x.product)) : [];
   // Restrictions Chris configured on a grant (OD-21): an account whose exclusions cover this work, or whose exclusions
@@ -208,8 +215,11 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
       return { accountId: g.accountId, detail: ex.invalid ? "exclusions cannot be read" : hits.map((x) => x.detail).join("; ") };
     })
     .filter((x) => x.detail);
-  const candidates = granted.filter((g) => !unfit.some((x) => x.accountId === g.accountId) && !excluded.some((x) => x.accountId === g.accountId));
-  const fitSkipped = unfit.filter((x) => granted.some((g) => g.accountId === x.accountId));
+  const allowed = granted.filter((g) => !excluded.some((x) => x.accountId === g.accountId));
+  const fitting = allowed.filter((g) => !unfit.some((x) => x.accountId === g.accountId));
+  const candidates = fitting.length ? fitting : allowed;
+  const fitSkipped = fitting.length ? unfit.filter((x) => granted.some((g) => g.accountId === x.accountId)) : [];
+  const poorFitOn = fitting.length ? [] : unfit.filter((x) => allowed.some((g) => g.accountId === x.accountId));
   const out: WorkOrderDraft[] = [];
   const seen = new Set<string>();
   for (const g of candidates) {
@@ -232,7 +242,7 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
       measurement: { metrics: spec.metrics, dependsOn: spec.dependsOn ?? [] },
       role: w.role,
       variant: linkFree ? { link: false } : undefined,
-      meta: { ...spec.meta, ...opp.meta?.planMeta, ...(fitSkipped.length ? { fitSkipped } : {}), ...(excluded.length ? { excludedOn: [...new Map(excluded.map((x) => [x.accountId, x])).values()] } : {}) },
+      meta: { ...spec.meta, ...opp.meta?.planMeta, ...(fitSkipped.length ? { fitSkipped } : {}), ...(poorFitOn.length ? { poorFitOn } : {}), ...(excluded.length ? { excludedOn: [...new Map(excluded.map((x) => [x.accountId, x])).values()] } : {}) },
     });
   }
   return out;

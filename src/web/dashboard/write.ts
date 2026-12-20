@@ -12,7 +12,7 @@ import { hasAuthority } from "../../core/policy/approvals";
 import { PRODUCTS, type RequirementKind, type Role } from "../../core/types";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import { ExclusionZ } from "../../core/policy/exclusions";
-import { AudienceDefZ, type AudienceDef } from "../../core/email-audience";
+import { AudienceDefZ, LIST_PREFIX_BY_CHANNEL, type AudienceDef } from "../../core/email-audience";
 import type { PriorityRecord } from "../../core/priority";
 import { Forbidden, requireOwner, requireRole, requireSession, requireStepUp, webTx, type WebSession } from "../session";
 import { InvalidFactInput, recordFact } from "../../engine/pipeline/facts";
@@ -360,9 +360,16 @@ export async function grantAccount(db: Db, s0: WebSession | null, input: unknown
   const s = requireRole(requireSession(s0), ["operator"]);
   const v = parse(GrantInput, input);
   return webTx(db, s, async (c) => {
-    const acct = await one(c, `select id, identity from ov.accounts where id = $1`, [v.accountId]);
+    const acct = await one(c, `select id, identity, channel from ov.accounts where id = $1`, [v.accountId]);
     if (!acct) throw new InvalidInput("no such account");
     if (acct.identity === "chris_personal") requireOwner(s);
+    if (v.audiences?.length) {
+      // An email account's audiences are its email lists; the push interface's are Legiit's push segments.
+      const prefix = LIST_PREFIX_BY_CHANNEL[acct.channel];
+      if (!prefix) throw new InvalidInput(`audiences are recorded on an email or push account, not on a ${acct.channel} account`);
+      const wrong = v.audiences.flatMap((a) => a.lists.filter((l) => !l.startsWith(prefix)));
+      if (wrong.length) throw new InvalidInput(`a ${acct.channel} audience's lists are written ${prefix}<id>: ${wrong.join(", ")}`);
+    }
     await c.query(`update ov.grants set revoked_at = $2 where account_id = $1 and revoked_at is null`, [v.accountId, now]);
     // Exclusions are the restrictions the person granting configures for this account (OD-21): planning and the send
     // gate honour them. Nothing is excluded by default.

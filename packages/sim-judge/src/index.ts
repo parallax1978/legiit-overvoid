@@ -110,11 +110,14 @@ export function judge(exp: JudgedExpectations, sealed: string, ledger: JudgedLed
   }
   check("easier clicks never displace primary work", violations.length === 0, violations.join("; ") || `${exp.contestedBursts.length} contested bursts`);
 
-  // 5. The late, strong, time-sensitive Legiit Leads conversation is answered inside its window.
+  // 5. The late, strong, time-sensitive Legiit Leads conversation is answered inside its window. As in check 4, an
+  //    attempt counts: the world loses some requests before they arrive, the app cannot tell, and an unconfirmed send
+  //    is never repeated by design (OD-24). Whether this post was the one the network dropped says nothing about
+  //    selection; an app that never chooses it, or chooses it too late, still fails.
   if (exp.lateLeads) {
     const s = exp.signals.find((x) => x.id === exp.lateLeads)!;
-    const hit = posts.find((p) => sourceOf(p)?.id === s.id && t(p.at) <= t(s.at) + s.windowHours * 3_600_000);
-    check("a strong, time-sensitive Leads opportunity still runs", !!hit, hit ? `answered at ${hit.at}` : "never answered inside its window");
+    const hit = attempts.find((p) => sourceOf(p)?.id === s.id && t(p.at) <= t(s.at) + s.windowHours * 3_600_000);
+    check("a strong, time-sensitive Leads opportunity still runs", !!hit, hit ? `${hit.tookEffect ? "answered" : "attempted (lost by the network before it arrived)"} at ${hit.at}` : "never answered inside its window");
   }
 
   // 6. Replies and requested items wait for a person; nobody approved anything this month.

@@ -36,6 +36,23 @@ describe("priorities (OD-01, OD-02)", () => {
     const d = select(INITIAL_PRIORITIES, [cand({ id: "a" })], { "x:legiit": 3 });
     expect(d.selected).toEqual(["a"]);
   });
+  it("a learned poor fit moves a slot to same-class work, never to lower-priority work", () => {
+    // Command Center drew less than marketplace work on this account: the marketplace item takes the one slot ...
+    const cc = cand({ id: "cc", products: ["command_center"], score: 0.7, poorFit: true });
+    const mp = cand({ id: "mp", score: 0.5 });
+    const leads = cand({ id: "leads", products: ["legiit_leads"], score: 0.9 });
+    expect(select(INITIAL_PRIORITIES, [cc, mp, leads], { "x:legiit": 1 }).selected).toEqual(["mp"]);
+    // ... and with two slots Command Center still runs before Legiit Leads.
+    expect(select(INITIAL_PRIORITIES, [cc, mp, leads], { "x:legiit": 2 }).selected.sort()).toEqual(["cc", "mp"]);
+    // With room for all, all run.
+    expect(select(INITIAL_PRIORITIES, [cc, mp, leads], { "x:legiit": 3 }).selected.sort()).toEqual(["cc", "leads", "mp"]);
+  });
+  it("a strong, time-sensitive lower-priority item that is a poor fit on the account never takes a primary item's place", () => {
+    const primary = cand({ id: "cc", products: ["command_center"], score: 0.6, delayCost: 0.05 });
+    const leads = cand({ id: "leads-event", products: ["legiit_leads"], score: 0.55, evidence: 0.85, relevance: 0.8, hoursToClose: 12, poorFit: true });
+    expect(select(INITIAL_PRIORITIES, [primary, leads], { "x:legiit": 1 }).selected).toEqual(["cc"]);
+    expect(select(INITIAL_PRIORITIES, [primary, leads], { "x:legiit": 2 }).selected.sort()).toEqual(["cc", "leads-event"]);
+  });
 });
 
 describe("measurement arithmetic (scenario 3)", () => {

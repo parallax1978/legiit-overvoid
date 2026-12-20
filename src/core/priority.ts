@@ -77,6 +77,12 @@ export interface Candidate {
   capacityPool: string; // e.g. "x:legiit" — the account/channel capacity it competes for
   /** Expected clicks or visits. Present for reporting only: the override never reads it. */
   expectedVolume?: number | null;
+  /**
+   * The pool's account has a learned poor audience fit for this item's product: its work there drew less than work of
+   * the same or a higher priority class. The item ranks after same-class work in the pool and never takes a primary
+   * item's place; lower-priority work never gains a slot from the lesson (OD-02).
+   */
+  poorFit?: boolean;
 }
 
 export interface SelectionDecision {
@@ -116,8 +122,9 @@ export function select(rec: PriorityRecord, candidates: ReadonlyArray<Candidate>
   for (const [, cs] of pools) {
     const slots = Math.max(0, Math.floor(capacity[cs[0]!.capacityPool] ?? 0));
     const w = (c: Candidate) => c.score * rec.weights[priorityClass(rec, c.products)];
-    const primary = cs.filter((c) => priorityClass(rec, c.products) === "primary").sort((a, b) => b.score - a.score);
-    const lower = cs.filter((c) => priorityClass(rec, c.products) !== "primary").sort((a, b) => w(b) - w(a));
+    const unfit = (c: Candidate) => (c.poorFit ? 1 : 0);
+    const primary = cs.filter((c) => priorityClass(rec, c.products) === "primary").sort((a, b) => unfit(a) - unfit(b) || b.score - a.score);
+    const lower = cs.filter((c) => priorityClass(rec, c.products) !== "primary").sort((a, b) => unfit(a) - unfit(b) || w(b) - w(a));
     const taken: Candidate[] = primary.slice(0, slots);
     let free = slots - taken.length;
     const chosenLower: Candidate[] = [];
@@ -131,6 +138,8 @@ export function select(rec: PriorityRecord, candidates: ReadonlyArray<Candidate>
         free--;
         continue;
       }
+      // Work this account's own results show as a poor fit never takes a primary item's place there.
+      if (l.poorFit) continue;
       const victims = taken.filter((p) => !displaced.has(p.id)).sort((a, b) => a.score - b.score);
       const p = victims.find((v) => lowerMayGoFirst(rec, l, v));
       if (p) {

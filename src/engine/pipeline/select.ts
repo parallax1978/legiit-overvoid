@@ -57,7 +57,8 @@ export const selectHandler: Handler = async (ctx) => {
       why.set(o.id, r.reasons);
       const first = drafts[0];
       const pool = first ? poolOf(first, o) : `unplanned:${o.id}`;
-      candidates.push({ id: o.id, products: o.products as Product[], qualifies: r.qualifies, score: r.score, evidence: sc.evidenceStrength, relevance: sc.audienceRelevance, hoursToClose: sc.timeLeft, delayCost: delayCostOf(o.deadline, now, slotGapHours(pool, choices, now, env)), capacityPool: pool, expectedVolume: null });
+      const poorFit = Array.isArray(first?.meta?.poorFitOn) && (first!.meta!.poorFitOn as Array<{ accountId: string }>).some((x) => x.accountId === first!.accountId);
+      candidates.push({ id: o.id, products: o.products as Product[], qualifies: r.qualifies, score: r.score, evidence: sc.evidenceStrength, relevance: sc.audienceRelevance, hoursToClose: sc.timeLeft, delayCost: delayCostOf(o.deadline, now, slotGapHours(pool, choices, now, env)), capacityPool: pool, expectedVolume: null, poorFit });
       await c.query(`update ov.opportunities set state = 'scored', score = $2, score_value = $3, qualifies = $4, trial_candidate = $5, updated_at = $6 where id = $1`, [o.id, { components: sc, reasons: r.reasons, modelVersion: model.version }, r.score, r.qualifies, r.trialCandidate, now]);
     }
 
@@ -273,7 +274,7 @@ function slotGapHours(pool: string, choices: Awaited<ReturnType<typeof loadChoic
  */
 async function displaceCommitted(c: pg.PoolClient, rec: PriorityRecord, cands: ReadonlyArray<Candidate>, comps: Map<string, ScoreComponents & { trial: boolean }>, decision: SelectionDecision, capacity: Record<string, number>, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<Array<{ lower: string; displaced: string; reason: string }>> {
   const out: Array<{ lower: string; displaced: string; reason: string }> = [];
-  const waiting = cands.filter((x) => x.qualifies && !decision.selected.includes(x.id) && x.hoursToClose !== null && priorityClass(rec, x.products) !== "primary" && comps.get(x.id)!.placementReadiness >= 1 && x.capacityPool.startsWith("post:") && capacity[x.capacityPool] === 0);
+  const waiting = cands.filter((x) => x.qualifies && !x.poorFit && !decision.selected.includes(x.id) && x.hoursToClose !== null && priorityClass(rec, x.products) !== "primary" && comps.get(x.id)!.placementReadiness >= 1 && x.capacityPool.startsWith("post:") && capacity[x.capacityPool] === 0);
   const pools = [...new Set(waiting.map((x) => x.capacityPool))];
   for (const pool of pools) {
     const [, account, ...rest] = pool.split(":");

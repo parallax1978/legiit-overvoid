@@ -374,17 +374,30 @@ const F14 = fam({
   triggers: ["enough verified items for a segment", "a verified event", "existing customers due a return campaign", "the previous issue's results"],
   successEvent: "provider message id, sent status, complaints inside the provider's threshold",
   fromFindings: (ctx, fs) => [
-    ...by(fs, "newsletter_material").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "14-email", origin: "newsletter", workKind: "newsletter", windowHours: 24 * 7, angle: (x) => x.summary }), meta: { segment: f.meta?.segment, items: f.meta?.items } })),
-    ...by(fs, "return_due").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "14-email", origin: "return", workKind: "return_campaign", windowHours: 24 * 7, objective: "buyer_return", intents: ["existing_customers"], angle: (x) => x.summary }), meta: { segment: f.meta?.segment } })),
+    ...by(fs, "newsletter_material").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "14-email", origin: "newsletter", workKind: "newsletter", windowHours: 24 * 7, angle: (x) => x.summary }), meta: { segment: f.meta?.segment, audienceAccount: f.meta?.audienceAccount ?? null, items: f.meta?.items } })),
+    ...by(fs, "return_due").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "14-email", origin: "return", workKind: "return_campaign", windowHours: 24 * 7, objective: "buyer_return", intents: ["existing_customers"], angle: (x) => x.summary }), meta: { segment: f.meta?.segment, audienceAccount: f.meta?.audienceAccount ?? null } })),
   ],
   // A return campaign is judged first on the returning visits it brings (classed per visit from evidence); where no
   // visit's status is known, on qualified visits.
   // An issue about a seller-only product (Seller Plus, seller advertising) is planned for existing sellers only: never
   // widened; whether its audience is the first-party seller record is judged at the audience gate (skipped if not).
+  //
+  // The issue goes from the account its audience is recorded on: an email list, or one of Legiit's opted-in push
+  // segments (docs/contracts/placements-api.md). With an audience on the push interface's account, an on-site placement
+  // for the same audience (by its intents) accompanies the issue for the opportunity's own window, where that account
+  // holds the placement grant and the work has a buyer destination; seller-only work gets none (Legiit's placement
+  // audience cannot be checked against the first-party seller record).
   plan: (ctx, opp) => {
     const sellerOnly = ((opp.products ?? []) as Product[]).some((p) => SELLER_ONLY_PRODUCTS.has(p)) || opp.objective === "existing_seller_monetization";
-    const drafts = planOn(ctx, opp, { channels: ["email"], actionKind: opp.work_kind === "return_campaign" ? "return_campaign" : "newsletter", metrics: opp.work_kind === "return_campaign" ? ["qualified_visits_returning", "qualified_visits", "clicks", "complaints", "unsubscribes"] : ["clicks", "qualified_visits", "complaints", "unsubscribes"], segment: String(opp.meta?.segment ?? "all"), sellerOnly, meta: { items: opp.meta?.items ?? [] } });
-    return sellerOnly ? drafts.map((d) => ({ ...d, audience: { ...d.audience, intents: ["existing_sellers"] } })) : drafts;
+    const isReturn = opp.work_kind === "return_campaign";
+    const audienceAccount = typeof opp.meta?.audienceAccount === "string" && opp.meta.audienceAccount ? opp.meta.audienceAccount : null;
+    const on = audienceAccount ? { ...opp, account_id: audienceAccount } : opp;
+    const segment = String(opp.meta?.segment ?? "all");
+    const drafts = planOn(ctx, on, { channels: audienceAccount ? ["email", "push"] : ["email"], actionKind: isReturn ? "return_campaign" : "newsletter", metrics: isReturn ? ["qualified_visits_returning", "qualified_visits", "clicks", "complaints", "unsubscribes"] : ["clicks", "qualified_visits", "complaints", "unsubscribes"], segment, sellerOnly, meta: { items: opp.meta?.items ?? [] } })
+      // A push reports no complaints or unsubscribes of its own (Legiit's opt-out is the subscriber's browser or app).
+      .map((d) => (d.channel === "push" ? { ...d, measurement: { ...d.measurement, metrics: isReturn ? ["qualified_visits_returning", "qualified_visits", "clicks"] : ["clicks", "qualified_visits"] } } : d));
+    const placements = audienceAccount && !sellerOnly && opp.destination_url ? planOn(ctx, on, { channels: ["push"], actionKind: "original", metrics: isReturn ? ["qualified_visits_returning", "qualified_visits", "clicks", "impressions"] : ["clicks", "qualified_visits", "impressions"], segment, meta: { items: opp.meta?.items ?? [], placement: true } }) : [];
+    return sellerOnly ? drafts.map((d) => ({ ...d, audience: { ...d.audience, intents: ["existing_sellers"] } })) : [...drafts, ...placements];
   },
   // An expired coupon is removed before sending by the offer check every creative passes (claims.ts offerDefects).
   validate,
