@@ -23,7 +23,7 @@ import { familyById } from "../../src/families/registry";
 import type { FamilyId, FindingDraft } from "../../src/families/types";
 import { resolveSession, type WebSession } from "../../src/web/session";
 import * as write from "../../src/web/dashboard/write";
-import { enqueue } from "../../src/engine/jobs";
+import { enqueue, LeaseLost } from "../../src/engine/jobs";
 import { randomBytes } from "node:crypto";
 import { siteAdapter } from "../../src/providers/site";
 import { provideSitePort } from "../../src/site/port";
@@ -75,6 +75,16 @@ export interface Sent {
 export const REAL_SPECS: Map<string, OperationSpec> = new Map(ADAPTERS.flatMap((a) => a.operations.map((o) => [o.id, o] as const)));
 
 /**
+ * A fault the provider boundary injects on its next calls to one operation (scenario 4). Write faults answer the way the
+ * shared HTTP failure mapping answers that provider response; `crash_after_write` writes and then ends the run without
+ * recording anything, as a worker that dies mid-call does; `corrupt_read` returns malformed items on a read.
+ */
+export type DoubleFault =
+  | { op: string; kind: "timeout_after_success" | "crash_after_write" | "hard_refusal" | "auth_expired" | "missing_credential"; times?: number }
+  | { op: string; kind: "rate_limited" | "transient"; times?: number; retryAfterSeconds?: number }
+  | { op: string; kind: "corrupt_read"; times?: number; items: unknown[] };
+
+/**
  * The provider boundary double: real declarations, a ledger of writes, queued inbound items per read operation,
  * and reconciliation that confirms exactly what was written (public posts by a signed-out view, private sends by
  * the provider's own record).
@@ -90,12 +100,22 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
   const refused: Array<{ op: string; key: string; reason: string; at: string }> = [];
   /** What the provider's reporting read returns per external id (ads spend and clicks, post metrics). */
   const metrics = new Map<string, Record<string, number | null>>();
+  /** The report time the provider states for an external id's metrics (default: the time of the read). */
+  const metricsAt = new Map<string, string>();
   /** Current list membership per contacts-read operation: every full read returns all of it (removals included). */
   const members = new Map<string, DiscoveryItem[]>();
   /** A provider plan's contact tier per import operation: an import crossing it is refused before it runs, as the real adapter does. */
   const planTier = new Map<string, { listSize: number; contacts: number }>();
   /** Public web pages as a signed-out fetch reads them now, by URL (a placement check reads these). */
   const web = new Map<string, DiscoveryItem>();
+  /** Faults still to inject, and every write call the provider received with what it answered. */
+  const faults: Array<DoubleFault & { left: number }> = [];
+  const calls: Array<{ op: string; key: string; answer: string; at: string }> = [];
+  const takeFault = (op: string) => {
+    const f = faults.find((x) => x.op === op && x.left > 0);
+    if (f) f.left--;
+    return f ?? null;
+  };
   // A spec given here replaces the real declaration with the same id (an operation whose platform rules a case
   // assumes confirmed), and only inside this double.
   const specs = [...new Map([...REAL_SPECS.values(), ...extraSpecs].map((s) => [s.id, s] as const)).values()];
@@ -113,6 +133,14 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
     },
     async execute(_ctx, input) {
       const spec = byId.get(input.operation)!;
+      const fault = takeFault(input.operation);
+      const answer = (a: string) => calls.push({ op: input.operation, key: input.actionKey, answer: a, at: now().toISOString() });
+      if (fault && fault.kind !== "timeout_after_success" && fault.kind !== "crash_after_write" && fault.kind !== "corrupt_read") {
+        answer(fault.kind);
+        const retryAfterSeconds = "retryAfterSeconds" in fault ? (fault.retryAfterSeconds ?? null) : null;
+        const status = { rate_limited: 429, transient: 503, hard_refusal: 403, auth_expired: 401, missing_credential: 0 }[fault.kind];
+        return { outcome: "failed", failure: { class: fault.kind, message: `injected ${fault.kind}`, retryAfterSeconds, status } };
+      }
       const target = (input.payload as any)?.liveTarget as { url?: string; stateHash?: string } | null | undefined;
       if (target?.url && live.has(target.url) && live.get(target.url) !== target.stateHash) {
         const current = live.get(target.url)!;
@@ -128,6 +156,15 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
       const externalId = `${input.operation}:${writes.length + 1}`;
       if (target?.url && live.has(target.url)) live.set(target.url, `after:${externalId}`);
       writes.push({ op: input.operation, channel: spec.channel, accountId: input.accountId, key: input.actionKey, payload: input.payload, externalId, at: now().toISOString() });
+      if (fault?.kind === "timeout_after_success") {
+        answer("timeout after the write took effect");
+        return { outcome: "unknown", reason: "timeout after the request was sent" };
+      }
+      if (fault?.kind === "crash_after_write") {
+        answer("worker died after the write took effect");
+        throw new LeaseLost(`injected crash during ${input.actionKey}`);
+      }
+      answer("submitted");
       return { outcome: "submitted", externalId, publicUrl: spec.verification === "public_fetch" ? `https://public.example/${encodeURIComponent(externalId)}` : null };
     },
     async reconcile(_ctx, input) {
@@ -142,7 +179,7 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
         : { state: "verified", evidence: { providerRecord: w.externalId, ...readBack }, externalId: w.externalId };
     },
     async metrics(_ctx, input) {
-      return { items: input.externalIds.flatMap((id) => Object.entries(metrics.get(id) ?? {}).map(([metric, value]) => ({ externalId: id, metric, value, observedAt: now().toISOString() }))) };
+      return { items: input.externalIds.flatMap((id) => Object.entries(metrics.get(id) ?? {}).map(([metric, value]) => ({ externalId: id, metric, value, observedAt: metricsAt.get(id) ?? now().toISOString() }))) };
     },
     async read(_ctx, input) {
       if (input.operation === "legiit.pages.render") {
@@ -152,13 +189,15 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
       if (input.operation === "web.page.fetch" && Array.isArray(input.params.urls) && (input.params.urls as string[]).some((u) => web.has(u))) {
         return { items: (input.params.urls as string[]).filter((u) => web.has(u)).map((u) => ({ ...web.get(u)!, observedAt: now().toISOString() })), cursor: {}, usage: { reads: 1 } };
       }
+      const readFault = takeFault(input.operation);
+      if (readFault?.kind === "corrupt_read") return { items: readFault.items as DiscoveryItem[], cursor: { ...input.cursor }, usage: { reads: 1 } };
       if (byId.get(input.operation)?.readKind === "contacts") return { items: members.get(input.operation) ?? [], cursor: { done: true }, usage: { reads: 1 } };
       const items = inbound.get(input.operation) ?? [];
       inbound.set(input.operation, []);
       return { items, cursor: { ...input.cursor, n: Number(input.cursor?.n ?? 0) + items.length }, usage: { reads: 1 } };
     },
   };
-  return { adapter, writes, pages, live, refused, metrics, members, planTier, web, push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
+  return { adapter, writes, pages, live, refused, metrics, metricsAt, members, planTier, web, calls, inject: (f: DoubleFault) => void faults.push({ ...f, left: f.times ?? 1 }), push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
 }
 
 export interface FamilyWorld {
@@ -170,8 +209,14 @@ export interface FamilyWorld {
   live: Map<string, string>;
   /** Changes the provider refused because the live asset had moved on. */
   refused: Array<{ op: string; key: string; reason: string; at: string }>;
+  /** Every write call the provider received, with what it answered (faults included). */
+  calls: Array<{ op: string; key: string; answer: string; at: string }>;
+  /** Inject a fault on the provider's next calls to one operation (scenario 4). */
+  inject(f: DoubleFault): void;
   /** What the provider's reporting read returns per external id. */
   metrics: Map<string, Record<string, number | null>>;
+  /** The report time the provider states for an external id's metrics (unset: the time of the read). */
+  metricsAt: Map<string, string>;
   pushInbound(op: string, item: DiscoveryItem): void;
   /** The email provider's current list membership, as its contacts read returns it on every full pass. */
   listMembers(op: string, rows: Array<{ id: string; email: string; list: string; joinedAt?: string }>): void;
@@ -264,7 +309,10 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     writes: dbl.writes,
     live: dbl.live,
     refused: dbl.refused,
+    calls: dbl.calls,
+    inject: dbl.inject,
     metrics: dbl.metrics,
+    metricsAt: dbl.metricsAt,
     pushInbound: dbl.push,
     listMembers: (op, rows) => dbl.members.set(op, rows.map((r) => ({ externalId: r.id, observedAt: r.joinedAt ?? clock().toISOString(), url: "", text: "", kind: "contact" as const, author: null, meta: { email: r.email.toLowerCase(), listRef: r.list, joinedAt: r.joinedAt ?? null } }))),
     planTier: (op, tier) => dbl.planTier.set(op, tier),
@@ -392,4 +440,39 @@ export async function dump(w: FamilyWorld): Promise<string> {
     `jobs: ${await rows(`select class, state, count(*)::int n, max(last_error) e from ov.jobs group by 1, 2 order by 1`)}`,
     `exceptions: ${await rows(`select kind, summary from ov.exceptions where state = 'open'`)}`,
   ].join("\n");
+}
+
+/**
+ * A Google Ads campaign Overvoid launched through the whole paid path: a proven organic angle and a recruitment angle
+ * arrive (the recruitment one stops at intake), the approver states the amount, approves the exact version with the
+ * second sign-in step, and the launch is registered as a managed campaign.
+ */
+export async function launchPaid(w: FamilyWorld, marker = "TWENTYTWO", url = "https://legiit.com/categories/seo", opts: { destination?: boolean } = {}) {
+  const SEO = url;
+  await w.account("gads-legiit", "google_ads", ["googleads.campaigns.create", "googleads.campaigns.pause", "googleads.reporting.read"]);
+  await w.h.su(`update ov.accounts set meta = '{"currency":"USD","googleAds":{"loginCustomerId":"1234567890"}}' where id = 'gads-legiit'`);
+  await w.choice("learning.min_sample", "account:gads-legiit", 100);
+  await w.choice("measurement.evaluate_after_hours", "account:gads-legiit", 12);
+  if (opts.destination !== false) await w.destination({ url: SEO, product: "marketplace" });
+  const angle = (summary: string, keywords: string[]) => ({ kind: "proven_angle", summary, products: ["marketplace"], meta: { destination: SEO, keywords, country: "US", organicChannel: "x", value: 14, actionId: `organic-${keywords[0]}` } });
+  const r = await w.ingest("13-paid", [
+    angle(`Proven on x: LOOKALIKE-${marker} hire an SEO freelancer who audits your agency's client sites`, ["hire seo freelancer"]),
+    angle(`Proven on x: RECRUIT-${marker} start selling your SEO services on Legiit and find freelance work`, ["sell seo services"]),
+  ]);
+  expect(r.retired).toBe(1);
+  await expectRecruitmentStopped(w, `RECRUIT-${marker}`);
+  for (let i = 0; i < 12 && !(await w.q(`select id from ov.paid_proposals`)).length; i++) await w.run(1);
+  const s = await w.session("purchase_approver", true);
+  for (const p of await w.q(`select id from ov.paid_proposals where 'amount' = any(needs)`)) await write.setPaidValues(w.h.t.db, s, p.id, { amountMinor: 50_000 }, w.h.clock.now());
+  for (let i = 0; i < 12 && (await w.q(`select id from ov.jobs where class = 'paid_version' and state <> 'succeeded'`)).length; i++) await w.run(1);
+  for (let i = 0; i < 6 && !(await w.waiting("google_ads")).length; i++) await w.run(1);
+  const held = await w.waiting("google_ads");
+  expect(held).toHaveLength(1);
+  expect(held[0]!.requirements).toEqual(["purchase"]);
+  await w.decide([held[0]!.id], "approve", "purchase_approver");
+  for (let i = 0; i < 6 && !(await w.q(`select id from ov.managed_campaigns`)).length; i++) await w.run(1);
+  const mc = (await w.q(`select m.*, a.work_order_id from ov.managed_campaigns m join ov.actions a on a.id = m.launch_action_id`))[0];
+  expect(mc).toMatchObject({ platform: "google_ads", state: "active" });
+  expect(w.writes.filter((x) => x.op === "googleads.campaigns.create")).toHaveLength(1);
+  return mc as { id: string; external_campaign_id: string; launch_action_id: string; work_order_id: string };
 }

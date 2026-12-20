@@ -14,15 +14,23 @@ import { all } from "../../db/pool";
 import { allFamilies } from "../../families/registry";
 import { USABLE_CAPABILITY } from "./context";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
+import { STAFF_LISTS, type StaffListKey } from "../../core/staff-lists";
 
 const QUERY_KINDS = new Set(["x.search", "bluesky.search", "reddit.search", "youtube.outliers", "youtube.creators"]);
 
+/** A staff list's items (task 19; ov.staff_lists, edited on the dashboard). */
+async function listItems(c: pg.PoolClient, key: StaffListKey): Promise<string[]> {
+  const r = await all(c, `select items from ov.staff_lists where key = $1`, [key]);
+  return Array.isArray(r[0]?.items) ? (r[0]!.items as unknown[]).map(String) : [];
+}
+
 /** Buyer-intent listening queries from verified directory categories and staff-added queries. */
 export async function listeningQueries(c: pg.PoolClient): Promise<string[]> {
-  const cats = await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified'`);
+  // Top-level categories only: each query is a listening source per account, and a subcategory's buyers are found
+  // through its category's query and through queries staff add (listening.queries).
+  const cats = await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified' and coalesce(value->>'level', 'category') = 'category'`);
   const names = cats.map((r) => String(r.value?.name ?? r.value?.statement ?? "").trim()).filter((n) => n && n.length <= 60);
-  const staff = await all(c, `select value from ov.settings where key = 'listening.queries'`);
-  const added: string[] = Array.isArray(staff[0]?.value) ? staff[0]!.value.map(String) : [];
+  const added = await listItems(c, "listening_queries");
   // Buyer phrasing only: people looking to hire or buy, never people looking for freelance work (OD-09).
   const derived = names.map((n) => `"hire ${n.toLowerCase()}" OR "need ${n.toLowerCase()}" OR "${n.toLowerCase()} recommendations"`);
   // A query worded to find people seeking freelance or seller work is never listened for, whoever added it.
@@ -35,11 +43,10 @@ export async function listeningQueries(c: pg.PoolClient): Promise<string[]> {
  * version is a hash of all of it, so retests compare like with like.
  */
 export async function panelConfig(c: pg.PoolClient): Promise<{ questions: Array<{ id: string; text: string }>; checks: Array<{ key: string; pattern: string }>; facts: Record<string, string>; models: Record<string, string>; panelVersion: string }> {
-  const cats = await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified' order by key`);
+  const cats = await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified' and coalesce(value->>'level', 'category') = 'category' order by key`);
   const names = cats.map((r) => String(r.value?.name ?? "").trim()).filter((n) => n && n.length <= 60);
-  const staff = await all(c, `select key, value from ov.settings where key in ('ai.panel.questions', 'ai.panel.models')`);
-  const staffQs: string[] = Array.isArray(staff.find((r) => r.key === "ai.panel.questions")?.value) ? staff.find((r) => r.key === "ai.panel.questions")!.value.map(String) : [];
-  const modelsRow = staff.find((r) => r.key === "ai.panel.models")?.value;
+  const staffQs = await listItems(c, "ai_panel_questions");
+  const modelsRow = (await all(c, `select value from ov.settings where key = 'ai.panel.models'`))[0]?.value;
   const models: Record<string, string> = modelsRow && typeof modelsRow === "object" && !Array.isArray(modelsRow) ? Object.fromEntries(Object.entries(modelsRow).filter(([, v]) => typeof v === "string" && v.trim()).map(([k, v]) => [k, String(v).trim()])) : {};
   const factRows = await all(c, `select key, value from ov.facts where status = 'verified' and value ? 'question' and value ? 'answerPattern' order by key`);
   const checks = factRows.map((r) => ({ key: String(r.key), pattern: String(r.value.answerPattern) }));
@@ -83,6 +90,14 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
   for (const [id, w] of wanted) {
     const r = await c.query(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing`, [id, w.family, w.kind, w.channel, w.account, w.config, now]);
     if (r.rowCount) created++;
+  }
+  // The public pages staff list are the configuration of the sources this sync owns (sources staff or tests added
+  // themselves keep their own). A changed list makes the source read again at once.
+  for (const def of STAFF_LISTS.filter((d) => d.sourceKind)) {
+    const row = (await all(c, `select items from ov.staff_lists where key = $1`, [def.key]))[0];
+    if (!row) continue;
+    const owned = [...wanted.entries()].filter(([, w]) => w.kind === def.sourceKind && !w.account).map(([id]) => id);
+    if (owned.length) await c.query(`update ov.sources set config = config || jsonb_build_object('urls', $2::jsonb), next_run_at = $3 where id = any($1::text[]) and (config->'urls') is distinct from $2::jsonb`, [owned, JSON.stringify(row.items), now]);
   }
   // The answer panel's sources carry the current panel (a changed panel is a new version).
   const panelSources = await all(c, `select id, config from ov.sources where kind = 'ai.panel'`);

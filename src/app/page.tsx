@@ -23,6 +23,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     status: await read.status(c, now),
     stages: await read.stages(c),
     isolated: await read.isolatedJobClasses(c),
+    dead: await read.deadJobs(c),
     purchases: await read.purchases(c),
     tickets: await read.tickets(c),
     decisions: await read.decisionsWaiting(c, s),
@@ -35,6 +36,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     touches: await read.touches(c, now),
     connections: await read.connections(c),
     instructions: await read.instructions(c),
+    lists: await read.staffLists(c),
     facts: await read.facts(c),
     priorities: await read.priorities(c),
     people: s.isOwner ? await read.people(c) : null,
@@ -58,7 +60,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <main>
         {q.notice && <p role="status" className="notice">{q.notice}</p>}
         {q.error && <p role="alert" className="error">{q.error}</p>}
-        <Status st={d.status} stages={d.stages} isolated={d.isolated} s={s} now={now} />
+        <Status st={d.status} stages={d.stages} isolated={d.isolated} dead={d.dead} s={s} now={now} />
         <Decisions items={d.decisions} proposals={d.proposals} s={s} now={now} />
         <Exceptions list={d.exceptions} now={now} />
         <Activity a={d.activity} now={now} />
@@ -68,7 +70,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Connections c={d.connections} s={s} now={now} connect={connect} />
         <Developers list={d.tickets} now={now} />
         <Controls st={d.status} p={d.priorities} s={s} />
-        <Instructions ins={d.instructions} s={s} now={now} />
+        <Instructions ins={d.instructions} lists={d.lists} s={s} now={now} />
         <Facts f={d.facts} s={s} now={now} />
         <section id="chat" aria-labelledby="h-chat" className="card">
           <h2 id="h-chat">Ask the CMO (optional)</h2>

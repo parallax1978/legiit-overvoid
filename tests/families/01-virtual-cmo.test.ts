@@ -67,6 +67,110 @@ describe("family 01: Virtual CMO", () => {
     expect(Object.keys(rec).sort()).toEqual(["basis", "classes", "override", "version", "weights"]);
   }, 300_000);
 
+  it("a strong Leads opportunity arriving after the day's slots are used competes for the next slot that opens", async () => {
+    const w = await cmoWorld(2);
+    await ingestAt(w, [
+      q("PRIMARY-A agency owners hiring an SEO freelancer for link building this month", ["marketplace"], 96),
+      q("PRIMARY-B agency owner asking for a client reporting portal for twelve accounts", ["command_center"], 96),
+    ]);
+    await w.run(10);
+    expect(sentWith(w, "PRIMARY-A")).toHaveLength(1);
+    expect(sentWith(w, "PRIMARY-B")).toHaveLength(1);
+    const firstMade = new Date((await w.q(`select min(created_at) at from ov.actions where kind = 'original'`))[0].at).getTime();
+
+    // Both slots are spent, so the strong, time-sensitive Leads item waits. It is rechecked when the first post leaves
+    // the rolling day, not on a timer that could wake after primary work has taken that slot.
+    await ingestAt(w, [q("LATE-LEADS agency asking today for local business lead lists before a pitch tomorrow", ["legiit_leads"], 40, {}, 0.95)]);
+    await w.run(1);
+    const held = (await w.q(`select state, next_check_at, decision from ov.opportunities where angle like 'LATE-LEADS%'`))[0];
+    expect(held.state).toBe("scored");
+    expect(new Date(held.next_check_at).getTime()).toBe(firstMade + 24 * HOUR);
+    expect(held.decision.slotOpensAt).toBe(new Date(firstMade + 24 * HOUR).toISOString());
+
+    // New primary work arrives just before that slot opens; both compete for it in one run and the Leads item goes
+    // first by the override rule, while the primary item waits for the following slot (it is not declined).
+    const untilJustBefore = firstMade + 24 * HOUR - 30 * 60_000 - w.h.clock.now().getTime();
+    if (untilJustBefore > 0) w.h.clock.advance(untilJustBefore / 1000);
+    await ingestAt(w, [q("PRIMARY-C hiring a technical SEO freelancer for a site migration next month", ["marketplace"], 24 * 6)]);
+    await w.run(4);
+    if (process.env.OV_FAMILY_DEBUG) console.log(await dump(w));
+    expect(sentWith(w, "LATE-LEADS")).toHaveLength(1);
+    const late = (await w.q(`select decision from ov.opportunities where angle like 'LATE-LEADS%'`))[0];
+    expect(late.decision.selected).toBe(true);
+    const primary = (await w.q(`select state from ov.opportunities where angle like 'PRIMARY-C%'`))[0];
+    expect(["scored", "selected", "acted"]).toContain(primary.state);
+  }, 300_000);
+
+  it("a strong, time-sensitive Leads item takes the slot of a committed primary post that has not gone out and can wait", async () => {
+    const w = await cmoWorld(2);
+    await w.choice("posting.min_gap_minutes", "account:x-legiit", 6 * 60);
+    await ingestAt(w, [
+      q("PRIMARY-A agency owners hiring an SEO freelancer for link building this month", ["marketplace"], 24 * 6),
+      q("PRIMARY-B agency owner asking for a client reporting portal for twelve accounts", ["command_center"], 24 * 6),
+    ]);
+    for (let i = 0; i < 12 && !sentWith(w, "PRIMARY-").length; i++) await w.run(1);
+    expect(sentWith(w, "PRIMARY-")).toHaveLength(1);
+    const firstOut = sentWith(w, "PRIMARY-A").length ? "PRIMARY-A" : "PRIMARY-B";
+    const other = firstOut === "PRIMARY-A" ? "PRIMARY-B" : "PRIMARY-A";
+    const committed = await w.q(`select a.state, a.wake_at from ov.actions a join ov.work_orders wo on wo.id = a.work_order_id where wo.angle like $1`, [`${other}%`]);
+    expect(committed).toHaveLength(1);
+    expect(["eligible", "scheduled"]).toContain(committed[0].state);
+    expect(new Date(committed[0].wake_at).getTime()).toBeGreaterThan(w.h.clock.now().getTime());
+
+    // Both slots of the day are committed. The Leads item closes within a day; the unsent primary post has six days
+    // and loses little by running at the next slot, so it gives its slot up (OD-02) and is not declined.
+    await ingestAt(w, [q("LATE-LEADS agency asking today for local business lead lists before a pitch tomorrow", ["legiit_leads"], 20, {}, 0.95)]);
+    await w.run(8);
+    if (process.env.OV_FAMILY_DEBUG) console.log(await dump(w));
+    expect(sentWith(w, "LATE-LEADS")).toHaveLength(1);
+    expect(sentWith(w, other)).toHaveLength(0);
+    const gave = await w.q(`select a.state, a.state_reason from ov.actions a join ov.work_orders wo on wo.id = a.work_order_id where wo.angle like $1`, [`${other}%`]);
+    expect(gave).toHaveLength(1);
+    expect(gave[0].state).toBe("retired");
+    expect(gave[0].state_reason).toMatch(/gave its slot to time-sensitive work/);
+    const late = (await w.q(`select decision from ov.opportunities where angle like 'LATE-LEADS%'`))[0];
+    expect(late.decision.overrides).toHaveLength(1);
+    expect((await w.q(`select state from ov.opportunities where angle like $1`, [`${other}%`]))[0].state).toBe("scored");
+
+    // The primary post runs at the next slot that opens, once.
+    await w.run(30);
+    expect(sentWith(w, "PRIMARY-B")).toHaveLength(1);
+    expect(sentWith(w, "LATE-LEADS")).toHaveLength(1);
+    expect(sentWith(w, "PRIMARY-A")).toHaveLength(1);
+  }, 300_000);
+
+  it("unsent posts on one account go out earliest deadline first, and none is moved past its own window", async () => {
+    const w = await cmoWorld(4);
+    await w.choice("posting.min_gap_minutes", "account:x-legiit", 6 * 60);
+    await ingestAt(w, [
+      q("PRIMARY-A agency owners hiring an SEO freelancer for link building this month", ["marketplace"], 24 * 6),
+      q("PRIMARY-B agency owner asking for a client reporting portal for twelve accounts", ["command_center"], 24 * 6),
+      q("PRIMARY-C hiring a technical SEO freelancer for a site migration next month", ["marketplace"], 24 * 6),
+    ]);
+    for (let i = 0; i < 12 && !sentWith(w, "PRIMARY-").length; i++) await w.run(1);
+    expect(sentWith(w, "PRIMARY-")).toHaveLength(1);
+    const queued = await w.q(`select wo.angle, a.wake_at from ov.actions a join ov.work_orders wo on wo.id = a.work_order_id where a.state in ('eligible', 'scheduled') and a.wake_at > now() - interval '100 years' order by a.wake_at`);
+    expect(queued).toHaveLength(2);
+
+    // A slot is free, but the next free time on the account falls after this item's window closes: it takes the
+    // earliest queued time, and the post that held it moves to the later time, still inside its own six-day window.
+    const arrived = w.h.clock.now().getTime();
+    await ingestAt(w, [q("LATE-LEADS agency asking today for local business lead lists before a pitch tomorrow", ["legiit_leads"], 12, {}, 0.95)]);
+    await w.run(12);
+    if (process.env.OV_FAMILY_DEBUG) console.log(await dump(w));
+    const leads = await w.q(`select a.submitted_at from ov.actions a join ov.work_orders wo on wo.id = a.work_order_id where wo.angle like 'LATE-LEADS%' and a.submitted_at is not null`);
+    expect(leads).toHaveLength(1);
+    expect(new Date(leads[0].submitted_at).getTime()).toBeLessThan(arrived + 12 * HOUR);
+    const moved = await w.q(`select a.state_reason from ov.actions a where a.state_reason like 'moved to %'`);
+    expect(moved).toHaveLength(1);
+
+    await w.run(24);
+    for (const tag of ["PRIMARY-A", "PRIMARY-B", "PRIMARY-C", "LATE-LEADS"]) expect(sentWith(w, tag)).toHaveLength(1);
+    // The recorded gap still holds between every two posts on the account.
+    const times = (await w.q(`select submitted_at from ov.actions where kind = 'original' and submitted_at is not null order by submitted_at`)).map((r) => new Date(r.submitted_at).getTime());
+    for (let i = 1; i < times.length; i++) expect(times[i]! - times[i - 1]!).toBeGreaterThanOrEqual(6 * HOUR);
+  }, 300_000);
+
   it("chooses the fix, declines the viral distraction with its reason, never states the Leads trial length, and widens a thin calendar instead of filler", async () => {
     const w = await cmoWorld(4);
     await w.account("blog-legiit", "legiit_blog", ["blog.posts.update"]);

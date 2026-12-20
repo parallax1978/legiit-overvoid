@@ -76,6 +76,16 @@ function sentences(t: string): string[] {
     .filter((s) => s.length > 12);
 }
 
+// The time a writer says they need something by. Where a sentence names several ("the campaign starts tomorrow and we
+// need leads today"), the need is the most urgent of them.
+const TIMEFRAME = /\b(today|tonight|asap|tomorrow|this week|by (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/gi;
+const URGENCY = ["today", "tonight", "asap", "tomorrow", "by", "this week"];
+function timeframeOf(s: string): string | null {
+  const found = [...s.matchAll(TIMEFRAME)].map((m) => m[0]);
+  const rank = (t: string) => URGENCY.findIndex((u) => t.toLowerCase().startsWith(u));
+  return found.sort((a, b) => rank(a) - rank(b))[0] ?? null;
+}
+
 export const RESPONDERS: Record<string, (input: any) => unknown> = {
   extractor(i) {
     const text: string = i.item.text;
@@ -96,6 +106,7 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
         language: langOf(s),
         country: countryOf(s),
         service: /\b(seo|logo|web design|backlinks?|content writing)\b/i.exec(s)?.[0]?.toLowerCase() ?? null,
+        statedTimeframe: timeframeOf(s),
       });
     }
     return { relevant: findings.length > 0, findings };

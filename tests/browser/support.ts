@@ -13,6 +13,8 @@ import { TEST_HOST } from "../support/harness";
 export interface App {
   url: string;
   t: TestDb;
+  /** The server's own output so far, for diagnosing a failed check. */
+  log(): string;
   stop(): Promise<void>;
 }
 
@@ -44,7 +46,7 @@ async function hold(t: TestDb, key: string, kinds: string[], payload: Record<str
 }
 const randomUuid = () => crypto.randomUUID();
 
-export async function startApp(): Promise<App & { items: Record<string, string> }> {
+export async function startApp(extraEnv: Record<string, string> = {}): Promise<App & { items: Record<string, string> }> {
   const t = await freshDb();
   const c = await t.su.connect();
   try {
@@ -70,6 +72,8 @@ export async function startApp(): Promise<App & { items: Record<string, string> 
     refresh: await hold(t, "blog-refresh", ["review_b"], { title: "Legiit vs Fiverr for agencies", before: { title: "Legiit vs Fiverr (2024)", text: "Old intro." }, after: { title: "Legiit vs Fiverr for agencies", text: "Updated intro with verified facts." } }, { live: { assetId: "blog:legiit-vs-fiverr", stateHash: "s1", url: "https://legiit.com/blog/legiit-vs-fiverr" }, account: "acct-blog" }),
     fee: await hold(t, "fee-reply", ["review_a", "purchase"], { text: "We can go ahead with the $500 placement fee.", financial: { amountMinor: 50_000, currency: "USD" } }, { recipients: [{ id: "c2", name: "Sam Editor" }] }),
   };
+  // One job that ran out of attempts, for the dead-letter list (no scheduler runs here, so a replay only queues it).
+  await t.su.query(`insert into ov.jobs (key, class, payload, state, due_at, attempts, last_error) values ('produce:browser-dead', 'produce', '{"workOrderId": "wo-browser"}', 'dead', now(), 5, 'model call timed out')`);
   const port = await freePort();
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -84,6 +88,7 @@ export async function startApp(): Promise<App & { items: Record<string, string> 
     // A placeholder client so the dashboard offers the X sign-in; the tests never follow the link to X.
     OV_OAUTH_X_CLIENT_ID: "test-client-id",
     OV_OAUTH_X_CLIENT_SECRET: "test-client-not-a-secret",
+    ...extraEnv,
   };
   const proc: ChildProcess = spawn("pnpm", ["exec", "next", "start", "-p", String(port), "-H", "127.0.0.1"], { env, stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
@@ -104,6 +109,7 @@ export async function startApp(): Promise<App & { items: Record<string, string> 
     url,
     t,
     items,
+    log: () => log,
     async stop() {
       proc.kill("SIGTERM");
       await new Promise((r) => setTimeout(r, 300));

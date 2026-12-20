@@ -82,11 +82,13 @@ export function simAdapters(w: SimWorld): ProviderAdapter[] {
       if (input.operation === "x.mentions.read") return { items: drain(w.xInbound), cursor: {}, usage: { reads: 1 } };
       return { items: [], cursor: {}, usage: { reads: 1 } };
     },
-    async metrics(_ctx, input) {
+    async metrics(ctx, input) {
+      // Totals as of the read, at the simulated clock's time.
+      const at = ctx.now().toISOString();
       return { items: input.externalIds.flatMap((id) => {
         const r = w.writes.find((l) => l.externalId === id);
         const e = r ? w.engagementOf(r.payload) : null;
-        return [{ externalId: id, metric: "engagements", value: e, observedAt: new Date().toISOString() }, { externalId: id, metric: "impressions", value: e === null ? null : e * 20, observedAt: new Date().toISOString() }];
+        return [{ externalId: id, metric: "engagements", value: e, observedAt: at }, { externalId: id, metric: "impressions", value: e === null ? null : e * 20, observedAt: at }];
       }) };
     },
     async probe() {

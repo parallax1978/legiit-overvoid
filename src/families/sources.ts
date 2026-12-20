@@ -10,6 +10,7 @@ import type pg from "pg";
 import type { DiscoveryItem } from "../providers/types";
 import type { FindingDraft, SourceKindDef } from "./types";
 import { eventSummary } from "./claims";
+import { applyCategoryListing } from "../legiit/categories";
 import { loadChoices, numOrNull } from "../engine/choices";
 import { CALCULATOR_ID, specFromFacts, type PriceFact } from "../site/calculator";
 import { contentHash } from "../site/document";
@@ -290,6 +291,8 @@ const SITEMAP_KIND: Record<string, "new_service" | "new_subcategory" | "new_page
 export const LEGIIT_SITEMAP: SourceKindDef = {
   id: "legiit.sitemap", operation: "legiit.sitemap.read", needsAccount: false, extraction: "code",
   params: (s) => ({ excludePathPrefixes: Array.isArray(s.config.excludePathPrefixes) ? s.config.excludePathPrefixes : [] }),
+  // The category directory follows the categories and sub_categories sitemaps (listing items; src/legiit/categories.ts).
+  apply: async (c, _fresh, _src, now, reading) => void (await applyCategoryListing(c, reading, now)),
   toFindings: (items, src) =>
     items.flatMap((it) => {
       const section = String(it.meta?.section ?? "");

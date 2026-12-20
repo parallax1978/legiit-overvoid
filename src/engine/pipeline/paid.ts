@@ -32,6 +32,7 @@ import { enforcedCap, isSafeReduction } from "../../core/money";
 import type { ActionKind, ChannelId, EvidenceClass, SpendEffect } from "../../core/types";
 import { createHash } from "node:crypto";
 import type { FailureInfo } from "../../core/recovery";
+import { reportedAt } from "../../measurement/reported-at";
 
 type Choices = Awaited<ReturnType<typeof loadChoices>>;
 type Env = "production" | "other";
@@ -415,7 +416,7 @@ export const paidMonitorHandler: Handler = async (ctx) => {
       summary.waits.push(`${channel}: no metrics read registered`);
       continue;
     }
-    let items: Array<{ externalId: string; metric: string; value: number | null }> = [];
+    let items: Array<{ externalId: string; metric: string; value: number | null; observedAt?: string }> = [];
     try {
       ctx.usage.providerCalls++;
       items = (await reg.adapter.metrics(deps.providerCtx, { operation: op!, accountId, externalAccountId: rows[0].account_external_id, externalIds: rows.map((r) => r.external_campaign_id) })).items;
@@ -432,7 +433,9 @@ export const paidMonitorHandler: Handler = async (ctx) => {
         const launched = await one(c, `select verified_at, evidence_class from ov.actions where id = $1`, [m.launch_action_id]);
         const ageHours = launched?.verified_at ? (now.getTime() - new Date(launched.verified_at).getTime()) / 3600_000 : 0;
         for (const it of items.filter((i) => i.externalId === m.external_campaign_id)) {
-          await c.query(`insert into ov.action_metrics (action_id, metric, observed_at, age_hours, value, source, evidence_class) values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing`, [m.launch_action_id, it.metric, now, ageHours, it.value, `${m.platform}:reporting`, launched?.evidence_class ?? "live"]);
+          const at = reportedAt(it.observedAt, now);
+          const age = launched?.verified_at ? Math.max(0, (at.getTime() - new Date(launched.verified_at).getTime()) / 3600_000) : ageHours;
+          await c.query(`insert into ov.action_metrics (action_id, metric, observed_at, age_hours, value, source, evidence_class) values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing`, [m.launch_action_id, it.metric, at, age, it.value, `${m.platform}:reporting`, launched?.evidence_class ?? "live"]);
         }
       }
     });
@@ -527,15 +530,21 @@ async function syncProposalStates(c: pg.PoolClient, now: Date, choices: Choices,
   return { changed, lapsed };
 }
 
-async function checkCampaign(c: pg.PoolClient, deps: Deps, m: any, items: Array<{ metric: string; value: number | null }>, choices: Choices, now: Date, env: Env): Promise<{ paused?: boolean; ended?: boolean; waits?: string }> {
+async function checkCampaign(c: pg.PoolClient, deps: Deps, m: any, items: Array<{ metric: string; value: number | null; observedAt?: string }>, choices: Choices, now: Date, env: Env): Promise<{ paused?: boolean; ended?: boolean; waits?: string }> {
   const val = (k: string) => {
     const it = items.find((i) => i.metric === k);
     return it && it.value !== null && it.value !== undefined ? Number(it.value) : null;
   };
-  const spend = val("spend_minor");
+  // Spend is the newest report by the provider's own time. A report of an earlier moment that arrives late (a delayed
+  // or replayed read) never replaces it, so it can neither lower the recorded spend nor hide a cap breach. A newer
+  // report that is lower is the platform's own correction (refunded invalid clicks) and is taken as it stands.
+  const read = val("spend_minor");
+  const readAt = reportedAt(items.find((i) => i.metric === "spend_minor")?.observedAt, now);
+  const newer = read !== null && (!m.spend_reported_at || readAt.getTime() > new Date(m.spend_reported_at).getTime());
+  const spend = newer ? read : m.spend_minor === null || m.spend_minor === undefined ? null : Number(m.spend_minor);
   const clicks = val("clicks");
-  const check: Record<string, unknown> = { at: now.toISOString(), spendMinor: spend, clicks };
-  await c.query(`update ov.managed_campaigns set spend_minor = coalesce($2, spend_minor), spend_reported_at = case when $2::bigint is null then spend_reported_at else $3 end, last_check = $4 where id = $1`, [m.id, spend, now, check]);
+  const check: Record<string, unknown> = { at: now.toISOString(), spendMinor: spend, clicks, ...(read !== null && !newer ? { staleSpendReport: { value: read, reportedAt: readAt.toISOString() } } : {}) };
+  await c.query(`update ov.managed_campaigns set spend_minor = case when $5 then $2 else spend_minor end, spend_reported_at = case when $5 then $3 else spend_reported_at end, last_check = $4 where id = $1`, [m.id, read, readAt, check, newer]);
   if (m.stop_action_id) return { waits: "pause in progress" };
 
   // Spend past the approved maximum means the platform did not hold the cap: stop and tell a person once.

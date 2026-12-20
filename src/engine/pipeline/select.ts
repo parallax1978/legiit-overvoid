@@ -11,7 +11,7 @@ import { all, one } from "../../db/pool";
 import { loadChoices, num, numOrNull } from "../choices";
 import { enqueue } from "../jobs";
 import { score, type ScoreComponents, type ScoringModel } from "../../core/scoring";
-import { priorityClass, type Candidate, type PriorityRecord } from "../../core/priority";
+import { lowerMayGoFirst, priorityClass, type Candidate, type PriorityRecord, type SelectionDecision } from "../../core/priority";
 import { evaluateSellerRule, type RenderedDestination } from "../../core/policy/seller-rule";
 import { familyById } from "../../families/registry";
 import type { FamilyContext, OpportunityRow, WorkOrderDraft } from "../../families/types";
@@ -57,23 +57,31 @@ export const selectHandler: Handler = async (ctx) => {
       why.set(o.id, r.reasons);
       const first = drafts[0];
       const pool = first ? poolOf(first, o) : `unplanned:${o.id}`;
-      candidates.push({ id: o.id, products: o.products as Product[], qualifies: r.qualifies, score: r.score, evidence: sc.evidenceStrength, relevance: sc.audienceRelevance, hoursToClose: sc.timeLeft, delayCost: delayCostOf(o, now), capacityPool: pool, expectedVolume: null });
+      candidates.push({ id: o.id, products: o.products as Product[], qualifies: r.qualifies, score: r.score, evidence: sc.evidenceStrength, relevance: sc.audienceRelevance, hoursToClose: sc.timeLeft, delayCost: delayCostOf(o.deadline, now, slotGapHours(pool, choices, now, env)), capacityPool: pool, expectedVolume: null });
       await c.query(`update ov.opportunities set state = 'scored', score = $2, score_value = $3, qualifies = $4, trial_candidate = $5, updated_at = $6 where id = $1`, [o.id, { components: sc, reasons: r.reasons, modelVersion: model.version }, r.score, r.qualifies, r.trialCandidate, now]);
     }
 
     // Capacity per pool: a ceiling from recorded operating choices, minus work already committed in the window.
     const capacity: Record<string, number> = {};
     const capacityReason: Record<string, string> = {};
+    const freesAt: Record<string, Date> = {};
     for (const cand of candidates) {
       if (cand.capacityPool in capacity) continue;
       const cap = await capacityOf(c, cand.capacityPool, choices, now, env);
       capacity[cand.capacityPool] = cap.slots;
       if (cap.reason) capacityReason[cand.capacityPool] = cap.reason;
+      if (cap.freesAt) freesAt[cand.capacityPool] = cap.freesAt;
     }
     // Exploration share: where proven options exist in a pool, trials take at most the recorded share.
     const share = numOrNull(choices, "experiment.share", ["global"], now, env);
     const decision = deps.strategies.select(priorities, candidates, capacity);
-    const selected = limitTrials(decision.selected, candidates, comps, share);
+    const selected = limitTrials(decision, candidates, comps, share);
+    // A strong, time-sensitive item the ceiling left out may take the slot of committed work that has not gone out yet,
+    // where that work loses little by running later (OD-02). The displaced work returns to selection for the next slot.
+    for (const d of await displaceCommitted(c, priorities, candidates, comps, decision, capacity, choices, now, env)) {
+      selected.push(d.lower);
+      decision.overrides.push({ lower: d.lower, displacedPrimary: d.displaced, reason: d.reason });
+    }
 
     let created = 0;
     for (const id of selected) {
@@ -118,12 +126,17 @@ export const selectHandler: Handler = async (ctx) => {
       // through to the recheck below and stays eligible until its window closes.
     }
     // Qualifying but not selected (capacity full, outranked, or above the trial share): rechecked at the next cycle,
-    // never forced in. The pool is recorded so learning can see qualifying work the ceiling held back.
+    // never forced in. The pool is recorded so learning can see qualifying work the ceiling held back. Where the pool
+    // knows when its next slot opens, that is the recheck: everything held for that slot, a time-sensitive
+    // lower-priority item included, competes for it in the same run (OD-02), instead of whichever wakes first.
     for (const cand of candidates) {
       if (selected.includes(cand.id) || !cand.qualifies) continue;
       const sc = comps.get(cand.id)!;
       if (sc.placementReadiness < 1) continue; // not ready: handled above
-      await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [cand.id, new Date(now.getTime() + Math.min(recheck, hoursLeft(cand) * 3600 / 2 || recheck) * 1000), { reason: capacityReason[cand.capacityPool] ?? "capacity used by higher-ranked qualifying work", pool: cand.capacityPool }]);
+      const fallback = new Date(now.getTime() + Math.min(recheck, hoursLeft(cand) * 3600 / 2 || recheck) * 1000);
+      const opens = freesAt[cand.capacityPool];
+      const next = opens && opens > now && opens < fallback ? opens : fallback;
+      await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [cand.id, next, { reason: capacityReason[cand.capacityPool] ?? "capacity used by higher-ranked qualifying work", pool: cand.capacityPool, ...(next === opens ? { slotOpensAt: opens.toISOString() } : {}) }]);
     }
     return { kind: "done" as const, result: { candidates: candidates.length, selected: selected.length, workOrders: created, declined: decision.declined.length, overrides: decision.overrides.length } };
   });
@@ -169,7 +182,8 @@ function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
   return `post:${d.accountId}:${d.channel}`;
 }
 
-async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<{ slots: number; reason?: string }> {
+/** A pool's free slots now, why there are none, and (where the ceiling is a rolling count) when the next one opens. */
+async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<{ slots: number; reason?: string; freesAt?: Date }> {
   const [kind, account, ...restParts] = pool.split(":");
   const rest = restParts.join(":");
   if (kind === "internal" || kind === "respond") return { slots: 1000 };
@@ -184,15 +198,20 @@ async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<Retur
   if (kind === "post") {
     const ceiling = numOrNull(choices, "posting.max_per_day", [`account:${account}`, `channel:${rest}`], now, env);
     if (ceiling === null) return { slots: 0, reason: `no recorded posting ceiling for ${account}` };
-    const used = Number((await one(c, `select count(*)::int n from ov.actions where account_id = $1 and kind in ('original') and created_at > $2 and state not in ('voided', 'retired', 'declined', 'skipped', 'expired')`, [account, new Date(now.getTime() - 24 * HOUR)]))!.n);
-    const wo = Number((await one(c, `select count(*)::int n from ov.work_orders where account_id = $1 and channel = $2 and state in ('queued', 'producing', 'checking', 'repairing') and created_at > $3`, [account, rest, new Date(now.getTime() - 24 * HOUR)]))!.n);
-    return { slots: Math.max(0, ceiling - used - wo) };
+    const since = new Date(now.getTime() - 24 * HOUR);
+    const counted = `from ov.actions where account_id = $1 and kind in ('original') and created_at > $2 and state not in ('voided', 'retired', 'declined', 'skipped', 'expired')`;
+    const used = Number((await one(c, `select count(*)::int n ${counted}`, [account, since]))!.n);
+    const wo = Number((await one(c, `select count(*)::int n from ov.work_orders where account_id = $1 and channel = $2 and state in ('queued', 'producing', 'checking', 'repairing') and created_at > $3`, [account, rest, since]))!.n);
+    const slots = Math.max(0, ceiling - used - wo);
+    return { slots, freesAt: slots ? undefined : await opensAt(c, `select created_at as at ${counted} order by created_at, id`, [account, since], used + wo - ceiling) };
   }
   if (kind === "outreach") {
     const ceiling = numOrNull(choices, "outreach.max_new_per_day", [`account:${account}`], now, env);
     if (ceiling === null) return { slots: 0, reason: `no recorded outreach volume for ${account}` };
-    const used = Number((await one(c, `select count(*)::int n from ov.sequences where account_id = $1 and created_at > $2`, [account, new Date(now.getTime() - 24 * HOUR)]))!.n);
-    return { slots: Math.max(0, ceiling - used) };
+    const since = new Date(now.getTime() - 24 * HOUR);
+    const used = Number((await one(c, `select count(*)::int n from ov.sequences where account_id = $1 and created_at > $2`, [account, since]))!.n);
+    const slots = Math.max(0, ceiling - used);
+    return { slots, freesAt: slots ? undefined : await opensAt(c, `select created_at as at from ov.sequences where account_id = $1 and created_at > $2 order by created_at, id`, [account, since], used - ceiling) };
   }
   if (kind === "paid") {
     // Paid proposals: the open list is sized by its operating choice (decided proposals, not a quota).
@@ -207,15 +226,77 @@ async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<Retur
     if (days === null) return { slots: 0, reason: `no recorded newsletter frequency for ${rest}` };
     const last = await one(c, `select max(created_at) at from ov.actions where account_id = $1 and kind in ('newsletter', 'return_campaign') and payload->>'segment' = $2 and state not in ('voided', 'retired', 'declined', 'skipped')`, [account, rest]);
     const ok = !last?.at || now.getTime() - new Date(last.at).getTime() >= days * 24 * HOUR;
-    return ok ? { slots: 1 } : { slots: 0, reason: `segment ${rest} had an issue within ${days} days` };
+    return ok ? { slots: 1 } : { slots: 0, reason: `segment ${rest} had an issue within ${days} days`, freesAt: new Date(new Date(last!.at).getTime() + days * 24 * HOUR) };
   }
   return { slots: 0, reason: `unknown pool ${pool}` };
 }
 
-function delayCostOf(o: OpportunityRow, now: Date): number {
-  if (!o.deadline) return 0.05;
-  const h = (new Date(o.deadline).getTime() - now.getTime()) / HOUR;
-  return h <= 24 ? 0.5 : h <= 72 ? 0.2 : 0.05;
+/**
+ * When a rolling one-day ceiling opens its next slot: the moment the (excess + 1)th oldest counted item leaves the
+ * day. Unknown (undefined) when work still in production is what fills the pool, since it has not been counted yet.
+ */
+async function opensAt(c: pg.PoolClient, ordered: string, params: unknown[], excess: number): Promise<Date | undefined> {
+  const row = await one(c, `${ordered} offset $${params.length + 1} limit 1`, [...params, Math.max(0, excess)]);
+  return row?.at ? new Date(new Date(row.at).getTime() + 24 * HOUR) : undefined;
+}
+
+/**
+ * Share of an item's value lost if it waits for the pool's next slot: the part of its remaining window that one slot
+ * gap uses up (value spread evenly over the window), at least 0.05 (every wait costs a little) and all of it when the
+ * wait would close the window. Open-ended work loses the minimum. Starting rule, labelled (DECISIONS D-026).
+ */
+export function delayCostOf(deadline: Date | string | null, now: Date, gapHours: number): number {
+  if (!deadline) return 0.05;
+  const h = (new Date(deadline).getTime() - now.getTime()) / HOUR;
+  if (h <= gapHours) return 1;
+  return Math.min(1, Math.max(0.05, gapHours / h));
+}
+
+/** Hours between one slot of a pool and the next: the account's recorded posting gap, else a day over its ceiling. */
+function slotGapHours(pool: string, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): number {
+  const [kind, account, ...rest] = pool.split(":");
+  if (kind !== "post") return 24;
+  const scopes = [`account:${account}`, `channel:${rest.join(":")}`];
+  const gap = numOrNull(choices, "posting.min_gap_minutes", scopes, now, env);
+  if (gap !== null && gap > 0) return gap / 60;
+  const ceiling = numOrNull(choices, "posting.max_per_day", scopes, now, env);
+  return ceiling !== null && ceiling > 0 ? 24 / ceiling : 24;
+}
+
+/**
+ * The override rule (OD-02) applied to committed work. Where a post pool has no free slot, a qualifying, time-sensitive
+ * lower-priority item that the strategy left out may take the slot of a post already produced but not yet sent, when
+ * the rule holds against that post: the item's evidence, relevance and closing window, and the post's low cost of
+ * waiting. The post is retired with its reason, its work order closes and its opportunity returns to selection, so it
+ * runs at the next slot that opens (it is not declined). The ceiling stays as recorded: one slot changes hands. At most
+ * one exchange per pool per run; nothing waiting for a person and nothing already dispatching is touched.
+ */
+async function displaceCommitted(c: pg.PoolClient, rec: PriorityRecord, cands: ReadonlyArray<Candidate>, comps: Map<string, ScoreComponents & { trial: boolean }>, decision: SelectionDecision, capacity: Record<string, number>, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<Array<{ lower: string; displaced: string; reason: string }>> {
+  const out: Array<{ lower: string; displaced: string; reason: string }> = [];
+  const waiting = cands.filter((x) => x.qualifies && !decision.selected.includes(x.id) && x.hoursToClose !== null && priorityClass(rec, x.products) !== "primary" && comps.get(x.id)!.placementReadiness >= 1 && x.capacityPool.startsWith("post:") && capacity[x.capacityPool] === 0);
+  const pools = [...new Set(waiting.map((x) => x.capacityPool))];
+  for (const pool of pools) {
+    const [, account, ...rest] = pool.split(":");
+    const gapHours = slotGapHours(pool, choices, now, env);
+    const committed = await all(c,
+      `select a.id, a.work_order_id, o.id as opportunity_id, o.deadline, o.score_value
+         from ov.actions a join ov.work_orders w on w.id = a.work_order_id join ov.opportunities o on o.id = w.opportunity_id
+        where a.account_id = $1 and a.channel = $2 and a.kind = 'original' and a.state in ('eligible', 'scheduled') and a.wake_at > $3 and a.created_at > $4
+        for update of a skip locked`, [account, rest.join(":"), now, new Date(now.getTime() - 24 * HOUR)]);
+    const victims = committed.map((v) => ({ ...v, delayCost: delayCostOf(v.deadline, now, gapHours) })).sort((a, b) => a.delayCost - b.delayCost || Number(a.score_value ?? 0) - Number(b.score_value ?? 0) || String(a.id).localeCompare(String(b.id)));
+    for (const l of waiting.filter((x) => x.capacityPool === pool).sort((a, b) => (a.hoursToClose ?? 0) - (b.hoursToClose ?? 0))) {
+      const v = victims.find((x) => lowerMayGoFirst(rec, l, x));
+      if (!v) continue;
+      const reason = `evidence ${l.evidence}, relevance ${l.relevance}, closes in ${Math.round(l.hoursToClose ?? 0)}h; the committed post loses ${v.delayCost.toFixed(2)} by running at the next slot`;
+      const r = await c.query(`update ov.actions set state = 'retired', state_reason = $2 where id = $1 and state in ('eligible', 'scheduled')`, [v.id, `gave its slot to time-sensitive work; runs at the next slot (${reason})`.slice(0, 500)]);
+      if (!r.rowCount) continue;
+      await c.query(`update ov.work_orders set state = 'retired', meta = meta || $2, updated_at = $3 where id = $1`, [v.work_order_id, { retired: "gave its slot to time-sensitive work; its opportunity runs at the next slot" }, now]);
+      await c.query(`update ov.opportunities set state = 'scored', next_check_at = $2, decision = $3, updated_at = $2 where id = $1`, [v.opportunity_id, now, { reason: "runs later: a time-sensitive opportunity went first", displacedBy: l.id, pool }]);
+      out.push({ lower: l.id, displaced: v.opportunity_id, reason });
+      break;
+    }
+  }
+  return out;
 }
 
 async function components(c: pg.PoolClient, o: OpportunityRow & { components: Record<string, number>; finding_ids: string[] }, drafts: WorkOrderDraft[], fctx: FamilyContext, now: Date, minSample: number | null, visitsAvailable: boolean): Promise<ScoreComponents & { trial: boolean }> {
@@ -255,12 +336,20 @@ async function components(c: pg.PoolClient, o: OpportunityRow & { components: Re
   };
 }
 
-function limitTrials(selected: string[], cands: Candidate[], comps: Map<string, { trial: boolean }>, share: number | null): string[] {
+/**
+ * Where proven options exist in a pool, trials take at most the recorded exploration share of what was selected.
+ * The trials kept are the ones that cannot wait: the soonest-closing window first, then the strategy's own order.
+ * One held back is rechecked at the next cycle while its window is open. A proven item that a held-back trial had
+ * displaced (the time-sensitive override) takes its slot back, so the share never leaves a slot empty.
+ */
+export function limitTrials(decision: Pick<SelectionDecision, "selected" | "overrides">, cands: ReadonlyArray<Candidate>, comps: Map<string, { trial: boolean }>, share: number | null): string[] {
+  const byId = new Map(cands.map((c) => [c.id, c]));
   const byPool = new Map<string, string[]>();
-  for (const id of selected) {
-    const p = cands.find((c) => c.id === id)!.capacityPool;
+  for (const id of decision.selected) {
+    const p = byId.get(id)!.capacityPool;
     byPool.set(p, [...(byPool.get(p) ?? []), id]);
   }
+  const closes = (id: string) => byId.get(id)!.hoursToClose ?? Number.POSITIVE_INFINITY;
   const out: string[] = [];
   for (const [, ids] of byPool) {
     const proven = ids.filter((id) => !comps.get(id)!.trial);
@@ -270,7 +359,11 @@ function limitTrials(selected: string[], cands: Candidate[], comps: Map<string, 
       continue;
     }
     const maxTrials = Math.max(1, Math.floor(share * ids.length));
-    out.push(...proven, ...trials.slice(0, maxTrials));
+    const kept = [...trials].sort((a, b) => closes(a) - closes(b)).slice(0, maxTrials); // stable: ties keep strategy order
+    out.push(...proven, ...trials.filter((id) => kept.includes(id)));
+    for (const o of decision.overrides) {
+      if (trials.includes(o.lower) && !kept.includes(o.lower) && comps.get(o.displacedPrimary)?.trial === false && !out.includes(o.displacedPrimary)) out.push(o.displacedPrimary);
+    }
   }
   return out;
 }

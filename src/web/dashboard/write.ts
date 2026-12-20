@@ -18,6 +18,7 @@ import { Forbidden, requireOwner, requireRole, requireSession, requireStepUp, we
 import { InvalidFactInput, recordFact } from "../../engine/pipeline/facts";
 import { CHOICE_KEYS } from "../../core/operating-choices";
 import { writeChoiceVersion } from "../../engine/choices";
+import { parseListText, staffList, validateStaffList } from "../../core/staff-lists";
 
 export class InvalidInput extends Error {
   readonly status = 400;
@@ -434,6 +435,39 @@ export async function revokeGrant(db: Db, s0: WebSession | null, accountId: unkn
     if (acct?.identity === "chris_personal") requireOwner(s);
     await c.query(`update ov.grants set revoked_at = $2 where account_id = $1 and revoked_at is null`, [id, now]);
     await audit(c, s, "grant.revoke", id, {});
+  });
+}
+
+/** Replay one dead job: it is queued now with its attempts counted afresh, and runs every check it always runs. */
+export async function replayJob(db: Db, s0: WebSession | null, jobId: unknown, now: Date) {
+  const s = requireRole(requireSession(s0), ["operator"]);
+  const id = parse(z.string().uuid(), jobId);
+  return webTx(db, s, async (c) => {
+    const r = await one(c, `update ov.jobs set state = 'queued' where id = $1 and state = 'dead' returning class, last_error`, [id]);
+    if (!r) throw new InvalidInput("that job is not in the dead-letter list");
+    await audit(c, s, "job.replay", id, { jobClass: r.class, lastError: r.last_error, at: now.toISOString() });
+    return { jobClass: r.class as string };
+  });
+}
+
+/**
+ * Replace one staff list (task 19). Instruction editors and the owner; the change is attributed, takes effect at the
+ * next pulse (the database queues the source sync) and is audited with what was added and removed.
+ */
+export async function setStaffList(db: Db, s0: WebSession | null, key: unknown, text: unknown) {
+  const s = requireRole(requireSession(s0), ["instruction_editor"]);
+  const def = staffList(parse(z.string(), key));
+  if (!def) throw new InvalidInput("unknown list");
+  const items = parseListText(parse(z.string().max(200_000), text));
+  const errors = validateStaffList(def, items);
+  if (errors.length) throw new InvalidInput(errors.slice(0, 5).join(" "));
+  return webTx(db, s, async (c) => {
+    const prev = await one(c, `select items from ov.staff_lists where key = $1`, [def.key]);
+    const before: string[] = Array.isArray(prev?.items) ? prev!.items.map(String) : [];
+    if (JSON.stringify(before) === JSON.stringify(items)) return { title: def.title, count: items.length, changed: false };
+    await c.query(`insert into ov.staff_lists (key, items) values ($1, $2) on conflict (key) do update set items = excluded.items`, [def.key, JSON.stringify(items)]);
+    await audit(c, s, "staff_list.set", def.key, { added: items.filter((i) => !before.includes(i)).slice(0, 50), removed: before.filter((i) => !items.includes(i)).slice(0, 50), count: items.length });
+    return { title: def.title, count: items.length, changed: true };
   });
 }
 

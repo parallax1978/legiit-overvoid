@@ -22,8 +22,9 @@ function inWindows(h: number, windows: Array<[number, number]>): boolean {
   return windows.some(([a, b]) => (a <= b ? h >= a && h < b : h >= a || h < b));
 }
 
-export async function nextSendTime(c: pg.PoolClient, i: { accountId: string | null; channel: string; kind: string; choices: ChoiceReader; now: Date; env: "production" | "other"; random: () => number }): Promise<Date> {
+export async function nextSendTime(c: pg.PoolClient, i: { accountId: string | null; channel: string; kind: string; choices: ChoiceReader; now: Date; env: "production" | "other"; random: () => number; deadline?: Date | null }): Promise<Date> {
   let t = i.now.getTime();
+  let ordered = false;
   const scopes = i.accountId ? [`account:${i.accountId}`, `channel:${i.channel}`, "global"] : [`channel:${i.channel}`, "global"];
   const gap = rawChoice(i.choices, "posting.min_gap_minutes", scopes, i.now);
   if (i.accountId && typeof gap === "number" && i.kind === "original") {
@@ -32,6 +33,7 @@ export async function nextSendTime(c: pg.PoolClient, i: { accountId: string | nu
     await c.query(`select pg_advisory_xact_lock(hashtext($1))`, [`send-time:${i.accountId}`]);
     const last = await one(c, `select max(coalesce(submitted_at, wake_at)) at from ov.actions where account_id = $1 and kind = 'original' and state not in ('voided', 'retired', 'declined', 'skipped', 'expired')`, [i.accountId]);
     if (last?.at) t = Math.max(t, new Date(last.at).getTime() + gap * 60_000);
+    ordered = true;
   }
   const active = rawChoice(i.choices, "timing.active_hours_utc", scopes, i.now) as Array<[number, number]> | null | undefined;
   const quiet = rawChoice(i.choices, "timing.quiet_hours_utc", scopes, i.now) as Array<[number, number]> | null | undefined;
@@ -41,6 +43,22 @@ export async function nextSendTime(c: pg.PoolClient, i: { accountId: string | nu
     const okQuiet = !quiet || !quiet.length || !inWindows(h, quiet);
     if (okActive && okQuiet) break;
     t = Math.floor(t / HOUR) * HOUR + HOUR; // next whole hour
+  }
+  // Earliest deadline first: where the next free time falls after this work's window closes, it takes the earliest
+  // scheduled post on the account that can still go at that later time inside its own window, and that post moves to
+  // the later time. The times themselves are unchanged, so the recorded gap and active hours still hold; nothing is
+  // moved past its own window, and a post with no window keeps no claim to an earlier slot over one that has a window.
+  if (ordered && i.accountId && i.deadline && t >= i.deadline.getTime()) {
+    const later = new Date(t);
+    const swap = await one(c,
+      `select a.id, a.wake_at from ov.actions a join ov.work_orders w on w.id = a.work_order_id left join ov.opportunities o on o.id = w.opportunity_id
+        where a.account_id = $1 and a.kind = 'original' and a.state in ('eligible', 'scheduled') and a.wake_at > $2 and a.wake_at < $3
+          and (o.deadline is null or o.deadline > $4) and (w.meta->>'closesAt' is null or (w.meta->>'closesAt')::timestamptz > $4)
+        order by a.wake_at, a.id limit 1 for update of a skip locked`, [i.accountId, i.now, i.deadline, later]);
+    if (swap) {
+      const r = await c.query(`update ov.actions set wake_at = $2, state_reason = $3 where id = $1 and state in ('eligible', 'scheduled')`, [swap.id, later, `moved to ${later.toISOString()} so work whose window closes at ${i.deadline.toISOString()} goes inside it; this post's own window allows the later time`]);
+      if (r.rowCount) return new Date(swap.wake_at);
+    }
   }
   return new Date(t);
 }

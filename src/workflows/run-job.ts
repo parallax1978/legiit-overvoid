@@ -14,6 +14,6 @@ export async function runJobWorkflow(jobId: string, leaseNo: number) {
 async function runJobStep(jobId: string, leaseNo: number) {
   "use step";
   const deps = await runtime();
-  return await runJob(deps, coreHandlers, jobId, leaseNo);
+  return await runJob(deps, coreHandlers, jobId, leaseNo, "durable");
 }
 runJobStep.maxRetries = 0;

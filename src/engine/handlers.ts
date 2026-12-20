@@ -20,10 +20,12 @@ import { contactsImportHandler, contactsSyncHandler } from "./pipeline/contacts-
 import { mediaRenderHandler } from "../media/pipeline";
 import { connectionWatch } from "../connections/watch";
 import { factVerifyHandler } from "./pipeline/facts";
+import { schedulerTuneHandler } from "./pipeline/scheduler-tune";
 
 /** Job class → handler. Every job class the engine or a schedule creates has exactly one handler here. */
 export const coreHandlers: Record<string, Handler> = {
   dispatch: dispatchHandler,
+  scheduler_tune: schedulerTuneHandler,
   reconcile: reconcileHandler,
   discover: discoverHandler,
   select: selectHandler,

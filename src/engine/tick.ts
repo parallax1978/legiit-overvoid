@@ -73,9 +73,35 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" = "pulse"): Pro
     } else if (mon) {
       await c.query(`select ov.close_incident('monitor_missing', 'global', $1)`, [now]);
     }
-    return claim(c, now, batch, lease);
+    const jobs = await claim(c, now, batch, lease);
+    // The pulse log the weekly tuning reads (gaps between pulses, pulses that found nothing due). A paused pulse is not
+    // logged: a deliberate pause must not read as idle pulses.
+    await c.query(`insert into ov.pulse_log (at, via, claimed) values ($1, $2, $3)`, [now, via, jobs.length]);
+    return jobs;
   });
   res.claimed = claimed.length;
   for (const j of claimed) await deps.executor.start(j.id, j.lease_no);
   return res;
+}
+
+/**
+ * Whether a call from the host's scheduler is a pulse. The deploy command may register the host's scheduler at the
+ * host's minimum interval and record that as the setting `scheduler.registered_pulse_seconds`, so a tuned interval
+ * takes effect without a redeploy: a call that comes sooner than the recorded interval (less half a registered
+ * period, for the host's jitter) does nothing. With no such setting, or a registration no faster than the recorded
+ * interval, every call is a pulse.
+ */
+export async function pulseDue(deps: Deps): Promise<{ due: true } | { due: false; nextInSeconds: number }> {
+  const now = deps.clock.now();
+  return deps.db.tx("ov_app", async (c) => {
+    const reg = await one(c, `select value from ov.settings where key = 'scheduler.registered_pulse_seconds'`);
+    const registered = reg ? Number(reg.value) : NaN;
+    if (!Number.isFinite(registered) || registered <= 0) return { due: true as const };
+    const interval = numOrNull(await loadChoices(c), "scheduler.pulse_interval_seconds", [], now, envClass(deps));
+    if (interval === null || registered >= interval) return { due: true as const };
+    const last = await one(c, `select max(at) as at from ov.pulse_log where via = 'pulse'`);
+    if (!last?.at) return { due: true as const };
+    const elapsed = (now.getTime() - new Date(last.at).getTime()) / 1000;
+    return elapsed >= interval - registered / 2 ? { due: true as const } : { due: false as const, nextInSeconds: Math.ceil(interval - elapsed) };
+  });
 }

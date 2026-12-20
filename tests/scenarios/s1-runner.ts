@@ -11,6 +11,7 @@ import { createWorld, generateWorld, type World } from "@overvoid/sim-world";
 import { judge, seal, type Verdict } from "@overvoid/sim-judge";
 import { harness, fixtureAccount, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
+import { MemoryMediaStore } from "../../src/media/store";
 import { createModelDouble, type ModelDoubleOptions } from "../../packages/emulators/src/model-double";
 import { writeChoiceVersion } from "../../src/engine/choices";
 import { revokeGrant } from "../../src/engine/grants";
@@ -73,6 +74,8 @@ export async function runScenario1(o: S1Options): Promise<S1Result> {
     adapters: o.wrapAdapters ? o.wrapAdapters(world.adapters) : world.adapters, handlers: coreHandlers, model: createModelDouble(o.model), certify: true, env: "simulation", seed: o.seed,
     start: setupAt.toISOString(), fetch: world.fetch, strategies: o.strategies, host: SIM_HOST,
     credential: async (id) => (id.startsWith("alert:") ? world.alertUrl : "sim-token"),
+    // A configured media store, as a deployment has: rendered images (a new thumbnail) get a public URL.
+    media: { store: new MemoryMediaStore(), ffmpeg: null },
   });
 
   // One-time setup by the owner: grants per account, destinations, sources, the alert destination, and the small

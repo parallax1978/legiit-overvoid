@@ -92,6 +92,13 @@ interface ChildState {
   notSitemap?: string;
 }
 
+/**
+ * Sections whose full listing is Legiit's category directory. Every read of one (not a 304) reports each listed URL as
+ * a `listing` item, with whether the reading was complete, so the directory's category facts follow the sitemap
+ * (src/legiit/categories.ts). Listing items open no findings and do not count toward maxItems.
+ */
+const DIRECTORY_SECTIONS = new Set(["categories", "sub_categories"]);
+
 async function readSitemap(ctx: ProviderContext, input: { cursor: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult<DiscoveryItem>> {
   const op = "legiit.sitemap.read";
   const p = input.params;
@@ -122,6 +129,7 @@ async function readSitemap(ctx: ProviderContext, input: { cursor: Record<string,
   else throw toError(op, { class: "content_defect", message: `${indexUrl} is not a sitemap (${parsed.issues.join("; ")})` });
 
   const items: DiscoveryItem[] = [];
+  const listings: DiscoveryItem[] = [];
   const nextChildren: Record<string, ChildState> = {};
   const errors: Array<{ url: string; failure: string }> = [];
   let pending = 0;
@@ -163,6 +171,10 @@ async function readSitemap(ctx: ProviderContext, input: { cursor: Record<string,
     const reliable = entries.some((e) => e.lastmod) && !lastmodIsGenerationStamp(entries);
     const etag = r.headers.get("etag");
     const lastModified = r.headers.get("last-modified");
+    if (DIRECTORY_SECTIONS.has(section)) {
+      const complete = !r.truncated && sm.entries.length <= LIMITS.sitemapUrls.value;
+      for (const e of entries) listings.push({ externalId: `listed:${e.loc}`, observedAt, url: e.loc, text: new URL(e.loc).pathname, kind: "listing", author: null, meta: { sitemap: childUrl, section, change: "listed", complete } });
+    }
     if (!prev) {
       // First sight: a baseline. Everything already listed is the starting state, not news.
       const urls = new FingerprintSet();
@@ -206,7 +218,7 @@ async function readSitemap(ctx: ProviderContext, input: { cursor: Record<string,
   }
   if (errors.length && errors.length === children.length) throw toError(op, { class: "transient", message: `no child sitemap could be read: ${errors.map((e) => e.failure).join("; ").slice(0, 300)}` });
   return {
-    items,
+    items: [...items, ...listings],
     cursor: { children: nextChildren, readAt: observedAt, pending, issues, errors, excludePathPrefixes: exclude },
     usage: { reads: crawler.requests },
   };

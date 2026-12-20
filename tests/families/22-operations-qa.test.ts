@@ -14,7 +14,7 @@
  * Seller rule: a recruitment angle stops at intake; the look-alike buyer angle is launched.
  */
 import { describe, expect, it } from "vitest";
-import { expectRecruitmentStopped, familyWorld, type FamilyWorld } from "./kit";
+import { familyWorld, launchPaid, type FamilyWorld } from "./kit";
 import * as write from "../../src/web/dashboard/write";
 import { periodSummary, summaryText } from "../../src/engine/pipeline/reports";
 import { recordAwareness } from "../../src/measurement/awareness";
@@ -23,35 +23,6 @@ import { loadChoices, writeChoiceVersion } from "../../src/engine/choices";
 import type { DiscoveryItem } from "../../src/providers/types";
 
 const SEO = "https://legiit.com/categories/seo";
-
-async function launchPaid(w: FamilyWorld) {
-  await w.account("gads-legiit", "google_ads", ["googleads.campaigns.create", "googleads.campaigns.pause", "googleads.reporting.read"]);
-  await w.h.su(`update ov.accounts set meta = '{"currency":"USD","googleAds":{"loginCustomerId":"1234567890"}}' where id = 'gads-legiit'`);
-  await w.choice("learning.min_sample", "account:gads-legiit", 100);
-  await w.choice("measurement.evaluate_after_hours", "account:gads-legiit", 12);
-  await w.destination({ url: SEO, product: "marketplace" });
-  const angle = (summary: string, keywords: string[]) => ({ kind: "proven_angle", summary, products: ["marketplace"], meta: { destination: SEO, keywords, country: "US", organicChannel: "x", value: 14, actionId: `organic-${keywords[0]}` } });
-  const r = await w.ingest("13-paid", [
-    angle("Proven on x: LOOKALIKE-TWENTYTWO hire an SEO freelancer who audits your agency's client sites", ["hire seo freelancer"]),
-    angle("Proven on x: RECRUIT-TWENTYTWO start selling your SEO services on Legiit and find freelance work", ["sell seo services"]),
-  ]);
-  expect(r.retired).toBe(1);
-  await expectRecruitmentStopped(w, "RECRUIT-TWENTYTWO");
-  for (let i = 0; i < 12 && !(await w.q(`select id from ov.paid_proposals`)).length; i++) await w.run(1);
-  const s = await w.session("purchase_approver", true);
-  for (const p of await w.q(`select id from ov.paid_proposals where 'amount' = any(needs)`)) await write.setPaidValues(w.h.t.db, s, p.id, { amountMinor: 50_000 }, w.h.clock.now());
-  for (let i = 0; i < 12 && (await w.q(`select id from ov.jobs where class = 'paid_version' and state <> 'succeeded'`)).length; i++) await w.run(1);
-  for (let i = 0; i < 6 && !(await w.waiting("google_ads")).length; i++) await w.run(1);
-  const held = await w.waiting("google_ads");
-  expect(held).toHaveLength(1);
-  expect(held[0]!.requirements).toEqual(["purchase"]);
-  await w.decide([held[0]!.id], "approve", "purchase_approver");
-  for (let i = 0; i < 6 && !(await w.q(`select id from ov.managed_campaigns`)).length; i++) await w.run(1);
-  const mc = (await w.q(`select m.*, a.work_order_id from ov.managed_campaigns m join ov.actions a on a.id = m.launch_action_id`))[0];
-  expect(mc).toMatchObject({ platform: "google_ads", state: "active" });
-  expect(w.writes.filter((x) => x.op === "googleads.campaigns.create")).toHaveLength(1);
-  return mc as { id: string; external_campaign_id: string; launch_action_id: string; work_order_id: string };
-}
 
 /** One analytics session as the read reports it. */
 function session(id: string, landingUrl: string, meta: Record<string, unknown>, at: Date): DiscoveryItem {

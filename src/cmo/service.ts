@@ -69,7 +69,11 @@ const tx = <T>(db: Db, s: WebSession, fn: (c: pg.PoolClient) => Promise<T>) => w
 /** Where things stand: operating stages, the pulse, pauses, review switches, open incidents, decisions waiting. */
 export async function overview(db: Db, s: WebSession, now: Date) {
   return tx(db, s, async (c) => {
-    const [st, stages, waiting, exceptions] = await Promise.all([read.status(c, now), read.stages(c), read.decisionsWaiting(c, s), read.exceptions(c)]);
+    // One client runs one query at a time, so the reads go in sequence.
+    const st = await read.status(c, now);
+    const stages = await read.stages(c);
+    const waiting = await read.decisionsWaiting(c, s);
+    const exceptions = await read.exceptions(c);
     return plain({
       stages,
       status: st,

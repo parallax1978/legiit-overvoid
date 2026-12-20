@@ -42,6 +42,11 @@ beforeEach(() => {
 });
 
 const read = (operation: string, params: Record<string, unknown>, cursor: Record<string, unknown> = {}) => legiitAdapter.read!(ctx, { operation, accountId: null, externalAccountId: null, cursor, params }) as Promise<ReadResult<DiscoveryItem>>;
+/** A sitemap read without its directory listing items (tested on their own below). */
+const changes = async (params: Record<string, unknown>, cursor: Record<string, unknown> = {}) => {
+  const r = await read("legiit.sitemap.read", params, cursor);
+  return { ...r, items: r.items.filter((i) => i.kind !== "listing") };
+};
 
 describe("Legiit adapter: operation declarations", () => {
   it("tags every operation fully and maps the host key", () => {
@@ -72,7 +77,7 @@ describe("Legiit adapter: operation declarations", () => {
 
 describe("legiit.sitemap.read", () => {
   it("takes a baseline on first sight, then reports only new URLs, with public legiit.com URLs and a bounded cursor", async () => {
-    const first = await read("legiit.sitemap.read", { maxItems: 50 });
+    const first = await changes({ maxItems: 50 });
     expect(first.items).toEqual([]);
     const children = first.cursor.children as Record<string, any>;
     expect(Object.keys(children).sort()).toEqual([`${L}/blogs.xml`, `${L}/categories.xml`, `${L}/services.xml`, `${L}/sub_categories.xml`]);
@@ -88,7 +93,7 @@ describe("legiit.sitemap.read", () => {
     site.addService({ user: "sellerfour", slug: "schema-markup", title: "Schema markup", category: "seo", subcategory: null });
     site.categories.get("seo")!.subcategories.push({ slug: "keyword-research", name: "Keyword Research" });
     router.ledger.length = 0;
-    const second = await read("legiit.sitemap.read", { maxItems: 50 }, first.cursor);
+    const second = await changes({ maxItems: 50 }, first.cursor);
     expect(second.items.map((i) => i.url).sort()).toEqual([`${L}/categories/seo/keyword-research`, `${L}/sellerfour/schema-markup`]);
     const svc = second.items.find((i) => i.url.endsWith("schema-markup"))!;
     expect(svc).toMatchObject({ externalId: `${L}/sellerfour/schema-markup`, kind: "page", text: "/sellerfour/schema-markup" });
@@ -97,17 +102,17 @@ describe("legiit.sitemap.read", () => {
     expect(router.ledger.some((e) => e.path === "/blogs.xml")).toBe(false);
     expect(second.usage.reads).toBe(router.ledger.length);
 
-    const third = await read("legiit.sitemap.read", { maxItems: 50 }, second.cursor);
+    const third = await changes({ maxItems: 50 }, second.cursor);
     expect(third.items).toEqual([]);
   });
 
   it("honours maxItems: the remainder is reported by the next call", async () => {
-    const base = await read("legiit.sitemap.read", {});
+    const base = await changes({});
     for (let i = 0; i < 3; i++) site.addService({ user: `newseller${i}`, slug: `offer-${i}`, title: `Offer ${i}`, category: "writing", subcategory: null });
-    const a = await read("legiit.sitemap.read", { maxItems: 2 }, base.cursor);
+    const a = await changes({ maxItems: 2 }, base.cursor);
     expect(a.items).toHaveLength(2);
     expect(a.cursor.pending).toBe(1);
-    const b = await read("legiit.sitemap.read", { maxItems: 2 }, a.cursor);
+    const b = await changes({ maxItems: 2 }, a.cursor);
     expect(b.items.map((i) => i.url)).toEqual([`${L}/newseller2/offer-2`]);
   });
 
@@ -115,13 +120,22 @@ describe("legiit.sitemap.read", () => {
     site.lastmods.set(`${L}/categories/seo`, "2026-10-01T09:00:00+00:00");
     site.lastmods.set(`${L}/categories/writing`, "2026-11-15T09:00:00+00:00");
     site.lastmods.set(`${L}/categories/voice-over`, "2026-12-01T09:00:00+00:00");
-    const base = await read("legiit.sitemap.read", { excludePathPrefixes: ["/excludedbrand"] });
+    const base = await changes({ excludePathPrefixes: ["/excludedbrand"] });
     expect((base.cursor.children as any)[`${L}/categories.xml`].lastmodReliable).toBe(true);
     site.lastmods.set(`${L}/categories/writing`, "2026-12-19T08:00:00+00:00");
     site.addService({ user: "excludedbrand", slug: "anything", title: "x", category: "seo", subcategory: null });
-    const next = await read("legiit.sitemap.read", { excludePathPrefixes: ["/excludedbrand"] }, base.cursor);
+    const next = await changes({ excludePathPrefixes: ["/excludedbrand"] }, base.cursor);
     expect(next.items.map((i) => [i.url, i.meta?.change])).toEqual([[`${L}/categories/writing`, "lastmod_changed"]]);
     expect(next.items[0]!.externalId).toBe(`${L}/categories/writing@2026-12-19T08:00:00+00:00`);
+  });
+
+  it("lists every category and subcategory page on each reading of those sitemaps, outside maxItems", async () => {
+    const r = await read("legiit.sitemap.read", { maxItems: 1 });
+    const listed = r.items.filter((i) => i.kind === "listing");
+    expect(listed.map((i) => i.url).sort()).toEqual([`${L}/categories/seo`, `${L}/categories/seo/backlinks`, `${L}/categories/seo/seo-audits`, `${L}/categories/voice-over`, `${L}/categories/writing`, `${L}/categories/writing/blog-posts`]);
+    expect(listed.find((i) => i.url === `${L}/categories/seo`)).toMatchObject({ externalId: `listed:${L}/categories/seo`, text: "/categories/seo", meta: { sitemap: `${L}/categories.xml`, section: "categories", change: "listed", complete: true } });
+    expect(listed.find((i) => i.url.endsWith("/backlinks"))!.meta).toMatchObject({ sitemap: `${L}/sub_categories.xml`, section: "sub_categories" });
+    expect(r.items.some((i) => i.kind !== "listing")).toBe(false); // the first reading is a baseline
   });
 
   it("honours robots.txt: a disallowed sitemap is not fetched", async () => {

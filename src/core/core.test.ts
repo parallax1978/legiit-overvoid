@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { INITIAL_PRIORITIES, select, lowerMayGoFirst, type Candidate } from "./priority";
 import { funnel, breakdown, classifyVisitor, destinationGroup, decisionsHeldBack, learnable, type SessionRecord } from "./measurement";
-import { validateChoice, requireChoice, deriveSchedulerInterval, NoOperatingChoice, type OperatingChoice } from "./operating-choices";
+import { validateChoice, requireChoice, deriveSchedulerInterval, tuneSchedulerInterval, monitorThresholds, percentile, NoOperatingChoice, type OperatingChoice } from "./operating-choices";
 import { score, INITIAL_SCORING } from "./scoring";
 import { importImpact, isSafeReduction, enforcedCap } from "./money";
 import { evaluatePolicy, type DispatchFacts } from "./policy/engine";
@@ -120,6 +120,29 @@ describe("operating choices (OD-20 to OD-22)", () => {
     const r = deriveSchedulerInterval({ hostMinIntervalSeconds: 86400, hostSource: src, jobNeeds: [{ jobClass: "dispatch", maxPickupLatencySeconds: 300, why: "w" }] });
     expect(r.seconds).toBe(86400);
     expect(r.shortfall).toMatch(/exceeds/);
+  });
+  it("tunes the interval from observed pickup, missed windows and empty pulses, never below the host minimum", () => {
+    const obs = { p95PickupLatencySeconds: 290, tightestNeedSeconds: 300, missedForLateness: 0, emptyRunShare: 0.5, hostMinIntervalSeconds: 60, lengthenWhenEmptyShareAbove: 0.9 };
+    expect(tuneSchedulerInterval(300, obs).seconds).toBe(300);
+    // Late pickups or a missed window shorten it.
+    expect(tuneSchedulerInterval(300, { ...obs, p95PickupLatencySeconds: 340 })).toMatchObject({ seconds: 150, reason: expect.stringMatching(/p95 pickup 340s against a need of 300s/) });
+    expect(tuneSchedulerInterval(300, { ...obs, missedForLateness: 1 }).seconds).toBe(150);
+    const floor = tuneSchedulerInterval(90, { ...obs, missedForLateness: 2 });
+    expect(floor.seconds).toBe(60);
+    expect(tuneSchedulerInterval(60, { ...obs, missedForLateness: 2 }).reason).toMatch(/already at the host minimum of 60s/);
+    // Mostly empty pulses lengthen it, only while twice the pickup still meets the need.
+    expect(tuneSchedulerInterval(150, { ...obs, p95PickupLatencySeconds: 140, emptyRunShare: 0.95 }).seconds).toBe(300);
+    expect(tuneSchedulerInterval(150, { ...obs, p95PickupLatencySeconds: 160, emptyRunShare: 0.95 }).seconds).toBe(150);
+    expect(tuneSchedulerInterval(150, { ...obs, p95PickupLatencySeconds: 140, emptyRunShare: 0.9 }).seconds).toBe(150);
+  });
+  it("sets monitor thresholds from measured lateness and recovery time", () => {
+    expect(monitorThresholds(300, { p99LatenessSeconds: 45, p99RecoverySeconds: null })).toEqual({ lateAfterSeconds: 645, incidentAfterSeconds: 1245 });
+    expect(monitorThresholds(300, { p99LatenessSeconds: 45.2, p99RecoverySeconds: 20.5 })).toEqual({ lateAfterSeconds: 646, incidentAfterSeconds: 667 });
+    expect(monitorThresholds(3600, { p99LatenessSeconds: -3, p99RecoverySeconds: null })).toEqual({ lateAfterSeconds: 7200, incidentAfterSeconds: 14400 });
+    expect(percentile([], 0.95)).toBeNull();
+    expect(percentile([5, 1, 3, 2, 4], 0.5)).toBe(3);
+    expect(percentile(Array.from({ length: 100 }, (_, i) => i + 1), 0.95)).toBe(95);
+    expect(percentile([7], 0.99)).toBe(7);
   });
 });
 

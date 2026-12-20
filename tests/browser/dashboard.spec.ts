@@ -198,3 +198,43 @@ test("the owner records an operating value only with its basis; staff cannot", a
   await signIn(page, "reviewer");
   await expect(page.locator("#learning").getByRole("button", { name: "Record this version" })).toHaveCount(0);
 });
+
+test("the dead-letter list: everyone sees it, only an operator replays a job", async ({ page }) => {
+  await signIn(page, "viewer");
+  const dl = page.locator("#dead-letter");
+  await dl.locator("summary").click();
+  await expect(dl).toContainText("produce");
+  await expect(dl).toContainText("model call timed out");
+  await expect(dl.getByRole("button", { name: "Replay" })).toHaveCount(0);
+  await signIn(page, "operator");
+  await page.locator("#dead-letter summary").click();
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  await page.locator("#dead-letter").getByRole("button", { name: "Replay" }).click();
+  await expect(page.getByRole("status")).toContainText("Replayed: the produce job");
+  await expect(page.locator("#dead-letter")).toHaveCount(0);
+  expect((await app.t.su.query(`select state, replays from ov.jobs where key = 'produce:browser-dead'`)).rows[0]).toEqual({ state: "queued", replays: 1 });
+});
+
+test("staff lists: everyone sees them; an instruction editor saves one and discovery reads it", async ({ page }) => {
+  await signIn(page, "viewer");
+  const seen = page.locator("#instructions details", { has: page.locator("summary", { hasText: "Watched pages" }) });
+  await seen.locator("summary").click();
+  await expect(seen.getByText("None yet.")).toBeVisible();
+  await expect(page.locator("#instructions").getByRole("button", { name: "Save watched pages" })).toHaveCount(0);
+  await signIn(page, "owner");
+  const watched = page.locator("#instructions details", { has: page.locator("summary", { hasText: "Watched pages" }) });
+  await watched.locator("summary").click();
+  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  await watched.getByLabel("Watched pages").fill("https://example.org/resources\nnot a page");
+  await watched.getByRole("button", { name: "Save watched pages" }).click();
+  await expect(page.locator('p.error[role="alert"]')).toContainText("Line 2 is not a web address");
+  const again = page.locator("#instructions details", { has: page.locator("summary", { hasText: "Watched pages" }) });
+  if (!(await again.getAttribute("open"))) await again.locator("summary").click();
+  await again.getByLabel("Watched pages").fill("https://example.org/resources\nhttps://example.net/best-seo-tools");
+  await again.getByRole("button", { name: "Save watched pages" }).click();
+  await expect(page.getByRole("status")).toContainText("Watched pages saved (2)");
+  await expect(page.locator("#instructions summary", { hasText: "Watched pages" })).toContainText("2 items");
+  expect((await app.t.su.query(`select items from ov.staff_lists where key = 'watched_pages'`)).rows[0].items).toEqual(["https://example.org/resources", "https://example.net/best-seo-tools"]);
+});

@@ -11,6 +11,7 @@ import { loadChoices, numOrNull } from "../choices";
 import { enqueue } from "../jobs";
 import { outreachReadings } from "./outreach-results";
 import { recordAwareness } from "../../measurement/awareness";
+import { reportedAt } from "../../measurement/reported-at";
 
 const HOUR = 3600_000;
 
@@ -43,7 +44,10 @@ export const measureHandler: Handler = async (ctx) => {
       await ctx.tx("ov_reconciler", async (c) => {
         for (const m of res.items) {
           if (m.externalId !== a.external_id) continue;
-          await c.query(`insert into ov.action_metrics (action_id, metric, observed_at, age_hours, value, source, evidence_class) values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`, [a.id, m.metric, now, ageHours, m.value, a.operation, a.evidence_class]);
+          // Stored at the provider's report time: a replayed report changes nothing, and a late report of an earlier
+          // moment never reads as the latest.
+          const at = reportedAt(m.observedAt, now);
+          await c.query(`insert into ov.action_metrics (action_id, metric, observed_at, age_hours, value, source, evidence_class) values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`, [a.id, m.metric, at, Math.max(0, (at.getTime() - verifiedAt.getTime()) / HOUR), m.value, a.operation, a.evidence_class]);
           if (m.value === null) unknown++;
           else read++;
         }

@@ -9,6 +9,7 @@ import { hasAuthority, rolesWithAuthority } from "../../core/policy/approvals";
 import type { RequirementKind, Role } from "../../core/types";
 import { exclusionLine, parseExclusions } from "../../core/policy/exclusions";
 import { audienceLine } from "../../core/email-audience";
+import { STAFF_LISTS } from "../../core/staff-lists";
 import { periodSummary, humanTouch } from "../../engine/pipeline/reports";
 import type { WebSession } from "../session";
 import type { SitePreview } from "../../site/preview";
@@ -233,6 +234,15 @@ export async function instructions(c: pg.PoolClient) {
   };
 }
 
+/** Staff lists that steer discovery, each with who last changed it (task 19). */
+export async function staffLists(c: pg.PoolClient) {
+  const rows = await all(c, `select l.key, l.items, l.updated_at, u.display_name as by from ov.staff_lists l left join ov.users u on u.id = l.updated_by`);
+  return STAFF_LISTS.map((d) => {
+    const r = rows.find((x) => x.key === d.key);
+    return { key: d.key, title: d.title, help: d.help, kind: d.kind, maxItems: d.maxItems, items: Array.isArray(r?.items) ? (r!.items as unknown[]).map(String) : [], at: r ? new Date(r.updated_at).toISOString() : null, by: (r?.by as string | null) ?? null };
+  });
+}
+
 /**
  * The facts ledger: every fact with what it says (a claim's statement, an event's title and start), its status, its
  * source page, when that page last confirmed it and the verification note. Staff-recorded ones come first, newest
@@ -365,6 +375,31 @@ export async function stages(c: pg.PoolClient): Promise<Stage[]> {
 export async function isolatedJobClasses(c: pg.PoolClient) {
   const rows = await all(c, `select job_class, isolated_at, reason from ov.job_class_isolation where released_at is null order by isolated_at`);
   return rows.map((r) => ({ jobClass: r.job_class as string, isolatedAt: new Date(r.isolated_at).toISOString(), reason: r.reason as string }));
+}
+
+/**
+ * The dead-letter list (plan section 11): jobs that ran out of attempts, newest first, each with its last error and
+ * what it was working on. An operator can replay one; a dispatch whose action has since been evaluated again (it
+ * resumes by itself after the class's retry cap) is marked so, since replaying it would change nothing.
+ */
+export async function deadJobs(c: pg.PoolClient) {
+  const total = Number((await one(c, `select count(*)::int n from ov.jobs where state = 'dead'`))!.n);
+  const rows = await all(
+    c,
+    `select j.id, j.class, j.payload, j.last_error, j.updated_at, j.replays, a.dispatch_seq, a.state as action_state
+       from ov.jobs j left join ov.actions a on j.class = 'dispatch' and a.id::text = j.payload->>'actionId'
+      where j.state = 'dead' order by j.updated_at desc limit 50`,
+  );
+  const subjectKeys = ["actionId", "workOrderId", "sourceId", "opportunityId", "proposalId", "campaignId", "family", "channel"] as const;
+  return {
+    total,
+    jobs: rows.map((r) => {
+      const p = (r.payload ?? {}) as Record<string, unknown>;
+      const subject = subjectKeys.filter((k) => p[k] !== undefined && p[k] !== null).map((k) => `${k} ${String(p[k])}`).join(" · ");
+      const resumed = r.class === "dispatch" && r.dispatch_seq !== null && p.seq !== undefined && Number(p.seq) !== Number(r.dispatch_seq);
+      return { id: r.id as string, jobClass: r.class as string, subject, error: String(r.last_error ?? "").slice(0, 300), diedAt: new Date(r.updated_at).toISOString(), replays: Number(r.replays), resumedAlready: resumed };
+    }),
+  };
 }
 
 /** URL-level tickets for Legiit's developers (SEO defects, site fixes): Overvoid never edits legiit.com itself. */

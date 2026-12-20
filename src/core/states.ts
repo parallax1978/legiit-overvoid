@@ -22,7 +22,7 @@ export const ACTION_STATES = [
   "declined", // a reviewer rejected it
   "expired", // waited past its window
   "voided", // approval scope changed; replaced by a new entry for the current version
-  "retired", // refused by policy (seller rule, provider billing, side door)
+  "retired", // refused by policy (seller rule, provider billing, side door), or an unsent post that gave its slot to time-sensitive work (its opportunity runs at the next slot)
   "skipped", // seller-only work with unverifiable audience
   "deferred", // paused or waiting for a condition
 ] as const;

@@ -23,6 +23,7 @@ import { openException } from "./exceptions";
 import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
 import { BULK_EMAIL_KINDS } from "./pipeline/contacts-sync";
 import { offerDefects } from "../families/claims";
+import { RENDER_OPERATION, renderDestinations } from "./pipeline/ops";
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up", "newsletter", "return_campaign"]);
 
@@ -31,6 +32,22 @@ export const dispatchHandler: Handler = async (ctx) => {
   const actionId = String(ctx.job.payload.actionId);
   const now = deps.clock.now();
   const env = envClass(deps);
+
+  // Preflight: a linked send re-renders its destinations once it is due, so a page that changed after planning (a
+  // redirect to the seller sign-up path, an emptied category) is caught before the link goes out, at every attempt.
+  // Only where the page renderer is registered: without it nothing renders destinations (the sweep included). A render
+  // that fails fails this attempt, which is retried by the job's recorded retry choices; nothing is sent meanwhile.
+  const renderer = !!deps.providers.op(RENDER_OPERATION)?.adapter.read;
+  if (renderer) {
+    const stale = await ctx.tx("ov_app", async (c) => {
+      const a = await one<ActionRow>(c, `select * from ov.actions where id = $1`, [actionId]);
+      if (!a || !["eligible", "scheduled", "deferred"].includes(a.state)) return [];
+      if (ctx.job.payload.seq !== undefined && Number(ctx.job.payload.seq) !== a.dispatch_seq) return [];
+      if (a.wake_at && new Date(a.wake_at).getTime() > now.getTime()) return [];
+      return destinationsToCheck(c, a);
+    });
+    if (stale.length) await renderDestinations(ctx, stale);
+  }
 
   // Phase 1: evaluate and claim, fenced on this run's lease.
   const phase1 = await ctx.tx("ov_app", async (c) => {
@@ -61,6 +78,9 @@ export const dispatchHandler: Handler = async (ctx) => {
       if (moved) return retireForMovedEvent(c, a, moved, now);
       return rewrite(c, a, `fact changed after this copy was written: ${changed.join(", ")}`, now);
     }
+    // The pages were rendered by the preflight above, after this attempt fell due; one not rendered since (another
+    // run's render, a concurrent change of the link) stops this attempt, and the next one renders it first.
+    if (renderer && (await destinationsToCheck(c, a)).length) return { stop: "destination not rendered for this attempt" as const };
     const choices = await loadChoices(c);
     const controls = await loadControls(c);
     const { facts, gate } = await gatherFacts(c, ctx, a, choices);
@@ -173,6 +193,31 @@ export const dispatchHandler: Handler = async (ctx) => {
     }
   });
 };
+
+/**
+ * Out of attempts before the action was claimed (a failed page render, a database fault): nothing was sent, so the
+ * action is evaluated afresh once the class's recorded retry cap has passed, under a new sequence number the sweep can
+ * queue. With no recorded cap it stays as it is, and replaying the dead job from the dead-letter list resumes it.
+ */
+dispatchHandler.onDead = async (c, job, error, now, env) => {
+  const a = await one(c, `select id, state, dispatch_seq from ov.actions where id = $1 for update`, [String(job.payload.actionId)]);
+  if (!a || !["eligible", "scheduled", "deferred"].includes(a.state)) return;
+  if (job.payload.seq !== undefined && Number(job.payload.seq) !== a.dispatch_seq) return;
+  const cap = numOrNull(await loadChoices(c), "jobs.retry_cap_seconds", ["job_class:dispatch"], now, env);
+  if (cap === null) return;
+  await c.query(`update ov.actions set state = 'deferred', dispatch_seq = dispatch_seq + 1, wake_at = $2, state_reason = $3 where id = $1`, [a.id, new Date(now.getTime() + cap * 1000), `dispatch failed before sending: ${error.slice(0, 300)}`]);
+};
+
+/**
+ * The action's linked destinations not checked since it last became due (its wake time: scheduled, released from
+ * review, or retried). A destination the directory does not hold is left to the send gate, which treats it as failing.
+ */
+async function destinationsToCheck(c: pg.PoolClient, a: ActionRow): Promise<string[]> {
+  const urls: string[] = Array.isArray(a.payload?.destinations) ? a.payload.destinations : [];
+  if (!urls.length) return [];
+  const since = new Date(a.wake_at ?? a.created_at ?? 0);
+  return (await all(c, `select url from ov.destinations where url = any($1) and (last_checked_at is null or last_checked_at < $2)`, [urls, since])).map((r) => String(r.url));
+}
 
 async function loadControls(c: pg.PoolClient): Promise<ControlState> {
   const rows = await all(c, `select control, enabled from ov.review_controls`);

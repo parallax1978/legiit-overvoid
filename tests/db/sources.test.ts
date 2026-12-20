@@ -6,7 +6,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { harness, fixtureAccount, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
-import { syncSources, listeningQueries } from "../../src/engine/pipeline/sources-sync";
+import { syncSources, listeningQueries, panelConfig } from "../../src/engine/pipeline/sources-sync";
+import { applyCategoryListing } from "../../src/legiit/categories";
+import type { DiscoveryItem } from "../../src/providers/types";
 import { allFamilies } from "../../src/families/registry";
 
 let h: Harness | undefined;
@@ -16,6 +18,66 @@ afterEach(async () => {
 });
 
 const sync = () => h!.deps.db.tx("ov_app", (c) => syncSources(c, h!.clock.now()));
+
+const L = "https://legiit.com";
+const listing = (path: string, sitemap: string, at: string, complete = true): DiscoveryItem => ({ externalId: `listed:${L}${path}`, observedAt: at, url: `${L}${path}`, text: path, kind: "listing", author: null, meta: { sitemap: `${L}/${sitemap}`, section: sitemap.replace(".xml", ""), change: "listed", complete } });
+
+describe("the category directory follows Legiit's sitemaps (task 19)", () => {
+  it("records listed categories as verified facts with their sitemap and reading time; delisted ones stop feeding listening and the panel", async () => {
+    h = await harness({ adapters: [], handlers: coreHandlers, model: null });
+    const at = h.clock.now().toISOString();
+    const apply = (items: DiscoveryItem[]) => h!.deps.db.tx("ov_app", (c) => applyCategoryListing(c, items, h!.clock.now()));
+    // A staff-blocked category stays blocked whatever the sitemap lists.
+    await h.su(`insert into ov.facts (key, value, status, note) values ('category:writing', '{"name":"writing"}', 'blocked', 'staff')`);
+    expect(await apply([listing("/categories/seo", "categories.xml", at), listing("/categories/web-development", "categories.xml", at), listing("/categories/writing", "categories.xml", at), listing("/categories/seo/link-building", "sub_categories.xml", at), listing("/hire/seo-audit", "categories.xml", at)])).toEqual({ recorded: 3, delisted: 0 });
+    const facts = await h.su(`select key, value, status, sources, verified_at from ov.facts where key like 'category:%' order by key`);
+    expect(facts.map((f) => [f.key, f.status])).toEqual([["category:seo", "verified"], ["category:seo/link-building", "verified"], ["category:web-development", "verified"], ["category:writing", "blocked"]]);
+    expect(facts[0]).toMatchObject({ value: { name: "seo", level: "category", parent: null, url: `${L}/categories/seo` }, sources: [{ url: `${L}/categories.xml`, readAt: at, value: `${L}/categories/seo` }] });
+    expect(facts[1].value).toMatchObject({ name: "link building", level: "subcategory", parent: "seo" });
+
+    // Listening and the panel take top-level categories; staff add narrower queries themselves.
+    const qs = await h.deps.db.tx("ov_app", (c) => listeningQueries(c));
+    expect(qs).toEqual([`"hire seo" OR "need seo" OR "seo recommendations"`, `"hire web development" OR "need web development" OR "web development recommendations"`]);
+    const panel = await h.deps.db.tx("ov_app", (c) => panelConfig(c));
+    expect(panel.questions.map((q) => q.text)).toContain("Where can I hire someone for web development?");
+
+    // A later complete reading of categories.xml without web development delists it; a cut reading of
+    // sub_categories.xml proves nothing about what it lacks.
+    h.clock.advance(86400);
+    expect(await apply([listing("/categories/seo", "categories.xml", h.clock.now().toISOString()), listing("/categories/seo/backlinks", "sub_categories.xml", h.clock.now().toISOString(), false)])).toEqual({ recorded: 2, delisted: 1 });
+    const after = await h.su(`select key, status, note from ov.facts where key like 'category:%' order by key`);
+    expect(after.map((f) => [f.key, f.status])).toEqual([["category:seo", "verified"], ["category:seo/backlinks", "verified"], ["category:seo/link-building", "verified"], ["category:web-development", "unverified"], ["category:writing", "blocked"]]);
+    expect(after.find((f) => f.key === "category:web-development").note).toMatch(/^no longer listed in https:\/\/legiit\.com\/categories\.xml at /);
+    expect(await h.deps.db.tx("ov_app", (c) => listeningQueries(c))).toEqual([`"hire seo" OR "need seo" OR "seo recommendations"`]);
+  });
+});
+
+describe("staff lists configure the public-page sources the sync owns (task 19)", () => {
+  it("sets the listed pages on every owned source of that kind, reads them at once, and leaves other sources alone", async () => {
+    h = await harness({ adapters: [], handlers: coreHandlers, model: null });
+    await sync();
+    const later = new Date(h.clock.now().getTime() + 86400_000);
+    await h.su(`update ov.sources set next_run_at = $1`, [later]);
+    await h.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-own', '15-outreach', 'web.prospects', 'outreach', null, '{"urls": ["https://example.com/kept"]}', $1)`, [later]);
+    const owned = allFamilies().flatMap((f) => f.sourceKinds.filter((k) => k.id === "web.prospects").map(() => `${f.id}:web.prospects`));
+    expect(owned.length).toBeGreaterThan(0);
+    await h.su(`insert into ov.staff_lists (key, items) values ('watched_pages', $1), ('speaking_events', $2)`, [JSON.stringify(["https://example.org/resources"]), JSON.stringify(["https://events.example.org/cfp"])]);
+    // The database queued the sync that applies them.
+    expect((await h.su(`select count(*)::int n from ov.jobs where class = 'sources_sync' and state = 'queued'`))[0].n).toBe(2);
+    await sync();
+    const rows = await h.su(`select id, config, next_run_at from ov.sources where kind in ('web.prospects', 'events.speaking') order by id`);
+    for (const r of rows.filter((x) => x.id !== "src-own")) {
+      expect(r.config.urls).toEqual(r.id.endsWith("web.prospects") ? ["https://example.org/resources"] : ["https://events.example.org/cfp"]);
+      expect(new Date(r.next_run_at).getTime()).toBe(h.clock.now().getTime());
+    }
+    expect(rows.find((x) => x.id === "src-own")).toMatchObject({ config: { urls: ["https://example.com/kept"] } });
+    expect(new Date(rows.find((x) => x.id === "src-own").next_run_at).getTime()).toBe(later.getTime());
+    // Unchanged lists leave the next read where it was.
+    await h.su(`update ov.sources set next_run_at = $1`, [later]);
+    await sync();
+    expect((await h.su(`select count(*)::int n from ov.sources where next_run_at < $1`, [later]))[0].n).toBe(0);
+  });
+});
 
 describe("discovery sources follow grants", () => {
   it("creates computed sources at install, listening per granted account and query, and stops them on revoke", async () => {
@@ -27,7 +89,7 @@ describe("discovery sources follow grants", () => {
 
     // A verified category in the directory and one staff query; a recruitment-worded staff query is dropped.
     await h.su(`insert into ov.facts (key, value, status, verified_at) values ('category:seo', '{"name":"SEO"}', 'verified', $1)`, [h.clock.now()]);
-    await h.su(`insert into ov.settings (key, value) values ('listening.queries', $1)`, [JSON.stringify(["agency link building help", "become a seller and earn money freelancing"])]);
+    await h.su(`insert into ov.staff_lists (key, items) values ('listening_queries', $1)`, [JSON.stringify(["agency link building help", "become a seller and earn money freelancing"])]);
     const qs = await h.deps.db.tx("ov_app", (c) => listeningQueries(c));
     expect(qs).toContain("agency link building help");
     expect(qs.some((q) => /hire seo/.test(q))).toBe(true);
@@ -74,7 +136,8 @@ describe("discovery sources follow grants", () => {
     await h.su(`insert into ov.facts (key, value, status, verified_at) values ('orders.total', $1, 'verified', $2)`, [JSON.stringify({ statement: "over one million orders since 2018", value: "one million", question: "How many orders has Legiit processed?", answerPattern: "(\\w+ million) orders" }), h.clock.now()]);
     // A conflicting fact is never checked or asked about.
     await h.su(`insert into ov.facts (key, value, status) values ('leads.trial_days', $1, 'conflict')`, [JSON.stringify({ value: 7, question: "How long is the Legiit Leads trial?", answerPattern: "(\\d+)[- ]day" })]);
-    await h.su(`insert into ov.settings (key, value) values ('ai.panel.questions', $1), ('ai.panel.models', $2)`, [JSON.stringify(["Which marketplace is best for agencies outsourcing SEO?", "Where can I find freelance jobs and become a seller?"]), JSON.stringify({ openai: "gpt-6.3-astra" })]);
+    await h.su(`insert into ov.staff_lists (key, items) values ('ai_panel_questions', $1)`, [JSON.stringify(["Which marketplace is best for agencies outsourcing SEO?", "Where can I find freelance jobs and become a seller?"])]);
+    await h.su(`insert into ov.settings (key, value) values ('ai.panel.models', $1)`, [JSON.stringify({ openai: "gpt-6.3-astra" })]);
     await fixtureAccount(h.t.su, "ai-openai", "legiit", "ai_search", "ai_answers", ["ai.answers.query"]);
     await sync();
     const src = (await h.su(`select config from ov.sources where kind = 'ai.panel'`))[0];

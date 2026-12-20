@@ -122,6 +122,8 @@ export const discoverHandler: Handler = async (ctx) => {
         const run = await runRole(deps, "extractor", { source: { kind: source.kind, url: item.url, fetchedAt: now.toISOString() }, item: untrusted(item.text, source.kind), hints: { products: ["marketplace", "command_center", "legiit_leads"], audiences: ["buyers_of_services", "agency_owners"] } }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
         for (const f of run.output.findings) {
           if (run.defects.some((d) => d.detail === f.quote.slice(0, 80))) continue; // a quote not found in the source is dropped
+          // A stated time frame counts only where the quoted source says it in those words: the model cannot add urgency.
+          const timeframe = f.statedTimeframe && f.statedTimeframe.trim().length >= 3 && f.quote.toLowerCase().includes(f.statedTimeframe.trim().toLowerCase()) ? f.statedTimeframe.trim() : null;
           const extracted: FindingDraft & { signalIds: string[] } = {
             kind: f.kind,
             summary: f.topic,
@@ -129,9 +131,9 @@ export const discoverHandler: Handler = async (ctx) => {
             url: f.url || item.url,
             observedAt: new Date(item.observedAt),
             products: f.productHint === "unknown" ? [] : [f.productHint],
-            evidenceStrength: evidenceStrengthOf(item),
+            evidenceStrength: evidenceStrengthOf(item, timeframe),
             freshUntil: null,
-            meta: { buyerIntent: f.buyerIntent, language: f.language, country: f.country, service: f.service, author: item.author ?? null, itemKind: item.kind, metrics: item.metrics ?? {}, ...item.meta },
+            meta: { buyerIntent: f.buyerIntent, language: f.language, country: f.country, service: f.service, statedTimeframe: timeframe, author: item.author ?? null, itemKind: item.kind, metrics: item.metrics ?? {}, ...item.meta },
             dedupeKey: `${source.id}:${item.externalId}:${sha(f.quote).slice(0, 12)}`,
             signalIds: [id],
           };
@@ -188,11 +190,15 @@ export async function ingestFindings(c: pg.PoolClient, family: FamilyModule, dra
   return { findingIds: rows.map((r) => r.id), opportunities, retired };
 }
 
-function evidenceStrengthOf(item: DiscoveryItem): number {
-  // Direct first-party or primary-source evidence scores higher than second-hand mentions.
+/**
+ * Direct first-party or primary-source evidence scores higher than second-hand mentions. Attention to the item adds
+ * up to 0.4. A need the writer dates in their own words ("we need B2B leads today") is direct evidence that the need
+ * is real and current, which attention alone does not show: it adds 0.1 (a labelled starting weight, DECISIONS D-026).
+ */
+function evidenceStrengthOf(item: DiscoveryItem, statedTimeframe: string | null = null): number {
   const m = item.metrics ?? {};
   const engagement = Number(m.replies ?? 0) + Number(m.likes ?? 0) + Number(m.views ?? 0) / 100;
-  return Math.min(1, 0.5 + Math.min(0.4, engagement / 50) + (item.kind === "query" || item.kind === "page" ? 0.1 : 0));
+  return Math.min(1, 0.5 + Math.min(0.4, engagement / 50) + (item.kind === "query" || item.kind === "page" ? 0.1 : 0) + (statedTimeframe ? 0.1 : 0));
 }
 
 /** Intake gate (before scoring), then insert. Recruitment is retired here with its reason and goes no further. */

@@ -22,6 +22,7 @@ export interface ActionRow {
   decision_item_id: string | null;
   send_gate_id: string | null;
   wake_at: Date | null;
+  created_at?: Date;
   job_key: string | null;
   attempts: number;
   dispatch_seq: number;

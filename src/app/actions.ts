@@ -115,6 +115,13 @@ export async function instructionAction(form: FormData) {
   });
 }
 
+export async function staffListAction(form: FormData) {
+  return run(form, async ({ db, s }) => {
+    const r = await w.setStaffList(db, s, str(form, "key"), str(form, "items"));
+    return { notice: r.changed ? `${r.title} saved (${r.count}). Discovery uses it from the next pulse.` : `${r.title} is unchanged.`, anchor: "lists" };
+  });
+}
+
 export async function directionAction(form: FormData) {
   return run(form, async ({ db, s }) => {
     const id = str(form, "id");
@@ -240,6 +247,13 @@ export async function releaseJobClassAction(form: FormData) {
   return run(form, async ({ db, now, s }) => {
     await w.releaseJobClass(db, s, str(form, "jobClass"), now);
     return { notice: "Released. The job class runs again and is isolated again if its usage runs far outside its range.", anchor: "status" };
+  });
+}
+
+export async function replayJobAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const r = await w.replayJob(db, s, str(form, "jobId"), now);
+    return { notice: `Replayed: the ${r.jobClass} job runs at the next pulse and is checked as it always is.`, anchor: "dead-letter" };
   });
 }
 

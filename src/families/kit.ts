@@ -7,6 +7,7 @@
 import type { ActionKind, ChannelId, Product } from "../core/types";
 import type { Objective } from "../core/policy/seller-rule";
 import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
+import { statedDeadline } from "../core/stated-deadline";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyId, FindingRow, GrantedOperation, OpportunityDraft, OpportunityRow, WorkKind, WorkOrderDraft } from "./types";
 
 const HOUR = 3600_000;
@@ -58,7 +59,10 @@ export interface FindingOppOptions {
 export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: FindingOppOptions): OpportunityDraft {
   const products = productsFrom(f);
   const fresh = f.fresh_until ? new Date(f.fresh_until) : null;
-  const deadline = fresh ?? (o.windowHours ? new Date(new Date(f.observed_at).getTime() + o.windowHours * HOUR) : null);
+  const window = fresh ?? (o.windowHours ? new Date(new Date(f.observed_at).getTime() + o.windowHours * HOUR) : null);
+  // A need the writer dated in their own words closes the window when that time passes (latest reading), if sooner.
+  const stated = typeof f.meta?.statedTimeframe === "string" ? statedDeadline(f.meta.statedTimeframe, new Date(f.observed_at)) : null;
+  const deadline = stated && (!window || stated < window) ? stated : window;
   const dest = o.linkFree ? null : destinationFor(ctx, products, f.meta?.service ?? null);
   // The product has pages in the directory but none renders healthy now: the work waits for one (a failing page is
   // ticketed and rechecked). It is not relabelled as link-free awareness, which is only what was meant to be link-free

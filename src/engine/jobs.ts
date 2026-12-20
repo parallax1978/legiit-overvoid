@@ -42,20 +42,23 @@ const PAUSED = `exists (select 1 from ov.pause_controls p where p.paused and (
   (p.scope_kind = 'spend_category' and p.scope_id = j.payload->>'spendCategory'))) or exists (
   select 1 from ov.job_class_isolation i where i.job_class = j.class and i.released_at is null)`;
 
-/** Claim up to `n` due jobs, round-robin across fairness keys. Paused scopes are skipped. */
+/**
+ * Claim up to `n` due jobs, round-robin across fairness keys, oldest due first. Ties break on the job's stable key, so
+ * the same queue is claimed in the same order on every run (a seeded simulation reproduces). Paused scopes are skipped.
+ */
 export async function claim(c: pg.PoolClient, now: Date, n: number, leaseSeconds: number): Promise<JobRow[]> {
   return all<JobRow>(
     c,
     `with due as (
-       select j.id, row_number() over (partition by j.fairness_key order by j.due_at, j.id) as rn, j.due_at
+       select j.id, row_number() over (partition by j.fairness_key order by j.due_at, j.key) as rn, j.due_at, j.fairness_key, j.key
        from ov.jobs j
        where j.state in ('queued', 'deferred') and j.due_at <= $1 and not (${PAUSED})
-       order by rn, j.due_at
+       order by rn, j.due_at, j.fairness_key, j.key
        limit $2 * 4
      ), picked as (
        select j.id from ov.jobs j join due d on d.id = j.id
        where j.state in ('queued', 'deferred')
-       order by d.rn, d.due_at
+       order by d.rn, d.due_at, d.fairness_key, d.key
        limit $2
        for update of j skip locked
      )

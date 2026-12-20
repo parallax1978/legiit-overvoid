@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
-import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, reviewControlAction, storeKeyAction } from "../actions";
+import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, staffListAction, storeKeyAction } from "../actions";
 import type { ConnectOptions } from "../../web/dashboard/connect-options";
 import { CHOICE_KEYS } from "../../core/operating-choices";
 import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, measured, money, pct, pct1, perVisit, plain, when, type Measured } from "./format";
@@ -11,7 +11,7 @@ const can = (s: WebSession, role: string) => s.isOwner || s.roles.includes(role 
 const SHORT: Record<string, string> = { review_a: "review A", review_b: "review B", rule_c: "rule C", purchase: "purchase" };
 const short = (k: string) => SHORT[k] ?? k.replace(/^exception:/, "").replace(/_/g, " ");
 
-export function Status({ st, stages, isolated, s, now }: { st: R<typeof read.status>; stages: R<typeof read.stages>; isolated: R<typeof read.isolatedJobClasses>; s: WebSession; now: Date }) {
+export function Status({ st, stages, isolated, dead, s, now }: { st: R<typeof read.status>; stages: R<typeof read.stages>; isolated: R<typeof read.isolatedJobClasses>; dead: R<typeof read.deadJobs>; s: WebSession; now: Date }) {
   const pulseLate = st.pulse.last && st.pulse.intervalSeconds ? st.pulse.last.ageSeconds > st.pulse.intervalSeconds * 3 : null;
   return (
     <section id="status" aria-labelledby="h-status" className="card">
@@ -69,6 +69,35 @@ export function Status({ st, stages, isolated, s, now }: { st: R<typeof read.sta
             ))}
           </ul>
         </>
+      )}
+      {dead.total > 0 && (
+        <details id="dead-letter">
+          <summary>Dead-letter list: {dead.total} job{dead.total === 1 ? "" : "s"} out of attempts</summary>
+          <p className="muted">Each ran out of its recorded attempts and stopped; all other work carried on. A replay starts it again at the next pulse, with every check it always makes.</p>
+          <ul>
+            {dead.jobs.map((j) => (
+              <li key={j.id}>
+                <strong>{j.jobClass}</strong>
+                {j.subject ? ` · ${j.subject}` : ""} · stopped {when(j.diedAt, now)}
+                {j.replays ? ` · replayed ${j.replays}×` : ""}
+                {j.error && <span className="muted"> · {j.error}</span>}
+                {j.resumedAlready ? (
+                  <span className="muted"> · its action was evaluated again by itself</span>
+                ) : (
+                  can(s, "operator") && (
+                    <form action={replayJobAction} className="inline">
+                      <input type="hidden" name="jobId" value={j.id} />
+                      <button type="submit" className="secondary">
+                        Replay
+                      </button>
+                    </form>
+                  )
+                )}
+              </li>
+            ))}
+          </ul>
+          {dead.total > dead.jobs.length && <p className="muted">Showing the newest {dead.jobs.length}.</p>}
+        </details>
       )}
       {can(s, "operator") ? (
         <form action={pauseAction} className="row">
@@ -972,7 +1001,7 @@ export function Controls({ st, p, s }: { st: R<typeof read.status>; p: R<typeof 
   );
 }
 
-export function Instructions({ ins, s, now }: { ins: R<typeof read.instructions>; s: WebSession; now: Date }) {
+export function Instructions({ ins, lists, s, now }: { ins: R<typeof read.instructions>; lists: R<typeof read.staffLists>; s: WebSession; now: Date }) {
   const edit = can(s, "instruction_editor");
   return (
     <section id="instructions" aria-labelledby="h-instructions" className="card">
@@ -1030,6 +1059,36 @@ export function Instructions({ ins, s, now }: { ins: R<typeof read.instructions>
           <button type="submit">Add instruction</button>
         </form>
       )}
+      <h3 id="lists">Lists discovery reads</h3>
+      <p className="muted">Beside Legiit&apos;s own categories and verified facts. Wording that looks for people seeking freelance or seller work is refused.</p>
+      {lists.map((l) => (
+        <details key={l.key}>
+          <summary>
+            {l.title}: {l.items.length} {l.items.length === 1 ? "item" : "items"}
+            {l.at && <span className="muted"> (changed {when(l.at, now)} by {l.by ?? "unknown"})</span>}
+          </summary>
+          <p className="muted" id={`list-help-${l.key}`}>
+            {l.help} At most {l.maxItems}.
+          </p>
+          {edit ? (
+            <form action={staffListAction} className="stack">
+              <input type="hidden" name="key" value={l.key} />
+              <label>
+                {l.title} <textarea name="items" rows={Math.min(12, Math.max(3, l.items.length + 1))} defaultValue={l.items.join("\n")} aria-describedby={`list-help-${l.key}`} inputMode={l.kind === "url" ? "url" : "text"} />
+              </label>
+              <button type="submit">Save {l.title.toLowerCase()}</button>
+            </form>
+          ) : l.items.length ? (
+            <ul>
+              {l.items.map((i) => (
+                <li key={i}>{i}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">None yet.</p>
+          )}
+        </details>
+      ))}
     </section>
   );
 }

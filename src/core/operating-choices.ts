@@ -13,6 +13,9 @@ export type ChoiceStatus = "verified" | "trial" | "labelled_assumption";
 export const CHOICE_KEYS = [
   "scheduler.pulse_interval_seconds",
   "scheduler.claim_batch_size",
+  "scheduler.host_min_interval_seconds", // the selected host's shortest supported scheduler interval
+  "scheduler.max_pickup_latency_seconds", // per job class: how late a due job may be picked up
+  "scheduler.lengthen_when_empty_share_above", // share of pulses that find nothing due, above which the pulse lengthens
   "jobs.lease_seconds",
   "jobs.retry_base_seconds",
   "jobs.retry_cap_seconds",
@@ -161,16 +164,37 @@ export function deriveSchedulerInterval(input: {
 }
 
 /**
- * Tuning rule for the pulse (OD-20): shorten when observed pickup latency misses job needs or opportunities are
- * missed for lateness; lengthen when runs cost more than they return and no need is being missed. Bounded by host minimum.
+ * Tuning rule for the pulse (OD-20): shorten when observed pickup latency misses the tightest job need or qualifying
+ * opportunities were missed; lengthen when most pulses find nothing due and twice the measured latency would still
+ * meet the tightest need (so a lengthening is never undone by the next week's measurements). Never below the host's
+ * minimum.
  */
 export function tuneSchedulerInterval(current: number, obs: { p95PickupLatencySeconds: number; tightestNeedSeconds: number; missedForLateness: number; emptyRunShare: number; hostMinIntervalSeconds: number; lengthenWhenEmptyShareAbove: number }): { seconds: number; reason: string } {
+  const p95 = Math.round(obs.p95PickupLatencySeconds);
   if (obs.missedForLateness > 0 || obs.p95PickupLatencySeconds > obs.tightestNeedSeconds) {
     const s = Math.max(obs.hostMinIntervalSeconds, Math.floor(current / 2));
-    return { seconds: s, reason: `p95 pickup ${obs.p95PickupLatencySeconds}s vs need ${obs.tightestNeedSeconds}s; ${obs.missedForLateness} missed for lateness` };
+    const why = `p95 pickup ${p95}s against a need of ${obs.tightestNeedSeconds}s; ${obs.missedForLateness} qualifying opportunit${obs.missedForLateness === 1 ? "y" : "ies"} missed before selection`;
+    return { seconds: s, reason: s === current ? `${why}; already at the host minimum of ${obs.hostMinIntervalSeconds}s` : why };
   }
-  if (obs.emptyRunShare > obs.lengthenWhenEmptyShareAbove && current * 2 <= obs.tightestNeedSeconds) {
-    return { seconds: current * 2, reason: `${Math.round(obs.emptyRunShare * 100)}% of runs found nothing due and doubling still meets the tightest need` };
+  if (obs.emptyRunShare > obs.lengthenWhenEmptyShareAbove && obs.p95PickupLatencySeconds * 2 <= obs.tightestNeedSeconds) {
+    return { seconds: current * 2, reason: `${Math.round(obs.emptyRunShare * 100)}% of pulses found nothing due, and twice the p95 pickup of ${p95}s still meets the need of ${obs.tightestNeedSeconds}s` };
   }
-  return { seconds: current, reason: "observations within need" };
+  return { seconds: current, reason: `p95 pickup ${p95}s within the need of ${obs.tightestNeedSeconds}s; ${Math.round(obs.emptyRunShare * 100)}% of pulses found nothing due` };
+}
+
+/** Nearest-rank percentile; null for no observations. */
+export function percentile(xs: ReadonlyArray<number>, p: number): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.max(0, Math.ceil(p * s.length) - 1))]!;
+}
+
+/**
+ * Monitor thresholds from the measured pulse (plan section 11): a pulse is late after two intervals plus the p99
+ * lateness the host's scheduler actually shows, so normal lateness raises nothing; an incident opens when it is still
+ * missing after the p99 time a recovery took (two more intervals while no recovery has been measured).
+ */
+export function monitorThresholds(interval: number, obs: { p99LatenessSeconds: number; p99RecoverySeconds: number | null }): { lateAfterSeconds: number; incidentAfterSeconds: number } {
+  const lateAfterSeconds = Math.ceil(2 * interval + Math.max(0, obs.p99LatenessSeconds));
+  return { lateAfterSeconds, incidentAfterSeconds: Math.ceil(lateAfterSeconds + (obs.p99RecoverySeconds ?? 2 * interval)) };
 }

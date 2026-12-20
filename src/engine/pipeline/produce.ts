@@ -35,15 +35,25 @@ import { attachQrToWorkOrder } from "../../measurement/links";
 /** The disclosure a creator pitch asks for, written in code (never left to the model). */
 export const CREATOR_DISCLOSURE_REQUEST = "If you mention Legiit, please say in the video and its description that it is a collaboration with Legiit.";
 
-export const produceHandler: Handler = async (ctx) => {
+export const produceHandler: Handler = Object.assign(produce, {
+  /** Out of attempts: the work order is blocked with the reason instead of waiting in 'producing' with no job. */
+  onDead: async (c: import("pg").PoolClient, job: { id: string; payload: Record<string, unknown> }, error: string, now: Date) => {
+    await c.query(`update ov.work_orders set state = 'blocked', meta = meta || $3, updated_at = $4 where id = $1 and state = 'producing' and producing_job = $2`, [String(job.payload.workOrderId), job.id, { blocked: { reason: "production failed", job: job.id, error: error.slice(0, 500) } }, now]);
+  },
+});
+
+async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<Handler>>> {
   const { deps } = ctx;
   const now = deps.clock.now();
   const env = envClass(deps);
   const woId = String(ctx.job.payload.workOrderId);
   const wo = await ctx.tx("ov_app", async (c) => {
     const w = await one(c, `select * from ov.work_orders where id = $1 for update`, [woId]);
-    if (!w || !["queued", "repairing"].includes(w.state)) return null;
-    await c.query(`update ov.work_orders set state = 'producing', updated_at = $2 where id = $1`, [woId, now]);
+    // This job's earlier attempt claimed the work order and then failed or died; this attempt resumes it. A replayed
+    // dead job resumes the work order its last attempt blocked.
+    const resumes = w?.producing_job === ctx.job.id && (w.state === "producing" || (w.state === "blocked" && w.meta?.blocked?.job === ctx.job.id));
+    if (!w || !(["queued", "repairing"].includes(w.state) || resumes)) return null;
+    await c.query(`update ov.work_orders set state = 'producing', producing_job = $3, updated_at = $2 where id = $1`, [woId, now, ctx.job.id]);
     return w;
   });
   if (!wo) return { kind: "done", result: { skipped: "not queued" } };
@@ -147,6 +157,10 @@ export const produceHandler: Handler = async (ctx) => {
     let attachments: Array<{ id: string; hash: string; kind: string; title: string; body?: string }> = [];
     let responderFlags = { proposesChris: false, acceptsFee: false };
     let media: Pick<ImageStepResult, "rights" | "designerRuns"> = { rights: [], designerRuns: [] };
+    // Review in fresh context: the reviewer sees the asset, the brief, the verified facts and the channel's rules only.
+    const reviewOf = (cnt: AssetDraftContent, angle: string, cta: string) =>
+      runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text }, brief: { angle, audience: (wo.audience?.intents ?? []).join(","), cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+    let reviewed: { title: string | null; text: string; run: Awaited<ReturnType<typeof reviewOf>> } | null = null;
 
     if (wo.role === "responder") {
       // A reply or requested item: drafted from the typed classification (never the raw reply), held at dispatch.
@@ -241,6 +255,21 @@ export const produceHandler: Handler = async (ctx) => {
         repairs++;
         if (defects.length >= before) break; // no progress: stop repairing
       }
+      // The review's machine-readable defects are repaired the same way, inside the same repair limit and only while
+      // repairs make progress. Seller recruitment is never repaired into eligibility: it blocks the item.
+      let rv = await reviewOf(content, s1.output.angle, s1.output.cta);
+      while (!rv.output.pass && repairs < maxRepairs && !rv.output.defects.some((d) => d.code === "seller_recruitment")) {
+        const before = defects.length + rv.output.defects.length;
+        const asked = [...defects, ...rv.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` }))];
+        for (const d of asked) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
+        copy = await runRole(deps, "copywriter", { brief, repair: asked }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        content = toContent(wo, copy.output, destination);
+        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
+        repairs++;
+        rv = await reviewOf(content, s1.output.angle, s1.output.cta);
+        if (defects.length + rv.output.defects.length >= before) break; // no progress: stop repairing
+      }
+      reviewed = { title: content.title, text: content.text, run: rv };
       // Locale adaptation (for example British spelling for a UK audience), with URL preservation checked.
       // The adaptation is confirmed in code: words still in American spelling get one more pass with their British
       // forms named; any left after it make a content defect, so the copy is never sent with American spelling.
@@ -278,7 +307,8 @@ export const produceHandler: Handler = async (ctx) => {
       defects = [...defects, ...m.defects, ...mediaClaims];
     }
     const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? []), content.captions ?? ""].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
-    const review = await runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: content.title, text: content.text }, brief: { angle: strat.output.angle, audience: (wo.audience?.intents ?? []).join(","), cta: strat.output.cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+    // The final asset is reviewed; a review of exactly this title and text inside the repair loop stands for it.
+    const review = reviewed && reviewed.title === content.title && reviewed.text === content.text ? reviewed.run : await reviewOf(content, strat.output.angle, strat.output.cta);
     const qualityPassed = defects.length === 0 && review.output.pass && !classifier.output.recruits;
 
     return await ctx.tx("ov_app", async (c) => {
@@ -313,9 +343,13 @@ export const produceHandler: Handler = async (ctx) => {
         await c.query(`update ov.work_orders set state = 'retired', audience_gate_id = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, g!.id, { retired: gate.outcome === "skip" ? "seller-only audience not verifiable: skipped" : "seller rule" }, now]);
         return { kind: "done" as const, result: { retired: gate.outcome } };
       }
-      const sendAt = await nextSendTime(c, { accountId: wo.account_id, channel: wo.channel, kind: wo.action_kind, choices, now, env, random: deps.random });
       // Work tied to a window (an event milestone) that has no sending time left inside it is not sent late.
       const closes = typeof wo.meta?.closesAt === "string" ? new Date(wo.meta.closesAt) : null;
+      // The opportunity's window orders sends on the account (earliest deadline first, timing.ts).
+      const oppWindow = wo.opportunity_id ? await one(c, `select deadline from ov.opportunities where id = $1`, [wo.opportunity_id]) : null;
+      const windows = [closes, oppWindow?.deadline ? new Date(oppWindow.deadline) : null].filter((d): d is Date => !!d && !Number.isNaN(d.getTime()));
+      const deadline = windows.length ? new Date(Math.min(...windows.map((d) => d.getTime()))) : null;
+      const sendAt = await nextSendTime(c, { accountId: wo.account_id, channel: wo.channel, kind: wo.action_kind, choices, now, env, random: deps.random, deadline });
       if (closes && !Number.isNaN(closes.getTime()) && sendAt >= closes) {
         await c.query(`update ov.work_orders set state = 'retired', audience_gate_id = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, g!.id, { retired: `no sending time inside its window (closes ${closes.toISOString()}; next ${sendAt.toISOString()})` }, now]);
         return { kind: "done" as const, result: { retired: "window closed" } };
@@ -402,7 +436,7 @@ export const produceHandler: Handler = async (ctx) => {
     }
     throw e;
   }
-};
+}
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up"]);
 

@@ -3,7 +3,7 @@
  * None of these needs a person; each reports once through an exception when something needs one.
  */
 import type pg from "pg";
-import type { Handler } from "../runner";
+import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull } from "../choices";
@@ -67,14 +67,22 @@ export function destinationHealth(p: RenderedPage, requestedGroup: string): { st
 }
 
 export const destinationCheckHandler: Handler = async (ctx) => {
+  if (!ctx.deps.providers.op(RENDER_OPERATION)?.adapter.read) return { kind: "done", result: { skipped: `${RENDER_OPERATION} not registered` } };
+  return { kind: "done", result: await renderDestinations(ctx, null) };
+};
+
+/**
+ * Render destinations as a signed-out visitor and record what each page is now: the six-hourly sweep renders every
+ * destination (`only` null); a linked send renders its own destinations just before it goes out (dispatch preflight).
+ */
+export async function renderDestinations(ctx: JobCtx, only: string[] | null): Promise<{ checked: number; changed: number; failing: number }> {
   const { deps } = ctx;
   const now = deps.clock.now();
-  const reg = deps.providers.op(RENDER_OPERATION);
-  if (!reg?.adapter.read) return { kind: "done", result: { skipped: `${RENDER_OPERATION} not registered` } };
-  const rows = await ctx.tx("ov_app", (c) => all(c, `select * from ov.destinations order by last_rendered_at nulls first`));
-  if (!rows.length) return { kind: "done", result: { checked: 0 } };
+  const reg = deps.providers.op(RENDER_OPERATION)!;
+  const rows = await ctx.tx("ov_app", (c) => (only ? all(c, `select * from ov.destinations where url = any($1) order by last_rendered_at nulls first`, [only]) : all(c, `select * from ov.destinations order by last_rendered_at nulls first`)));
+  if (!rows.length) return { checked: 0, changed: 0, failing: 0 };
   ctx.usage.providerCalls++;
-  const res = await reg.adapter.read(deps.providerCtx, { operation: RENDER_OPERATION, accountId: null, externalAccountId: null, cursor: {}, params: { urls: rows.map((r) => r.url) } });
+  const res = await reg.adapter.read!(deps.providerCtx, { operation: RENDER_OPERATION, accountId: null, externalAccountId: null, cursor: {}, params: { urls: rows.map((r) => r.url) } });
   const byUrl = new Map(res.items.map((i: any) => [String(i.url), i]));
   let changed = 0;
   let failing = 0;
@@ -84,7 +92,7 @@ export const destinationCheckHandler: Handler = async (ctx) => {
     for (const d of rows) {
       const it: any = byUrl.get(d.url);
       if (!it) {
-        await c.query(`update ov.destinations set status = 'stale', failure = 'not rendered in the last check' where id = $1 and status <> 'stale'`, [d.id]);
+        await c.query(`update ov.destinations set status = 'stale', failure = 'not rendered in the last check', last_checked_at = $2 where id = $1`, [d.id, now]);
         continue;
       }
       const m = it.meta ?? {};
@@ -112,7 +120,7 @@ export const destinationCheckHandler: Handler = async (ctx) => {
         healedUrls.add(d.url);
       }
       await c.query(
-        `update ov.destinations set final_url = $2, redirect_chain = $3, title = $4, main_offer = $5, primary_ctas = $6, inventory = $7, status = $8, failure = $9, last_rendered_at = $10, render_hash = $11,
+        `update ov.destinations set final_url = $2, redirect_chain = $3, title = $4, main_offer = $5, primary_ctas = $6, inventory = $7, status = $8, failure = $9, last_rendered_at = $10, last_checked_at = $10, render_hash = $11,
            destination_class = case when $12 then 'seller_recruitment' else destination_class end where id = $1`,
         [d.id, page.finalUrl, page.redirectChain, page.title, page.mainOffer, JSON.stringify(page.primaryCtas), page.inventory, health.status, health.failure, now, hash, recruits],
       );
@@ -128,8 +136,10 @@ export const destinationCheckHandler: Handler = async (ctx) => {
       );
       if (r.rowCount) await enqueue(c, { key: `select:healed:${now.toISOString()}`, class: "select", payload: { via: "destination_healthy" }, dueAt: now, fairnessKey: "select" });
     }
-    if (failing) {
-      await openException(c, { kind: "destinations_failing", scope: "destinations", summary: `${failing} linked destination(s) failed their rendered check; new work routes to healthy pages with the same intent and URL-level tickets are open.`, tried: ["rendered every destination"], ifNoAnswer: "Work keeps using healthy destinations; link-free work is unaffected.", smallestFix: "Legiit developers fix the pages listed in the tickets." });
+    // The exception follows the whole directory, not only the pages this check rendered (a preflight renders a few).
+    const failingNow = Number((await one(c, `select count(*)::int n from ov.destinations where status = 'failing'`))!.n);
+    if (failingNow) {
+      await openException(c, { kind: "destinations_failing", scope: "destinations", summary: `${failingNow} linked destination(s) failed their rendered check; new work routes to healthy pages with the same intent and URL-level tickets are open.`, tried: ["rendered every destination"], ifNoAnswer: "Work keeps using healthy destinations; link-free work is unaffected.", smallestFix: "Legiit developers fix the pages listed in the tickets." });
       for (const d of await all(c, `select url, failure from ov.destinations where status = 'failing'`)) {
         await c.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key) values ('08-landing-measurement', $1, 'destination_failing', $2, $3) on conflict (dedupe_key) do nothing`, [d.url, { failure: d.failure, checkedAt: now.toISOString() }, `destination_failing:${d.url}`]);
       }
@@ -137,8 +147,8 @@ export const destinationCheckHandler: Handler = async (ctx) => {
       await resolveException(c, "destinations_failing", "destinations", now);
     }
   });
-  return { kind: "done", result: { checked: rows.length, changed, failing } };
-};
+  return { checked: rows.length, changed, failing };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Costs: measured usage per job class and model, priced with provider rates recorded with source and date.

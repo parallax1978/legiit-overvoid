@@ -151,6 +151,28 @@ describe("controls", () => {
     expect(ins.shared[0]).toMatchObject({ scope: "global", by: "owner" });
     expect(ins.directions[0]).toMatchObject({ text: "Focus on Command Center this week.", status: "active" });
   });
+
+  it("staff lists: an instruction editor saves one, attributed and audited; bad lines and recruitment wording are refused; the change queues a source sync", async () => {
+    const asViewer = <T>(fn: (c: import("pg").PoolClient) => Promise<T>) => t.db.tx("ov_web", fn, { "ov.actor_user_id": S.viewer!.userId, "ov.actor_via": "dashboard" });
+    expect((await asViewer((c) => read.staffLists(c))).map((l) => [l.key, l.items.length])).toEqual([["listening_queries", 0], ["ai_panel_questions", 0], ["watched_pages", 0], ["podcast_feeds", 0], ["podcast_shows", 0], ["speaking_events", 0]]);
+    await expect(write.setStaffList(t.db, S.operator!, "watched_pages", "https://example.org/resources")).rejects.toThrow(Forbidden);
+    await expect(write.setStaffList(t.db, S.owner!, "nonsense", "x")).rejects.toThrow(write.InvalidInput);
+    await expect(write.setStaffList(t.db, S.owner!, "watched_pages", "https://example.org/resources\nftp://example.org/file")).rejects.toThrow(/Line 2 is not a web address/);
+    await expect(write.setStaffList(t.db, S.owner!, "listening_queries", "need a logo designer\nlooking for freelance work become a seller")).rejects.toThrow(/Line 2 looks for people seeking freelance or seller work/);
+    // The web role cannot write a list behind the dashboard's back either.
+    await expect(asViewer((c) => c.query(`insert into ov.staff_lists (key, items) values ('podcast_shows', '[]')`))).rejects.toThrow(/role instruction_editor required/);
+
+    const r = await write.setStaffList(t.db, S.owner!, "watched_pages", " https://example.org/resources \n\nhttps://example.org/resources\nhttps://example.net/best-seo-tools ");
+    expect(r).toEqual({ title: "Watched pages", count: 2, changed: true });
+    const lists = await asViewer((c) => read.staffLists(c));
+    expect(lists.find((l) => l.key === "watched_pages")).toMatchObject({ items: ["https://example.org/resources", "https://example.net/best-seo-tools"], by: "owner" });
+    expect((await t.su.query(`select updated_by from ov.staff_lists where key = 'watched_pages'`)).rows[0].updated_by).toBe(S.owner!.userId);
+    expect((await t.su.query(`select detail from ov.audit_log where action = 'staff_list.set' and subject = 'watched_pages'`)).rows[0].detail).toMatchObject({ added: ["https://example.org/resources", "https://example.net/best-seo-tools"], removed: [], count: 2 });
+    expect((await t.su.query(`select count(*)::int n from ov.jobs where class = 'sources_sync' and payload->>'list' = 'watched_pages' and state = 'queued'`)).rows[0].n).toBe(1);
+    // Saving the same list again changes nothing and queues nothing more.
+    expect(await write.setStaffList(t.db, S.owner!, "watched_pages", "https://example.org/resources\nhttps://example.net/best-seo-tools")).toMatchObject({ changed: false });
+    expect((await t.su.query(`select count(*)::int n from ov.audit_log where action = 'staff_list.set'`)).rows[0].n).toBe(1);
+  });
 });
 
 describe("stages and isolation", () => {
@@ -178,6 +200,24 @@ describe("stages and isolation", () => {
        where ov.job_class_isolation.released_at is not null returning job_class`, [NOW]));
     expect(again.rowCount).toBe(1);
     expect((await asViewer((c) => read.isolatedJobClasses(c))).map((j) => j.reason)).toEqual(["again"]);
+  });
+
+  it("lists dead jobs; only an operator replays one, only from dead, attributed, with its attempts counted afresh", async () => {
+    const j = (await t.su.query(`insert into ov.jobs (key, class, payload, state, due_at, attempts, last_error, updated_at) values ('produce:wo-dead', 'produce', '{"workOrderId": "wo-dead"}', 'dead', $1, 5, 'model call timed out', $1) returning id`, [NOW])).rows[0].id as string;
+    const list = await asViewer((c) => read.deadJobs(c));
+    expect(list.total).toBe(1);
+    expect(list.jobs[0]).toMatchObject({ id: j, jobClass: "produce", subject: "workOrderId wo-dead", error: "model call timed out", replays: 0, resumedAlready: false });
+    await expect(write.replayJob(t.db, S.viewer!, j, NOW)).rejects.toThrow(Forbidden);
+    const asOperator = <T>(fn: (c: import("pg").PoolClient) => Promise<T>) => t.db.tx("ov_web", fn, { "ov.actor_user_id": S.operator!.userId, "ov.actor_via": "dashboard" });
+    // The web role moves a job only from dead to queued, and touches nothing else on it.
+    await expect(asOperator((c) => c.query(`update ov.jobs set state = 'succeeded' where id = $1`, [j]))).rejects.toThrow(/only replay a dead job/);
+    await expect(asOperator((c) => c.query(`update ov.jobs set payload = '{}' where id = $1`, [j]))).rejects.toThrow(/permission denied/);
+    await write.replayJob(t.db, S.operator!, j, NOW);
+    const row = (await t.su.query(`select state, attempts, replays, replayed_by from ov.jobs where id = $1`, [j])).rows[0];
+    expect(row).toEqual({ state: "queued", attempts: 0, replays: 1, replayed_by: S.operator!.userId });
+    expect((await t.su.query(`select count(*)::int n from ov.audit_log where action = 'job.replay' and subject = $1`, [j])).rows[0].n).toBe(1);
+    await expect(write.replayJob(t.db, S.operator!, j, NOW)).rejects.toThrow(write.InvalidInput);
+    expect((await asViewer((c) => read.deadJobs(c))).total).toBe(0);
   });
 });
 
