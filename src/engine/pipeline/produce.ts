@@ -24,6 +24,7 @@ import { nextSendTime } from "./timing";
 import { openSequence, recontactHold } from "./sequences";
 import { draftPaidProposal, paidCapacity, preflightFrom } from "./paid";
 import { complianceFooter, type Requirement, type SenderIdentity } from "../../core/policy/contact-eligibility";
+import { SETUP_PATH } from "../../core/setup-settings";
 import { quotedPitchLines } from "../../core/policy/approvals";
 import { itemInMessageDefects } from "../requested-items";
 import { attachMedia, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
@@ -37,6 +38,17 @@ import { attachQrToWorkOrder } from "../../measurement/links";
 
 /** The disclosure a creator pitch asks for, written in code (never left to the model). */
 export const CREATOR_DISCLOSURE_REQUEST = "If you mention Legiit, please say in the video and its description that it is a collaboration with Legiit.";
+
+/** The "Needs attention" item while cold outreach waits for the sender identity, naming where the owner records it. */
+export function senderMissingException(missing: string, workOrderId: string) {
+  return {
+    kind: "outreach_sender_identity", scope: "outreach",
+    summary: `Cold outreach waits: ${missing} is not recorded, and the recipients' rules require it.`,
+    tried: [workOrderId],
+    ifNoAnswer: "Outreach drafts wait; every other kind of work continues.",
+    smallestFix: `${SETUP_PATH} → Outreach sender identity: record the sender's name, postal address and reply address (setting outreach.sender).`,
+  };
+}
 
 export const produceHandler: Handler = Object.assign(produce, {
   /** Out of attempts: the work order is blocked with the reason instead of waiting in 'producing' with no job. */
@@ -96,7 +108,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     if ("missing" in f) {
       await ctx.tx("ov_app", async (c) => {
         await c.query(`update ov.work_orders set state = 'queued', updated_at = $2 where id = $1`, [wo.id, now]);
-        await openException(c, { kind: "outreach_sender_identity", scope: "outreach", summary: `Cold outreach waits: ${f.missing} is not recorded, and the recipients' rules require it.`, tried: [wo.id], ifNoAnswer: "Outreach drafts wait; every other kind of work continues.", smallestFix: "Record the sender identity in the dashboard (setting outreach.sender: name, postal address, reply address)." });
+        await openException(c, senderMissingException(f.missing, wo.id));
       });
       const wait = num(choices, "scheduler.pulse_interval_seconds", [], now, env);
       return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "setup", reason: `sender identity: ${f.missing}` };

@@ -70,7 +70,10 @@ const STEPS: Step[] = [
       "Set the provider and its key as environment secrets and rerun **Deploy and activate**. On Vercel the AI Gateway can authenticate with the deployment's own token, so the key may be left empty there.",
       "OV_MODEL_CANDIDATES lists the model ids the gate may certify; OV_CMO_MODEL is only for the optional chat.",
     ],
-    check: ["The gate runs by itself after the deploy. **Status → Stages → Activated** names the capabilities with a certified model, or says it is waiting for one; a capability that failed stays out of live use while the others proceed."],
+    check: [
+      "The gate runs by itself after the deploy. **Status → Stages → Activated** names the capabilities with a certified model, or says it is waiting for one; a capability that failed stays out of live use while the others proceed.",
+      "Without OV_MODEL_CANDIDATES the deploy report lists it as pending and **Needs attention** names each waiting capability with that deploy setting as the fix; the next deploy with it set lets the gate certify them.",
+    ],
   },
   {
     title: "An alert destination",
@@ -86,9 +89,14 @@ const STEPS: Step[] = [
     unlocks: "eligible original work on that account, with no further approval for routine posts (OD-13). Replies, changes to published content, speaking pitches and purchases still wait for their decisions.",
     todo: [
       "Pick one account from the steps below whose writes need only a connection and a grant (listed under **Ready with a connection and a grant**), connect it, bind it, and grant its operations.",
+      "What that first channel needs besides its grant, and nothing more: a posting account needs nothing else, except X, which also needs the **X app-only bearer token** (X step) for the signed-out check that confirms each post. Cold outreach from a mailbox needs the sender identity, " + DASH + " → **Setup settings** → **Outreach sender identity** (name, postal address, reply address), and pages to pitch: the AI answer engines step with its model under **Setup settings** → **Answer-panel models** finds them by itself, or staff list pages under **Watched pages**.",
+      "Optional, any time and in any order: every other account, the AI answer engines when outreach is not the first channel, and the staff lists (watched pages, podcast shows, event pages, listening queries). Discovery needs none of them to start: Legiit's public sitemap (no account) records Legiit's categories, and the listening queries and answer-panel questions come from those.",
       "Later accounts are added the same way, one grant each; widening is one more grant, never a redeploy.",
     ],
-    check: ["**Per-operation status** shows each granted operation leave `needs connection` at the next pulse; the first post appears under **Activity** and becomes `verified` once a signed-out view confirms it."],
+    check: [
+      "**Per-operation status** shows each granted operation leave `needs connection` at the next pulse; the first post appears under **Activity** and becomes `verified` once a signed-out view confirms it.",
+      "A missing setting holds only the work that needs it: **Needs attention** names the setting and where to set it, **Setup settings** marks it as waiting, and everything else runs. An X post checked without the app-only token shows under **Activity** as not delivered, with that reason.",
+    ],
   },
   {
     title: "Google: YouTube, Search Console, Google Analytics, Gmail and Google Ads",
@@ -110,7 +118,13 @@ const STEPS: Step[] = [
     unlocks: "posts on the Facebook Page and the Instagram professional account, comment replies (held for review A), and Meta Ads reporting and approved launches.",
     signIns: ["meta"],
   },
-  { title: "X", unlocks: "original posts, listening and replies to people who engaged first (held for review A), and X Ads reporting.", signIns: ["x"], appKeys: ["app:x"] },
+  {
+    title: "X",
+    unlocks: "original posts, listening and replies to people who engaged first (held for review A), and X Ads reporting.",
+    signIns: ["x"],
+    appKeys: ["app:x"],
+    todo: ["Paste the X app-only bearer token whenever X publishes: it is the signed-out check that a post is public. Without it each X post ends `unverified` with that reason, earns no delivery credit and is not retried."],
+  },
   { title: "Threads", unlocks: "original posts, keyword listening and replies (held for review A).", signIns: ["threads"] },
   { title: "Bluesky", unlocks: "original posts, listening and replies to people who replied or mentioned the account first (held for review A).", keys: ["bluesky"] },
   { title: "The Legiit forum (Discourse)", unlocks: "new topics, and answers held for review A.", keys: ["discourse"] },
@@ -134,6 +148,11 @@ const STEPS: Step[] = [
     unlocks: "the versioned question panel that checks how answer engines describe Legiit; results are labelled API observations, never rankings.",
     keys: ["ai_answers"],
     appKeys: ["ai:openai", "ai:anthropic", "ai:perplexity"],
+    todo: [
+      "Optional, and the way outreach finds pages nobody listed: the pages each engine cites or consults for the panel's buyer questions are read and qualified for outreach, podcast and speaking work.",
+      "After pasting the key with the surface name (openai, anthropic or perplexity) as the account, binding and granting it: " + DASH + " → **Setup settings** → **Answer-panel models** → one line per surface, `surface = model id`, naming a model that answers with the engine's web search tool. Keys never go in this setting.",
+    ],
+    check: ["Until a surface has a model, **Needs attention** says its panel waits and **Setup settings** marks Answer-panel models as waiting; the panel asks at the next pulse after the model is saved."],
   },
   {
     title: "Legiit-side interfaces (after Legiit's developers deliver them)",

@@ -404,7 +404,7 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
           summary: `No model configuration passed the private gate for ${cap}, and no earlier configuration passed again. ${cap} stays out of live use: work that needs it waits; everything else continues.`,
           tried: runs.map((r) => `${r.model_id} ${r.phase}: ${r.status}${r.report?.failedCases?.length ? ` (${r.report.failedCases.map((f: { caseId: string; defects: string[] }) => `${f.caseId}: ${f.defects.join(", ")}`).join("; ")})` : ""}`),
           ifNoAnswer: "The capability stays out of live use. The gate tries again when its instructions or the configured model candidates change.",
-          smallestFix: "Add a model candidate for this capability (setting model.candidates) or correct the role instructions; the gate retests on its next run.",
+          smallestFix: "Add a model candidate for this capability (deploy setting OV_MODEL_CANDIDATES, then run the deploy again; setting model.candidates) or correct the role instructions; the gate retests on its next run.",
         }),
       );
     }
@@ -422,7 +422,7 @@ async function begin(env: GateEnv, cap: string, s: Situation, repeats: number): 
         summary: `No model is chosen or configured as a candidate for ${cap}, so the private gate has nothing to test. ${cap} stays out of live use; everything else continues.`,
         tried: [],
         ifNoAnswer: "The capability stays out of live use until a candidate is configured.",
-        smallestFix: "Configure model candidates for the model provider (setting model.candidates).",
+        smallestFix: "Set the model candidates for the configured model provider in the deploy setting OV_MODEL_CANDIDATES and run the deploy again (setting model.candidates); the gate tests them at its next run.",
       }),
     );
     return "no_candidates";

@@ -10,6 +10,7 @@ import type { RequirementKind, Role } from "../../core/types";
 import { exclusionLine, parseExclusions } from "../../core/policy/exclusions";
 import { audienceLine } from "../../core/email-audience";
 import { STAFF_LISTS } from "../../core/staff-lists";
+import { SETUP_SETTINGS } from "../../core/setup-settings";
 import { periodSummary, humanTouch } from "../../engine/pipeline/reports";
 import { USABLE_CAPABILITY } from "../../engine/pipeline/context";
 import { ADAPTERS } from "../../providers/registry";
@@ -266,6 +267,21 @@ export async function staffLists(c: pg.PoolClient) {
   return STAFF_LISTS.map((d) => {
     const r = rows.find((x) => x.key === d.key);
     return { key: d.key, title: d.title, help: d.help, kind: d.kind, maxItems: d.maxItems, items: Array.isArray(r?.items) ? (r!.items as unknown[]).map(String) : [], at: r ? new Date(r.updated_at).toISOString() : null, by: (r?.by as string | null) ?? null };
+  });
+}
+
+/**
+ * Setup settings (Accounts, permissions and connections → Setup settings): each one's value, what reads it, who last
+ * set it, and what is waiting on it now (the open "Needs attention" items it would close). None holds a credential.
+ */
+export async function setupSettings(c: pg.PoolClient) {
+  const rows = await all(c, `select key, value, updated_at from ov.settings where key = any($1)`, [SETUP_SETTINGS.map((d) => d.key)]);
+  const by = await all(c, `select distinct on (a.subject) a.subject, u.display_name from ov.audit_log a left join ov.users u on u.id::text = a.actor where a.action = 'setup_setting.set' order by a.subject, a.id desc`);
+  const open = await all(c, `select kind, scope, summary from ov.exceptions where state = 'open' and (kind = 'outreach_sender_identity' or (kind = 'setup_setting' and scope like 'ai.panel.models:%')) order by created_at`);
+  return SETUP_SETTINGS.map((d) => {
+    const r = rows.find((x) => x.key === d.key);
+    const waiting = open.filter((e) => (d.key === "outreach.sender" ? e.kind === "outreach_sender_identity" : e.kind === "setup_setting")).map((e) => String(e.summary));
+    return { key: d.key, title: d.title, neededFor: d.neededFor, help: d.help, set: !!r, value: (r?.value ?? null) as unknown, at: r ? new Date(r.updated_at).toISOString() : null, by: (by.find((x) => x.subject === d.key)?.display_name as string | null) ?? null, waiting };
   });
 }
 

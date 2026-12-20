@@ -58,6 +58,7 @@ On these providers, the writes for work that runs without review (original posts
 - OV_MODEL_CANDIDATES lists the model ids the gate may certify; OV_CMO_MODEL is only for the optional chat.
 
 - **Check:** The gate runs by itself after the deploy. **Status → Stages → Activated** names the capabilities with a certified model, or says it is waiting for one; a capability that failed stays out of live use while the others proceed.
+- **Check:** Without OV_MODEL_CANDIDATES the deploy report lists it as pending and **Needs attention** names each waiting capability with that deploy setting as the fix; the next deploy with it set lets the gate certify them.
 
 ### 3. An alert destination
 
@@ -74,9 +75,12 @@ On these providers, the writes for work that runs without review (original posts
 **Unlocks:** eligible original work on that account, with no further approval for routine posts (OD-13). Replies, changes to published content, speaking pitches and purchases still wait for their decisions.
 
 - Pick one account from the steps below whose writes need only a connection and a grant (listed under **Ready with a connection and a grant**), connect it, bind it, and grant its operations.
+- What that first channel needs besides its grant, and nothing more: a posting account needs nothing else, except X, which also needs the **X app-only bearer token** (X step) for the signed-out check that confirms each post. Cold outreach from a mailbox needs the sender identity, Dashboard → **Accounts, permissions and connections** → **Setup settings** → **Outreach sender identity** (name, postal address, reply address), and pages to pitch: the AI answer engines step with its model under **Setup settings** → **Answer-panel models** finds them by itself, or staff list pages under **Watched pages**.
+- Optional, any time and in any order: every other account, the AI answer engines when outreach is not the first channel, and the staff lists (watched pages, podcast shows, event pages, listening queries). Discovery needs none of them to start: Legiit's public sitemap (no account) records Legiit's categories, and the listening queries and answer-panel questions come from those.
 - Later accounts are added the same way, one grant each; widening is one more grant, never a redeploy.
 
 - **Check:** **Per-operation status** shows each granted operation leave `needs connection` at the next pulse; the first post appears under **Activity** and becomes `verified` once a signed-out view confirms it.
+- **Check:** A missing setting holds only the work that needs it: **Needs attention** names the setting and where to set it, **Setup settings** marks it as waiting, and everything else runs. An X post checked without the app-only token shows under **Activity** as not delivered, with that reason.
 
 ## Then, account by account
 
@@ -366,7 +370,9 @@ Sources (read 2026-12-19): [Manually Build a Login Flow](https://developers.face
 
 Sources (read 2026-12-19): [X: OAuth 2.0 Authorization Code Flow with PKCE](https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code); [X: How to connect to endpoints using OAuth 2.0](https://docs.x.com/fundamentals/authentication/oauth-2-0/user-access-token); [X API: Get my user](https://docs.x.com/x-api/users/get-my-user.md); [X Ads API: Making authenticated requests](https://docs.x.com/x-ads-api/fundamentals/making-authenticated-requests.md); [X Ads API: Accounts](https://docs.x.com/x-ads-api/campaign-management/reference.md).
 
-**X app-only bearer token** (application key, no account): Dashboard → **Accounts, permissions and connections** → **Connect an account** → **Paste a key** → X app-only bearer token. Used by x (public search and lookups without an account).
+**X app-only bearer token** (application key, no account): Dashboard → **Accounts, permissions and connections** → **Connect an account** → **Paste a key** → X app-only bearer token. Used by x (the signed-out check that each post is public, and public search and lookups without an account).
+
+- Paste the X app-only bearer token whenever X publishes: it is the signed-out check that a post is public. Without it each X post ends `unverified` with that reason, earns no delivery credit and is not retried.
 
 ### 9. Threads
 
@@ -690,6 +696,11 @@ Sources (read 2026-12-19): [Microsoft Advertising: Request user consent](https:/
 **Anthropic API key** (application key, no account): Dashboard → **Accounts, permissions and connections** → **Connect an account** → **Paste a key** → Anthropic API key. Used by ai_answers (surface anthropic, without an account).
 
 **Perplexity API key** (application key, no account): Dashboard → **Accounts, permissions and connections** → **Connect an account** → **Paste a key** → Perplexity API key. Used by ai_answers (surface perplexity, without an account).
+
+- Optional, and the way outreach finds pages nobody listed: the pages each engine cites or consults for the panel's buyer questions are read and qualified for outreach, podcast and speaking work.
+- After pasting the key with the surface name (openai, anthropic or perplexity) as the account, binding and granting it: Dashboard → **Accounts, permissions and connections** → **Setup settings** → **Answer-panel models** → one line per surface, `surface = model id`, naming a model that answers with the engine's web search tool. Keys never go in this setting.
+
+- **Check:** Until a surface has a model, **Needs attention** says its panel waits and **Setup settings** marks Answer-panel models as waiting; the panel asks at the next pulse after the model is saved.
 
 ### 18. Legiit-side interfaces (after Legiit's developers deliver them)
 

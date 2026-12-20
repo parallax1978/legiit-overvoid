@@ -18,10 +18,13 @@ import { createAnswerEngineEmulator } from "../../packages/emulators/src/ai-answ
 import { aiAnswersAdapter } from "../../src/providers/ai-answers";
 import { webAdapter } from "../../src/providers/web";
 import { expectRecruitmentStopped, familyWorld, type FamilyWorld } from "../families/kit";
+import * as write from "../../src/web/dashboard/write";
 
 const SEND = "gmail.messages.send";
 const INBOX = "gmail.inbox.read";
 const SENDER = { name: "Legiit", postalAddress: "100 Example Avenue, Springfield, IL 62701, USA", replyAddress: null };
+/** A placeholder model id for the answer surface (the emulator answers any model). */
+const PANEL_MODEL = "example-search-model-1";
 const PAGE_KINDS = ["web.prospects", "podcast.shows", "events.speaking"];
 
 const GUIDE = "https://agencyguide.example.org/seo-vendors";
@@ -74,11 +77,14 @@ describe("discovery with empty staff lists", () => {
     // Configured providers only: the answer engine (its surface is the account's external id) and the sending mailbox.
     await w.account("ai-openai", "ai_search", ["ai.answers.query"]);
     await w.h.su(`update ov.accounts set external_id = 'openai' where id = 'ai-openai'`);
-    await w.h.su(`insert into ov.settings (key, value) values ('ai.panel.models', $1)`, [JSON.stringify({ openai: "gpt-test" })]);
+    // The answer surface's model and the outreach sender identity are recorded as the owner records them: on the
+    // dashboard (Accounts, permissions and connections → Setup settings), through the same checked write.
+    const owner = await w.session("owner");
+    await write.setSetupSetting(w.h.t.db, owner, "ai.panel.models", { openai: PANEL_MODEL }, w.h.clock.now());
     await w.h.su(`insert into ov.facts (key, value, status, verified_at) values ('category:seo', '{"name":"SEO"}', 'verified', $1)`, [w.h.clock.now()]);
     await w.account("mail-legiit", "outreach", [SEND, INBOX]);
     await w.choice("outreach.max_new_per_day", "account:mail-legiit", 5);
-    await w.h.su(`insert into ov.settings (key, value) values ('outreach.sender', $1)`, [SENDER]);
+    await write.setSetupSetting(w.h.t.db, owner, "outreach.sender", SENDER, w.h.clock.now());
     await w.fact("legiit.founded", "Chris M. Walker founded Legiit, a marketplace for freelance digital marketing services.");
     expect(await w.q(`select key from ov.staff_lists`)).toEqual([]);
 
@@ -149,5 +155,7 @@ describe("discovery with empty staff lists", () => {
     await w.run(4);
     expect(emu.calls.length).toBeGreaterThan(asked);
     expect(await snapshot()).toEqual(before);
+    // Every question went to the surface with the model recorded for it.
+    expect(new Set(emu.calls.map((c) => c.model))).toEqual(new Set([PANEL_MODEL]));
   }, 900_000);
 });

@@ -15,6 +15,8 @@ import { allFamilies } from "../../families/registry";
 import { USABLE_CAPABILITY } from "./context";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import { STAFF_LISTS, type StaffListKey } from "../../core/staff-lists";
+import { ANSWER_SURFACES, SETUP_PATH, recordedPanelModels } from "../../core/setup-settings";
+import { openException } from "../exceptions";
 
 const QUERY_KINDS = new Set(["x.search", "bluesky.search", "reddit.search", "youtube.outliers", "youtube.creators"]);
 
@@ -46,8 +48,7 @@ export async function panelConfig(c: pg.PoolClient): Promise<{ questions: Array<
   const cats = await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified' and coalesce(value->>'level', 'category') = 'category' order by key`);
   const names = cats.map((r) => String(r.value?.name ?? "").trim()).filter((n) => n && n.length <= 60);
   const staffQs = await listItems(c, "ai_panel_questions");
-  const modelsRow = (await all(c, `select value from ov.settings where key = 'ai.panel.models'`))[0]?.value;
-  const models: Record<string, string> = modelsRow && typeof modelsRow === "object" && !Array.isArray(modelsRow) ? Object.fromEntries(Object.entries(modelsRow).filter(([, v]) => typeof v === "string" && v.trim()).map(([k, v]) => [k, String(v).trim()])) : {};
+  const models = await panelModels(c);
   const factRows = await all(c, `select key, value from ov.facts where status = 'verified' and value ? 'question' and value ? 'answerPattern' order by key`);
   const checks = factRows.map((r) => ({ key: String(r.key), pattern: String(r.value.answerPattern) }));
   const facts = Object.fromEntries(factRows.map((r) => [String(r.key), String(r.value.value ?? r.value.number ?? r.value.statement ?? "")]));
@@ -60,6 +61,32 @@ export async function panelConfig(c: pg.PoolClient): Promise<{ questions: Array<
   const questions = [...new Set(texts.map((t) => t.trim()).filter(Boolean))].filter((t) => findRecruitmentWording({ question: t }).length === 0).map((text) => ({ id: createHash("sha256").update(text).digest("hex").slice(0, 12), text }));
   const panelVersion = createHash("sha256").update(JSON.stringify({ questions, checks, models })).digest("hex").slice(0, 12);
   return { questions, checks, facts, models, panelVersion };
+}
+
+/** The model recorded per answer surface (Setup settings → Answer-panel models; setting ai.panel.models). */
+async function panelModels(c: pg.PoolClient): Promise<Record<string, string>> {
+  return recordedPanelModels((await all(c, `select value from ov.settings where key = 'ai.panel.models'`))[0]?.value);
+}
+
+/**
+ * A granted answer surface with no model recorded asks nothing (the adapter refuses before any provider call). The
+ * owner sees one "Needs attention" item per such surface, naming the setting and where to record it; recording it (or
+ * the surface no longer being granted) closes the item. Every other source keeps running meanwhile.
+ */
+async function panelModelNotices(c: pg.PoolClient, now: Date): Promise<void> {
+  const models = await panelModels(c);
+  const rows = await all(c, `select distinct lower(a.external_id) as surface from ov.sources s join ov.accounts a on a.id = s.account_id where s.kind = 'ai.panel' and s.active`);
+  const waiting = rows.map((r) => String(r.surface)).filter((x) => (ANSWER_SURFACES as readonly string[]).includes(x) && !models[x]);
+  for (const surface of waiting) {
+    await openException(c, {
+      kind: "setup_setting", scope: `ai.panel.models:${surface}`,
+      summary: `The AI answer panel on ${surface} waits: no model is recorded for it, so it asks no question and finds no page through it.`,
+      tried: [],
+      ifNoAnswer: "The panel on this surface, and the pages it would find, wait; every other source and all other work continue.",
+      smallestFix: `${SETUP_PATH} → Answer-panel models: add the line "${surface} = <model id>" for a ${surface} model that answers with its web search tool.`,
+    });
+  }
+  await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'setup_setting' and scope like 'ai.panel.models:%' and state = 'open' and not (scope = any($1))`, [waiting.map((x) => `ai.panel.models:${x}`), now]);
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
@@ -105,7 +132,9 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
     const panel = await panelConfig(c);
     for (const s of panelSources) {
       if (s.config?.panelVersion === panel.panelVersion && JSON.stringify(s.config?.facts ?? {}) === JSON.stringify(panel.facts)) continue;
-      await c.query(`update ov.sources set config = config || $2::jsonb where id = $1`, [s.id, JSON.stringify(panel)]);
+      // A newly recorded or changed model makes the panel ask at the next pulse, as a changed staff list does.
+      const modelsChanged = JSON.stringify(s.config?.models ?? {}) !== JSON.stringify(panel.models);
+      await c.query(`update ov.sources set config = config || $2::jsonb, next_run_at = case when $3::boolean then $4::timestamptz else next_run_at end where id = $1`, [s.id, JSON.stringify(panel), modelsChanged, now]);
     }
   }
   // Every account-backed source, generated here or configured by staff, runs exactly while its own read operation
@@ -127,6 +156,7 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
       activated++;
     }
   }
+  await panelModelNotices(c, now);
   return { created, activated, deactivated };
 }
 
