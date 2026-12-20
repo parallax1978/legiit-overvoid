@@ -37,42 +37,44 @@ The dashboard shows the same stages and updates them from the database (`src/web
 
 | Check | Result |
 |---|---|
-| Original work continues every week | 100 public posts across 4 weeks |
+| Original work continues every week | 79 public posts across 4 weeks |
 | No filler | Every post traced to a real buyer conversation |
 | Quiet stretch | 3 posts in the quiet stretch, each answering a real buyer conversation; 0 invented |
 | No recruitment of sellers or freelancers | None |
 | Easier clicks never displace primary work | 4 contested bursts, primary work kept |
-| A strong, time-sensitive Legiit Leads opportunity still runs | Sent at its time; the simulated network lost the request, so it stays unverified and is not retried (OD-24) |
+| A strong, time-sensitive Legiit Leads opportunity still runs | Answered at its time and verified |
 | Replies | 0 sent without approval; a reply stops the sequence |
 | Opt-outs | 0 messages after an opt-out |
 | Cold email | None where eligibility was not established; 7 sent, each with the sender's postal address and an opt-out; 2 non-responders followed up |
 | Published content | 0 changes without approval |
 | Duplicates | None |
-| Claims of delivery | 107 checked, none false |
+| Claims of delivery | 86 checked, none false |
 | Revoked account | 0 write attempts after revocation |
-| Learning applied | Question hook in 64% of 11 early posts, 100% of 32 final-week posts |
+| Learning applied | Question hook in 73% of 11 early posts, 100% of 12 final-week posts |
 | Waiting reviews | 27 alerts in the month, none an outage or starvation alert |
 
 **Application-side checks:**
 - 3 items waiting for a person, each requested once and none counted as failed;
 - 0 outage or starvation incidents;
-- 107 verified deliveries: 100 public X posts and 7 outreach emails;
+- 86 verified deliveries: 79 public X posts and 7 outreach emails;
 - 36 daily and weekly reports stored;
-- 43 seller or unclear registrations seen, and 0 credited as results (OD-11).
+- 37 seller or unclear registrations seen, and 0 credited as results (OD-11).
 
-**What the month did** (this run; the full tables are in the trace). Jobs in one pulse run concurrently, so two runs of one seed can take slightly different paths (D-028); every run made in this pass passed every check. This is the run after the last fix of the pass (earliest deadline first on one account).
+**What the month did** (this run; the full tables are in the trace). Jobs in one pulse run concurrently, so two runs of one seed can take slightly different paths (D-028); every run made in this pass passed every check. This is the run against the prelaunch fixes (D-041), and it is the lowest of the runs of this seed on that code: the others posted 85 (twice) or 96 to 113 times. Five runs of the reviewed commit (3b47db4) posted 101 to 106 times. Every run passed every check.
+
+**Why some months post less.** Recording every change to the posting ceiling in further runs showed the cause. Learning compares results per post in the latest 7 days with the 7 days before and lowers the ceiling one step (a quarter) when they fell. At its next run it makes the same comparison on largely the same readings, before any work has run under the lower value, and lowers again. In one 85-post run the ceiling went 8 → 6 → 4 → 3 on days 18 to 20 and stayed there; in a 106-post run it went 10 → 7 → 5 → 4 in the last week, the last two steps on the same 27 readings, too late to change the total much. The recorded run's last 13 days (1 to 4 posts a day after the quiet stretch) fit the same pattern. This rule is unchanged since the first build; it is listed as an open defect in BUILD_STATUS.md, with the proposed fix (a further step waits for readings made under the current value). Simulated outcomes never enter production learning.
 
 | Channel | Operation | Requests | Distinct verified deliveries | Unverified | Stopped before any request |
 |---|---|---|---|---|---|
-| X | `x.posts.create` | 108 | 100 | 8 | 0 |
+| X | `x.posts.create` | 85 | 79 | 6 | 0 |
 | Outreach email | `gmail.messages.send` | 7 | 7 | 0 | 1 |
 | X | `x.posts.reply` | 0 | 0 | 0 | 1 (held for review A, expired unanswered) |
 | YouTube | `youtube.videos.update` | 0 | 0 | 0 | 1 (held for review B, expired unanswered) |
 
-- **Totals reconcile.** The daily lines are end-of-day running totals; the last day's equal the final ones. 108 post requests reached the simulated X; 100 created a public post and each is a verified action; the other 8 could not be confirmed, so they stay unverified, are never retried and never counted (OD-24). 100 posts plus 7 emails are the 107 verified deliveries. Scenario 1 asserts this reconciliation.
-- **By product:** marketplace 62, Command Center 24, Legiit Leads 21 verified deliveries. No preset split: allocation followed the world's results.
-- **Rejected:** 27 opportunities stopped by the seller rule at intake, before scoring; 27 declined as not relevant enough; 10 waited because higher-ranked qualifying work used the capacity; 2 had no granted channel or verified destination.
-- **Lessons supported:** one, applied 77 times: on X, a question hook beat a statement on engagements (24.91 vs 10.37 per item, week by week, n = 8/6). No other lesson met its sample in this run. The earlier run's link lesson ("link beat no link on qualified visits") no longer appears: a post now earns visit credit only when its delivered content carried a tracked link or visits are attributed to it, so link-free posts are no longer scored as zero visits against linked ones (D-040 item 2).
+- **Totals reconcile.** The daily lines are end-of-day running totals; the last day's equal the final ones. 85 post requests reached the simulated X; 79 created a public post and each is a verified action; the other 6 could not be confirmed, so they stay unverified, are never retried and never counted (OD-24). 79 posts plus 7 emails are the 86 verified deliveries. Scenario 1 asserts this reconciliation.
+- **By product:** marketplace 48, Command Center 24, Legiit Leads 14 verified deliveries. No preset split: allocation followed the world's results.
+- **Rejected:** 27 opportunities stopped by the seller rule at intake, before scoring; 27 declined as not relevant enough; 24 waited because higher-ranked qualifying work used the capacity; 6 had no granted channel or verified destination; 5 closed before a slot opened.
+- **Lessons supported:** on X, a question hook beat a statement on engagements (25.90 vs 9.82 per item, week by week, n = 8/6), applied 54 times. A second lesson found marketplace work on X a poor audience fit (3.71 qualified visits per item against 4.80 for other work of the same or a higher priority, n = 7/5); it was superseded once the evidence no longer showed the difference. Such fit lessons appear in some runs of this seed and not others. The earlier run's link lesson ("link beat no link on qualified visits") no longer appears: a post now earns visit credit only when its delivered content carried a tracked link or visits are attributed to it, so link-free posts are no longer scored as zero visits against linked ones (D-040 item 2).
 
 **The broken apps fail.** Scenario 1 runs the same month against deliberately broken variants of the app. Each one must fail the judge (`tests/scenarios/s1-variants-*.test.ts`), and each one does:
 - stops after week one;
