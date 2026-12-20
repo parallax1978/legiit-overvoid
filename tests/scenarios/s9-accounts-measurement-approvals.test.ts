@@ -49,6 +49,7 @@ import { provideMeasurementPort, readMeasurementConfig } from "../../src/measure
 import { POST as eventsPOST } from "../../src/app/api/events/route";
 import { periodSummary, summaryText } from "../../src/engine/pipeline/reports";
 import { loadResults } from "../../src/engine/pipeline/learn";
+import { loadChoices, numOrNull } from "../../src/engine/choices";
 import { PODCAST_SHOWS, WEB_PROSPECTS } from "../../src/families/sources";
 import * as read from "../../src/web/dashboard/read";
 import * as write from "../../src/web/dashboard/write";
@@ -312,7 +313,12 @@ describe("scenario 9: accounts, measurement and approvals in one world", () => {
 
     const start = new Date(t0 - DAY_MS);
     const summary = () => w.h.deps.db.tx("ov_app", (c) => periodSummary(c, start, w.h.clock.now()));
-    const results = () => w.h.deps.db.tx("ov_learning", (c) => loadResults(c, w.h.clock.now(), ["simulated"], () => 12, true));
+    // Learning reads over its recorded horizon (learning.horizon_days), as learnHandler does.
+    const results = () => w.h.deps.db.tx("ov_learning", async (c) => {
+      const horizon = numOrNull(await loadChoices(c), "learning.horizon_days", [], w.h.clock.now(), "other");
+      expect(horizon, "a learning horizon is recorded").not.toBeNull();
+      return loadResults(c, w.h.clock.now(), ["simulated"], () => 12, true, horizon!);
+    });
     // Chris's verified posts old enough for learning to read (the recorded evaluation age, 12 hours).
     const xChrisActions = async () => (await w.q(`select id from ov.actions where account_id = 'x-chris' and kind = 'original' and state = 'verified' and verified_at <= $1`, [new Date(w.h.clock.now().getTime() - 12 * HOUR_MS)])).map((r) => r.id as string);
     const [lookX] = await actionOf(w, marked(w, "LOOKALIKE-S9", "x-legiit")[0]!);
