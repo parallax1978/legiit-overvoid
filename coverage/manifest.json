@@ -1875,6 +1875,7 @@
         "file": "tests/families/21-international.test.ts",
         "cases": [
           "runs a UK buyer trial: bounded and labelled, British spelling, link-free, awareness not visits, scaled only on verified results",
+          "does not scale a country on its own outcomes with no comparable earlier work: extended, still a labelled trial",
           "does not scale a country whose trial results fell below the same accounts' other work",
           "refuses a trial to recruit sellers in a new country, while a buyer trial in another country runs"
         ],
@@ -2495,6 +2496,7 @@
       },
       "code": "src/providers/ai-answers",
       "tests": [
+        "tests/db/found-pages.test.ts",
         "tests/db/sources.test.ts",
         "tests/families/05-ai-search.test.ts"
       ]
@@ -2953,6 +2955,7 @@
       },
       "code": "src/providers/clicky",
       "tests": [
+        "tests/unit/measurement/visit-sources.test.ts",
         "tests/unit/providers/clicky.test.ts"
       ]
     },
@@ -3463,8 +3466,10 @@
       },
       "code": "src/providers/ga4",
       "tests": [
+        "tests/db/attribution-window.test.ts",
         "tests/db/measurement.test.ts",
         "tests/db/pipeline.test.ts",
+        "tests/db/visit-sources.test.ts",
         "tests/db/visits.test.ts",
         "tests/families/01-virtual-cmo.test.ts",
         "tests/families/10-video-podcasts.test.ts",
@@ -3473,6 +3478,7 @@
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s7-learning.test.ts",
+        "tests/unit/measurement/visit-sources.test.ts",
         "tests/unit/providers/ga4.test.ts"
       ]
     },
@@ -3618,6 +3624,7 @@
       },
       "code": "src/providers/getresponse",
       "tests": [
+        "tests/db/learning-trials.test.ts",
         "tests/families/14-email.test.ts",
         "tests/families/20-events.test.ts",
         "tests/scenarios/s7-learning.test.ts",
@@ -3711,6 +3718,7 @@
       },
       "code": "src/providers/gmail",
       "tests": [
+        "tests/db/found-pages.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/families/10-video-podcasts.test.ts",
         "tests/families/14-email.test.ts",
@@ -3790,6 +3798,8 @@
       },
       "code": "src/providers/gmail",
       "tests": [
+        "tests/db/found-pages.test.ts",
+        "tests/db/learning-trials.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/families/10-video-podcasts.test.ts",
         "tests/families/14-email.test.ts",
@@ -3975,11 +3985,14 @@
       },
       "code": "src/providers/googleads",
       "tests": [
+        "tests/browser/purchases.spec.ts",
         "tests/db/paid.test.ts",
+        "tests/db/visit-sources.test.ts",
         "tests/families/13-paid.test.ts",
         "tests/owner-decisions/seller-rule.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/unit/providers/googleads.test.ts",
+        "src/core/core.test.ts",
         "src/core/policy/approvals.test.ts"
       ]
     },
@@ -5824,6 +5837,10 @@
       },
       "code": "src/providers/threads",
       "tests": [
+        "tests/db/catch-up.test.ts",
+        "tests/db/daily-limits.test.ts",
+        "tests/db/repeat-topic.test.ts",
+        "tests/db/visit-sources.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/families/21-international.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
@@ -6104,7 +6121,7 @@
       },
       "restriction": {
         "automated": "allowed_with_conditions",
-        "summary": "Signed-out fetches of public pages named by the source's configuration, with robots.txt honoured. No crawling beyond the given URLs, no sign-in, no forms.",
+        "summary": "Signed-out fetches of public pages named by the source's configuration or found by discovery itself (a page an answer engine cited or consulted for a panel question, or a prospect page's own guest or speaker invitation; each found page is read once), with robots.txt honoured. No crawling beyond the given URLs, no sign-in, no forms.",
         "alternative": null,
         "sources": [
           {
@@ -6214,9 +6231,16 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/db/attribution-window.test.ts",
+        "tests/db/catch-up.test.ts",
+        "tests/db/daily-limits.test.ts",
         "tests/db/dashboard.test.ts",
         "tests/db/grant-operations.test.ts",
+        "tests/db/learning-trials.test.ts",
+        "tests/db/operating-stages.test.ts",
         "tests/db/pipeline.test.ts",
+        "tests/db/repeat-topic.test.ts",
+        "tests/db/visit-sources.test.ts",
         "tests/families/01-virtual-cmo.test.ts",
         "tests/families/02-research-listening.test.ts",
         "tests/families/03-product-marketing.test.ts",
@@ -6228,6 +6252,7 @@
         "tests/families/22-operations-qa.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/owner-decisions/seller-rule.test.ts",
+        "tests/scenarios/s1-unattended.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s7-learning.test.ts",
@@ -6319,6 +6344,7 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/db/catch-up.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
@@ -6363,6 +6389,7 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/db/operating-stages.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/sources.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
