@@ -542,12 +542,15 @@
         "src/deploy/deploy.ts",
         "src/engine/grants.ts",
         "scripts/deploy.ts",
-        "src/engine/operating-proof.ts"
+        "src/engine/operating-proof.ts",
+        "src/deploy/runtime-env.ts",
+        ".github/workflows/deploy.yml"
       ],
       "tests": [
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/db/bootstrap-target.test.ts",
-        "tests/db/operating-stages.test.ts"
+        "tests/db/operating-stages.test.ts",
+        "tests/unit/deploy-workflow-hosts.test.ts"
       ],
       "status": "tested",
       "pending": "Live: deployment to Chris's authorized target waits for that authorization and its credentials."
@@ -762,7 +765,8 @@
         "tests/unit/providers/contract.test.ts",
         "tests/unit/providers/registry.test.ts",
         "tests/unit/providers/placements.test.ts",
-        "tests/db/connections.test.ts"
+        "tests/db/connections.test.ts",
+        "tests/unit/deploy-workflow-hosts.test.ts"
       ],
       "status": "tested",
       "evidence": [
@@ -826,7 +830,8 @@
         "scripts/eval-gate.ts",
         "scripts/verify.ts",
         "scripts/sim.ts",
-        "scripts/secret-scan.ts"
+        "scripts/secret-scan.ts",
+        ".github/workflows/ci.yml"
       ],
       "tests": [
         "tests/scenarios/s1-unattended.test.ts",
@@ -837,7 +842,8 @@
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/db/model-gate.test.ts",
         "tests/unit/secret-scan.test.ts",
-        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
+        "tests/unit/media/video.test.ts"
       ],
       "status": "tested",
       "pending": "The operating proof after activation (section 19) waits for the authorized target and a model provider."
