@@ -1,0 +1,540 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "generatedBy": {
+      "type": "string"
+    },
+    "statusKinds": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "executablePath": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "step": {
+            "type": "string"
+          },
+          "jobClass": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "jobClass",
+          "file",
+          "what"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "sharedReads": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "readKind": {
+            "type": "string"
+          },
+          "jobClass": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "readKind",
+          "jobClass",
+          "file",
+          "what",
+          "operations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "families": {
+      "minItems": 22,
+      "maxItems": 22,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "triggers": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "successEvent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "operation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "needsAccount": {
+                  "type": "boolean"
+                },
+                "extraction": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "operation",
+                "needsAccount",
+                "extraction"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "writes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reads": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "receipts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "verification": {
+                  "type": "string",
+                  "enum": [
+                    "public_fetch",
+                    "provider_read",
+                    "private_evidence",
+                    "none"
+                  ]
+                },
+                "what": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "verification",
+                "what"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metricsNote": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextDecision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "executablePath": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "acceptance": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "cases": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "operationsExercised": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "file",
+              "cases",
+              "operationsExercised"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "code",
+          "triggers",
+          "successEvent",
+          "sources",
+          "channels",
+          "writes",
+          "reads",
+          "receipts",
+          "metrics",
+          "metricsNote",
+          "nextDecision",
+          "executablePath",
+          "acceptance"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "networks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "coveredBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limitation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "channel",
+          "providers",
+          "operations",
+          "coveredBy",
+          "limitation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "write",
+              "read"
+            ]
+          },
+          "readKind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "docs": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "method",
+              "url",
+              "docs"
+            ],
+            "additionalProperties": false
+          },
+          "spendEffect": {
+            "type": "string"
+          },
+          "actionKinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "receipt": {
+            "type": "object",
+            "properties": {
+              "verification": {
+                "type": "string",
+                "enum": [
+                  "public_fetch",
+                  "provider_read",
+                  "private_evidence",
+                  "none"
+                ]
+              },
+              "what": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "verification",
+              "what"
+            ],
+            "additionalProperties": false
+          },
+          "restriction": {
+            "type": "object",
+            "properties": {
+              "automated": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "alternative": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "readAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "readAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "automated",
+              "summary",
+              "alternative",
+              "sources"
+            ],
+            "additionalProperties": false
+          },
+          "status": {
+            "type": "object",
+            "properties": {
+              "coded": {
+                "type": "boolean"
+              },
+              "provenOnFixtures": {
+                "type": "boolean"
+              },
+              "acceptedBySandbox": {
+                "type": "boolean"
+              },
+              "verifiedLive": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "coded",
+              "provenOnFixtures",
+              "acceptedBySandbox",
+              "verifiedLive"
+            ],
+            "additionalProperties": false
+          },
+          "code": {
+            "type": "string"
+          },
+          "tests": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "kind",
+          "readKind",
+          "title",
+          "endpoint",
+          "spendEffect",
+          "actionKinds",
+          "receipt",
+          "restriction",
+          "status",
+          "code",
+          "tests"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "families": {
+          "type": "number"
+        },
+        "networks": {
+          "type": "number"
+        },
+        "networksWithOwnOperations": {
+          "type": "number"
+        },
+        "operations": {
+          "type": "object",
+          "properties": {
+            "write": {
+              "type": "number"
+            },
+            "read": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "write",
+            "read"
+          ],
+          "additionalProperties": false
+        },
+        "coded": {
+          "type": "number"
+        },
+        "provenOnFixtures": {
+          "type": "number"
+        },
+        "acceptedBySandbox": {
+          "type": "number"
+        },
+        "verifiedLive": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "families",
+        "networks",
+        "networksWithOwnOperations",
+        "operations",
+        "coded",
+        "provenOnFixtures",
+        "acceptedBySandbox",
+        "verifiedLive"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "generatedBy",
+    "statusKinds",
+    "executablePath",
+    "sharedReads",
+    "families",
+    "networks",
+    "operations",
+    "summary"
+  ],
+  "additionalProperties": false
+}

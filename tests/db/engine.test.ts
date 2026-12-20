@@ -6,6 +6,7 @@ import { createAction } from "../../src/engine/outbox";
 import { recordDecision } from "../../src/engine/decisions";
 import { enqueue, claim, reap, assertLease, finish, LeaseLost } from "../../src/engine/jobs";
 import { tick } from "../../src/engine/tick";
+import { capabilityAfterVerified } from "../../src/engine/reconcile";
 import type { Handler } from "../../src/engine/runner";
 
 let h: Harness | undefined;
@@ -48,6 +49,35 @@ describe("engine (plan sections 9 and 11)", () => {
     expect(L.ledger).toHaveLength(1);
     const kinds = (await h!.su(`select kind from ov.receipts where action_id = $1 order by observed_at`, [id])).map((r) => r.kind);
     expect(kinds).toEqual(["submitted", "public_verified"]);
+  });
+
+  it("a verified action promotes its operation's capability by itself only in production; an emulator run promotes nothing", async () => {
+    await setup();
+    const cap = async () => (await h!.su(`select status from ov.capability_status where operation = 'test.posts.create' and account_id = 'acc-x'`))[0].status;
+    await h!.su(`update ov.capability_status set status = 'implemented_unverified' where operation = 'test.posts.create' and account_id = 'acc-x'`);
+    const { id } = await newAction("original", "Agency owners: outsource technical SEO audits");
+    await h!.tick();
+    h!.clock.advance(180);
+    await h!.tick();
+    expect(await state(id)).toBe("verified");
+    expect(await cap()).toBe("implemented_unverified");
+    expect(capabilityAfterVerified({ name: "test", targetKind: "emulator" })).toBeNull();
+    expect(capabilityAfterVerified({ name: "staging", targetKind: "emulator" })).toBeNull();
+    expect(capabilityAfterVerified({ name: "production", targetKind: "real" })).toBe("verified_live");
+    // The reconciler confirming a delivery where only production may call real hosts promotes the operation.
+    const second = await newAction("original", "A checklist for hiring a link builder");
+    for (let i = 0; i < 24 && (await state(second.id)) !== "submitted"; i++) {
+      h!.clock.advance(3600);
+      await h!.tick();
+    }
+    expect(await state(second.id)).toBe("submitted");
+    // Production reads only live operating-choice records; the fixture's records stand in as live for this step.
+    await h!.su(`update ov.operating_choices set evidence_class = 'live'`);
+    h!.deps.env = { name: "production", targetKind: "real" };
+    h!.clock.advance(180);
+    await h!.tick();
+    expect(await state(second.id)).toBe("verified");
+    expect(await cap()).toBe("verified_live");
   });
 
   it("timeout after success: reconciles and never resends", async () => {

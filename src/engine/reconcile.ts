@@ -12,6 +12,15 @@ import { loadChoices, num, numOrNull } from "./choices";
 import type { ActionRow } from "./action-model";
 import { linkFree, recordAwareness } from "../measurement/awareness";
 
+/**
+ * The capability status a verified action earns for its operation, or null when the run proves nothing about the
+ * provider. Only production may call real provider hosts (environment identity, src/core/policy/engine.ts), so only a
+ * production delivery is evidence about the provider; an emulator run is evidence about the software.
+ */
+export function capabilityAfterVerified(env: { name: string; targetKind: "real" | "emulator" }): "verified_live" | null {
+  return env.name === "production" && env.targetKind === "real" ? "verified_live" : null;
+}
+
 export const reconcileHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
@@ -47,6 +56,17 @@ export const reconcileHandler: Handler = async (ctx) => {
         // A public original with no link is link-free awareness, never a visit (a linked post is measured by its visits).
         if (kind === "public_verified" && a.kind === "original" && linkFree(a.payload?.request)) {
           await recordAwareness(c, { actionId: a.id, kind: "own_post", url: r.publicUrl ?? a.public_url ?? `${a.operation}:${r.externalId ?? a.external_id}`, outlet: a.account_id ?? a.channel, now });
+        }
+        // The first confirmed real action promotes the operation's capability status by itself (plan 9.16). Emulator
+        // runs prove nothing about the provider and promote nothing; a blocked, degraded or review-pending status is
+        // never lifted here.
+        const promoted = capabilityAfterVerified(deps.env);
+        if (promoted && a.account_id) {
+          await c.query(
+            `update ov.capability_status set status = $3, last_check_at = $4
+              where operation = $1 and account_id = $2 and status in ('implemented_unverified', 'tested_in_sandbox')`,
+            [a.operation, a.account_id, promoted, now],
+          );
         }
         if (a.decision_item_id) await c.query(`update ov.decision_items set state = 'sent' where id = $1 and state = 'approved'`, [a.decision_item_id]);
         await enqueue(c, { key: `measure:${a.id}:0`, class: "measure", payload: { actionId: a.id, channel: a.channel, accountId: a.account_id, round: 0 }, dueAt: now, fairnessKey: `measure:${a.channel}` });

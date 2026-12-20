@@ -239,6 +239,10 @@ describe("Threads adapter: reads and metrics", () => {
     expect(get(m.id, "shares")).toBeNull();
     expect(get(m.id, "clicks")).toBeNull();
     expect(get("999", "views")).toBeNull();
+    // The read is the documented media insights operation.
+    const spec = THREADS_OPERATIONS.find((o) => o.id === "threads.media.insights")!;
+    expect(spec.readKind).toBe("metrics");
+    expect(router.ledger.some((e) => e.method === spec.endpoint.method && e.path === `/${m.id}/insights`)).toBe(true);
   });
 
   it("probe is read-only", async () => {

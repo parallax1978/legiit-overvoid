@@ -246,6 +246,10 @@ describe("Instagram adapter: reads and metrics", () => {
     expect(get(m.id, "reposts")).toBeNull();
     expect(get(m.id, "clicks")).toBeNull();
     expect(get(bare.id, "views")).toBeNull();
+    // The read is the documented media insights operation.
+    const spec = INSTAGRAM_OPERATIONS.find((o) => o.id === "instagram.media.insights")!;
+    expect(spec.readKind).toBe("metrics");
+    expect(router.ledger.some((e) => e.method === spec.endpoint.method && e.path === `/${m.id}/insights`)).toBe(true);
 
     router.inject({ host: HOST, method: "GET", path: `/${m.id}/insights`, kind: "status", status: 400, body: { error: { message: "(#100) metric not supported", type: "OAuthException", code: 100 } } });
     const again = await instagramAdapter.metrics!(ctx, { operation: "instagram.media.publish", accountId: "acct-ig", externalAccountId: IG, externalIds: [m.id] });

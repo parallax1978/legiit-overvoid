@@ -23,7 +23,7 @@ import type { ChannelId } from "../../core/types";
 import { enqueue } from "../jobs";
 
 const FAMILY_BY_SEQUENCE: Record<string, FamilyId> = { cold_outreach: "15-outreach", pr: "16-digital-pr", partner: "17-partnerships", creator: "19-creators", podcast_pitch: "10-video-podcasts", event: "20-events", affiliate: "18-affiliate-existing-sellers" };
-const FAMILY_BY_CHANNEL: Partial<Record<ChannelId, FamilyId>> = { email: "14-email", forum: "12-community", reddit: "12-community", discord: "12-community" };
+export const FAMILY_BY_CHANNEL: Partial<Record<ChannelId, FamilyId>> = { email: "14-email", forum: "12-community", reddit: "12-community", discord: "12-community" };
 
 /** Stop every active sequence for this conversation or contact, and retire its unsent follow-ups. */
 export async function stopSequences(c: pg.PoolClient, conversationId: string, contactId: string | null, reason: string, now: Date): Promise<number> {

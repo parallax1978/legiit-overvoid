@@ -217,6 +217,11 @@ describe("X adapter: metrics", () => {
     expect(get(p.id, "engagements")).toBe(15);
     expect(get(p.id, "clicks")).toBe(7);
     expect(get("999", "impressions")).toBeNull();
+    // The read is the documented post lookup operation, with the owner-only metric fields.
+    const spec = X_OPERATIONS.find((o) => o.id === "x.posts.lookup")!;
+    expect(spec.readKind).toBe("metrics");
+    const lookup = router.ledger.find((e) => e.method === spec.endpoint.method && e.path === "/2/tweets");
+    expect(lookup?.query.ids).toContain(p.id);
   });
 
   it("falls back to public metrics for a post older than 30 days", async () => {
