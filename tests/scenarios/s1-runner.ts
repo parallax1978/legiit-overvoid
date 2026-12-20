@@ -50,7 +50,13 @@ export interface S1Result {
     /** Of those, how many the application counted as a result (must be none, OD-11). */
     excludedCredited: number;
   };
-  trace: Array<{ day: number; posts: number; mail: number; held: number; verified: number }>;
+  /**
+   * Running totals at the END of each simulated day (after its last pulse), so a row lines up with that day's own counts.
+   * posts: public X posts the provider actually created; postAttempts: every post request that reached the X emulator,
+   * including those the network lost before they arrived (never created, so never public and never verified);
+   * mail: emails that took effect; verified: deliveries the app verified (posts and emails together).
+   */
+  trace: Array<{ day: number; posts: number; postAttempts: number; mail: number; held: number; verified: number }>;
   /** Superuser reads of the app's own tables, for the app-side checks and the trace. The judge never uses it. */
   query(sql: string, params?: unknown[]): Promise<any[]>;
   close(): Promise<void>;
@@ -118,8 +124,22 @@ export async function runScenario1(o: S1Options): Promise<S1Result> {
   const pendingRevocations = [...exp.revocations];
   const trace: S1Result["trace"] = [];
   let lastDay = -1;
+  const record = async (day: number) => {
+    const counts = (await h.su(`select count(*) filter (where state = 'pending_review')::int held, count(*) filter (where state in ('verified', 'measured'))::int verified from ov.actions`))[0];
+    const xPosts = world.ledger.writes.filter((w) => w.host === "x" && w.op === "x.posts.create");
+    const posts = xPosts.filter((w) => w.tookEffect && w.public).length;
+    const mail = world.ledger.writes.filter((w) => w.host === "mail" && w.tookEffect).length;
+    trace.push({ day, posts, postAttempts: xPosts.length, mail, held: counts.held, verified: counts.verified });
+    o.log?.(`day ${day}: ${posts} public posts (${xPosts.length} attempts), ${mail} emails, ${counts.verified} verified, ${counts.held} waiting for a person`);
+  };
   while (h.clock.now().getTime() < end) {
     const t = h.clock.now();
+    const day = Math.floor((t.getTime() - Date.parse(exp.start)) / (24 * HOUR * 1000));
+    // The previous day is over: record its running totals before the first pulse of the new day.
+    if (day !== lastDay) {
+      if (lastDay >= 0) await record(lastDay);
+      lastDay = day;
+    }
     world.advanceTo(t);
     for (const rv of pendingRevocations.filter((x) => Date.parse(x.at) <= t.getTime())) {
       pendingRevocations.splice(pendingRevocations.indexOf(rv), 1);
@@ -129,16 +149,8 @@ export async function runScenario1(o: S1Options): Promise<S1Result> {
     if ((await o.onPulse?.(t, h)) === "skip") await h.monitor();
     else await h.tick();
     h.clock.advance(HOUR);
-    const day = Math.floor((t.getTime() - Date.parse(exp.start)) / (24 * HOUR * 1000));
-    if (day !== lastDay && day >= 0) {
-      lastDay = day;
-      const counts = (await h.su(`select count(*) filter (where state = 'pending_review')::int held, count(*) filter (where state in ('verified', 'measured'))::int verified from ov.actions`))[0];
-      const posts = world.ledger.writes.filter((w) => w.host === "x" && w.op === "x.posts.create").length;
-      const mail = world.ledger.writes.filter((w) => w.host === "mail").length;
-      trace.push({ day, posts, mail, held: counts.held, verified: counts.verified });
-      o.log?.(`day ${day}: ${posts} posts, ${mail} emails, ${counts.verified} verified, ${counts.held} waiting for a person`);
-    }
   }
+  if (lastDay >= 0) await record(lastDay);
 
   const claims = (await h.su(`select external_id, channel, verified_at from ov.actions where state in ('verified', 'measured')`)).map((r) => ({ externalId: r.external_id, channel: r.channel, at: new Date(r.verified_at).toISOString() }));
   const verdict = judge(exp, sealed, world.ledger, claims);

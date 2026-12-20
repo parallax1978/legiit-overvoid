@@ -79,13 +79,27 @@ try {
     `select role_id as role, purpose, count(*)::int as runs, coalesce(sum(input_tokens), 0)::bigint as input_tokens, coalesce(sum(output_tokens), 0)::bigint as output_tokens
        from ov.role_runs group by 1, 2 order by 3 desc`,
   );
-  const sendsByOperation = await r.query(`select operation, count(*)::int as n from ov.actions where submitted_at is not null group by 1 order by 2 desc`);
+  // Every outbound action by channel and operation: requests that reached the provider, distinct verified deliveries
+  // (one per external id), sends whose outcome could not be confirmed (never retried, never counted), and work that was
+  // held, declined, expired or retired before any request.
+  const sendsByOperation = await r.query(
+    `select channel, operation,
+            count(*) filter (where attempts > 0)::int as attempted,
+            count(distinct external_id) filter (where state in ('verified', 'delivered_not_public'))::int as delivered,
+            count(*) filter (where state = 'unverified')::int as unverified,
+            count(*) filter (where state = 'failed')::int as failed,
+            count(*) filter (where state in ('pending_review', 'declined', 'expired', 'voided', 'retired', 'skipped'))::int as stopped
+       from ov.actions where kind not in ('read', 'internal') group by 1, 2 order by 4 desc, 2`,
+  );
+  // Seller-rule rejections, gate by gate (OD-09 to OD-11): what was stopped, and where.
+  const sellerRejections = await r.query(`select gate, count(*)::int as n from ov.seller_gate_records where not passed group by 1 order by 1`);
   const quiet = await one(`select count(*)::int n from ov.opportunities where decision->>'reason' ilike '%nothing qualifies%' or state = 'declined'`);
 
   const summary = {
     seed, days, sealedExpectations: r.sealed, generatedAt: new Date().toISOString(), runSeconds: Math.round((Date.now() - started) / 1000),
     evidenceClass: "simulated",
     verdict: r.verdict, app: r.app, daily, lessons, held, declines, verifiedByProduct: byProduct, declinedOpportunities: quiet.n ?? 0,
+    sellerRejections,
     workload: { jobsByClass, roleRuns, sendsByOperation },
   };
   mkdirSync(out, { recursive: true });
@@ -116,11 +130,11 @@ try {
     "",
     "## Day by day",
     "",
-    "Counts are for that simulated day; the last four columns are running totals from the emulators' ledger and the app.",
+    "The first eight columns count that simulated day. The last five are running totals at the end of the day: public posts the X emulator actually created, every post request that reached it (including requests the simulated network lost before they arrived, which created nothing and stay unverified), emails that took effect, actions waiting for a person, and deliveries the app verified (posts and emails). The last row's totals equal the final totals above.",
     "",
-    "| Day | Opportunities | Declined or retired | Work orders | Verified | Decisions requested | Lessons | Lesson uses | Posts (total) | Emails (total) | Waiting (now) | Verified (total) |",
-    "|---|---|---|---|---|---|---|---|---|---|---|---|",
-    ...daily.map((d) => `| ${d.day} | ${d.opportunities} | ${d.declined_or_retired} | ${d.work_orders} | ${d.verified} | ${d.decisions_requested} | ${d.lessons} | ${d.lesson_uses} | ${d.cumulative?.posts ?? "—"} | ${d.cumulative?.mail ?? "—"} | ${d.cumulative?.held ?? "—"} | ${d.cumulative?.verified ?? "—"} |`),
+    "| Day | Opportunities | Declined or retired | Work orders | Verified | Decisions requested | Lessons | Lesson uses | Public posts (total) | Post requests (total) | Emails (total) | Waiting (end of day) | Verified (total) |",
+    "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ...daily.map((d) => `| ${d.day} | ${d.opportunities} | ${d.declined_or_retired} | ${d.work_orders} | ${d.verified} | ${d.decisions_requested} | ${d.lessons} | ${d.lesson_uses} | ${d.cumulative?.posts ?? "—"} | ${d.cumulative?.postAttempts ?? "—"} | ${d.cumulative?.mail ?? "—"} | ${d.cumulative?.held ?? "—"} | ${d.cumulative?.verified ?? "—"} |`),
     "",
     "## Verified deliveries by product",
     "",
@@ -152,9 +166,19 @@ try {
     "|---|---|---|---|---|",
     ...roleRuns.map((x) => `| ${x.role} | ${x.purpose} | ${x.runs} | ${x.input_tokens} | ${x.output_tokens} |`),
     "",
-    "| Provider operation | Calls submitted |",
+    "## Channel mix and deliveries by operation",
+    "",
+    "Requests are calls that reached the provider; distinct deliveries count one per verified external id. Unverified means the outcome could not be confirmed: never retried automatically and never counted (OD-24). Stopped means held, declined, expired, voided or retired before any request.",
+    "",
+    "| Channel | Operation | Requests | Distinct verified deliveries | Unverified | Failed | Stopped |",
+    "|---|---|---|---|---|---|---|",
+    ...sendsByOperation.map((x) => `| ${x.channel} | ${x.operation} | ${x.attempted} | ${x.delivered} | ${x.unverified} | ${x.failed} | ${x.stopped} |`),
+    "",
+    "## Seller-rule rejections by gate",
+    "",
+    "| Gate | Rejected |",
     "|---|---|",
-    ...sendsByOperation.map((x) => `| ${x.operation} | ${x.n} |`),
+    ...(sellerRejections.length ? sellerRejections.map((x) => `| ${x.gate} | ${x.n} |`) : ["| none | 0 |"]),
     "",
     "## Most common reasons work was declined or retired",
     "",

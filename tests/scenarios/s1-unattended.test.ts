@@ -32,5 +32,12 @@ describe("scenario 1: thirty days unattended", () => {
     const last = r.trace.at(-1)!;
     const mid = r.trace.find((d) => d.day === 16)!;
     expect(last.posts).toBeGreaterThan(mid.posts);
+    // The running totals reconcile with the final ones: every public post the provider created is a verified X action,
+    // the app's verified total equals the claims the judge checked, and each post request that created nothing is an
+    // action left unverified, never counted as delivered.
+    const x = (await r.query(`select count(*) filter (where state in ('verified', 'delivered_not_public'))::int ok, count(*) filter (where state = 'unverified')::int unverified from ov.actions where operation = 'x.posts.create'`))[0];
+    expect(x.ok).toBe(last.posts);
+    expect(last.verified).toBe(r.app.verified);
+    expect(x.unverified).toBe(last.postAttempts - last.posts);
   }, 900_000);
 });
