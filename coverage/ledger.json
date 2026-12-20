@@ -239,14 +239,17 @@
         "src/engine/pipeline/produce.ts",
         "src/engine/dispatch.ts",
         "src/engine/pipeline/sequences.ts",
-        "src/engine/pipeline/calendar.ts"
+        "src/engine/pipeline/calendar.ts",
+        "src/core/policy/approvals.ts"
       ],
       "tests": [
         "tests/scenarios/s1-unattended.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/families/15-outreach.test.ts",
         "tests/db/pipeline.test.ts",
-        "tests/db/clean-install.test.ts"
+        "tests/db/clean-install.test.ts",
+        "tests/owner-decisions/rule-c-follow-ups.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -314,7 +317,12 @@
       "code": [
         "src/core/policy/approvals.ts",
         "src/engine/decisions.ts",
-        "src/engine/dispatch.ts"
+        "src/engine/dispatch.ts",
+        "src/engine/pipeline/produce.ts",
+        "src/engine/action-model.ts",
+        "src/web/dashboard/read.ts",
+        "src/app/_ui/sections.tsx",
+        "src/app/items/[id]/page.tsx"
       ],
       "tests": [
         "tests/owner-decisions/reviews.test.ts",
@@ -338,7 +346,9 @@
         "src/engine/dispatch.ts",
         "src/engine/decisions.ts",
         "src/web/dashboard/write.ts",
-        "src/web/dashboard/read.ts"
+        "src/web/dashboard/read.ts",
+        "src/engine/action-model.ts",
+        "src/app/_ui/sections.tsx"
       ],
       "tests": [
         "tests/owner-decisions/reviews.test.ts",
@@ -349,7 +359,9 @@
         "tests/db/daily-limits.test.ts",
         "tests/db/catch-up.test.ts",
         "tests/browser/decision-previews.spec.ts",
-        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
+        "tests/owner-decisions/rule-c-follow-ups.test.ts",
+        "src/core/policy/approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -369,7 +381,8 @@
         "tests/families/17-partnerships.test.ts",
         "tests/owner-decisions/rule-c-follow-ups.test.ts",
         "tests/owner-decisions/requested-items.test.ts",
-        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
+        "src/core/policy/approvals.test.ts"
       ],
       "status": "tested"
     },
