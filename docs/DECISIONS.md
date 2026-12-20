@@ -406,3 +406,32 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
 **Evidence.** `src/core/export.test.ts`, `tests/unit/providers/microsoftads.test.ts` (formula copy refused), `tests/browser/dashboard.spec.ts` (both downloads, signed out refused, formula inert, accessibility).
 
 **Trigger to revisit.** A Legiit request to import an export format of its CMS; a platform that publishes an approved automated route where only an assisted one exists today.
+
+## D-039 Findings of the final review, fixed (2026-12-20)
+
+**Context.** A fresh-context review of the whole build against the brief and the owner decisions found five gaps:
+- ad headlines, ad descriptions and image alt text reached the platforms without passing the seller rule (OD-10 says it checks the creative);
+- nothing stopped a person from being cold-pitched again (the brief: "frequency caps, cooldowns and shared suppression");
+- the recorded retention periods were never applied (OD-20 names data retention);
+- content naming Superstar SEO was not refused (OD-07: excluded completely);
+- starting values for outreach volume, follow-ups and newsletter spacing cited a provider page as if it supported them.
+
+**Decision.**
+- **Seller rule.** The rule's `Creative` now carries `headlines`, `descriptions` and `altText`. The audience gate, the send gate (from the copy, the exact provider request and the paid proposal), the tool-less classifier and the reviewer all read them.
+- **Re-contact.** A cold pitch is held back when an earlier sequence to the same address (any account) is still open, or inside `cooldown.recontact_days`. Without a recorded cooldown an address is pitched once, the same rule as follow-ups without a record. The work order is retired with the reason.
+- **Retention.** A daily `retention` job (its cadence recorded with a basis) empties raw event payloads past `retention.raw_events_days` and inbound reply bodies past `retention.raw_text_days`. Ids, visits, classifications and conversations stay. With no recorded value nothing of that kind is pruned.
+- **Superstar SEO.** One matcher (`namesExcludedBrand`, `src/core/policy/exclusions.ts`) is used by connections, by the content checks (defect `excluded_brand`) and at the send gate, where any text or link naming it is refused at dispatch and at every retry, with no grant exclusion needed.
+- **Labelling.** Those starting values now say in their record that they are judgements run as limited trials; the provider page is cited only for the limit it sets.
+
+**Evidence.**
+- `src/core/policy/seller-rule.test.ts` and `tests/owner-decisions/seller-rule.test.ts`: a recruiting headline beside clean text is stopped at the audience gate; the test fails without the fix.
+- `tests/families/15-outreach.test.ts`: a second page with the same address waits; after a recorded cooldown it goes once.
+- `tests/db/retention.test.ts` and `src/core/core.test.ts`.
+
+**Not fixed, and listed as known limitations in BUILD_STATUS.md.**
+- Accounts with no history get no active-hours trial: no audience time zone or quiet period is assumed, so sends go as soon as the posting gap allows.
+- The learning loop's comparison windows (7 days), trial length (14 days) and horizon (30 days) are constants in code.
+- Catch-up after a long outage is bounded only by the posting gap and by retiring expired items; `catchup.max_items_after_outage` and `attribution.window_hours` are registered keys that nothing reads yet.
+- `cooldown.repeat_topic_days` is not read either: repeated topics are held back by opportunity de-duplication and conflict checks only.
+
+**Trigger to revisit.** The first production month's data for accounts with no history, or a late-delivery incident after an outage.

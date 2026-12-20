@@ -1388,7 +1388,8 @@
       "acceptance": {
         "file": "tests/families/15-outreach.test.ts",
         "cases": [
-          "pitches and follows up on its own, holds requested articles and fee replies, voids changed approvals, suppresses opt-outs and tracks the placement"
+          "pitches and follows up on its own, holds requested articles and fee replies, voids changed approvals, suppresses opt-outs and tracks the placement",
+          "pitches a person once: a second page with the same address waits for a recorded re-contact cooldown, then goes once it has passed"
         ],
         "operationsExercised": [
           "gmail.inbox.read",
@@ -5062,7 +5063,7 @@
       "restriction": {
         "automated": "not_allowed",
         "summary": "Pins can be created through the API, but Pinterest's Developer Guidelines require the user to consider each action: a scheduling app must let the user choose each Pin. Unattended automatic Pin publishing is not allowed; Trial-access Pins are visible only to their creator.",
-        "alternative": "Overvoid prepares the Pin and a person chooses it (recorded as chosenBy) before it is published; without that choice nothing is sent.",
+        "alternative": "None inside Overvoid: the adapter refuses a Pin no person chose, and Overvoid adds no step that asks someone to choose Pins (that would be an approval step beyond the owner decisions). Pinterest therefore stays unused, and the same images go to the networks that allow unattended posting. A person may still pin Overvoid's published images themselves; that is not counted as an automated delivery.",
         "sources": [
           {
             "url": "https://policy.pinterest.com/en/developer-guidelines",

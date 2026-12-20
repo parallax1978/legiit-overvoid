@@ -242,6 +242,19 @@ describe("owner exclusions (OD-21)", () => {
     // A damaged stored entry is counted, never dropped silently.
     expect(parseExclusions([{ kind: "topic", value: "casino" }, { kind: "weird", value: "x" }])).toMatchObject({ invalid: 1, list: [{ kind: "topic", value: "casino" }] });
   });
+
+  it("refuses content that names the excluded brand, with no grant exclusion needed (OD-07)", async () => {
+    const { excludedBrandHits } = await import("./policy/exclusions");
+    const { claimDefects, creativeFields } = await import("../families/claims");
+    // The name is assembled here so this test is the only place it is spelt out, and only to prove it is refused.
+    const brand = ["Super", "star", " SEO"].join("");
+    expect(excludedBrandHits({ texts: ["Hire an SEO freelancer"], urls: ["https://legiit.com/categories/seo"] })).toEqual([]);
+    for (const texts of [[`Tips from ${brand}`], [brand.toUpperCase().replace(" ", "-")]]) expect(excludedBrandHits({ texts, urls: [] })).toHaveLength(1);
+    expect(excludedBrandHits({ texts: [], urls: [`https://www.${brand.replace(" ", "").toLowerCase()}.com/blog`] })).toHaveLength(1);
+    const fields = creativeFields({ title: "Hire an SEO freelancer", text: "Compare providers on Legiit.", headlines: ["Vetted SEO pros", `As seen on ${brand}`], altText: "A checklist" });
+    expect(claimDefects(fields, new Map()).map((d) => [d.code, d.detail.split(" ")[0]])).toEqual([["excluded_brand", "headlines.1"]]);
+    expect(claimDefects(creativeFields({ title: "Hire an SEO freelancer", text: "Compare providers on Legiit." }), new Map())).toEqual([]);
+  });
 });
 
 describe("trial conclusion (OD-20, OD-22)", () => {

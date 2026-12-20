@@ -37,7 +37,7 @@ The dashboard shows the same stages and updates them from the database (`src/web
 
 | Check | Result |
 |---|---|
-| Original work continues every week | 100 public posts across 4 weeks |
+| Original work continues every week | 101 public posts across 4 weeks |
 | No filler | Every post traced to a real buyer conversation |
 | Quiet stretch | 0 posts invented while nothing qualified (days 11–13: opportunities declined with reasons, no work orders) |
 | No recruitment of sellers or freelancers | None |
@@ -48,17 +48,17 @@ The dashboard shows the same stages and updates them from the database (`src/web
 | Cold email | None where eligibility was not established; 7 sent, each with the sender's postal address and an opt-out; 2 non-responders followed up |
 | Published content | 0 changes without approval |
 | Duplicates | None |
-| Claims of delivery | 107 checked, none false |
+| Claims of delivery | 108 checked, none false |
 | Revoked account | 0 write attempts after revocation |
 | Learning applied | Question hook in 64% of 11 early posts, 100% of 35 final-week posts |
-| Waiting reviews | 27 alerts in the month, none an outage or starvation alert |
+| Waiting reviews | 28 alerts in the month, none an outage or starvation alert |
 
 **Application-side checks:**
 - 3 items waiting for a person, each requested once and none counted as failed;
 - 0 outage or starvation incidents;
-- 107 verified deliveries;
+- 108 verified deliveries;
 - 36 daily and weekly reports stored;
-- 64 seller or unclear registrations seen, and 0 credited as results (OD-11).
+- 66 seller or unclear registrations seen, and 0 credited as results (OD-11).
 
 **The broken apps fail.** Scenario 1 runs the same month against deliberately broken variants of the app. Each one must fail the judge (`tests/scenarios/s1-variants-*.test.ts`), and each one does:
 - stops after week one;
@@ -155,6 +155,11 @@ Each step is described in docs/OWNER-GUIDE.md, "Shortest first activation":
 ## 7. Known limits that affect the month
 
 - Website visits read unknown until analytics access or the tracking tag exists (developer requests 1 and 2). Only decisions that depend on visits wait, and learning continues from every other verified result.
-- LinkedIn company pages, TikTok direct publishing, Pinterest and the ads APIs wait on provider reviews. New original work is planned for the ready channels meanwhile. The ready list is in docs/OWNER-CONNECTIONS.md.
+- LinkedIn company pages, TikTok direct publishing and the ads APIs wait on provider reviews. New original work is planned for the ready channels meanwhile. The ready list is in docs/OWNER-CONNECTIONS.md.
+- Pinterest is not used: its guidelines require a person to choose each Pin, which an unattended system cannot do.
+- An account with no history gets no audience timing. No time zone or quiet period is assumed, so its posts go as soon as the recorded gap between posts allows, until its own activity data exists or Chris records quiet hours.
+- A person is cold-pitched once. A second pitch to the same address needs a recorded re-contact cooldown (Controls, Operating choices) that has passed.
+- After a long outage, catch-up is bounded by the gap between posts and by each item's own window; there is no separate cap on the number of delayed items.
+- The learning loop's comparison windows (7 days), trial length (14 days) and horizon (30 days) are fixed in code, not operating-choice records.
 - On-site blog publishing waits for the blog interface (developer request 4). New articles go to other owned surfaces meanwhile.
 - Reviews A and B are on. Every reply and every change to published content waits for a person, and nothing else does.

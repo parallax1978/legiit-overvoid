@@ -117,12 +117,16 @@
         "src/families/kit.ts",
         "src/connections/catalog.ts",
         "src/connections/discovery.ts",
-        "supabase/migrations/0004_grants_rls_monitor.sql"
+        "supabase/migrations/0004_grants_rls_monitor.sql",
+        "src/core/policy/exclusions.ts",
+        "src/families/claims.ts",
+        "src/engine/dispatch.ts"
       ],
       "tests": [
         "tests/unit/connections/catalog.test.ts",
         "tests/db/connections.test.ts",
-        "tests/scenarios/s6-boundaries.test.ts"
+        "tests/scenarios/s6-boundaries.test.ts",
+        "src/core/core.test.ts"
       ],
       "status": "tested"
     },
@@ -350,13 +354,17 @@
         "src/engine/choices.ts",
         "src/engine/pipeline/calibrate.ts",
         "src/engine/pipeline/scheduler-tune.ts",
-        "supabase/migrations/0025_owner_operating_choices.sql"
+        "supabase/migrations/0025_owner_operating_choices.sql",
+        "src/engine/pipeline/sequences.ts",
+        "src/engine/pipeline/retention.ts"
       ],
       "tests": [
         "tests/families/22-operations-qa.test.ts",
         "tests/db/scheduler-tune.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
-        "tests/scenarios/s7-learning.test.ts"
+        "tests/scenarios/s7-learning.test.ts",
+        "tests/families/15-outreach.test.ts",
+        "tests/db/retention.test.ts"
       ],
       "status": "tested"
     },

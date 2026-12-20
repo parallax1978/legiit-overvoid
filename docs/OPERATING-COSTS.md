@@ -116,11 +116,11 @@ On Vercel, Pro is what the pulse needs: Hobby runs cron jobs at most once a day,
 
 From that run:
 
-- **Job runs.** About 18,000 job runs in the month; 11,448 of them are discovery, because the simulated world has many sources.
+- **Job runs.** About 18,000 job runs in the month; 11,442 of them are discovery, because the simulated world has many sources.
   - In production each claimed job is one durable run. So every workflow event per run would add about 18,000 × $0.00002 = **$0.36** to such a month.
   - How many events a run really takes is what section 4 measures.
-- **X posts.** 100 X posts were created: $1.50 at the posting rate, or $20.00 if every one carried a link.
-- **Rendering.** 4.1 seconds of rendering, a negligible amount at $0.128 per CPU-hour.
+- **X posts.** 101 X posts were created: $1.52 at the posting rate (101 × $0.015 = $1.515), or $20.20 if every one carried a link.
+- **Rendering.** 3.0 seconds of rendering, a negligible amount at $0.128 per CPU-hour.
 
 ## 8. Where to watch usage
 

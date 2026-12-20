@@ -66,6 +66,20 @@ export function parseExclusions(raw: unknown): { list: Exclusion[]; invalid: num
   return { list, invalid };
 }
 
+/**
+ * Owner decision 7: Superstar SEO is excluded completely. It is not a setting and not a grant exclusion: no identity,
+ * account, campaign or piece of content may name it. Matched on letters and digits only, so spacing, punctuation and a
+ * domain name ("superstar-seo", "superstarseo.com") all match.
+ */
+export function namesExcludedBrand(...values: Array<string | null | undefined>): boolean {
+  return values.some((v) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").includes("superstarseo"));
+}
+
+/** The excluded brand as a hit on an actual action: refused at the send gate, at dispatch and at every retry. */
+export function excludedBrandHits(s: Pick<ExclusionSubject, "texts" | "urls">): ExclusionHit[] {
+  return namesExcludedBrand(...s.texts, ...s.urls) ? [{ kind: "topic", value: "Superstar SEO", detail: "names Superstar SEO, which is excluded completely (owner decision 7)" }] : [];
+}
+
 export function exclusionHits(list: ReadonlyArray<Exclusion>, s: ExclusionSubject): ExclusionHit[] {
   const hits: ExclusionHit[] = [];
   const texts = s.texts.filter((t): t is string => typeof t === "string" && t.length > 0);

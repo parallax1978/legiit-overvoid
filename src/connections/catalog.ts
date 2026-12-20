@@ -284,10 +284,8 @@ export function grantedProducts(signIn: SignInSpec, requested: readonly string[]
   return requested.filter((p) => (signIn.products[p] ?? []).every((s) => g.has(s)));
 }
 
-/** Owner decision 7: Superstar SEO is excluded completely. */
-export function namesExcludedBrand(...values: Array<string | null | undefined>): boolean {
-  return values.some((v) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").includes("superstarseo"));
-}
+/** Owner decision 7: the excluded brand is matched in one place (core/policy/exclusions.ts). */
+export { namesExcludedBrand } from "../core/policy/exclusions";
 
 export const isSignIn = (v: string): v is SignInId => (SIGN_IN_IDS as readonly string[]).includes(v);
 export const isIdentity = (v: string): v is IdentityId => (IDENTITIES as readonly string[]).includes(v);

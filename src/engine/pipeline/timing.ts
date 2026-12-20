@@ -1,8 +1,10 @@
 /**
  * Send timing from recorded operating choices: the audience's active periods, quiet hours and the minimum gap
  * between posts on one account. Timestamps are UTC; local time comes from the audience's measured location mix,
- * recorded in the choice. With no record the send is due at once and the policy engine refuses it until a choice
- * exists (the action lists the choices it needs).
+ * recorded in the choice. Active hours are calibrated from the account's own history (calibrate.ts) and quiet hours are
+ * set by the owner. Where neither is recorded no audience time zone or quiet period is assumed (OD-20): the send is due
+ * as soon as the recorded gap between posts allows. The volume and spacing choices a send needs are listed on the
+ * action, and the policy engine refuses it while one of those is missing (produce.ts requiredChoicesFor).
  */
 import type pg from "pg";
 import { one } from "../../db/pool";

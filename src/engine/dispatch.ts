@@ -21,7 +21,7 @@ import { nextStep } from "../core/recovery";
 import { redact } from "../core/redact";
 import { requireChoice, NoOperatingChoice } from "../core/operating-choices";
 import { openException } from "./exceptions";
-import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
+import { excludedBrandHits, exclusionHits, parseExclusions } from "../core/policy/exclusions";
 import { BULK_EMAIL_KINDS } from "./pipeline/contacts-sync";
 import { offerDefects } from "../families/claims";
 import { RENDER_OPERATION, renderDestinations } from "./pipeline/ops";
@@ -463,7 +463,9 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
       products: p.seller?.products ?? [],
       targeting,
       recipients: named ? named.recipients : p.seller?.recipients,
-      creative: { text: p.text, title: p.title, html: p.html, imageText: p.imageText, captions: p.captions, transcript: p.transcript, ctas: p.ctas ?? [], links: p.links ?? destUrls },
+      // Every surface the provider will show: a search ad's headlines and descriptions (from the copy, the exact
+      // request and the proposal) and the image's alt text are creative as much as the text (OD-10).
+      creative: { text: p.text, title: p.title, html: p.html, imageText: p.imageText, captions: p.captions, transcript: p.transcript, headlines: strs(p.ad?.headlines, p.request?.headlines, p.request?.campaign?.creative?.headlines, p.proposal?.spec?.creative?.headlines, p.request?.campaign?.creative?.headline, p.proposal?.spec?.creative?.headline), descriptions: strs(p.ad?.descriptions, p.request?.descriptions, p.request?.campaign?.creative?.descriptions, p.proposal?.spec?.creative?.descriptions, p.request?.campaign?.creative?.text, p.proposal?.spec?.creative?.text), altText: typeof (p.altText ?? p.request?.altText) === "string" ? (p.altText ?? p.request?.altText) : undefined, ctas: p.ctas ?? [], links: p.links ?? destUrls },
       destinations: dests.map((d): RenderedDestination => ({ requestedUrl: d.url, redirectChain: d.redirect_chain ?? [], finalUrl: d.final_url ?? d.url, title: d.title ?? "", mainOffer: d.main_offer ?? "", primaryCtas: d.primary_ctas ?? [], navLinks: [], directoryClass: d.destination_class })),
     };
     const g = evaluateSellerRule("send", subject);
@@ -489,15 +491,14 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
   // destination as rendered (redirects included), its targeted locations and its products (OD-21).
   const ex = parseExclusions(grant?.exclusions);
   const locations = [p.seller?.targeting?.locations, p.proposal?.spec?.targeting?.locations, p.request?.approved?.locations, p.request?.targeting?.locations].flatMap((x) => (Array.isArray(x) ? x : []));
-  const exclusions = {
-    invalid: ex.invalid,
-    hits: exclusionHits(ex.list, {
-      texts: [p.text, p.title, p.subject, p.html, ...(Array.isArray(p.imageText) ? p.imageText : []), ...(Array.isArray(p.captions) ? p.captions : []), p.request?.text, p.request?.title, ...(Array.isArray(p.ad?.headlines) ? p.ad.headlines : []), ...(Array.isArray(p.ad?.descriptions) ? p.ad.descriptions : []), ...(Array.isArray(p.request?.headlines) ? p.request.headlines : []), ...(Array.isArray(p.request?.descriptions) ? p.request.descriptions : [])],
-      urls: [...destUrls, ...(p.links ?? []), p.request?.link, p.request?.destination, ...dests.flatMap((d) => [d.final_url, ...(d.redirect_chain ?? [])])],
-      countries: [...locations, p.country, p.request?.country],
-      products: p.seller?.products ?? [],
-    }),
+  const exSubject = {
+    texts: [p.text, p.title, p.subject, p.html, ...(Array.isArray(p.imageText) ? p.imageText : []), ...(Array.isArray(p.captions) ? p.captions : []), p.request?.text, p.request?.title, ...(Array.isArray(p.ad?.headlines) ? p.ad.headlines : []), ...(Array.isArray(p.ad?.descriptions) ? p.ad.descriptions : []), ...(Array.isArray(p.request?.headlines) ? p.request.headlines : []), ...(Array.isArray(p.request?.descriptions) ? p.request.descriptions : [])],
+    urls: [...destUrls, ...(p.links ?? []), p.request?.link, p.request?.destination, ...dests.flatMap((d) => [d.final_url, ...(d.redirect_chain ?? [])])],
+    countries: [...locations, p.country, p.request?.country],
+    products: p.seller?.products ?? [],
   };
+  // Superstar SEO is excluded completely (OD-07): named anywhere in the action, it is refused like an exclusion.
+  const exclusions = { invalid: ex.invalid, hits: [...exclusionHits(ex.list, exSubject), ...excludedBrandHits({ texts: [...exSubject.texts, p.altText, p.request?.altText, ...strs(p.request?.campaign?.creative?.headlines, p.request?.campaign?.creative?.descriptions, p.request?.campaign?.creative?.headline, p.request?.campaign?.creative?.text)], urls: exSubject.urls })] };
   const monAfter = numOrNull(choices, "monitor.incident_after_seconds", [], now, env);
   const mon = await one(c, `select at from ov.heartbeats where name = 'monitor'`);
   const monitorRunning = monAfter !== null && !!mon && now.getTime() - new Date(mon.at).getTime() <= monAfter * 1000;
@@ -534,4 +535,10 @@ export function bindToScope(request: Record<string, any>, a: { recipients?: Arra
   if ("recipients" in out) out.recipients = (a.recipients ?? []).map((r) => ({ ...r }));
   if ("liveTarget" in out) out.liveTarget = a.live_target ?? null;
   return out;
+}
+
+/** Strings from fields that may each be a string, a list of strings or absent, without repeats. */
+function strs(...xs: unknown[]): string[] {
+  const out = xs.flatMap((x) => (Array.isArray(x) ? x : x == null ? [] : [x])).filter((x): x is string => typeof x === "string" && x.trim().length > 0);
+  return [...new Set(out)];
 }

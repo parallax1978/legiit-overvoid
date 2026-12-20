@@ -20,7 +20,7 @@ import type { ActionKind, ChannelId, Product } from "../../core/types";
 import { untrusted, adCreativeDefects, foreignUrls, recordUrls } from "../../roles/specs";
 import { chooseVariant, DIMENSIONS } from "./variants";
 import { nextSendTime } from "./timing";
-import { openSequence } from "./sequences";
+import { openSequence, recontactHold } from "./sequences";
 import { draftPaidProposal, paidCapacity, preflightFrom } from "./paid";
 import { complianceFooter, type Requirement, type SenderIdentity } from "../../core/policy/contact-eligibility";
 import { attachMedia, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
@@ -196,7 +196,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     // stated (a quoted fee, a date) are theirs to restate.
     let conversation: { theirMessage: string; ourPitch: string } | null = null;
     const reviewOf = (cnt: AssetDraftContent, angle: string, cta: string) =>
-      runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(codeLines.length ? { requiredLines: codeLines } : {}) }, ...(conversation ? { conversation } : {}), brief: { angle, audience: (wo.audience?.intents ?? []).join(","), cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(cnt.headlines?.length ? { headlines: cnt.headlines } : {}), ...(cnt.descriptions?.length ? { descriptions: cnt.descriptions } : {}), ...(cnt.altText ? { altText: cnt.altText } : {}), ...(codeLines.length ? { requiredLines: codeLines } : {}) }, ...(conversation ? { conversation } : {}), brief: { angle, audience: (wo.audience?.intents ?? []).join(","), cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     let reviewed: { title: string | null; text: string; run: Awaited<ReturnType<typeof reviewOf>> } | null = null;
 
     if (wo.role === "responder") {
@@ -362,7 +362,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       ...attachments.flatMap((a) => foreignUrls(`${a.title}\n${written(a.body ?? "")}`, linkable).map((d) => ({ ...d, detail: `item: ${d.detail}` }))),
     ];
     for (const ld of linkDefects) if (!defects.some((x) => x.code === ld.code && (x.detail === ld.detail || x.detail === `item: ${ld.detail}`))) defects.push(ld);
-    const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? []), content.captions ?? ""].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+    const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? []), content.captions ?? "", ...[...(content.headlines ?? []), ...(content.descriptions ?? []), content.altText ?? ""].filter(Boolean)].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     // The final asset is reviewed; a review of exactly this title and text inside the repair loop stands for it.
     const review = reviewed && reviewed.title === content.title && reviewed.text === content.text ? reviewed.run : await reviewOf(content, strat.output.angle, strat.output.cta);
     const qualityPassed = defects.length === 0 && review.output.pass && !classifier.output.recruits;
@@ -393,7 +393,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       const sellerVerification = audienceRow?.seller_only ? { source: (audienceRow.verification?.source ?? "none") as "first_party_seller_record" | "none", verifiedAt: audienceRow.verification?.verifiedAt, allMembersVerified: !!audienceRow.verification?.allMembersVerified } : named ? named.verification : undefined;
       const recipients = issue ? issue.recipients.map((r) => ({ id: r.contactId, sellerStatus: r.sellerStatus as any })) : named ? named.recipients : (draft.recipients ?? []).map((r) => ({ id: r.id, sellerStatus: (r.sellerStatus ?? "unknown") as any }));
       const targeting = { intents: (issue || pushAudience) && audienceRow ? (audienceRow.intents ?? []) : (wo.audience?.intents ?? []), descriptors: wo.audience?.descriptors ?? [], sellerOnly, sellerVerification, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } };
-      const gate = evaluateSellerRule("audience", { objective: wo.objective ?? strat.output.objective, products: (wo.products ?? []) as Product[], targeting, recipients: sellerOnly ? recipients : undefined, creative: { text: content.text, title: content.title ?? undefined, imageText: content.imageText, captions: content.captions, ctas: [{ type: strat.output.cta, text: strat.output.cta }], links: content.links } });
+      const gate = evaluateSellerRule("audience", { objective: wo.objective ?? strat.output.objective, products: (wo.products ?? []) as Product[], targeting, recipients: sellerOnly ? recipients : undefined, creative: { text: content.text, title: content.title ?? undefined, imageText: content.imageText, captions: content.captions, headlines: content.headlines, descriptions: content.descriptions, altText: content.altText ?? undefined, ctas: [{ type: strat.output.cta, text: strat.output.cta }], links: content.links } });
       const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('audience', 'work_order', $1, $2, $3, $4, $5, $6) returning id`, [wo.id, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);
       if (!gate.passed) {
         await c.query(`update ov.work_orders set state = 'retired', audience_gate_id = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, g!.id, { retired: gate.outcome === "skip" ? "seller-only audience not verifiable: skipped" : "seller rule" }, now]);
@@ -413,6 +413,13 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       const actionKind: ActionKind = wo.action_kind;
       const proposesChris = wo.meta?.proposesChris === true || responderFlags.proposesChris;
       const pitch = proposesChris ? (typeof wo.meta?.pitch === "string" && wo.meta.pitch ? wo.meta.pitch : content.text) : undefined;
+      // A person already pitched is not cold-pitched again while an earlier sequence is open or inside the recorded
+      // re-contact cooldown (sequences.ts).
+      const recontact = actionKind === "cold_outreach" ? await recontactHold(c, { recipients: draft.recipients ?? [], accountId: wo.account_id, choices, now, env }) : null;
+      if (recontact) {
+        await c.query(`update ov.work_orders set state = 'retired', audience_gate_id = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, g!.id, { retired: `re-contact: ${recontact}` }, now]);
+        return { kind: "done" as const, result: { retired: "re-contact cooldown" } };
+      }
       // A first cold pitch opens its sequence; follow-ups to non-responders come from it (sequences.ts).
       const seq = actionKind === "cold_outreach" ? await openSequence(c, { wo, recipients: draft.recipients ?? [], sendAt, choices, now, env, pitch: pitch ?? null, subject: content.title }) : null;
       const payload = {

@@ -176,6 +176,8 @@ const ReviewIn = z.object({
     channel: z.string(), form: z.string(), title: z.string().nullable(), text: z.string(),
     /** Lines at the end of the text written in code, not by a writer: the lines a recipient's rules require (sender, postal address, opt-out) and a quoted approved pitch. */
     requiredLines: z.array(z.string()).optional(),
+    /** A search ad's headlines and descriptions and the image's alt text: shown to people, so reviewed like the text. */
+    headlines: z.array(z.string()).optional(), descriptions: z.array(z.string()).optional(), altText: z.string().optional(),
   }),
   /** For a reply: what the person wrote and what we pitched them. Figures they stated are theirs to restate. */
   conversation: z.object({ theirMessage: z.string().max(2000), ourPitch: z.string().max(600) }).optional(), brief: z.object({ angle: z.string(), audience: z.string(), cta: z.string() }), facts: z.array(Fact), rules: z.array(z.string()) });

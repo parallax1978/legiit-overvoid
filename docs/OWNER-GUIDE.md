@@ -127,7 +127,7 @@ Controls → **Reviews** → **Turn off** or **Turn on**, each on its own.
 - **Shared instructions** steer writing and selection for named families, roles or channels; the section shows which playbooks each one affects.
 - **Lists discovery reads** (communities, prospects and similar) are edited in the same section and take effect at the next pulse.
 - **Priorities** (Chris only): Controls → **Priorities** → change a product's class, the cut-offs or the weights, give the reason → **Save as a new version**. The marketplace and Command Center are primary and Legiit Leads a distant third unless Chris changes it. Learning never changes priorities.
-- **Operating choices** (Chris only): What it learned → **Operating choices and their basis**. Every frequency, timing, threshold and period has a recorded source, date, rationale and change trigger; a value with no recorded basis is refused.
+- **Operating choices** (Chris only): What it learned → **Operating choices and their basis**. Every frequency, volume, cooldown, timing, threshold and period the senders and schedulers read has a recorded source, date, rationale and change trigger; a value with no recorded basis is refused. Starting values with no first-party data say so: they are marked as labelled assumptions or limited trials. The learning loop's own comparison windows (7 days), trial length (14 days) and horizon (30 days) are still fixed in code.
 - **Facts and events:** **Record a claim** with its source so it can be used in copy; **Record an event** so invitations and reminders can go out. Overvoid never invents either.
 
 ## Stop activity
@@ -151,6 +151,7 @@ A pause never undoes something already published, and recovery never lifts a del
 - **Activity** lists what was found, chosen, declined, delivered and verified, with links. Only verified counts as delivered: a public post after a signed-out view confirms it, a private send from the provider's own records. Anything unconfirmed stays *unverified*.
 - **Results** keeps three things apart: visits to Legiit.com, Legiit Leads and other destinations; new, returning and unknown visitors, each classed from that visit's own evidence and never from the campaign that brought it; link-free awareness, which is never counted as visits. *Unknown* means the measurement is not connected or does not cover it.
 - **What it learned** shows each lesson with its evidence, the playbook version it produced, the share of new work it applies to, its rollback trigger, and the later action that used it.
+- **Exports:** **Activity** has a download of every action of the last 7 days as a CSV for a spreadsheet, with the state and the evidence class in separate columns. On a campaign's page (*inspect*), each article has a **CMS export (JSON)**: title, slug, body, image alt text, tags, links, each claim with its sources and a publication checklist, for a person to publish in Legiit's CMS while the blog has no publishing interface. An export is never counted as a delivery. Cells that a spreadsheet would run as a formula are made inert.
 - **Reports:** a daily summary goes to the alert destination only when something material changed, and a weekly strategy review is stored every week and sent the same way when something material changed. **Results** covers the same last 24 hours and 7 days on the dashboard.
 
 ## If nobody does anything for a month

@@ -206,4 +206,39 @@ describe("family 15: outreach", () => {
     const kinds = await w.q(`select kind, count(*)::int n from ov.actions where state = 'verified' group by kind order by kind`);
     expect(kinds).toEqual([{ kind: "cold_outreach", n: 6 }, { kind: "follow_up", n: 1 }, { kind: "reply", n: 2 }, { kind: "requested_item", n: 1 }]);
   }, 600_000);
+
+  it("pitches a person once: a second page with the same address waits for a recorded re-contact cooldown, then goes once it has passed", async () => {
+    const w = await familyWorld();
+    await w.account("mail-legiit", "outreach", [SEND, INBOX]);
+    await w.choice("outreach.max_new_per_day", "account:mail-legiit", 7);
+    await w.h.su(`insert into ov.settings (key, value) values ('outreach.sender', $1)`, [SENDER]);
+    const ADDR = "editor@example.test";
+    const page = (url: string, title: string): DiscoveryItem => ({
+      externalId: url, observedAt: w.h.clock.now().toISOString(), url, text: `${title}. The best places to hire SEO help for your agency. 1200 Main Street, Austin, TX 78701`, kind: "page",
+      meta: { title, finalUrl: url, isResourceList: true, listExcerpt: title, links: ["https://example.com/other"], contact: ADDR, contactType: "email" },
+    });
+    const pitch = async (url: string, title: string) => {
+      const p = page(url, title);
+      w.webPage(p.url, { text: p.text, links: p.meta!.links as string[], title });
+      await w.ingest("15-outreach", WEB_PROSPECTS.toFindings!([p], { id: "web.prospects", config: {} }, w.h.clock.now()));
+      await w.run(24);
+    };
+    await pitch("https://one.example/agency-list", "Agency resource list");
+    expect(to(w, ADDR)).toHaveLength(1);
+
+    // The same editor's second page, with no re-contact cooldown recorded: no basis for a second cold pitch.
+    await pitch("https://one.example/vendor-guide", "Vendor guide for agency owners");
+    expect(to(w, ADDR)).toHaveLength(1);
+    const retired = await w.q(`select meta->>'retired' as why from ov.work_orders where state = 'retired' and meta->>'retired' like 're-contact:%'`);
+    expect(retired.map((r) => r.why)).toEqual(["re-contact: already pitched once, and no re-contact cooldown is recorded"]);
+
+    // A recorded cooldown: inside it the address waits, after it a new page may be pitched once.
+    await w.choice("cooldown.recontact_days", "account:mail-legiit", 5);
+    await pitch("https://one.example/tools-roundup", "Tools roundup for agencies");
+    expect(to(w, ADDR)).toHaveLength(1);
+    expect((await w.q(`select meta->>'retired' as why from ov.work_orders where meta->>'retired' like 're-contact: inside%'`)).length).toBe(1);
+    await w.run(24 * 4);
+    await pitch("https://one.example/buying-guide", "SEO buying guide for agencies");
+    expect(to(w, ADDR)).toHaveLength(2);
+  }, 600_000);
 });

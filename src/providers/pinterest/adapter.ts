@@ -45,7 +45,7 @@ const R_CREATE: Restriction = {
     "No spam; scopes boards:read, boards:write, pins:read, pins:write; the board must be owned by the token's user.",
   ],
   sources: [src(SOURCES.guidelines), src(SOURCES.accessTiers), src(SOURCES.openapi), src(SOURCES.createPin)],
-  alternative: "Overvoid prepares the Pin and a person chooses it (recorded as chosenBy) before it is published; without that choice nothing is sent.",
+  alternative: "None inside Overvoid: the adapter refuses a Pin no person chose, and Overvoid adds no step that asks someone to choose Pins (that would be an approval step beyond the owner decisions). Pinterest therefore stays unused, and the same images go to the networks that allow unattended posting. A person may still pin Overvoid's published images themselves; that is not counted as an automated delivery.",
 };
 const R_ANALYTICS: Restriction = {
   summary: "Per-Pin analytics for the user's own Pins (up to 90 days back).",

@@ -170,6 +170,31 @@ describe("seller rule (OD-09 to OD-12)", () => {
     expect(validateNoRecruitmentSteps([{ id: "s1", description: "Invite readers to hire an SEO freelancer", objective: "buyer_acquisition", cta: "hire_freelancer" }])).toEqual([]);
   });
 
+  it("checks ad headlines, ad descriptions and image alt text, not only the text (OD-10)", async () => {
+    const clean = "Hire an SEO freelancer for your next audit.";
+    const withCreative = (c: Partial<NonNullable<SellerRuleSubject["creative"]>>) => {
+      const s = subject(clean);
+      return { ...s, creative: { ...s.creative!, ...c } };
+    };
+    expect(evaluateSellerRule("send", subject(clean)).passed).toBe(true);
+    for (const gate of ["audience", "send"] as const) {
+      const h = evaluateSellerRule(gate, withCreative({ headlines: ["Hire SEO help today", "Start Selling Your Skills", "Vetted freelancers"] }));
+      expect(h.passed).toBe(false);
+      expect(h.violations.some((v) => v.code === "recruitment_wording" && v.detail.startsWith("headline1"))).toBe(true);
+      expect(evaluateSellerRule(gate, withCreative({ descriptions: ["Become a seller on Legiit and start earning today"] })).passed).toBe(false);
+      expect(evaluateSellerRule(gate, withCreative({ altText: "Banner: sell your skills to thousands of buyers" })).passed).toBe(false);
+    }
+    // Buyer ad copy that mentions freelancers stays eligible.
+    expect(evaluateSellerRule("send", withCreative({ headlines: ["Hire an SEO Freelancer", "Vetted SEO Pros", "Order in Minutes"], descriptions: ["Browse SEO services from vetted freelancers."], altText: "A buyer comparing SEO services" })).passed).toBe(true);
+    // The second check reads the same surfaces.
+    let seen = "";
+    const reader = { classify: async (i: { text: string }) => ((seen = i.text), { recruits: false, reason: "" }) };
+    await evaluateWithClassifier("send", withCreative({ headlines: ["Hire SEO help"], descriptions: ["Audits from vetted pros"], altText: "Checklist image" }), reader);
+    expect(seen).toContain("Hire SEO help");
+    expect(seen).toContain("Audits from vetted pros");
+    expect(seen).toContain("Checklist image");
+  });
+
   it("routes inbound questions about selling to staff", () => {
     expect(isInboundSellingQuestion("How do I become a seller on Legiit?")).toBe(true);
     expect(isInboundSellingQuestion("How do I hire someone for SEO?")).toBe(false);

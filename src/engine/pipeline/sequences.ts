@@ -24,6 +24,34 @@ function followUpChoices(choices: Choices, accountId: string | null, now: Date, 
 }
 
 /**
+ * Re-contact cooldown (OD-20, brief: "frequency caps, cooldowns and shared suppression"): a person already pitched is not
+ * cold-pitched again while an earlier sequence to their address is open, or inside the recorded re-contact cooldown.
+ * Without a recorded cooldown there is no basis for a second cold pitch, so an address is pitched once (as follow-ups
+ * without a record: first pitch only). The address is matched across every account, since it is the same person.
+ * Returns the reason the pitch is held back, or null when it may go.
+ */
+export async function recontactHold(
+  c: pg.PoolClient,
+  input: { recipients: Array<{ address?: string | null }>; accountId: string | null; choices: Choices; now: Date; env: "production" | "other" },
+): Promise<string | null> {
+  const addresses = input.recipients.map((r) => String(r.address ?? "").trim().toLowerCase()).filter((a) => a.includes("@"));
+  if (!addresses.length) return null;
+  const prior = await one(
+    c,
+    `select count(*) filter (where s.state = 'active')::int as open, max(s.created_at) as last
+       from ov.sequences s join ov_contacts.contacts k on k.id = s.contact_id
+      where lower(k.email) = any($1::text[])`,
+    [addresses],
+  );
+  if (!prior?.last) return null;
+  if (prior.open > 0) return "an earlier sequence to this address is still open";
+  const days = numOrNull(input.choices, "cooldown.recontact_days", input.accountId ? [`account:${input.accountId}`] : [], input.now, input.env);
+  if (days === null) return "already pitched once, and no re-contact cooldown is recorded";
+  const until = new Date(new Date(prior.last).getTime() + days * DAY);
+  return until > input.now ? `inside the re-contact cooldown until ${until.toISOString()}` : null;
+}
+
+/**
  * Open the sequence for a first pitch, before its action is created, so the action carries the sequence id.
  * The recipient becomes a contact (contact data lives in its own schema) so a reply from that address finds it.
  */

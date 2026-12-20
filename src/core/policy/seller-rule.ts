@@ -274,6 +274,11 @@ export interface Creative {
   imageText?: string[];
   captions?: string;
   transcript?: string;
+  /** Platform creative carried beside the text: a search ad's headlines and descriptions. */
+  headlines?: string[];
+  descriptions?: string[];
+  /** Image alt text is creative too: screen readers and some platforms show it. */
+  altText?: string;
   ctas: Cta[];
   links: string[];
 }
@@ -342,8 +347,11 @@ function checkCreative(c: Creative | undefined, v: Violation[]) {
     html: c.html?.replace(/<[^>]+>/g, " "),
     captions: c.captions,
     transcript: c.transcript,
+    altText: c.altText,
   };
   (c.imageText ?? []).forEach((t, i) => (fields[`imageText${i}`] = t));
+  (c.headlines ?? []).forEach((t, i) => (fields[`headline${i}`] = t));
+  (c.descriptions ?? []).forEach((t, i) => (fields[`description${i}`] = t));
   for (const h of findRecruitmentWording(fields)) v.push({ code: "recruitment_wording", detail: `${h.field} [${h.lang}]: "${h.match}"` });
   for (const cta of c.ctas) {
     if (!(CTA_TYPES as readonly string[]).includes(cta.type)) v.push({ code: "unknown_cta", detail: String(cta.type) });
@@ -435,7 +443,7 @@ export async function evaluateWithClassifier(gate: Gate, s: SellerRuleSubject, c
   if (!base.passed) return base; // code already decided; the classifier cannot lift a block
   if (!classifier || !s.creative) return base;
   const c = s.creative;
-  const text = [c.title, c.text, c.html?.replace(/<[^>]+>/g, " "), ...(c.imageText ?? []), c.captions, c.transcript, ...c.ctas.map((x) => x.text)]
+  const text = [c.title, c.text, c.html?.replace(/<[^>]+>/g, " "), ...(c.imageText ?? []), c.captions, c.transcript, ...(c.headlines ?? []), ...(c.descriptions ?? []), c.altText, ...c.ctas.map((x) => x.text)]
     .filter(Boolean)
     .join("\n");
   const r = await classifier.classify({ text, destinations: (s.destinations ?? []).map((d) => d.finalUrl) });

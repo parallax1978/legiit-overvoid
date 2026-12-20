@@ -36,6 +36,14 @@ function srcOf(spec: OperationSpec | undefined): SourceRef[] {
   return s ? [{ url: s.url, title: `${spec!.provider} ${spec!.id} limits`, readAt: s.readAt, applicability: spec!.id }] : [];
 }
 
+/**
+ * The provider's page cited beside a starting value that is not taken from it: it bounds the value (the provider's own
+ * limit) and nothing more. The starting value itself is a labelled assumption, said so in the record's rationale.
+ */
+function capOnly(spec: OperationSpec | undefined): SourceRef[] {
+  return srcOf(spec).map((r) => ({ ...r, applicability: `${r.applicability}: the provider's own limit, which only caps this value; the starting value is an assumption` }));
+}
+
 function needs(choices: ChoiceReader, key: ChoiceKey, scope: string, now: Date): boolean {
   const r = choices.get(key, scope);
   if (!r) return true;
@@ -177,10 +185,10 @@ export const calibrateHandler: Handler = async (ctx) => {
         await write("outreach.max_new_per_day", scope, providerMax ? Math.min(providerMax, perDay) : perDay, "new contacts per day", "trial", histBasis(`the sending account sent ${sends.length} messages in 30 days`, sends.length), "The sending account's established daily volume, inside the provider limit.", "Bounce, complaint or reply rates; a provider warning.", "Keeps volume where the account's reputation was built.", "medium");
       } else {
         const value = Math.min(providerMax ?? 10, 10);
-        await write("outreach.max_new_per_day", scope, value, "new contacts per day", "trial", { providerRequirements: srcOf(outreach.spec), firstParty: [] }, "A small first batch so bounce, complaint and reply rates become readable within the trial before volume rises.", "Raised only on verified deliverability and replies; lowered on bounces or complaints.", "No sending history: a limited, labelled trial.", "high: no first-party data");
+        await write("outreach.max_new_per_day", scope, value, "new contacts per day", "trial", { providerRequirements: capOnly(outreach.spec), firstParty: [] }, "A small first batch so bounce, complaint and reply rates become readable within the trial before volume rises.", "Raised only on verified deliverability and replies; lowered on bounces or complaints.", `Labelled assumption: no sending history, and no source gives a starting volume for this account; ${value} a day is a judgement, capped by the provider's own limit (the only part the cited page supports), run as a limited trial.`, "high: no first-party data; the value is not from research");
       }
       for (const [key, value, unit, why] of [["outreach.follow_up_max", 2, "follow-ups", "Two follow-ups to a non-responder give a reply rate per touch to measure; more waits for evidence that later touches earn useful replies."], ["outreach.follow_up_gap_days", 4, "days", "Four days spans a working week's reading pattern with one weekend at most, so each touch is seen."]] as const) {
-        if (needs(choices, key, scope, now)) await write(key, scope, value, unit, "trial", { providerRequirements: srcOf(outreach.spec), firstParty: [] }, why, "Reply, opt-out and complaint rates per touch.", "No sending history: a limited, labelled trial.", "high: no first-party data");
+        if (needs(choices, key, scope, now)) await write(key, scope, value, unit, "trial", { providerRequirements: capOnly(outreach.spec), firstParty: [] }, why, "Reply, opt-out and complaint rates per touch.", `Labelled assumption: no sending history, and no source gives this value; ${value} ${unit} is a judgement run as a limited trial. The cited provider page bounds sending, not this value.`, "high: no first-party data; the value is not from research");
       }
     }
     const newsletter = writes.find((w) => w.spec.actionKinds.includes("newsletter") || w.spec.actionKinds.includes("return_campaign"));
@@ -192,7 +200,7 @@ export const calibrateHandler: Handler = async (ctx) => {
         const campaigns = history.filter((h) => h.kind === "campaign" && (seg.id === "all" || h.meta?.segment === seg.id)).map((h) => new Date(h.observedAt).getTime()).sort((a, b) => a - b);
         const gaps = campaigns.slice(1).map((t, i) => (t - campaigns[i]!) / DAY);
         if (gaps.length >= 3) await write("newsletter.min_days_between_issues", s, Math.max(1, Math.round(median(gaps)!)), "days", "trial", histBasis(`median ${median(gaps)!.toFixed(1)} days between past issues`, gaps.length), "The list's own established spacing.", "Complaint, unsubscribe or deliverability movement; verified visits per issue.", "Keeps the rhythm the list already tolerates while results are measured.", "medium");
-        else await write("newsletter.min_days_between_issues", s, 7, "days", "trial", { providerRequirements: srcOf(newsletter.spec), firstParty: [] }, "Weekly at most until the segment's own tolerance is measured: four readings a month on engagement, unsubscribes and complaints.", "Complaint, unsubscribe or deliverability movement.", "No send history for this segment: a limited, labelled trial.", "high: no first-party data");
+        else await write("newsletter.min_days_between_issues", s, 7, "days", "trial", { providerRequirements: capOnly(newsletter.spec), firstParty: [] }, "Weekly at most until the segment's own tolerance is measured: four readings a month on engagement, unsubscribes and complaints.", "Complaint, unsubscribe or deliverability movement.", "Labelled assumption: no send history for this segment, and no source gives this spacing; seven days is a judgement run as a limited trial. The cited provider page bounds sending, not this value.", "high: no first-party data; the value is not from research");
       }
     }
   });

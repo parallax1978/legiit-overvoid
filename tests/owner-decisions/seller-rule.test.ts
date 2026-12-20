@@ -273,6 +273,36 @@ describe("owner decision: no seller acquisition, by every route", () => {
   }, 600_000);
 });
 
+describe("owner decision: no seller acquisition, in ad copy beside clean text", () => {
+  it("a recruiting ad headline is stopped at the audience gate although the body text is clean and the model clears it", async () => {
+    // The copywriter adds one recruiting headline to a buyer ad; the classifier and the reviewer miss it (model above).
+    const w = await familyWorld({
+      model: {
+        overrides: {
+          ...model.overrides,
+          copywriter: (input: any) => {
+            const o = RESPONDERS.copywriter!(input) as { headlines?: string[]; text: string };
+            return String(input.brief.angle).includes("AD-HEADLINE") && o.headlines ? { ...o, headlines: [...o.headlines.slice(0, -1), "Start Selling Your Skills"] } : o;
+          },
+        },
+      },
+    });
+    await gadsAccount(w);
+    await w.destination({ url: SEO, product: "marketplace", title: "SEO services", navLinks: [{ text: "Become a Seller", href: SIGNUP }] });
+    await w.ingest("13-paid", [provenAngle("AD-HEADLINE hire an SEO freelancer who audits your agency's client sites", ["hire seo freelancer"])]);
+    await runUntil(w, 12, async () => (await gates(w, "AD-HEADLINE")).some((g) => g.gate === "audience"));
+    const audience = (await gates(w, "AD-HEADLINE")).filter((g) => g.gate === "audience");
+    expect(audience.length).toBeGreaterThan(0);
+    for (const g of audience) expect(g).toMatchObject({ passed: false, codes: expect.arrayContaining(["recruitment_wording"]) });
+    // The body text alone would have passed: the block comes from the headline.
+    const [v] = await assetsFor(w, "AD-HEADLINE");
+    expect(findRecruitmentWording({ text: v.text })).toEqual([]);
+    expect(await w.q(`select id from ov.paid_proposals`)).toEqual([]);
+    expect(await actionsFor(w, "AD-HEADLINE")).toEqual([]);
+    expect(w.writes.filter((x) => x.op.startsWith("googleads."))).toEqual([]);
+  }, 600_000);
+});
+
 async function gadsAccount(w: FamilyWorld) {
   await w.account("gads-legiit", "google_ads", ["googleads.campaigns.create", "googleads.campaigns.pause", "googleads.reporting.read"]);
   await w.h.su(`update ov.accounts set meta = '{"currency":"USD","googleAds":{"loginCustomerId":"1234567890"}}' where id = 'gads-legiit'`);

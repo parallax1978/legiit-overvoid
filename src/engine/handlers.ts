@@ -23,6 +23,7 @@ import { factVerifyHandler } from "./pipeline/facts";
 import { schedulerTuneHandler } from "./pipeline/scheduler-tune";
 import { modelGateHandler } from "../gate/runner";
 import { reviewControlOnHandler } from "./pipeline/review-controls";
+import { retentionHandler } from "./pipeline/retention";
 
 /** Job class → handler. Every job class the engine or a schedule creates has exactly one handler here. */
 export const coreHandlers: Record<string, Handler> = {
@@ -57,6 +58,7 @@ export const coreHandlers: Record<string, Handler> = {
   connection_watch: connectionWatch,
   fact_verify: factVerifyHandler,
   review_control_on: reviewControlOnHandler,
+  retention: retentionHandler,
 };
 
 /** Every schedule installed by bootstrap has a handler (checked by tests). */

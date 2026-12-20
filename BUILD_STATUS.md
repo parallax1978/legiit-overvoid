@@ -59,6 +59,26 @@ Task 32, the final review:
 
 Merged background work (all on this branch): tracking and links (0013), media (0014), connections and credentials (0012). Their caveats for the handoff: a forged Origin header can mark the tag verified; `Origin: null` under a no-referrer policy is refused; no link deactivation path; the tag reports no conversions; host the tag file (Tag Manager ES2018 support unconfirmed); no rate limiting on public routes (recommend a host WAF); media placeholder brand kit until `brand.kit` is recorded; media_render needs ffmpeg on the host; Reddit, Reddit Ads and TikTok Ads have no verified sign-in; disconnect does not revoke at the provider; on Supabase run `select ov.install_vault_access()` once Vault is enabled.
 
+## Final review (task 32)
+
+A fresh-context review against the brief and every owner decision found one blocker and four important gaps, all fixed with tests (D-039):
+- ad headlines, ad descriptions and image alt text now pass every seller-rule check (audience gate, send gate, classifier, reviewer);
+- a person is not cold-pitched again while an earlier sequence is open or inside a recorded re-contact cooldown, and without a recorded cooldown only once;
+- a daily retention job applies the recorded retention periods to raw event payloads and inbound reply bodies;
+- content and actions naming Superstar SEO are refused at the content checks and at the send gate;
+- outreach and newsletter starting values say in their record that they are judgements run as limited trials;
+- also fixed: the Pinterest alternative text (Pinterest is not used unattended), the timing comment, and the README and owner guide claims about operating values.
+
+## Known limitations
+
+Each is stated in docs/AUTONOMY-REPORT.md (section 7) and D-039:
+- **Timing for new accounts.** An account with no history gets no active-hours trial. No time zone or quiet period is assumed, so its posts go as soon as the recorded gap allows, until its own activity data exists or Chris records quiet hours.
+- **Learning constants.** The learning loop's 7-day comparison windows, 14-day trials and 30-day horizon are constants in code (`src/engine/pipeline/learn.ts`, `calibrate.ts`), not operating-choice records.
+- **Catch-up after an outage.** Bounded by the posting gap and each item's own window, with no cap on the number of delayed items.
+- **Registered but unread keys.** `catchup.max_items_after_outage`, `attribution.window_hours` and `cooldown.repeat_topic_days` are registered keys that nothing reads yet. Repeated topics are held back by opportunity de-duplication and conflict checks only.
+- **Microsoft Advertising bulk file.** `bulkFile()` in `src/providers/microsoftads/adapter.ts` builds the import file (and refuses copy a spreadsheet would read as a formula), but no dashboard download exists yet, so the assisted launch from a prepared file is not offered for Microsoft Ads.
+- **Excluded brand in tests.** The excluded brand's name appears only in tests that prove it is refused.
+
 ## Unresolved defects
 
 None open. This checkpoint's fixes are in D-035 and under "Owner-decision suites" above. Fixed at an earlier checkpoint: learning wrote a JSON array through a Postgres array parameter (now serialized); the seller-rule work-order gate retired replies and unknown-intent work because their audience values were outside the closed list (now `conversation_participants` and `general_relevant`; family 18 uses `existing_sellers`); two concurrent selections could plan the same opportunity twice (rows now locked); dispatch and sequence stepping both advanced a sequence's step, so no follow-up was ever sent (sequence stepping owns it); outreach-only accounts got no measurement period (calibration now covers every sending account); a fresh install raised a "no cadence" exception before the first calibration (discovery now waits for it); hard-coded fallbacks removed (copy length bound now only the provider's published limit; home market from Legiit's own data instead of an assumed country; tracking loss judged against the source's own event rate).

@@ -5,6 +5,7 @@
  * stated. Each defect names the field and quotes the phrase, so a repair can replace exactly that claim.
  */
 import type { AssetDraftContent, Defect } from "./types";
+import { namesExcludedBrand } from "../core/policy/exclusions";
 
 /** The value of a verified fact (its `value` field, or the fact itself when it is a plain value), or null. */
 export function verifiedValue(facts: ReadonlyMap<string, unknown>, key: string): string | null {
@@ -33,9 +34,14 @@ const BLOCKED: Array<{ re: RegExp; why: string }> = [
   { re: /\b6,?000\+?(?:\s+\w+)?/g, why: "is an unverified category or service count" },
 ];
 
+/** Superstar SEO is excluded completely (OD-07): named in any field, links included, the draft is defective. */
+function excludedBrandDefects(fields: Record<string, string>): Defect[] {
+  return Object.entries(fields).filter(([, t]) => namesExcludedBrand(t)).map(([field]) => ({ code: "excluded_brand", detail: `${field} names Superstar SEO, which is excluded completely (owner decision 7)` }));
+}
+
 /** Blocked and wrong claims in the named fields. */
 export function claimDefects(fields: Record<string, string>, facts: ReadonlyMap<string, unknown>): Defect[] {
-  const d: Defect[] = [];
+  const d: Defect[] = excludedBrandDefects(fields);
   for (const [field, raw] of Object.entries(fields)) {
     const text = raw.replace(/\bhttps?:\/\/\S+/g, " "); // an address is not a claim
     for (const b of BLOCKED) for (const m of text.matchAll(b.re)) d.push({ code: "blocked_claim", detail: `${field}: "${m[0]}" ${b.why}` });
