@@ -8,6 +8,7 @@ import { holdForReview } from "../../src/engine/decisions";
 import { resolveSession, Forbidden, StepUpRequired, type WebSession } from "../../src/web/session";
 import * as read from "../../src/web/dashboard/read";
 import * as write from "../../src/web/dashboard/write";
+import { issueCertificates } from "../../src/roles/harness";
 
 const NOW = new Date("2027-01-04T12:00:00Z");
 let t: TestDb;
@@ -178,27 +179,39 @@ describe("controls", () => {
 describe("stages and isolation", () => {
   const asViewer = <T>(fn: (c: import("pg").PoolClient) => Promise<T>) => t.db.tx("ov_web", fn, { "ov.actor_user_id": S.viewer!.userId, "ov.actor_via": "dashboard" });
   it("stages come from evidence: deployed is done, nothing later is shown before its evidence exists", async () => {
-    const st = await asViewer((c) => read.stages(c));
+    const st = await asViewer((c) => read.stages(c, NOW));
     expect(st.map((x) => [x.key, x.state])).toEqual([
       ["deployed", "done"], ["activated", "pending"], ["unattended", "pending"], ["delivery", "pending"], ["measurement", "pending"], ["adaptation", "pending"], ["improvement", "pending"],
     ]);
     expect(st.find((x) => x.key === "delivery")!.waitingOn).toMatch(/first real delivery/);
   });
-  it("activation needs a grant, an operation whose checks passed and a certified model, and says which is missing", async () => {
-    const activated = async () => (await asViewer((c) => read.stages(c))).find((x) => x.key === "activated")!;
+  it("activation needs a grant, an operation whose checks passed and the certified models its work needs, and says which is missing", async () => {
+    const activated = async () => (await asViewer((c) => read.stages(c, NOW))).find((x) => x.key === "activated")!;
     await t.su.query(`insert into ov.accounts (id, identity, channel, provider, external_id, display_name) values ('acct-stage', 'legiit', 'x', 'x', 'ext-stage', 'Stage') on conflict do nothing`);
     const g = (await t.su.query(`insert into ov.grants (account_id, identity, operations, granted_by) values ('acct-stage', 'legiit', '{x.posts.create}', $1) returning id`, [S.owner!.userId])).rows[0].id;
     try {
       await t.su.query(`insert into ov.capability_status (operation, account_id, status) values ('x.posts.create', 'acct-stage', 'needs_connection')`);
-      expect(await activated()).toMatchObject({ state: "pending", waitingOn: "a passing per-operation check" });
+      expect(await activated()).toMatchObject({ state: "pending" });
+      expect((await activated()).waitingOn).toMatch(/^a passing per-operation check/);
       // A passed read-only check leaves the operation implemented but unverified: that already counts.
       await t.su.query(`update ov.capability_status set status = 'implemented_unverified' where account_id = 'acct-stage'`);
-      expect(await activated()).toMatchObject({ state: "pending", waitingOn: "a model certified by the private model gate" });
+      expect(await activated()).toMatchObject({ state: "pending" });
+      expect((await activated()).waitingOn).toMatch(/models certified by the private model gate.*strategy, write, classify, review/);
+      // A certificate for some other capability is not the one this work needs.
       await t.su.query(`insert into ov.model_certificates (capability, model_id, instructions_hash, tools_hash, validators_hash, cert_hash) values ('copywriter', 'provider/model-2026-12-01', 'i', 't', 'v', 'stage-cert')`);
+      expect(await activated()).toMatchObject({ state: "pending" });
+      // The private gate passes the capabilities original work runs: strategy, writing, the seller-rule check, review.
+      await t.db.tx("ov_gate", async (c) => {
+        for (const cap of ["strategy", "write", "classify", "review"]) {
+          await c.query(`insert into ov.settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value`, [`model.capability.${cap}`, { modelId: "provider/model-2026-12-01" }]);
+          await issueCertificates(c, { capability: cap, modelId: "provider/model-2026-12-01", report: { fixture: "stage test" }, at: NOW });
+        }
+      });
       expect(await activated()).toMatchObject({ state: "done" });
-      expect((await activated()).evidence).toMatch(/models certified for copywriter/);
+      expect((await activated()).evidence).toMatch(/acct-stage: x\.posts\.create \(original\).*models certified for classify, review, strategy, write/);
     } finally {
-      await t.su.query(`delete from ov.model_certificates where cert_hash = 'stage-cert'`);
+      await t.su.query(`delete from ov.model_certificates where cert_hash = 'stage-cert' or report->>'fixture' = 'stage test'`);
+      await t.su.query(`delete from ov.settings where key like 'model.capability.%'`);
       await t.su.query(`delete from ov.capability_status where account_id = 'acct-stage'`);
       await t.su.query(`update ov.grants set revoked_at = now() where id = $1`, [g]);
     }

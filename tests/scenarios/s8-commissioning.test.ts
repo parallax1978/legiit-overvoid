@@ -2,16 +2,22 @@
  * Scenario 8, commissioning (plan sections 5, 13 and 14). `deploy()` from `pnpm overvoid:deploy` runs against an empty
  * database and a host double that serves the app's own pulse and recovery routes with the settings each deployment was
  * given, so the activation proof calls the real routes.
- * - A fresh install activates; a second run changes nothing; a redeploy changes only the app and keeps its tokens.
+ * - A fresh install is installed and deployed with activation pending (no account is granted); a second run changes
+ *   nothing; a redeploy changes only the app and keeps its tokens. The deploy's own pulse is a manual call and never
+ *   counts as a scheduled cycle (plan sections 14 and 19).
  * - An interrupted run (a failed deployment, a pulse that answered an error) is finished by running the command again,
  *   without deploying twice.
  * - Anything but the authorized isolated target is refused before a single change: no record, another environment,
  *   another project or account, a foreign domain, settings the deploy owns, a database holding another product's
- *   objects or installed for another environment. A pulse with no recorded interval, or one the plan cannot run, is
- *   refused and nothing is registered.
+ *   objects or installed for another environment, an empty database that is not the authorized one, and a runtime
+ *   connection that reaches another database than the migrations. A pulse with no recorded interval, or one the plan
+ *   cannot run, is refused and nothing is registered.
  * - Credentials, reachability and deployment publish nothing. A grant on the dashboard queues the per-operation checks
- *   at once; eligible original work then starts by itself while a reply waits for review A, and an operation that fails
- *   its check stays out of use with its fix while the rest runs.
+ *   at once; activation is reported for the granted account and operation whose check passed, with the certified model
+ *   capabilities its work needs; eligible original work then starts by itself while a reply waits for review A, and an
+ *   operation that fails its check stays out of use with its fix while the rest runs. Unattended operation is verified
+ *   only by two scheduled cycles with stored results and the monitor's recovery of a deliberately missed run, as sandbox
+ *   evidence on staging; real delivery stays pending until live evidence exists.
  * - The monitor: a stopped pulse is recovered at most once per late window; a failing recovery route leads to one
  *   incident with one alert, closed when the pulse returns; a deliberate pause raises nothing. An unreachable database
  *   makes the pulse answer 503 and raise one direct alert however often it is called.
@@ -33,6 +39,7 @@ import { coreHandlers } from "../../src/engine/handlers";
 import { createModelDouble } from "../../packages/emulators/src/model-double";
 import { resolveSession, type WebSession } from "../../src/web/session";
 import * as write from "../../src/web/dashboard/write";
+import * as read from "../../src/web/dashboard/read";
 import type { ProviderAdapter } from "../../src/providers/types";
 import { GET as pulseRoute } from "../../src/app/api/tick/route";
 import { POST as recoverRoute } from "../../src/app/api/recover/route";
@@ -124,15 +131,37 @@ const RATES = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../../c
 
 const outcomes = (r: DeployReport) => Object.fromEntries(r.steps.map((s) => [s.step, s.outcome]));
 const vaultValue = async (db: EmptyDb, name: string) => (await db.q(`select decrypted_secret from vault.decrypted_secrets where name = $1`, [name]))[0]?.decrypted_secret as string | undefined;
-const untouched = async (db: EmptyDb) => Number((await db.q(`select count(*)::int n from pg_namespace where nspname in ('ov', 'ov_contacts')`))[0].n) === 0;
+/** Nothing of Overvoid's was created: no schema, and not even the migration ledger. */
+const untouched = async (db: EmptyDb) => (await db.q(`select (select count(*)::int from pg_namespace where nspname in ('ov', 'ov_contacts')) + (case when to_regclass('public.overvoid_migrations') is null then 0 else 1 end) as n`))[0].n === 0;
+/** The operating stages as the dashboard reads them (plan section 14, item 6), at the command's clock. */
+const stagesOf = async (db: { su: import("pg").Pool }, at: Date) => {
+  const c = await db.su.connect();
+  try {
+    return await read.stages(c, at);
+  } finally {
+    c.release();
+  }
+};
+const stageOf = async (db: { su: import("pg").Pool }, key: string, at: Date) => (await stagesOf(db, at)).find((x) => x.key === key)!;
 const hostChanged = (host: HostDouble) => host.calls.some((c) => c.call !== "project");
 
 describe("scenario 8: commissioning", () => {
-  it("a fresh install activates; a second run changes nothing; a redeploy changes only the app and keeps its tokens", async () => {
+  it("a fresh install is installed and deployed with activation pending; a second run changes nothing; a redeploy changes only the app and keeps its tokens", async () => {
     const s = await setup();
     const r1 = await s.run();
     expect(r1.ok, JSON.stringify(r1, null, 2)).toBe(true);
-    expect(outcomes(r1)).toEqual({ preflight: "done", migrations: "done", install: "done", pulse: "done", secrets: "done", app: "done", monitor: "pending", activation: "done" });
+    expect(outcomes(r1)).toEqual({ preflight: "done", migrations: "done", install: "done", pulse: "done", secrets: "done", app: "done", monitor: "pending", proof: "done" });
+    // Installed and deployed, as sandbox evidence on staging; activation stays pending until an account is granted,
+    // its operation passes its check and the models its work needs are certified. Nothing later is claimed.
+    expect(r1.stages.map((x) => [x.key, x.state])).toEqual([
+      ["deployed", "done"], ["activated", "pending"], ["unattended", "pending"], ["delivery", "pending"], ["measurement", "pending"], ["adaptation", "pending"], ["improvement", "pending"],
+    ]);
+    expect(r1.stages[0]!.evidenceClass).toBe("sandbox");
+    expect(r1.stages[1]!.waitingOn).toMatch(/an account grant/);
+    expect(r1.steps.at(-1)!.detail).toMatch(/activation pending/);
+    // The command's own pulse proved the installation; it is a manual call, so it is no scheduled cycle.
+    expect(await s.db.q(`select via from ov.pulse_log`)).toEqual([{ via: "manual" }]);
+    expect(r1.stages[2]!.waitingOn).toMatch(/first scheduled cycle/);
     // The host received the settings once, the sensitive ones write-only, and one deployment with the pulse every
     // minute (the plan's minimum), on the pulse route.
     const sets = s.host.calls.filter((c) => c.call === "setEnv");
@@ -180,14 +209,14 @@ describe("scenario 8: commissioning", () => {
     clock.advance(30);
     const r2 = await s.run();
     expect(r2.ok).toBe(true);
-    expect(outcomes(r2)).toEqual({ preflight: "done", migrations: "unchanged", install: "unchanged", pulse: "unchanged", secrets: "unchanged", app: "unchanged", monitor: "pending", activation: "done" });
+    expect(outcomes(r2)).toEqual({ preflight: "done", migrations: "unchanged", install: "unchanged", pulse: "unchanged", secrets: "unchanged", app: "unchanged", monitor: "pending", proof: "done" });
     expect(s.host.calls.filter((c) => c.call !== "project")).toHaveLength(2);
 
     // A new revision: only the app is deployed again, with the same tokens.
     clock.advance(600);
     const r3 = await s.run({ revision: "rev-2" });
     expect(r3.ok).toBe(true);
-    expect(outcomes(r3)).toMatchObject({ migrations: "unchanged", install: "unchanged", pulse: "unchanged", secrets: "unchanged", app: "done", activation: "done" });
+    expect(outcomes(r3)).toMatchObject({ migrations: "unchanged", install: "unchanged", pulse: "unchanged", secrets: "unchanged", app: "done", proof: "done" });
     expect(s.host.deployments).toHaveLength(2);
     expect(s.host.deployments[1]!.env.CRON_SECRET).toBe(cron);
     expect(s.host.deployments[1]!.env.OV_RECOVERY_TOKEN).toBe(recovery);
@@ -216,7 +245,7 @@ describe("scenario 8: commissioning", () => {
     clock.advance(60);
     const r3 = await s.run();
     expect(r3.ok).toBe(true);
-    expect(outcomes(r3)).toMatchObject({ migrations: "unchanged", install: "unchanged", pulse: "unchanged", secrets: "unchanged", app: "unchanged", activation: "done" });
+    expect(outcomes(r3)).toMatchObject({ migrations: "unchanged", install: "unchanged", pulse: "unchanged", secrets: "unchanged", app: "unchanged", proof: "done" });
     expect(s.host.deployments).toHaveLength(1);
   }, 120_000);
 
@@ -253,6 +282,44 @@ describe("scenario 8: commissioning", () => {
     expect(other.steps[0]!.detail).toMatch(/belongs to staging\/ov_e_/);
     expect(s.host.calls.slice(before).every((c) => c.call === "project")).toBe(true);
     expect((await s.db.q(`select project_ref from ov.env_identity`))[0].project_ref).toBe(s.db.name);
+  }, 120_000);
+
+  it("an empty database that is not the authorized one, or connections that reach different databases, are refused with neither changed", async () => {
+    const s = await setup();
+    // Another empty database on the same server, shaped like the authorized one (vault included).
+    const other = await emptyDb();
+    cleanup.push(() => other.drop());
+    await installVaultDouble(other);
+    const runtimeOf = (db: EmptyDb) => {
+      const u = new URL(db.url);
+      u.password = s.dbPassword;
+      return u.toString();
+    };
+    const refusedNeitherChanged = async (r: DeployReport, why: RegExp) => {
+      expect(r.ok).toBe(false);
+      expect(r.steps.map((x) => [x.step, x.outcome])).toEqual([["preflight", "refused"]]);
+      expect(r.steps[0]!.detail).toMatch(why);
+      expect(r.steps[0]!.detail).not.toContain(s.dbPassword);
+      expect(await untouched(s.db)).toBe(true);
+      expect(await untouched(other)).toBe(true);
+      expect(hostChanged(s.host)).toBe(false);
+    };
+    // Both connections reach an empty database that is not the authorized one.
+    await refusedNeitherChanged(await s.run({ adminDatabaseUrl: other.url, runtimeDatabaseUrl: runtimeOf(other) }), /migration connection.*not the authorized database/);
+    // The migrations would go to the authorized database while the app would run against another one.
+    await refusedNeitherChanged(await s.run({ runtimeDatabaseUrl: runtimeOf(other) }), /runtime connection.*not the authorized database/);
+    // The migrations aimed at another database while the app would run against the authorized one.
+    await refusedNeitherChanged(await s.run({ adminDatabaseUrl: other.url }), /migration connection.*not the authorized database/);
+    // Both connections reach the authorized database: installed there, and the host holds that connection.
+    const ok = await s.run();
+    expect(ok.ok, JSON.stringify(ok, null, 2)).toBe(true);
+    expect(await untouched(other)).toBe(true);
+    expect(s.host.env.OV_DATABASE_URL).toBe(runtimeOf(s.db));
+    // Installed, the authorized database is still refused as a runtime target for another one's migrations.
+    const before = s.host.calls.length;
+    await expect(s.run({ adminDatabaseUrl: other.url })).resolves.toMatchObject({ ok: false });
+    expect(await untouched(other)).toBe(true);
+    expect(s.host.calls.slice(before).every((c) => c.call === "project")).toBe(true);
   }, 120_000);
 
   it("the pulse needs a recorded interval the plan can run; otherwise nothing is registered", async () => {
@@ -327,6 +394,12 @@ describe("scenario 8: commissioning", () => {
     expect(caps["x.posts.create"].status).toBe("implemented_unverified");
     expect(caps["gmail.inbox.read"].status).toBe("implemented_unverified");
     expect(caps["gmail.messages.send"]).toMatchObject({ status: "needs_connection", fix: failing.get("gmail.messages.send") });
+    // Activated for the granted account and operation whose check passed, with the models its work needs certified
+    // (the harness stands in for a passed private gate). The mailbox's send operation failed its check: not activated.
+    const activated = await stageOf(h.t, "activated", h.clock.now());
+    expect(activated).toMatchObject({ state: "done", evidenceClass: "sandbox" });
+    expect(activated.evidence).toMatch(/x-legiit: x\.posts\.create \(original\)/);
+    expect(activated.evidence).not.toMatch(/gmail\.messages\.send/);
     h.clock.advance(HOUR);
     await hours(36);
     // Eligible original work went out by itself, each post once, with no decision asked of anyone.
@@ -347,6 +420,26 @@ describe("scenario 8: commissioning", () => {
     expect(w.writes.filter((x) => x.op === "x.posts.reply")).toEqual([]);
     expect(await h.su(`select count(*)::int n from ov.decision_items where state = 'waiting'`)).toEqual([{ n: 1 }]);
     expect(w.writes.filter((x) => x.op === "x.posts.create").length).toBeGreaterThan(before);
+
+    // Days of scheduled cycles with stored results do not verify unattended operation until the missed-run check.
+    expect((await stageOf(h.t, "unattended", h.clock.now())).waitingOn).toMatch(/missed-run/);
+    // The deliberate missed run: the pulse stays away past the late threshold, the monitor asks for recovery, and the
+    // database timer's dispatcher posts it to the deployed recovery route, which runs the pulse's claim logic.
+    const late = Number((await h.su(`select value #>> '{}' v from ov.operating_choices where key = 'monitor.pulse_late_after_seconds' and superseded_at is null`))[0].v);
+    h.clock.advance(late + 60);
+    expect((await h.monitor()).recovery_requested).toBe(true);
+    clock.t = h.clock.t; // the deployed routes run on the same clock as the database
+    const recoveryToken = (await vaultValue(s.db, "overvoid_recovery_token"))!;
+    const request = (await h.su(`select id from ov.recovery_requests where handled_at is null order by id desc limit 1`))[0].id;
+    const recovered = await s.host.fetch(`${APP}/api/recover`, { method: "POST", headers: { authorization: `Bearer ${recoveryToken}`, "content-type": "application/json" }, body: JSON.stringify({ request }) });
+    expect(recovered.status).toBe(200);
+    const unattended = await stageOf(h.t, "unattended", h.clock.now());
+    expect(unattended).toMatchObject({ state: "done", evidenceClass: "sandbox" });
+    expect(unattended.evidence).toMatch(/recovery/);
+    // Staging delivers to emulators: real delivery, and everything measured from it, waits for live evidence.
+    const later = await stagesOf(h.t, h.clock.now());
+    expect(later.filter((x) => ["delivery", "measurement", "adaptation", "improvement"].includes(x.key)).map((x) => x.state)).toEqual(["pending", "pending", "pending", "pending"]);
+    expect(later.find((x) => x.key === "delivery")!.waitingOn).toMatch(/live/);
   }, 600_000);
 
   it("the monitor recovers a stopped pulse once per late window; a failing recovery route means one incident and one alert; a pause raises nothing", async () => {
@@ -407,6 +500,11 @@ describe("scenario 8: commissioning", () => {
     }
     expect((await s.db.q(`select closed_at from ov.incidents where kind = 'pulse_missing'`))[0].closed_at).not.toBeNull();
     expect(await s.db.q(`select count(*)::int n from ov.alert_outbox`)).toEqual([{ n: 1 }]);
+    // Recoveries ran, but the only other pulse was the deploy's own manual call: no scheduled cycle, nothing verified.
+    expect(await s.db.q(`select via, count(*)::int n from ov.pulse_log group by via order by via`)).toEqual([{ via: "manual", n: 1 }, { via: "recovery", n: expect.any(Number) }]);
+    const unattended = await stageOf(s.db, "unattended", clock.now());
+    expect(unattended.state).toBe("pending");
+    expect(unattended.waitingOn).toMatch(/first scheduled cycle/);
 
     // A deliberate pause: the pulse stays away and nothing is asked for or alerted.
     await s.db.q(`insert into ov.pause_controls (scope_kind, scope_id, paused) values ('org', 'org', true) on conflict (scope_kind, scope_id) do update set paused = true`);

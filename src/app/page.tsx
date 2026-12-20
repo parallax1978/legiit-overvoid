@@ -21,7 +21,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const now = deps.clock.now();
   const d = await webTx(deps.db, s, async (c) => ({
     status: await read.status(c, now),
-    stages: await read.stages(c),
+    stages: await read.stages(c, now),
     isolated: await read.isolatedJobClasses(c),
     dead: await read.deadJobs(c),
     purchases: await read.purchases(c),

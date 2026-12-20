@@ -1,16 +1,20 @@
 /**
  * `pnpm overvoid:deploy --env staging|production` (plan section 14): preflight against the authorized target → migrations
  * → installation → the pulse interval and its registration → secrets into the database vault and the host's settings →
- * the app deployed with its pulse → the database monitor's timer → activation proof → report.
+ * the app deployed with its pulse → the database monitor's timer → installation proof → the operating stages → report.
  *
  * Every step is idempotent, so an interrupted run is finished by running the command again, and a second run over a
  * finished one changes nothing. Preflight refuses, before any change, a host project or database that is not the one
- * Chris authorized for the environment, a database that holds another product's tables or functions, and a project
- * that carries a domain outside the record. Deployment starts no marketing: no grant is recorded here.
+ * Chris authorized for the environment (the migration connection and the app's runtime connection must both reach that
+ * one database, checked from what each server reports, even when it is empty), a database that holds another product's
+ * tables or functions, and a project that carries a domain outside the record. Deployment starts no marketing: no grant
+ * is recorded here, so a successful installation reports activation as pending until a person grants an account, its
+ * operation passes its check and the models the work needs are certified (plan section 19). The command's own pulse is
+ * a manual call: it proves the route answers, never a scheduled cycle.
  */
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
-import { bootstrap } from "../db/bootstrap";
+import { bootstrap, databaseFingerprint, sameDatabase, type DatabaseFingerprint } from "../db/bootstrap";
 import { migrate } from "../db/migrate";
 import { loadChoices, writeChoiceVersion } from "../engine/choices";
 import { evidenceClassOfEnv } from "../core/types";
@@ -20,6 +24,8 @@ import { canonicalJson } from "../core/canonical";
 import { hostIssues } from "../providers/registry";
 import type { OperatingChoice } from "../core/operating-choices";
 import { parseCostRates, type CostRates } from "../core/cost-rates";
+import { MANUAL_PULSE_HEADER } from "../engine/operating-proof";
+import { stages as readStages } from "../web/dashboard/read";
 import { DeployRefused, type AuthorizedTarget, type DeployEnv, type DeployReport, type HostPort, type StepResult } from "./types";
 
 /** Schemas that belong to Postgres or the database platform (Supabase's managed schemas) or to Overvoid itself. */
@@ -105,6 +111,40 @@ export function parseAuthorizedTarget(raw: string | undefined | null): Authorize
   };
 }
 
+/**
+ * The database a connection reaches, named as the authorized record names it. Supabase's documented connection strings
+ * carry the project reference in the host (direct, db.<ref>.supabase.co, and the dedicated pooler on the same host) or
+ * in the user (the shared pooler, postgres.<ref> on *.pooler.supabase.com), while the database itself is always called
+ * postgres there. Elsewhere it is the name the server reports for the database, never what the URL says.
+ */
+export function databaseRefOf(url: string, currentDatabase: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return currentDatabase;
+  }
+  const host = u.hostname.toLowerCase();
+  const direct = /^db\.([a-z0-9]+)\.supabase\.co$/.exec(host);
+  if (direct) return direct[1]!;
+  const pooled = /^postgres\.([a-z0-9]+)$/.exec(decodeURIComponent(u.username).toLowerCase());
+  if (pooled && host.endsWith(".pooler.supabase.com")) return pooled[1]!;
+  return currentDatabase;
+}
+
+/** What one connection reaches: the authorized record's name for it and the server's own fingerprint. */
+async function reachedDatabase(url: string, which: string): Promise<{ ref: string; fingerprint: DatabaseFingerprint }> {
+  return withClient(url, async (c) => {
+    let fingerprint: DatabaseFingerprint;
+    try {
+      fingerprint = await databaseFingerprint(c);
+    } catch (e) {
+      throw new DeployRefused(`the ${which} cannot be checked against the authorized database (${e instanceof Error ? e.message : String(e)}); nothing was changed`);
+    }
+    return { ref: databaseRefOf(url, fingerprint.name), fingerprint };
+  });
+}
+
 async function withClient<T>(url: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
   const c = new pg.Client({ connectionString: url });
   await c.connect();
@@ -186,7 +226,8 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
     steps.push(s);
     deps.log(`${s.step.padEnd(12)} ${s.outcome}: ${s.detail}`);
   };
-  const report = (ok: boolean, appUrl: string | null): DeployReport => ({ env: input.env, ok, steps, pending, appUrl });
+  let stages: DeployReport["stages"] = [];
+  const report = (ok: boolean, appUrl: string | null): DeployReport => ({ env: input.env, ok, steps, pending, appUrl, stages });
   try {
     // ---- Preflight: nothing changes before every check passes.
     const t = input.authorized;
@@ -211,32 +252,50 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
         throw new DeployRefused(e instanceof Error ? e.message : String(e));
       }
     }
+    // Both connections must reach the authorized database, read from what each server reports (an empty database
+    // included): the migrations and installation go through the first, the app runs on the second. Neither is written
+    // to unless both pass.
+    const admin = await reachedDatabase(input.adminDatabaseUrl, "migration connection (OV_DEPLOY_DATABASE_URL)");
     const db = await withClient(input.adminDatabaseUrl, async (c) => {
       const installed = !!(await c.query(`select 1 from pg_class r join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'ov' and r.relname = 'env_identity'`)).rowCount;
       if (installed) {
         const row = (await c.query(`select name, project_ref from ov.env_identity where id = 1`)).rows[0];
         if (row && (row.name !== input.env || row.project_ref !== t.databaseRef)) throw new DeployRefused(`the database belongs to ${row.name}/${row.project_ref}, not ${input.env}/${t.databaseRef}`);
       }
+      if (admin.ref !== t.databaseRef) throw new DeployRefused(`the migration connection (OV_DEPLOY_DATABASE_URL) reaches ${admin.ref}, not the authorized database ${t.databaseRef}`);
+      return { installed };
+    });
+    const runtimeDb = await reachedDatabase(input.runtimeDatabaseUrl, "runtime connection (OV_DATABASE_URL)");
+    if (runtimeDb.ref !== t.databaseRef) throw new DeployRefused(`the runtime connection (OV_DATABASE_URL) reaches ${runtimeDb.ref}, not the authorized database ${t.databaseRef}`);
+    if (!sameDatabase(admin.fingerprint, runtimeDb.fingerprint)) throw new DeployRefused(`the migration connection and the runtime connection (OV_DATABASE_URL) reach different databases, though both are named ${t.databaseRef}: the app would not run on the database the migrations install`);
+    const vault = await withClient(input.adminDatabaseUrl, async (c) => {
+      // The same connection, checked again: nothing is assumed about what a second connection to one URL reaches.
+      if (!sameDatabase(await databaseFingerprint(c), admin.fingerprint)) throw new DeployRefused("the migration connection reached another database on a second connection");
       const foreign = await foreignObjects(c);
       if (foreign.length) throw new DeployRefused(`the database holds objects that are not Overvoid's (${foreign.slice(0, 5).join(", ")}${foreign.length > 5 ? `, and ${foreign.length - 5} more` : ""}): it is not an isolated target`);
-      return { installed, vault: await hasVault(c) };
+      return hasVault(c);
     });
-    step({ step: "preflight", outcome: "done", detail: `${t.project.name} (${t.project.id}) on ${t.host} ${t.plan}, database ${t.databaseRef}${db.installed ? " (installed before)" : " (empty)"}` });
+    step({ step: "preflight", outcome: "done", detail: `${t.project.name} (${t.project.id}) on ${t.host} ${t.plan}, database ${t.databaseRef}${db.installed ? " (installed before)" : " (empty)"}; the migration and runtime connections both reach it` });
     // Provider hosts the app cannot reach yet: only their operations wait (each reports needs_connection with this fix).
     const hosts = hostIssues(input.runtimeEnv, input.env === "production" ? "real" : "emulator");
     if (hosts.length) pending.push(`provider hosts not set for this environment (${hosts.length}): ${hosts.map((h) => h.hostKey).join(", ")}. ${input.env === "production" ? "Each has no documented default; set OV_HOST_<KEY> when its interface exists." : "Outside production every provider host must be an emulator named in OV_HOST_<KEY>; real provider and Legiit hosts are refused."}`);
 
     // ---- Migrations.
-    const applied = await migrate(input.adminDatabaseUrl);
+    const applied = await migrate(input.adminDatabaseUrl, {
+      before: async (c) => {
+        if (!sameDatabase(await databaseFingerprint(c), admin.fingerprint)) throw new DeployRefused("the migration connection reached another database than the one the preflight verified; nothing was migrated");
+      },
+    });
     step({ step: "migrations", outcome: applied.length ? "done" : "unchanged", detail: applied.length ? `applied ${applied.length}: ${applied[0]} … ${applied.at(-1)}` : "nothing to apply" });
 
     return await withClient(input.adminDatabaseUrl, async (c) => {
+      if (!sameDatabase(await databaseFingerprint(c), admin.fingerprint)) throw new DeployRefused("the migration connection reached another database after the preflight; nothing more was changed");
       const now = deps.now();
       // ---- Installation: environment identity, operating choices with their basis, schedules. Starts no marketing.
       const count = async () => (await c.query(`select (select count(*) from ov.operating_choices) + (select count(*) from ov.schedules) + (select count(*) from ov.products) + (select count(*) from ov.role_versions) as n`)).rows[0].n;
       const before = await count();
       await tx(c, async () => {
-        await bootstrap(c, { env: input.env, projectRef: t.databaseRef, host: facts, now });
+        await bootstrap(c, { env: input.env, projectRef: t.databaseRef, host: facts, now, database: admin.fingerprint });
         // A plan or host change moves the host's minimum: recorded as a new version from the host's documentation.
         const reader = await loadChoices(c as unknown as pg.PoolClient);
         const rec = reader.get<number>("scheduler.host_min_interval_seconds", "global");
@@ -275,7 +334,7 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
       let cronSecret = input.cronSecret;
       let recoveryToken = input.recoveryToken;
       let secretsChanged = false;
-      if (db.vault) {
+      if (vault) {
         cronSecret ??= (await vaultGet(c, VAULT.cron))?.value ?? randomBytes(32).toString("hex");
         recoveryToken ??= (await vaultGet(c, VAULT.recovery))?.value ?? randomBytes(32).toString("hex");
         secretsChanged = (await vaultPut(c, VAULT.cron, cronSecret, "Overvoid: the host scheduler's bearer token for the pulse")) || secretsChanged;
@@ -301,7 +360,7 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
       } else if ((await setting(c, "model.candidates")) === null) {
         pending.push("no model candidates (OV_MODEL_CANDIDATES): the private model gate cannot certify a model, so capabilities that need one stay out of live use");
       }
-      step({ step: "secrets", outcome: secretsChanged ? "done" : "unchanged", detail: `${db.vault ? "vault holds the pulse and recovery tokens" : "tokens supplied to the deploy"}${input.alertUrl ? " and the alert destination" : ""}; recovery route ${t.appUrl}/api/recover` });
+      step({ step: "secrets", outcome: secretsChanged ? "done" : "unchanged", detail: `${vault ? "vault holds the pulse and recovery tokens" : "tokens supplied to the deploy"}${input.alertUrl ? " and the alert destination" : ""}; recovery route ${t.appUrl}/api/recover` });
 
       // ---- Host settings and the app, with the pulse. Skipped when this exact revision and settings are already live.
       const hostEnv: Record<string, string> = {
@@ -333,12 +392,14 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
         step({ step: "monitor", outcome: "pending", detail: "no database timer on this database" });
       }
 
-      // ---- Activation proof: the pulse refuses a caller without its token, runs with it, and the monitor checks in.
+      // ---- Installation proof: the pulse refuses a caller without its token and runs, called by hand, with it; the
+      // monitor checks in. This proves the installation answers. The call is marked manual, so it is never one of the
+      // scheduler's cycles, and it claims no activation: the stages below are read from the database's own evidence.
       const started = deps.now();
       const anon = await deps.fetch(`${t.appUrl}${PULSE_PATH}`, { redirect: "manual" });
       await anon.body?.cancel().catch(() => undefined);
       if (anon.status !== 401) throw new Error(`the pulse answered ${anon.status} to a caller without its token; expected 401`);
-      const res = await deps.fetch(`${t.appUrl}${PULSE_PATH}`, { headers: { authorization: `Bearer ${cronSecret}` }, redirect: "manual" });
+      const res = await deps.fetch(`${t.appUrl}${PULSE_PATH}`, { headers: { authorization: `Bearer ${cronSecret}`, [MANUAL_PULSE_HEADER]: "deploy" }, redirect: "manual" });
       const body = res.headers.get("content-type")?.includes("json") ? await res.json().catch(() => null) : (await res.text(), null);
       if (res.status !== 200 || !body?.ok) throw new Error(`the pulse answered ${res.status}${body?.reason ? ` (${body.reason})` : ""}`);
       const beat = (await c.query(`select at from ov.heartbeats where name = 'tick'`)).rows[0]?.at as Date | undefined;
@@ -351,15 +412,35 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
       if (mon?.status === "unconfigured") throw new Error("the monitor has no recorded thresholds");
       const grants = Number((await c.query(`select count(*)::int n from ov.grants where revoked_at is null`)).rows[0].n);
       const connected = Number((await c.query(`select count(*)::int n from ov.connections where status = 'connected'`)).rows[0].n);
-      step({ step: "activation", outcome: "done", detail: `pulse ${body.skipped ? "answered (not yet due)" : "ran"} at ${beat!.toISOString()}; monitor checked in; ${connected} connections, ${grants} account grants` });
       if (!grants) pending.push("publishing: no account is granted; nothing is published until a person grants an account on the dashboard and its operations pass their read-only checks");
-      await putSetting(c, `deploy.activated.${input.env}`, { reference, revision: input.revision, at: deps.now().toISOString() });
+      await putSetting(c, `deploy.installed.${input.env}`, { reference, revision: input.revision, at: deps.now().toISOString() });
+      stages = await readStages(c as unknown as pg.PoolClient, deps.now());
+      const activated = stages.find((x) => x.key === "activated");
+      step({
+        step: "proof", outcome: "done",
+        detail: `pulse ${body.skipped ? "answered (not yet due)" : "ran"} at ${beat!.toISOString()} on a manual call (not a scheduled cycle); monitor checked in; ${connected} connections, ${grants} account grants; ${activated?.state === "done" ? `activated: ${activated.evidence}` : `activation pending, waiting on ${activated?.waitingOn ?? "its evidence"}`}`,
+      });
       return report(true, t.appUrl);
     });
   } catch (e) {
     const refused = e instanceof DeployRefused;
     step({ step: steps.length ? "stopped" : "preflight", outcome: refused ? "refused" : "pending", detail: redact(e instanceof Error ? e.message : String(e)) });
-    if (!refused) pending.push("the deploy stopped before activation was proven; running the command again resumes it");
+    if (!refused) pending.push("the deploy stopped before the installation was proven; running the command again resumes it");
     return report(false, null);
   }
+}
+
+/**
+ * What the command prints (scripts/deploy.ts). Installed and deployed is reported as that, with activation named done
+ * only when its stage is, and every stage with its evidence and evidence class or what it waits for.
+ */
+export function reportLines(r: DeployReport): string[] {
+  if (!r.ok) return [`Deploy (${r.env}): installation not proven; nothing is claimed.`, ...r.pending.map((p) => `Pending: ${p}`)];
+  const activated = r.stages.find((x) => x.key === "activated");
+  const head = activated?.state === "done" ? `Activated: ${activated.evidence}.` : `Activation pending, waiting on ${activated?.waitingOn ?? "its evidence"}.`;
+  return [
+    `Deploy (${r.env}): installed and deployed at ${r.appUrl}. ${head}`,
+    ...r.stages.map((x) => (x.state === "done" ? `Stage ${x.label}: done${x.evidenceClass ? ` (${x.evidenceClass} evidence)` : ""}: ${x.evidence}` : `Stage ${x.label}: pending, waiting on ${x.waitingOn}`)),
+    ...r.pending.map((p) => `Pending: ${p}`),
+  ];
 }

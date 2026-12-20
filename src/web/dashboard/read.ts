@@ -12,6 +12,10 @@ import { audienceLine } from "../../core/email-audience";
 import { STAFF_LISTS } from "../../core/staff-lists";
 import { periodSummary, humanTouch } from "../../engine/pipeline/reports";
 import { USABLE_CAPABILITY } from "../../engine/pipeline/context";
+import { ADAPTERS } from "../../providers/registry";
+import { CAPABILITIES_BY_KIND, certifiedCapabilities } from "../../roles/activities";
+import { currentHealth, unattendedProof } from "../../engine/operating-proof";
+import { evidenceClassOfEnv, type ActionKind, type EvidenceClass } from "../../core/types";
 import { REVOKED_SQL } from "../../engine/pipeline/paid";
 import { purchaseView, type PurchaseView } from "../../engine/pipeline/paid-terms";
 import type { WebSession } from "../session";
@@ -130,6 +134,9 @@ export async function status(c: pg.PoolClient, now: Date) {
   const controls = await all(c, `select control, enabled, changed_at, (select display_name from ov.users u where u.id = r.changed_by) as by from ov.review_controls r order by control`);
   const pulse = await one(c, `select value, status, basis, rationale from ov.operating_choices where key = 'scheduler.pulse_interval_seconds' and superseded_at is null order by version desc limit 1`);
   const openIncidents = await all(c, `select id, kind, scope, opened_at, detail from ov.incidents where closed_at is null order by opened_at`);
+  // Current health: how the pulse and the monitor stand now, against the monitor's own thresholds. It is never proof
+  // of anything; the operating stages keep their proof whatever the current health is.
+  const health = await currentHealth(c, now);
   const beat = (n: string) => {
     const b = beats.find((x) => x.name === n);
     return b ? { at: new Date(b.at).toISOString(), ageSeconds: Math.round((now.getTime() - new Date(b.at).getTime()) / 1000) } : null;
@@ -141,6 +148,7 @@ export async function status(c: pg.PoolClient, now: Date) {
     monitor: beat("monitor"),
     reviewControls: controls.map((r) => ({ control: r.control as "review_a" | "review_b", enabled: r.enabled, changedAt: new Date(r.changed_at).toISOString(), by: r.by })),
     openIncidents: openIncidents.map((i) => ({ id: i.id, kind: i.kind, scope: i.scope, openedAt: new Date(i.opened_at).toISOString(), detail: i.detail })),
+    health,
   };
 }
 
@@ -189,12 +197,13 @@ export async function learning(c: pg.PoolClient) {
        from ov.operating_choices where superseded_at is null order by key, scope, version desc`,
   );
   const playbooks = await all(c, `select p.family, p.name, v.version, v.status, v.rollout_share, v.created_at from ov.playbook_versions v join ov.playbooks p on p.id = v.playbook_id where v.status in ('active', 'trial', 'rolled_back') order by v.created_at desc limit 30`);
-  const experiments = await all(c, `select id, hypothesis, state, decision_at, result from ov.experiments order by started_at desc nulls last limit 20`);
+  const experiments = await all(c, `select id, hypothesis, subject, metric, state, decision_at, result from ov.experiments order by started_at desc nulls last limit 20`);
   return {
     lessons: lessons.map((l) => ({ id: l.id, scope: l.scope, statement: l.statement, status: l.status, applied: l.applied, at: new Date(l.created_at).toISOString() })),
     operatingChoices: choices.map((x) => ({ key: x.key, scope: x.scope, version: x.version, value: x.value, unit: x.unit, status: x.status, evidenceClass: x.evidence_class, method: x.method, changeTrigger: x.change_trigger, rationale: x.rationale, uncertainty: x.uncertainty, trial: x.trial })),
     playbooks: playbooks.map((p) => ({ family: p.family, name: p.name, version: p.version, status: p.status, rolloutShare: p.rollout_share === null ? null : Number(p.rollout_share), at: new Date(p.created_at).toISOString() })),
-    experiments: experiments.map((e) => ({ id: e.id, hypothesis: e.hypothesis, state: e.state, decisionAt: e.decision_at ? new Date(e.decision_at).toISOString() : null, result: e.result })),
+    // A decided experiment carries its measured comparison, labelled improved, losing or inconclusive.
+    experiments: experiments.map((e) => ({ id: e.id, hypothesis: e.hypothesis, subject: e.subject as string | null, state: e.state, decisionAt: e.decision_at ? new Date(e.decision_at).toISOString() : null, result: e.result, comparison: e.state === "decided" ? experimentComparison(String(e.metric), e.result) : null })),
   };
 }
 
@@ -346,24 +355,122 @@ export interface Stage {
   state: "done" | "pending";
   evidence: string | null;
   waitingOn: string | null;
+  /** The class of the evidence a done stage rests on (live only from production); null while pending. */
+  evidenceClass: EvidenceClass | null;
+}
+
+const OPERATIONS = new Map(ADAPTERS.flatMap((a) => a.operations.map((o) => [o.id, o] as const)));
+
+/**
+ * Activation (brief section 1, OD-28; plan section 19): on one account, a grant covering an outbound operation, that
+ * operation's read-only check passed on that account (implemented but unverified until its first real action is
+ * confirmed counts as passed), and every model capability the operation's work needs certified now by the private
+ * gate. A grant on one account and a check on another, a check on an operation the grant does not cover, or a
+ * certificate for an unrelated capability activate nothing.
+ */
+async function activationProof(c: pg.PoolClient, now: Date): Promise<{ done: boolean; evidence: string | null; waitingOn: string | null }> {
+  const granted = (await one(c, `select count(*)::int n from ov.grants where revoked_at is null and (expires_at is null or expires_at > $1)`, [now]))!.n;
+  if (!granted) return { done: false, evidence: null, waitingOn: "an account grant" };
+  const rows = await all(
+    c,
+    `select distinct g.account_id, o.op from ov.grants g cross join lateral unnest(g.operations) as o(op)
+       join ov.capability_status s on s.operation = o.op and s.account_id = g.account_id
+      where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1) and s.status = any($2)
+      order by g.account_id, o.op`,
+    [now, [...USABLE_CAPABILITY]],
+  );
+  const work = rows.flatMap((r) => {
+    const spec = OPERATIONS.get(String(r.op));
+    const kinds = spec && !spec.isRead ? spec.actionKinds.filter((k) => CAPABILITIES_BY_KIND[k]) : [];
+    return kinds.length ? [{ account: String(r.account_id), op: String(r.op), kinds }] : [];
+  });
+  if (!work.length) return { done: false, evidence: null, waitingOn: "a passing per-operation check on a granted operation" };
+  const certified = await certifiedCapabilities(c, work.flatMap((w) => w.kinds.flatMap((k) => CAPABILITIES_BY_KIND[k]!)));
+  const missing = (k: ActionKind) => CAPABILITIES_BY_KIND[k]!.filter((cap) => !certified.has(cap));
+  const active = work.map((w) => ({ ...w, kinds: w.kinds.filter((k) => !missing(k).length) })).filter((w) => w.kinds.length);
+  if (!active.length) {
+    const near = work.flatMap((w) => w.kinds.map((k) => ({ ...w, kind: k, missing: missing(k) }))).sort((a, b) => a.missing.length - b.missing.length)[0]!;
+    return { done: false, evidence: null, waitingOn: `models certified by the private model gate for ${near.kind.replace(/_/g, " ")} work on ${near.account}: ${near.missing.join(", ")}` };
+  }
+  const caps = [...new Set(active.flatMap((w) => w.kinds.flatMap((k) => CAPABILITIES_BY_KIND[k]!)))].sort();
+  return { done: true, evidence: `${active.map((w) => `${w.account}: ${w.op} (${w.kinds.join(", ")})`).join("; ")} (granted, per-operation check passed, models certified for ${caps.join(", ")})`, waitingOn: null };
 }
 
 /**
- * Operating stages (plan section 14, item 6), each from database evidence alone. A pending stage says what it is
- * waiting on; none is shown as running before its evidence exists. "Built and tested" is recorded by the build and
+ * Real delivery: a live action of a kind activation covers, verified (or confirmed delivered where the result is not
+ * public), on an account whose grant covered its operation when it was submitted, from an asset version whose every
+ * recorded model certificate had passed the gate by then and which together cover the capabilities that kind needs.
+ */
+async function firstQualifyingDelivery(c: pg.PoolClient) {
+  return one(
+    c,
+    `with q as (
+       select a.id, a.channel, a.kind, a.operation, a.account_id, a.verified_at, coalesce(a.submitted_at, a.verified_at) as at,
+              array_remove(array_prepend(v.model_cert_hash, array(select jsonb_array_elements_text(case when jsonb_typeof(v.inputs->'certs') = 'array' then v.inputs->'certs' else '[]'::jsonb end))), null) as certs
+         from ov.actions a join ov.asset_versions v on v.id = a.asset_version_id
+        where a.state in ('verified', 'delivered_not_public') and a.evidence_class = 'live' and a.kind in (select jsonb_object_keys($1::jsonb))
+          and exists (select 1 from ov.grants g where g.account_id = a.account_id and a.operation = any(g.operations)
+                       and g.granted_at <= coalesce(a.submitted_at, a.verified_at) and (g.revoked_at is null or g.revoked_at > coalesce(a.submitted_at, a.verified_at))))
+     select q.* from q
+      where not exists (select 1 from unnest(q.certs) as h(hash) where not exists (select 1 from ov.model_certificates m where m.cert_hash = h.hash and m.passed_at <= q.at))
+        and not exists (select 1 from jsonb_array_elements_text($1::jsonb -> q.kind) as need(cap)
+                         where not exists (select 1 from ov.model_certificates m where m.capability = need.cap and m.cert_hash = any(q.certs)))
+      order by q.verified_at limit 1`,
+    [JSON.stringify(CAPABILITIES_BY_KIND)],
+  );
+}
+
+export type ComparisonVerdict = "improved" | "losing" | "inconclusive";
+export interface Comparison {
+  verdict: ComparisonVerdict;
+  metric: string;
+  baseline: { mean: number | null; n: number };
+  value: { mean: number | null; n: number };
+  direction: "up" | "down" | "level" | null;
+  size: { absolute: number; relative: number | null } | null;
+  label: string;
+}
+
+const fixed = (x: number) => x.toFixed(2);
+
+/**
+ * A decided experiment's measured comparison (src/engine/pipeline/country-trials.ts records it): its metric, the
+ * baseline and the trial's value per item with their sample sizes, the direction and the size of the difference.
+ * Improved only when the trial was kept and measured above a measured baseline; losing when it was stopped;
+ * inconclusive when kept without a measured baseline or without a rise.
+ */
+export function experimentComparison(metricOfRecord: string, result: Record<string, any> | null): Comparison | null {
+  if (!result || typeof result.scale !== "boolean") return null;
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  const metric = String(result.metric ?? metricOfRecord);
+  const tm = num(result.trialMean);
+  const bm = num(result.baselineMean);
+  const n = num(result.n) ?? 0;
+  const bn = num(result.baselineN) ?? 0;
+  const measured = tm !== null && bm !== null && n > 0 && bn > 0;
+  const direction = measured ? (tm! > bm! ? "up" : tm! < bm! ? "down" : "level") : null;
+  const size = measured ? { absolute: tm! - bm!, relative: bm !== 0 ? (tm! - bm!) / Math.abs(bm!) : null } : null;
+  const verdict: ComparisonVerdict = result.scale === false ? "losing" : measured && direction === "up" ? "improved" : "inconclusive";
+  const compared = measured
+    ? `${metric} ${fixed(tm!)} per item against baseline ${fixed(bm!)} per item (n=${n} vs ${bn}): ${direction === "level" ? "level" : `${direction} ${fixed(Math.abs(size!.absolute))}${size!.relative === null ? "" : ` (${size!.absolute >= 0 ? "+" : "-"}${Math.round(Math.abs(size!.relative) * 100)}%)`}`}`
+    : `${metric}: ${tm === null || n === 0 ? "no measured value" : `${fixed(tm)} per item (n=${n})`} and ${bm === null || bn === 0 ? "no measured baseline" : `baseline ${fixed(bm)} per item (n=${bn})`}`;
+  const label = verdict === "improved" ? compared : verdict === "losing" ? `losing (${compared}; stopped: ${result.why ?? "not kept"})` : `inconclusive (${compared})`;
+  return { verdict, metric, baseline: { mean: bm, n: bn }, value: { mean: tm, n }, direction, size, label };
+}
+
+/**
+ * Operating stages (plan sections 14 and 19), each from database evidence alone, with the class of that evidence. A
+ * pending stage says what it is waiting on; none is shown as done before its evidence exists. Current health (the
+ * pulse and the monitor now) is in status(), apart from these proofs. "Built and tested" is recorded by the build and
  * deploy reports, outside the database.
  */
-export async function stages(c: pg.PoolClient): Promise<Stage[]> {
+export async function stages(c: pg.PoolClient, now: Date): Promise<Stage[]> {
   const env = await one(c, `select name, target_kind, created_at from ov.env_identity where id = 1`);
-  const grants = (await one(c, `select count(*)::int n from ov.grants where revoked_at is null and (expires_at is null or expires_at > ov.now())`))!.n;
-  // Activation (brief section 1, OD-28): a grant, an operation whose read-only checks passed, and a capability the
-  // private model gate certified. A passed check leaves an operation implemented but unverified until its first real
-  // action is confirmed, and that already counts as ready.
-  const ready = (await one(c, `select count(*)::int n from ov.capability_status where status = any($1)`, [[...USABLE_CAPABILITY]]))!.n;
-  const certified = (await all(c, `select distinct capability from ov.model_certificates where valid order by capability`)).map((r) => String(r.capability));
-  const beat = await one(c, `select (select at from ov.heartbeats where name = 'tick') as tick, (select at from ov.heartbeats where name = 'monitor') as monitor`);
-  const cycles = (await one(c, `select count(*)::int n from ov.jobs where state = 'succeeded' and class in ('discover', 'select', 'calendar_roll')`))!.n;
-  const live = await one(c, `select a.id, a.verified_at, a.channel from ov.actions a where a.state in ('verified', 'delivered_not_public') and a.evidence_class = 'live' order by a.verified_at limit 1`);
+  const envClass = evidenceClassOfEnv(env?.name ?? null);
+  const production = env?.name === "production";
+  const activation = await activationProof(c, now);
+  const unattended = await unattendedProof(c);
+  const live = await firstQualifyingDelivery(c);
   // Measured: a live delivered action has a reported result (a null value means not reported) or a live visit.
   const measured = await one(
     c,
@@ -372,22 +479,34 @@ export async function stages(c: pg.PoolClient): Promise<Stage[]> {
         where m.evidence_class = 'live' and m.value is not null and a.state in ('verified', 'delivered_not_public')
        union all select min(v.occurred_at) from ov.visits v where v.evidence_class = 'live' and v.filter_reason is null) x`,
   );
+  // Adapted: a lesson learned from live results applied to work that was then delivered live.
   const adapted = await one(
     c,
-    `select la.applied_at from ov.lesson_applications la join ov.actions a on a.work_order_id = la.work_order_id
-      where a.state in ('verified', 'delivered_not_public') and a.evidence_class = 'live' order by la.applied_at limit 1`,
+    `select la.applied_at from ov.lesson_applications la join ov.lessons l on l.id = la.lesson_id join ov.actions a on a.work_order_id = la.work_order_id
+      where l.evidence_class = 'live' and a.state in ('verified', 'delivered_not_public') and a.evidence_class = 'live' order by la.applied_at limit 1`,
   );
-  const improved = await one(c, `select decision_at from ov.experiments where state = 'decided' and result is not null order by decision_at limit 1`);
+  const decided = await all(c, `select subject, metric, decision_at, result from ov.experiments where state = 'decided' and result is not null order by decision_at`);
+  const compared = decided.map((e) => ({ subject: String(e.subject ?? "experiment"), at: e.decision_at, cmp: experimentComparison(String(e.metric), e.result) })).filter((e) => e.cmp);
+  const improved = production ? compared.find((e) => e.cmp!.verdict === "improved") : undefined;
   const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
-  const st = (key: string, label: string, done: boolean, evidence: string | null, waitingOn: string): Stage => ({ key, label, state: done ? "done" : "pending", evidence: done ? evidence : null, waitingOn: done ? null : waitingOn });
+  const st = (key: string, label: string, done: boolean, evidence: string | null, waitingOn: string, evidenceClass: EvidenceClass | null): Stage => ({ key, label, state: done ? "done" : "pending", evidence: done ? evidence : null, waitingOn: done ? null : waitingOn, evidenceClass: done ? evidenceClass : null });
+  const liveOnly = production ? "" : ` (this ${env?.name ?? "uninstalled"} installation records ${envClass} evidence, never live)`;
+  const notYet = compared.filter((e) => e.cmp!.verdict !== "improved" || !production).map((e) => `${e.subject}: ${e.cmp!.label}`);
   return [
-    st("deployed", "Deployed", !!env, env ? `${env.name} installed ${iso(env.created_at)} (${env.target_kind === "real" ? "real providers" : "emulators"})` : null, "the deploy command"),
-    st("activated", "Activated", grants > 0 && ready > 0 && certified.length > 0, `${grants} account grants, ${ready} operations passed their checks, models certified for ${certified.join(", ")}`, grants === 0 ? "an account grant" : ready === 0 ? "a passing per-operation check" : "a model certified by the private model gate"),
-    st("unattended", "Unattended operation verified", !!beat?.tick && !!beat?.monitor && cycles >= 2, `pulse ${iso(beat?.tick)}, monitor ${iso(beat?.monitor)}, ${cycles} completed cycles`, "two scheduled cycles and a monitor check"),
-    st("delivery", "Real delivery verified", !!live, live ? `${live.channel} verified ${iso(live.verified_at)}` : null, "the first real delivery confirmed independently"),
-    st("measurement", "Measurement", !!measured?.at, measured?.at ? `first measured results ${iso(measured.at)}` : null, "results maturing on a delivered item"),
-    st("adaptation", "Adaptation verified", !!adapted, adapted ? `a lesson applied to delivered work ${iso(adapted.applied_at)}` : null, "a lesson from verified results applied to later work"),
-    st("improvement", "Improvement measured", !!improved, improved ? `first decided comparison ${iso(improved.decision_at)}` : null, "a comparison reaching the sample its own data requires"),
+    st("deployed", "Deployed", !!env, env ? `${env.name} installed ${iso(env.created_at)} (${env.target_kind === "real" ? "real providers" : "emulators"})` : null, "the deploy command", envClass),
+    st("activated", "Activated", activation.done, activation.evidence, activation.waitingOn ?? "", envClass),
+    st("unattended", "Unattended operation verified", unattended.done, unattended.evidence, unattended.waitingOn ?? "", unattended.evidenceClass),
+    st("delivery", "Real delivery verified", !!live, live ? `${live.account_id}: ${live.operation} (${live.kind}) on ${live.channel}, verified ${iso(live.verified_at)}` : null, `the first real delivery confirmed independently, as live evidence, from a granted account with certified models${liveOnly}`, "live"),
+    st("measurement", "Measurement", !!measured?.at, measured?.at ? `first measured results ${iso(measured.at)}` : null, `results maturing on a delivered item, as live evidence${liveOnly}`, "live"),
+    st("adaptation", "Adaptation verified", !!adapted, adapted ? `a lesson from live results applied to delivered work ${iso(adapted.applied_at)}` : null, `a lesson from verified live results applied to later work${liveOnly}`, "live"),
+    st(
+      "improvement", "Improvement measured", !!improved,
+      improved ? `${improved.subject}: ${improved.cmp!.label}, decided ${iso(improved.at)}` : null,
+      production
+        ? `a measured comparison showing an improvement${notYet.length ? `; so far ${notYet.join("; ")}` : ": a comparison reaching the sample its own data requires"}`
+        : `a measured comparison showing an improvement on live evidence${liveOnly}${notYet.length ? `; recorded here: ${notYet.join("; ")}` : ""}`,
+      "live",
+    ),
   ];
 }
 

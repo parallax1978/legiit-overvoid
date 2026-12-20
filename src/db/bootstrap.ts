@@ -13,12 +13,46 @@ import { destinationGroup } from "../core/measurement";
 
 export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "learn", "missed_window_scan", "destination_check", "cost_collect", "health_probe", "alert_deliver", "inbound_poll", "sequence_step", "visits_collect", "paid_monitor", "tag_visits", "connection_watch", "contacts_sync", "scheduler_tune", "model_gate", "retention"] as const;
 
-export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: EnvironmentName; projectRef: string; host: HostFacts; now: Date }): Promise<void> {
+/**
+ * Which database a connection reaches, as the server itself reports it: the cluster's system identifier, the
+ * database's oid and its name. Two connections that report the same fingerprint reach the same database, whatever
+ * their URLs say. Fails when the server will not report its system identifier, so nothing is assumed.
+ */
+export interface DatabaseFingerprint {
+  systemId: string;
+  oid: number;
+  name: string;
+}
+
+export async function databaseFingerprint(c: pg.PoolClient | pg.Client): Promise<DatabaseFingerprint> {
+  const r = (await c.query(`select (select system_identifier::text from pg_control_system()) as system_id, d.oid::bigint::text as oid, d.datname as name from pg_database d where d.datname = current_database()`)).rows[0];
+  if (!r?.system_id) throw new Error("the database did not report its system identifier");
+  return { systemId: String(r.system_id), oid: Number(r.oid), name: String(r.name) };
+}
+
+export const sameDatabase = (a: DatabaseFingerprint, b: DatabaseFingerprint) => a.systemId === b.systemId && a.oid === b.oid && a.name === b.name;
+
+/**
+ * `database`, when given, is the database the caller verified as the authorized one: installation writes nothing
+ * through a connection that reaches any other. An installed database for another environment or project is refused
+ * the same way, before any write.
+ */
+export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: EnvironmentName; projectRef: string; host: HostFacts; now: Date; database?: DatabaseFingerprint }): Promise<void> {
+  if (input.database) {
+    const here = await databaseFingerprint(c);
+    if (!sameDatabase(here, input.database)) throw new Error(`the installation connection reaches database ${here.name}, not the verified ${input.database.name}`);
+  }
   const targetKind = input.env === "production" ? "real" : "emulator";
-  // Installation time on the installer's clock, the one every later pulse and monitor check is measured against.
-  await c.query(`insert into ov.env_identity (id, name, target_kind, project_ref, created_at) values (1, $1, $2, $3, $4) on conflict (id) do nothing`, [input.env, targetKind, input.projectRef, input.now]);
-  const row = (await c.query(`select name, project_ref from ov.env_identity where id = 1`)).rows[0];
-  if (row.name !== input.env || row.project_ref !== input.projectRef) throw new Error(`database belongs to ${row.name}/${row.project_ref}, not ${input.env}/${input.projectRef}`);
+  const identity = async () => {
+    const row = (await c.query(`select name, project_ref from ov.env_identity where id = 1`)).rows[0];
+    if (row && (row.name !== input.env || row.project_ref !== input.projectRef)) throw new Error(`database belongs to ${row.name}/${row.project_ref}, not ${input.env}/${input.projectRef}`);
+    return row;
+  };
+  if (!(await identity())) {
+    // Installation time on the installer's clock, the one every later pulse and monitor check is measured against.
+    await c.query(`insert into ov.env_identity (id, name, target_kind, project_ref, created_at) values (1, $1, $2, $3, $4) on conflict (id) do nothing`, [input.env, targetKind, input.projectRef, input.now]);
+    await identity(); // an installation that raced this one for another environment is refused all the same
+  }
   const evidence: EvidenceClass = evidenceClassOfEnv(input.env);
   for (const ch of seedChoices(input.host, evidence, "install", input.now)) {
     await c.query(

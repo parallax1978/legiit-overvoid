@@ -1,8 +1,11 @@
 /**
  * The pulse (D-005). The host scheduler calls it at the recorded interval with `Authorization: Bearer CRON_SECRET`.
  * Delivery is best-effort, so the tick is idempotent and overlap-safe; each claimed job starts one durable run.
+ * A call made by hand (the deploy command's installation proof) carries the manual-pulse header and is logged as
+ * manual, so it never counts as one of the scheduler's cycles.
  */
 import { pulseDue, tick } from "../../../engine/tick";
+import { MANUAL_PULSE_HEADER } from "../../../engine/operating-proof";
 import { runtime } from "../../../runtime/wiring";
 import { workflowExecutor } from "../../../runtime/workflow-executor";
 import { bearerMatches } from "../../../runtime/bearer";
@@ -25,7 +28,7 @@ export async function GET(req: Request): Promise<Response> {
   }
   const gate = await pulseDue(deps);
   if (!gate.due) return Response.json({ ok: true, skipped: "before the recorded pulse interval", nextInSeconds: gate.nextInSeconds });
-  const r = await tick(deps, "pulse");
+  const r = await tick(deps, req.headers.has(MANUAL_PULSE_HEADER) ? "manual" : "pulse");
   if (r.monitorStale) await raiseDirectAlert("monitor_missing", {});
   jsonLog("tick", { ...r });
   return Response.json({ ok: true, ...r });
