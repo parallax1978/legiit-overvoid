@@ -253,7 +253,7 @@ describe("family 22: operations, analytics and QA", () => {
     w.metrics.set(String((await w.q(`select external_id from ov.actions where id = $1`, [post.id]))[0].external_id), { engagements: 9 });
     await w.run(14);
     const { loadResults } = await import("../../src/engine/pipeline/learn");
-    const results = await w.h.deps.db.tx("ov_learning", (c) => loadResults(c, w.h.clock.now(), ["simulated"], () => 12, true));
+    const results = await w.h.deps.db.tx("ov_learning", (c) => loadResults(c, w.h.clock.now(), ["simulated"], () => 12, true, 30));
     const r = results.find((x) => x.actionId === post.id)!;
     expect(r.metrics).toMatchObject({ registrations: 1, qualified_visits: 3, qualified_visits_new: 1, qualified_visits_returning: 1, qualified_visits_unknown: 1 });
   });

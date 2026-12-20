@@ -13,6 +13,7 @@ import { coreHandlers } from "../../src/engine/handlers";
 import { writeChoiceVersion } from "../../src/engine/choices";
 import type { ChoiceKey } from "../../src/core/operating-choices";
 import { familyWorld } from "../families/kit";
+import { loadResults } from "../../src/engine/pipeline/learn";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -300,6 +301,22 @@ describe("newsletter spacing is moved only by the evidence of the account whose 
 });
 
 describe("calibration records each trial for its account, for the recorded trial length", () => {
+  it("the learning horizon is a recorded operating choice: results are read over twice it, and without one nothing is judged", async () => {
+    await start();
+    const post = (days: number): Item => ({ account: "x-legiit", channel: "x", operation: "x.posts.create", kind: "original", family: "09-organic-social", form: "post", declared: ["engagements"], created: ago(days), readings: { engagements: 5 } });
+    await item(post(25));
+    await item(post(50));
+    const read = (days: number) => h!.deps.db.tx("ov_learning", (c) => loadResults(c, h!.clock.now(), ["simulated"], () => 12, true, days));
+    expect(await read(30)).toHaveLength(2);
+    expect(await read(15)).toHaveLength(1);
+    // The installed horizon (30 days) reads both; a recorded 10-day horizon reads neither.
+    expect((await learn()).results).toBe(2);
+    await choice("learning.horizon_days", "global", 10);
+    expect((await learn()).results).toBe(0);
+    // With no horizon recorded, learning judges nothing rather than fall back on a fixed window.
+    await h!.su(`delete from ov.operating_choices where key = 'learning.horizon_days'`);
+    expect(await learn()).toEqual({ skipped: "no learning horizon is recorded (learning.horizon_days)" });
+  });
   it("a newsletter spacing trial on a segment names the account it is judged on; the length is learning.trial_days", async () => {
     // The family kit closes this world after the test.
     const w = await familyWorld();
