@@ -2780,6 +2780,7 @@
       "tests": [
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/owner-decisions/seller-rule.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/providers/bluesky.test.ts"
       ]
     },
@@ -3478,6 +3479,7 @@
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s7-learning.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/measurement/visit-sources.test.ts",
         "tests/unit/providers/ga4.test.ts"
       ]
@@ -3991,6 +3993,7 @@
         "tests/families/13-paid.test.ts",
         "tests/owner-decisions/seller-rule.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/providers/googleads.test.ts",
         "src/core/core.test.ts",
         "src/core/policy/approvals.test.ts"
@@ -4046,6 +4049,7 @@
         "tests/families/13-paid.test.ts",
         "tests/families/22-operations-qa.test.ts",
         "tests/owner-decisions/seller-rule.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/providers/googleads.test.ts",
         "src/core/core.test.ts"
       ]
@@ -4093,6 +4097,7 @@
         "tests/db/paid.test.ts",
         "tests/families/13-paid.test.ts",
         "tests/owner-decisions/seller-rule.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/providers/googleads.test.ts"
       ]
     },
@@ -6257,6 +6262,7 @@
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s7-learning.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/engine/action-model.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/x.test.ts",

@@ -91,7 +91,8 @@
         "tests/families/22-operations-qa.test.ts",
         "tests/db/visits.test.ts",
         "tests/db/measurement.test.ts",
-        "tests/db/visit-sources.test.ts"
+        "tests/db/visit-sources.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -111,7 +112,8 @@
         "tests/families/21-international.test.ts",
         "tests/db/visits.test.ts",
         "tests/db/visit-sources.test.ts",
-        "tests/unit/measurement/visit-sources.test.ts"
+        "tests/unit/measurement/visit-sources.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -133,7 +135,8 @@
         "tests/unit/connections/catalog.test.ts",
         "tests/db/connections.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
-        "src/core/core.test.ts"
+        "src/core/core.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -260,7 +263,8 @@
         "tests/families/15-outreach.test.ts",
         "tests/families/12-community.test.ts",
         "tests/unit/engine/action-model.test.ts",
-        "tests/owner-decisions/requested-items.test.ts"
+        "tests/owner-decisions/requested-items.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -316,7 +320,8 @@
         "tests/families/10-video-podcasts.test.ts",
         "tests/owner-decisions/rule-c-follow-ups.test.ts",
         "src/core/policy/approvals.test.ts",
-        "tests/browser/decision-previews.spec.ts"
+        "tests/browser/decision-previews.spec.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -339,7 +344,8 @@
         "tests/scenarios/s4-recovery.test.ts",
         "tests/db/daily-limits.test.ts",
         "tests/db/catch-up.test.ts",
-        "tests/browser/decision-previews.spec.ts"
+        "tests/browser/decision-previews.spec.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -358,7 +364,8 @@
         "tests/families/15-outreach.test.ts",
         "tests/families/17-partnerships.test.ts",
         "tests/owner-decisions/rule-c-follow-ups.test.ts",
-        "tests/owner-decisions/requested-items.test.ts"
+        "tests/owner-decisions/requested-items.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -386,7 +393,8 @@
         "tests/db/learning-trials.test.ts",
         "tests/db/catch-up.test.ts",
         "tests/db/repeat-topic.test.ts",
-        "tests/db/daily-limits.test.ts"
+        "tests/db/daily-limits.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -519,7 +527,8 @@
         "tests/db/paid.test.ts",
         "tests/families/13-paid.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
-        "tests/browser/purchases.spec.ts"
+        "tests/browser/purchases.spec.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
     },
@@ -825,7 +834,8 @@
         "tests/scenarios/s7-learning.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/db/model-gate.test.ts",
-        "tests/unit/secret-scan.test.ts"
+        "tests/unit/secret-scan.test.ts",
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested",
       "pending": "The operating proof after activation (section 19) waits for the authorized target and a model provider."
