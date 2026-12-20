@@ -9,7 +9,7 @@ import { envClass } from "./deps";
 import { all, one } from "../db/pool";
 import { prepareAgain } from "./pipeline/live-state";
 import { evaluatePolicy, type DispatchFacts, type PolicyResult } from "../core/policy/engine";
-import { evaluateSellerRule, type GateResult, type RenderedDestination, type SellerRuleSubject } from "../core/policy/seller-rule";
+import { evaluateSellerRule, providerRequestSurfaces, type GateResult, type RenderedDestination, type SellerRuleSubject } from "../core/policy/seller-rule";
 import { firstPartySellerBasis, namedSellerStatus } from "./seller-status";
 import { scopeFor, type ControlState } from "../core/policy/approvals";
 import type { RequirementKind } from "../core/types";
@@ -571,6 +571,9 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
     const targeting = requestTerms.length
       ? { intents: [], sellerOnly: false, expansion: { lookalike: false, broadMatch: false, interestExpansion: false }, ...baseTargeting, descriptors: [...new Set([...(baseTargeting?.descriptors ?? []), ...requestTerms])] }
       : baseTargeting;
+    // The copy as it will go out: every text and link of the exact request the provider receives (its subject line,
+    // its text, its media captions), beside the draft's own fields, at dispatch and at every retry.
+    const sent = providerRequestSurfaces(bindToScope(p.request ?? {}, a));
     const subject: SellerRuleSubject = {
       objective: p.seller?.objective ?? "buyer_acquisition",
       products: p.seller?.products ?? [],
@@ -578,7 +581,7 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
       recipients: named ? named.recipients : p.seller?.recipients,
       // Every surface the provider will show: a search ad's headlines and descriptions (from the copy, the exact
       // request and the proposal) and the image's alt text are creative as much as the text (OD-10).
-      creative: { text: p.text, title: p.title, html: p.html, imageText: p.imageText, captions: p.captions, transcript: p.transcript, headlines: strs(p.ad?.headlines, p.request?.headlines, p.request?.campaign?.creative?.headlines, p.proposal?.spec?.creative?.headlines, p.request?.campaign?.creative?.headline, p.proposal?.spec?.creative?.headline), descriptions: strs(p.ad?.descriptions, p.request?.descriptions, p.request?.campaign?.creative?.descriptions, p.proposal?.spec?.creative?.descriptions, p.request?.campaign?.creative?.text, p.proposal?.spec?.creative?.text), altText: typeof (p.altText ?? p.request?.altText) === "string" ? (p.altText ?? p.request?.altText) : undefined, ctas: p.ctas ?? [], links: p.links ?? destUrls },
+      creative: { text: p.text, title: p.title, html: p.html, imageText: p.imageText, captions: p.captions, transcript: p.transcript, headlines: strs(p.ad?.headlines, p.request?.headlines, p.request?.campaign?.creative?.headlines, p.proposal?.spec?.creative?.headlines, p.request?.campaign?.creative?.headline, p.proposal?.spec?.creative?.headline), descriptions: strs(p.ad?.descriptions, p.request?.descriptions, p.request?.campaign?.creative?.descriptions, p.proposal?.spec?.creative?.descriptions, p.request?.campaign?.creative?.text, p.proposal?.spec?.creative?.text), altText: typeof (p.altText ?? p.request?.altText) === "string" ? (p.altText ?? p.request?.altText) : undefined, sent: sent.texts, ctas: p.ctas ?? [], links: [...new Set([...(p.links ?? destUrls), ...sent.links])] },
       destinations: dests.map((d): RenderedDestination => ({ requestedUrl: d.url, redirectChain: d.redirect_chain ?? [], finalUrl: d.final_url ?? d.url, title: d.title ?? "", mainOffer: d.main_offer ?? "", primaryCtas: d.primary_ctas ?? [], navLinks: [], directoryClass: d.destination_class })),
     };
     const g = evaluateSellerRule("send", subject);

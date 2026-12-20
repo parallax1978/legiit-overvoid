@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateSellerRule, evaluateWithClassifier, checkDestination, isExcludedOutcome, validateNoRecruitmentSteps, isInboundSellingQuestion, type SellerRuleSubject, type RenderedDestination } from "./seller-rule";
+import { evaluateSellerRule, evaluateWithClassifier, checkDestination, isExcludedOutcome, validateNoRecruitmentSteps, isInboundSellingQuestion, findRecruitmentWording, isRecruitmentUrl, providerRequestSurfaces, type SellerRuleSubject, type RenderedDestination } from "./seller-rule";
 
 const buyerDest: RenderedDestination = {
   requestedUrl: "https://legiit.com/categories/seo",
@@ -198,5 +198,326 @@ describe("seller rule (OD-09 to OD-12)", () => {
   it("routes inbound questions about selling to staff", () => {
     expect(isInboundSellingQuestion("How do I become a seller on Legiit?")).toBe(true);
     expect(isInboundSellingQuestion("How do I hire someone for SEO?")).toBe(false);
+  });
+});
+
+/**
+ * The owner's reproduction (prelaunch fixes, item 1): a Marketplace item for buyer acquisition, aimed at the account's
+ * general relevant audience with no expansion, whose second check wrongly says it does not recruit. At 3b47db4 the first
+ * three texts passed intake, work_order, audience and send.
+ */
+describe("seller rule: the phrasings that passed every gate at 3b47db4 (OD-09, OD-10)", () => {
+  const GATES = ["intake", "work_order", "audience", "send"] as const;
+  const wrongVerdict = { classify: async () => ({ recruits: false, reason: "buyer content" }) };
+  const item = (text: string): SellerRuleSubject => ({
+    objective: "buyer_acquisition",
+    products: ["marketplace"],
+    creative: { text, ctas: [{ type: "browse_services", text: "Browse services", href: buyerDest.finalUrl }], links: [buyerDest.finalUrl] },
+    targeting: { intents: ["general_relevant"], descriptors: [], sellerOnly: false, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } },
+    destinations: [buyerDest],
+  });
+
+  it.each(["Join Legiit as a freelancer.", "Join Legiit as a seller.", "Get your first client on Legiit."])("retires %s at intake, work_order, audience and send although the model clears it", async (t) => {
+    for (const gate of GATES) {
+      const r = await evaluateWithClassifier(gate, item(t), wrongVerdict);
+      expect(r.outcome, `${gate}: ${t}`).toBe("retire");
+      expect(r.passed, `${gate}: ${t}`).toBe(false);
+      expect(r.violations.map((v) => v.code), `${gate}: ${t}`).toContain("recruitment_wording");
+    }
+  });
+
+  it("still retires 'Become a freelancer on Legiit.' and still allows 'Hire an SEO freelancer on Legiit.'", async () => {
+    for (const gate of GATES) {
+      expect((await evaluateWithClassifier(gate, item("Become a freelancer on Legiit."), wrongVerdict)).outcome, gate).toBe("retire");
+      const buyer = await evaluateWithClassifier(gate, item("Hire an SEO freelancer on Legiit."), wrongVerdict);
+      expect(buyer.violations, gate).toEqual([]);
+      expect(buyer.outcome, gate).toBe("pass");
+    }
+  });
+
+  const PHRASES = ["Join Legiit as a freelancer.", "Join Legiit as a seller.", "Get your first client on Legiit."];
+  const clean = item("Hire an SEO freelancer on Legiit.");
+  const withCreative = (c: Partial<NonNullable<SellerRuleSubject["creative"]>>): SellerRuleSubject => ({ ...clean, creative: { ...clean.creative!, ...c } });
+
+  it.each(PHRASES)("retires %s on every surface of the final copy while the body text stays clean", async (t) => {
+    const surfaces: Array<[string, SellerRuleSubject]> = [
+      ["title", withCreative({ title: t })],
+      ["html", withCreative({ html: `<p>Hire vetted SEO help.</p><p><strong>${t}</strong></p>` })],
+      ["image text", withCreative({ imageText: ["Vetted SEO pros", t] })],
+      ["captions", withCreative({ captions: `00:01 Hire SEO help. 00:04 ${t}` })],
+      ["transcript", withCreative({ transcript: `Hire SEO help this week. ${t}` })],
+      ["ad headline", withCreative({ headlines: ["Hire SEO help", t] })],
+      ["ad description", withCreative({ descriptions: [t] })],
+      ["alt text", withCreative({ altText: `Banner: ${t}` })],
+      ["call to action", withCreative({ ctas: [{ type: "browse_services", text: t, href: buyerDest.finalUrl }] })],
+      ["email subject in the provider request", withCreative({ sent: { "request.subject": t } })],
+      ["destination headline", { ...clean, destinations: [{ ...buyerDest, mainOffer: t }] }],
+      ["destination title", { ...clean, destinations: [{ ...buyerDest, title: t }] }],
+      ["destination call to action", { ...clean, destinations: [{ ...buyerDest, primaryCtas: [{ text: t, href: buyerDest.finalUrl }] }] }],
+      ["targeting term", { ...clean, targeting: { ...clean.targeting!, descriptors: [t] } }],
+    ];
+    for (const [surface, s] of surfaces) {
+      for (const gate of ["audience", "send"] as const) {
+        const r = await evaluateWithClassifier(gate, s, wrongVerdict);
+        expect(r.outcome, `${surface} at ${gate}`).toBe("retire");
+      }
+    }
+    // The clean item itself passes, so each block above comes from the surface it names.
+    expect((await evaluateWithClassifier("send", clean, wrongVerdict)).outcome).toBe("pass");
+  });
+
+  it("retires links and redirects to the seller sign-up and first-listing paths under their other spellings", () => {
+    const paths = ["/seller-signup", "/freelancer_registration", "/join-as-a-seller", "/join/freelancer", "/signup/seller", "/onboarding/seller", "/get-started/as-a-freelancer", "/sell-your-services", "/earn-with-legiit", "/seller/services/new", "/services/add", "/my-gigs/create", "/listings/new", "/register?account_type=seller", "/onboarding?role=freelancer", "/get-started?as=seller", "/create-account?user_type=freelancer"];
+    for (const path of paths) {
+      const url = `https://legiit.com${path}`;
+      expect(isRecruitmentUrl(url), url).toBe(true);
+      const redirected: RenderedDestination = { ...buyerDest, requestedUrl: "https://lgt.example/r1", redirectChain: [url], finalUrl: url };
+      expect(evaluateSellerRule("send", { ...clean, destinations: [redirected] }).outcome, url).toBe("retire");
+      expect(evaluateSellerRule("send", withCreative({ links: [url] })).outcome, url).toBe("retire");
+      expect(evaluateSellerRule("send", withCreative({ ctas: [{ type: "browse_services", text: "Browse services", href: url }] })).outcome, url).toBe("retire");
+      expect(evaluateSellerRule("send", withCreative({ sent: {}, links: [buyerDest.finalUrl, url] })).outcome, url).toBe("retire");
+    }
+    // Buyer pages on Legiit and pages elsewhere stay eligible.
+    for (const url of ["https://legiit.com/categories/seo", "https://legiit.com/services/seo-audit-123", "https://legiit.com/sellers/alice", "https://legiit.com/register?type=buyer", "https://legiit.com/command-center", "https://example.com/seller-signup"]) {
+      expect(isRecruitmentUrl(url), url).toBe(false);
+    }
+  });
+
+  it("gives these phrasings no learning credit: a lesson or playbook step worded with them fails validation", () => {
+    for (const t of PHRASES) {
+      expect(validateNoRecruitmentSteps([{ id: "lesson", description: `Posts saying "${t}" drew five times the engagement of buyer posts.` }]).length, t).toBeGreaterThan(0);
+      expect(validateNoRecruitmentSteps([{ id: "hook", description: t }]).length, t).toBeGreaterThan(0);
+    }
+    expect(validateNoRecruitmentSteps([{ id: "hook", description: "Hire an SEO freelancer on Legiit.", objective: "buyer_acquisition", cta: "hire_freelancer" }])).toEqual([]);
+  });
+});
+
+/**
+ * The recruitment detection itself (seller-rule/2): a way in, a place and the seller side as a role; first-client,
+ * first-sale and first-listing appeals; paraphrases; in each language the system writes in. Each row is checked at
+ * every gate and must be retired there. The look-alikes beside it are buyer work, or work for people who already sell,
+ * and must stay eligible: the word "freelancer" alone is never the test.
+ */
+describe("seller rule: recruitment by structure, and its buyer look-alikes (OD-09, OD-10, OD-12)", () => {
+  const RECRUITS: Record<string, string[]> = {
+    en: [
+      // A place between the way in and the role, Legiit's name or another's.
+      "Join Legiit.com as an SEO freelancer today",
+      "Sign up on Legiit as a vendor",
+      "Register with Legiit as a service provider",
+      "Join the Legiit marketplace as a seller",
+      "Join our marketplace as a top-rated freelancer",
+      "Join us as a freelancer",
+      "Get started on Legiit as a freelancer",
+      "Get started as a seller",
+      "Start on Legiit as a freelancer",
+      "Join Fiverr as a seller",
+      "Join Legiit as a freelance writer",
+      "Become a Legiit vendor",
+      "Become an SEO freelancer",
+      "Become one of Legiit's sellers",
+      "Becoming a freelancer on Legiit is easy",
+      "Become a service provider on Legiit",
+      "Join Legiit's seller community",
+      "Join our network of SEO freelancers",
+      "Join thousands of freelancers on Legiit",
+      "Join 10,000+ sellers earning on Legiit",
+      "Join Legiit and start selling",
+      "Sign up on Legiit to earn",
+      "Create your free seller account",
+      "Set up a Legiit seller profile",
+      // First-client and first-sale appeals.
+      "Your first sale on Legiit is closer than you think",
+      "Land your first gig on Legiit",
+      "Receive your first order on Legiit",
+      "Win your first project on Legiit this week",
+      "Your first Legiit client",
+      "Our first client on Legiit came in a week",
+      "Land your first freelance client",
+      "Find your first freelance client in 30 days",
+      "Your first client as a freelancer",
+      "Get your first review on Legiit",
+      // First-listing appeals.
+      "Set up your first gig",
+      "Publish your first SEO service on Legiit",
+      "Upload your first gig in minutes",
+      "Your first listing on Legiit is free",
+      // Paraphrases.
+      "Offer your SEO services on Legiit",
+      "Showcase your skills on Legiit",
+      "Offer your services to thousands of buyers",
+      "Earn as a freelancer on Legiit",
+      "Work as a seller on Legiit",
+      "Freelance on Legiit",
+      "Earn extra money on Legiit",
+      "Earn on Legiit",
+      "Get paid on Legiit",
+      "Get paid to freelance",
+      "Make money as a seller",
+      "Sell on Legiit",
+      "Why sell on Legiit?",
+      "Got skills? Sell them on Legiit.",
+      "You can sell it on Legiit",
+      "Start selling today on Legiit",
+      "From buyer to seller in one click",
+      "Buyers can also start selling",
+      "Legiit is looking for SEO freelancers",
+      "Now accepting new sellers",
+      "Monetize your skills on Legiit",
+      // Formatting does not hide it.
+      "Join **Legiit** as a seller",
+      "Join&nbsp;Legiit as a seller",
+      "Join Legiit \u{1F680} as a seller",
+      "Join Le\u200Bgiit as a seller",
+      "Join Legiit as a sel\u00ADler",
+    ],
+    es: ["Únete a Legiit como freelancer", "Regístrate en Legiit como vendedor", "Consigue tu primer cliente en Legiit", "Consigue tu primer comprador en Legiit", "Tu primera venta en Legiit", "Crea tu primer servicio en Legiit", "Ofrece tus servicios de SEO en Legiit", "Gana dinero en Legiit", "Vende en Legiit", "Hazte un gran vendedor", "Trabaja como freelancer en Legiit"],
+    pt: ["Junte-se ao Legiit como freelancer", "Cadastre-se no Legiit como vendedor", "Conquiste seu primeiro cliente no Legiit", "Conquiste seu primeiro comprador no Legiit", "Crie seu primeiro serviço no Legiit", "Ofereça seus serviços no Legiit", "Ganhe dinheiro no Legiit", "Venda no Legiit", "Trabalhe como freelancer"],
+    fr: ["Rejoignez Legiit en tant que freelance", "Inscrivez-vous sur Legiit comme vendeur", "Trouvez votre premier client sur Legiit", "Créez votre premier service sur Legiit", "Proposez vos services sur Legiit", "Gagnez de l'argent sur Legiit", "Vendez sur Legiit", "Devenir freelance"],
+    de: ["Tritt Legiit als Freelancer bei", "Melde dich jetzt bei Legiit als Verkäufer an", "Registriere dich als Freelancer", "Gewinne deinen ersten Kunden auf Legiit", "Dein erster Verkauf auf Legiit", "Erstelle dein erstes Angebot auf Legiit", "Biete deine Dienstleistungen auf Legiit an", "Verdiene Geld auf Legiit", "Verkaufe auf Legiit", "Werde Legiit-Verkäufer", "Werde jetzt Verkäufer"],
+    it: ["Unisciti a Legiit come freelancer", "Iscriviti su Legiit come venditore", "Trova il tuo primo cliente su Legiit", "Ricevi il tuo primo ordine su Legiit", "Crea il tuo primo servizio su Legiit", "Offri i tuoi servizi su Legiit", "Guadagna soldi su Legiit", "Vendi su Legiit", "Diventa un venditore Legiit"],
+    nl: ["Word lid van Legiit als freelancer", "Meld je aan als verkoper", "Sluit je aan bij Legiit als freelancer", "Vind je eerste klant op Legiit", "Vind je eerste opdracht op Legiit", "Haal je eerste opdracht binnen via Legiit", "Maak je eerste dienst op Legiit", "Bied je diensten aan op Legiit", "Verdien geld op Legiit", "Word Legiit-verkoper", "Hoe kun je SEO-diensten verkopen op Legiit?"],
+  };
+  const LOOK_ALIKES: Record<string, string[]> = {
+    en: [
+      // People hiring freelancers.
+      "Hire a freelancer on Legiit",
+      "Find a freelancer for your next link-building project",
+      "Freelancers available for local SEO today",
+      "Hire your first freelancer on Legiit",
+      "Find your first SEO freelancer on Legiit",
+      "Hire a trusted provider on Legiit",
+      "Join thousands of agencies hiring freelancers on Legiit",
+      "Join our webinar on hiring SEO freelancers",
+      "Join the Legiit buyer community",
+      "Sign up for Legiit as a buyer",
+      "Join Legiit as a client",
+      "Become a client of an SEO freelancer",
+      "Become a buyer of freelancer services",
+      "Get remote work done by vetted freelancers",
+      "Invite freelancers to bid on your SEO project",
+      "Get more freelancers to deliver your link building on time",
+      "Post your first project on Legiit and get quotes",
+      "Get your first project done on Legiit",
+      "We hired a freelancer on Legiit and got our first client report in a week",
+      // A buyer's first order.
+      "Get your first order delivered on Legiit in 24 hours",
+      "Get 10% off your first order on Legiit",
+      "Place your first order on Legiit",
+      "Make your first purchase on Legiit",
+      "Order your first service on Legiit",
+      "Add your first service to your cart",
+      "Leave your first review on Legiit",
+      "Your first purchase on Legiit is protected",
+      "Earn 2x points on Legiit orders",
+      // Software and leads that freelancers and agencies buy.
+      "Command Center: the software freelancers and agencies use to run client SEO",
+      "Join Command Center as a freelancer",
+      "Join 5,000 freelancers using Command Center",
+      "Become a better freelancer with Command Center",
+      "Track what you earn as a freelancer with Command Center",
+      "Maria started as a freelancer and now runs an agency on Command Center",
+      "Sign up as an agency",
+      "Create your first client portal in Command Center",
+      "Add your first service to Command Center",
+      "Freelancers: keep every client project in one place with Command Center",
+      "Legiit Leads helps agencies get more local SEO clients",
+      "Land your first client with Legiit Leads",
+      "Win more clients with Legiit Leads",
+      "Your agency becomes a trusted provider for its clients",
+      "Agencies: offer your clients SEO services they can order on Legiit",
+      "Agencies: start selling SEO to your clients with white-label fulfilment",
+      "Opening your first store? Hire a local SEO freelancer",
+      "Before you start selling, hire a product photographer",
+      // Existing supply, existing sellers and affiliates.
+      "Sellers already selling SEO services on Legiit deliver audits in days",
+      "Sellers who sell on Legiit deliver audits in days",
+      "Seller Plus puts your existing services in front of more buyers",
+      "Become a top-rated seller with Seller Plus",
+      "Advertise your existing services on Legiit",
+      "Earn commission with Legiit's affiliate program",
+      "Join Legiit's affiliate program and earn commission",
+      "Get paid for referrals on Legiit",
+      "How much do SEO freelancers charge on Legiit?",
+    ],
+    es: ["Contrata a un freelancer de SEO en Legiit", "Obtén un 10% de descuento en tu primer pedido en Legiit", "Encuentra un freelancer de SEO en Legiit", "Vendedores que ya venden SEO en Legiit entregan auditorías en días"],
+    pt: ["Contrate um freelancer de SEO no Legiit", "Ganhe 10% de desconto no seu primeiro pedido no Legiit"],
+    fr: ["Engagez un freelance SEO sur Legiit", "10 % de réduction sur votre première commande sur Legiit", "Trouvez un freelance SEO sur Legiit"],
+    de: ["Beauftrage einen SEO-Freelancer auf Legiit", "Hier werden Anbieter verglichen", "Finde einen SEO-Freelancer auf Legiit", "10 % Rabatt auf deine erste Bestellung bei Legiit"],
+    it: ["Assumi un freelancer SEO su Legiit", "Trova un freelancer SEO su Legiit", "10% di sconto sul tuo primo ordine su Legiit"],
+    nl: ["Huur een SEO-freelancer in via Legiit", "Vind een SEO-freelancer op Legiit", "10% korting op je eerste bestelling op Legiit", "Plaats je eerste opdracht op Legiit"],
+  };
+  const recruitRows = Object.entries(RECRUITS).flatMap(([lang, xs]) => xs.map((t) => [lang, t] as const));
+  const lookAlikeRows = Object.entries(LOOK_ALIKES).flatMap(([lang, xs]) => xs.map((t) => [lang, t] as const));
+
+  it.each(recruitRows)("[%s] retires at every gate: %s", (_lang, t) => {
+    for (const gate of ["intake", "work_order", "audience", "send"] as const) {
+      expect(evaluateSellerRule(gate, subject(t)).outcome, `${gate}: ${t}`).toBe("retire");
+    }
+  });
+
+  it.each(recruitRows)("[%s] is found in its own language: %s", (lang, t) => {
+    expect(findRecruitmentWording({ t }).map((h) => h.lang)).toContain(lang);
+  });
+
+  it.each(lookAlikeRows)("[%s] keeps the look-alike eligible: %s", (_lang, t) => {
+    const r = evaluateSellerRule("send", subject(t));
+    expect(r.violations).toEqual([]);
+    expect(r.outcome).toBe("pass");
+  });
+
+  it("keeps seller-only work for verified existing sellers as ruled: eligible when verified, skipped otherwise, never widened", () => {
+    const sp = (text: string, t: Partial<NonNullable<SellerRuleSubject["targeting"]>> = {}): SellerRuleSubject => ({
+      objective: "existing_seller_monetization",
+      products: ["seller_plus"],
+      creative: { text, ctas: [{ type: "upgrade_seller_plus", text: "See Seller Plus" }], links: [] },
+      targeting: { intents: ["existing_sellers"], descriptors: [], sellerOnly: true, sellerVerification: { source: "first_party_seller_record", allMembersVerified: true, verifiedAt: "2026-12-19" }, expansion: { lookalike: false, broadMatch: false, interestExpansion: false }, ...t },
+    });
+    for (const text of ["Seller Plus puts your existing services in front of more buyers", "Become a top-rated seller with Seller Plus", "Advertise your existing services on Legiit"]) {
+      expect(evaluateSellerRule("audience", sp(text)).outcome, text).toBe("pass");
+      expect(evaluateSellerRule("audience", sp(text, { sellerVerification: { source: "none", allMembersVerified: false } })).outcome, text).toBe("skip");
+      expect(evaluateSellerRule("audience", sp(text, { expansion: { lookalike: true, broadMatch: false, interestExpansion: false } })).outcome, text).toBe("retire");
+    }
+    // A seller-only campaign does not make recruitment acceptable.
+    expect(evaluateSellerRule("audience", sp("Join Legiit as a seller.")).outcome).toBe("retire");
+  });
+
+  it("retires targeting that picks people who want to sell, and keeps freelancers as software and service buyers", () => {
+    const aimed = (descriptors: string[]) => evaluateSellerRule("audience", subject("Hire an SEO freelancer", { targeting: { intents: ["buyers_of_services"], descriptors, sellerOnly: false, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } } }));
+    for (const d of ["prospective sellers", "potential freelancers", "people who want to sell online", "designers looking to start freelancing", "freelancers looking for clients", "make money online", "work from home jobs", "futuros vendedores", "angehende Freelancer"]) {
+      expect(aimed([d]).outcome, d).toBe("retire");
+    }
+    for (const d of ["freelancers", "agency owners", "freelancers who buy SEO audits", "small business owners hiring SEO help", "new freelancers comparing invoicing software"]) {
+      expect(aimed([d]).outcome, d).toBe("pass");
+    }
+  });
+
+  it("reads the exact provider request: its texts, captions and links, not ids, recipients or a site page's own document", () => {
+    const s = providerRequestSurfaces({
+      text: "Hire an SEO freelancer on Legiit.",
+      subject: "Join Legiit as a seller.",
+      link: "https://legiit.com/categories/seo",
+      media: [{ url: "https://media.example/1.png", imageText: ["Vetted SEO pros"], captions: [{ start: 0, text: "Get your first client on Legiit." }] }],
+      campaign: { creative: { headlines: ["Hire SEO help"], descriptions: ["Order today at https://legiit.com/seller-signup."] } },
+      recipients: [{ id: "c1", address: "sam@example.test", name: "Join Legiit as a seller" }],
+      liveTarget: { url: "https://legiit.com/become-a-seller", stateHash: "abc" },
+      contactIds: ["c1"],
+      site: { document: { title: "Join Legiit as a seller" } },
+      ctaType: "hire_freelancer",
+    });
+    expect(s.texts).toEqual({
+      "request.text": "Hire an SEO freelancer on Legiit.",
+      "request.subject": "Join Legiit as a seller.",
+      "request.media[0].imageText[0]": "Vetted SEO pros",
+      "request.media[0].captions[0].text": "Get your first client on Legiit.",
+      "request.campaign.creative.headlines[0]": "Hire SEO help",
+      "request.campaign.creative.descriptions[0]": "Order today at https://legiit.com/seller-signup.",
+    });
+    expect(s.links.sort()).toEqual(["https://legiit.com/categories/seo", "https://legiit.com/seller-signup", "https://media.example/1.png"]);
+    const g = evaluateSellerRule("send", { objective: "buyer_acquisition", products: ["marketplace"], creative: { text: "Hire an SEO freelancer on Legiit.", sent: s.texts, ctas: [], links: s.links } });
+    expect(g.outcome).toBe("retire");
+    expect(g.violations.map((v) => v.detail).join("\n")).toMatch(/request\.subject.*join legiit as a seller/);
+    expect(g.violations.map((v) => v.detail).join("\n")).toMatch(/request\.media\[0\]\.captions\[0\]\.text.*your first client on legiit/);
+    expect(g.violations.some((v) => v.code === "recruitment_destination" && v.detail === "https://legiit.com/seller-signup")).toBe(true);
   });
 });
