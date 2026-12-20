@@ -477,4 +477,17 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
 - A source that needs a connection is listed as such (an answer-engine API key and grant). Nothing is subscribed to.
 - Evidence: `tests/db/found-pages.test.ts`.
 
+**7. Daily limits per actual account, and bounded catch-up (OD-18, OD-20).**
+- Selection reads each account's own capacity. When an opportunity plans work for two accounts and one is at its daily limit, the other goes ahead and the full one waits for its next slot. The opportunity is rechecked when that slot opens. Selection runs are serialised by an advisory lock, and the post pool counts original work orders only.
+- At send and at every retry, dispatch counts the account's sends in the last 24 hours under the existing send-time lock for that account, including sends still being reconciled. A send over the ceiling waits for the next slot. Cold outreach is rechecked against `outreach.max_new_per_day` the same way.
+- After an outage, work whose window closed is retired at dispatch and never sent. Catch-up keeps the freshest `catchup.max_items_after_outage` days of the account's ceiling (seed: 1 day, a labelled assumption); older delayed items are retired with the reason. Items waiting for or approved by a person are never retired or counted.
+- `attribution.window_hours` (seed: 720 hours, matching Google Analytics' default 30-day lookback for acquisition events) limits which visits credit an action. A later visit keeps its campaign but credits no action.
+- `cooldown.repeat_topic_days` (seed: 7 days, a labelled assumption) holds a repeat of the same topic on one account until the cooldown ends, inside the opportunity's window. Other accounts are unaffected. Topic matching compares normalised angles exactly.
+- Evidence: `tests/db/daily-limits.test.ts`, `tests/db/catch-up.test.ts` (a 72-hour outage with an expired grant and a held reply), `tests/db/repeat-topic.test.ts`, `tests/db/attribution-window.test.ts`.
+
+**Also fixed in this pass.**
+- **Rule C and the subject line.** A subject line that proposes something is bound with the pitch, so a new offer in the subject alone needs Chris's fresh approval (`src/core/policy/approvals.test.ts`).
+- **Newsletter spacing per account.** A whole list's spacing is that account's own record (`account:<id>`). Before, the first calibrated account's `segment:all` record governed every other account's list, and the other accounts got none (`tests/db/learning-trials.test.ts`).
+- **Learning horizon.** `learning.horizon_days` replaces the 30-day constant in learn.ts and the 30- and 60-day windows in calibrate.ts. Without a record, learning judges nothing.
+
 **Trigger to revisit.** The first real month's data: trials extended for want of a sample, sources whose per-site totals diverge, pitches held for fresh approval, purchases waiting on charges evidence.
