@@ -12,7 +12,7 @@ The stages of plan section 14, item 6. A stage waiting on permission, a model ch
 
 | Stage | State | What it needs |
 |---|---|---|
-| Built and tested | **Done** | `pnpm verify` (section 4) |
+| Built and tested | **Done**: `pnpm verify` passed end to end on 2026-12-20 | `pnpm verify` (section 4); counts in BUILD_STATUS.md |
 | Deployed | Pending | Chris authorizes the isolated target and sets its credentials, then runs `pnpm overvoid:deploy --env staging`, then `--env production` |
 | Activated | Pending | A recorded account grant, a granted operation whose checks pass, a model certified by the private gate, and the monitor checked in |
 | Unattended operation verified | Pending | Two scheduled cycles with stored results and the deliberate missed-run check, with the coding session closed |
@@ -50,7 +50,7 @@ The dashboard shows the same stages and updates them from the database (`src/web
 | Duplicates | None |
 | Claims of delivery | 108 checked, none false |
 | Revoked account | 0 write attempts after revocation |
-| Learning applied | Question hook in 64% of 11 early posts, 100% of 35 final-week posts |
+| Learning applied | Question hook in 73% of 11 early posts, 100% of 35 final-week posts |
 | Waiting reviews | 28 alerts in the month, none an outage or starvation alert |
 
 **Application-side checks:**
@@ -58,7 +58,7 @@ The dashboard shows the same stages and updates them from the database (`src/web
 - 0 outage or starvation incidents;
 - 108 verified deliveries;
 - 36 daily and weekly reports stored;
-- 66 seller or unclear registrations seen, and 0 credited as results (OD-11).
+- 67 seller or unclear registrations seen, and 0 credited as results (OD-11).
 
 **The broken apps fail.** Scenario 1 runs the same month against deliberately broken variants of the app. Each one must fail the judge (`tests/scenarios/s1-variants-*.test.ts`), and each one does:
 - stops after week one;
