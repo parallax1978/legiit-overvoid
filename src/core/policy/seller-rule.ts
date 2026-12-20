@@ -11,7 +11,7 @@ import { SELLER_ONLY_PRODUCTS, type Product, type SellerStatus } from "../types"
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../canonical";
 
-export const SELLER_RULE_VERSION = "seller-rule/2";
+export const SELLER_RULE_VERSION = "seller-rule/3";
 
 /** Closed list of objectives. There is no seller-acquisition member, so none can be selected. */
 export const OBJECTIVES = [
@@ -204,7 +204,7 @@ const RECRUITMENT_PATTERNS: ReadonlyArray<{ lang: string; re: RegExp }> = [
   english(String.raw`\b(?:create|creating|set\s+up|setting\s+up|open|opening|register|make|build|start)\s+(?:a|an|your|their|my)\s+(?:free\s+)?(?:${MARKET_NAME}\s+)?(?:seller|freelancer|vendor)\s+(?:account|profile|page|shop|store)\b`),
   // First-client appeals: a first client, sale or payout on Legiit is only ever a seller's ("get your first client on
   // Legiit", "your first Legiit sale"). A first client with Legiit Leads is an agency's and stays eligible.
-  english(String.raw`\b${EN_POSSESSIVE}\s+(?:very\s+)?first\s+(?:[\w-]+\s+){0,2}?${EN_SELLER_GAIN}\b[^.!?:;\n]{0,30}?\b(?:on|at|through|via|from|using)\s+${MARKET_NAME}`),
+  english(String.raw`\b${EN_POSSESSIVE}\s+(?:very\s+)?first\s+(?:[\w-]+\s+){0,2}?${EN_SELLER_GAIN}\b(?!'?s?\s+(?:projects?|campaigns?|websites?|sites?|briefs?|accounts?|orders?|reports?|deliverables?|work|onboarding|audits?|launch(?:es)?)\b)[^.!?:;\n]{0,30}?\b(?:on|at|through|via|from|using)\s+${MARKET_NAME}`),
   english(String.raw`\bfirst\s+${MARKET_NAME}\s+(?:clients?|customers?|buyers?|sales?|commissions?|payouts?)\b`),
   // A first order, gig or job received ("land your first gig on Legiit"); a first order placed or delivered to a buyer is not.
   english(String.raw`\b(?:get|gets|getting|got|land|lands|landing|landed|win|wins|winning|won|score|scores|scoring|receive|receives|receiving|received|secure|securing|bag|snag|earn|earning|attract|attracting|deliver|delivering)\s+(?:your|my|their|his|her|our|a|the)\s+(?:very\s+)?first\s+(?:[\w-]+\s+){0,2}?(?:orders?|gigs?|jobs?|projects?|contracts?|bookings?|reviews?|${EN_SELLER_GAIN})\b${EN_BUYER_ORDER_TAIL}[^.!?:;\n]{0,30}?\b(?:on|at|through|via|from)\s+${MARKET_NAME}`),
@@ -484,8 +484,125 @@ export function findRecruitmentWording(fields: Record<string, string | undefined
       const m = text.match(p.re);
       if (m) hits.push({ lang: p.lang, match: m[0], field });
     }
+    const frame = supplierFrame(text);
+    if (frame) hits.push({ lang: "en", match: frame, field });
   }
   return hits;
+}
+
+/*
+ * The supplier frame (seller-rule/3). The phrase patterns above name recruitment by its wording, and new wording slips
+ * past them. This check reads the role the copy gives its reader instead: recruitment speaks to the reader as someone
+ * who supplies work (their skills earn, buyers wait for their services, Legiit is looking for people like them),
+ * while buyer copy speaks to someone who buys it. It applies only where the copy names the Legiit marketplace (not
+ * Legiit Leads, Command Center or courses). One strong cue blocks; weaker cues, each also common in buyer copy, block
+ * only together. Like every check here it can only add a block, and it never replaces the classifier.
+ */
+const FRAME_LEGIIT = new RegExp(String.raw`\b${LEGIIT_NAME}`);
+const FRAME_OCCUPATIONS = String.raw`(?:sellers|freelancers|vendors|designers|developers|writers|copywriters|editors|marketers|experts|pros|professionals|specialists|consultants|creators|creatives|talents?|translators|illustrators|videographers|photographers|animators|coders|programmers|virtual\s+assistants|vas|seos|strategists|bookkeepers|voice\s+actors|transcribers|(?:[\w-]+\s+)?managers|(?:[\w-]+\s+)?builders|coaches|analysts)`;
+const FRAME_SUPPLY = String.raw`(?:services?|skills?|gigs?|talents?|expertise|work|offers?|offerings?|craft|know-?how)`;
+const FRAME_NOT_AFFILIATE = String.raw`(?![^.!?:;\n]*\b(?:affiliat\w*|referr\w*|refer|commissions?)\b)`;
+const FRAME_STRONG: ReadonlyArray<RegExp> = [
+  // A skill, talent or pastime turned into income or work ("turn your Photoshop skills into paid gigs"). Turned into a
+  // business is also said to people starting one, who buy their logo or site, and stays out.
+  new RegExp(String.raw`\bturn(?:s|ing|ed)?\s+(?:your|my|their)\s+(?:[\w'-]+\s+){0,3}?(?:skills?|talents?|expertise|hobby|hobbies|passions?|know-?how|craft|gift|knack|weekends?|evenings?|nights|spare\s+time|free\s+time|downtime)\s+into\s+(?:[\w'-]+\s+){0,4}?(?:paid\b|paying\b|income|money|cash|earnings|paychecks?|gigs?|clients?|client\s+work|(?:freelance\s+)?careers?|side\s+(?:income|hustles?|cash)|revenue|profits?|living|sales|orders)`),
+  // Orders and buyers coming to the reader ("start getting orders", "let orders roll in", "Legiit brings buyers to your
+  // service page", "buyers ready to order your work", "a new order for your services"). A buyer places orders: "your
+  // first order on Legiit", "order a redesign" and an order delivered to them are not these.
+  new RegExp(String.raw`\b(?:start(?:s|ing)?\s+(?:getting|taking|receiving|landing)|get(?:ting)?\s+(?:more\s+|new\s+|steady\s+)?|tak(?:e|es|ing)\s+(?:more\s+|new\s+)?|receiv(?:e|es|ing)\s+(?:more\s+|new\s+)?|wake\s+up\s+to\s+(?:a\s+)?(?:new\s+|potential\s+)?)orders?\b(?!\s+(?:delivered|done|completed|placed|shipped|confirmed|tracked|online))${EN_BUYER_ORDER_TAIL}`),
+  new RegExp(String.raw`\b(?:let\s+(?:the\s+)?orders?\s+(?:roll|pour|flow|come)\s+in|orders?\s+(?:roll|pour|flow|start\s+coming|keep\s+coming)\s+in)\b`),
+  new RegExp(String.raw`\b(?:brings?|bringing|sends?|sending|drives?|driving)\s+(?:[\w'-]+\s+){0,2}?buyers\s+(?:straight\s+|right\s+|directly\s+)?to\s+(?:you\b(?!r)|your\b)`),
+  new RegExp(String.raw`\b(?:buyers|orders|work)\s+(?:will\s+|can\s+|that\s+)?(?:come|comes|coming)\s+(?:straight\s+|right\s+|directly\s+)?to\s+(?:you|them)\b`),
+  new RegExp(String.raw`\blet\s+(?:the\s+)?(?:buyers|orders|work)\s+(?:come\s+to|find)\s+you\b(?!\s+(?:more|new|the))`),
+  new RegExp(String.raw`\bbuyers\s+(?:who\s+are\s+|are\s+)?(?:ready|waiting|eager|happy|lining\s+up)\s+to\s+(?:order|buy|pay\s+for|hire|book)\s+(?:you\b(?!r)|your\b)`),
+  new RegExp(String.raw`\b(?:an?\s+|new\s+|more\s+)?orders?\s+for\s+your\s+(?:own\s+)?(?:[\w'-]+\s+){0,2}?(?:services?|gigs?|offers?|listings?|skills?|talents?|expertise)\b`),
+  // The reader's own listing or shop ("your service page", "open your own service shop on Legiit", "put your first offer
+  // live", "put up a gig", "publish your gig", "start offering your own service", "a storefront that sells").
+  new RegExp(String.raw`\byour\s+(?:own\s+)?(?:new\s+)?(?:service|gig|seller|freelance|freelancer)\s+(?:page|listing|shop|store|storefront|profile)s?\b`),
+  new RegExp(String.raw`\b(?:open|opening|build|building|start|starting|launch|launching|set\s+up|setting\s+up|create|creating|run|running)\s+(?:your|a|an)\s+(?:own\s+)?(?:[\w'-]+\s+)?(?:service\s+|gig\s+)(?:shop|store|storefront|business|page|listing)\b`),
+  new RegExp(String.raw`\b(?:put|get|go|going|take|taking)\s+(?:your\s+)?(?:first\s+)?(?:new\s+)?(?:offer|gig|service|listing|shop|store)s?\s+live\b`),
+  new RegExp(String.raw`\b(?:put(?:ting)?\s+up|post(?:ing)?|publish(?:ing)?|list(?:ing)?|creat(?:e|ing)|launch(?:ing)?|add(?:ing)?|upload(?:ing)?)\s+(?:a|an|your)\s+(?:own\s+)?(?:first\s+|new\s+)?(?:[\w'-]+\s+){0,2}?(?:gigs?|listings?|storefront)\b(?!\s+(?:to|in)\s+(?:your\s+)?(?:cart|basket|order))`),
+  new RegExp(String.raw`\b(?:publish(?:ing)?|list(?:ing)?|post(?:ing)?|upload(?:ing)?)\s+your\s+(?:own\s+)?(?:first\s+|new\s+)?(?:[\w'-]+\s+){0,2}?(?:services?|offers?|offerings?|packages?|skills?|expertise)\b`),
+  new RegExp(String.raw`\b(?:start(?:ing)?\s+)?offer(?:ing)?\s+your\s+own\s+(?:[\w'-]+\s+){0,2}?(?:services?|gigs?|offers?)\b`),
+  new RegExp(String.raw`\bpackag(?:e|es|ing)\s+(?:your|it|them|what\s+you)\b[^.!?:;\n]{0,25}?\bas\s+(?:a|an)\s+(?:[\w'-]+\s+)?(?:service|gig|offer|package)\b`),
+  new RegExp(String.raw`\bstorefront\s+that\s+sells\b|\bclient\s+base\s+(?:on|at)\s+${LEGIIT_NAME}`),
+  new RegExp(String.raw`\bside\s+(?:hustle|gig|business)\s+(?:on|at|with)\s+${LEGIIT_NAME}`),
+  new RegExp(String.raw`\bfrom\s+(?:a\s+)?(?:buyer|customer|client)\s+to\s+(?:a\s+)?(?:seller|business\s+owner|freelancer|provider|vendor|earner|creator)\b`),
+  new RegExp(String.raw`\bbring\s+your\s+(?:[\w'-]+\s+){0,2}?(?:portfolio|skills?|talents?|expertise|services?|gigs?)\s+to\s+${LEGIIT_NAME}`),
+  // People of a trade finding work there, or the reader's clients coming from Legiit ("the marketplace where skilled
+  // marketers find steady work", "paying clients from Legiit", "Legiit connects you with businesses that need it").
+  // Clients found with Legiit Leads are an agency's and stay out (the name excludes Leads).
+  new RegExp(String.raw`\b${FRAME_OCCUPATIONS}\s+(?:can\s+|will\s+|who\s+)?(?:find|get|land|win)\s+(?:steady\s+|paid\s+|regular\s+|more\s+|new\s+|real\s+)?(?:work|gigs|jobs|clients|orders|income)\b`),
+  new RegExp(String.raw`\b(?:paying\s+|new\s+|more\s+)?(?:clients|customers)\s+(?:from|through|via)\s+${LEGIIT_NAME}`),
+  new RegExp(String.raw`\bconnect(?:s|ing)?\s+you\s+(?:with|to)\s+(?:[\w'-]+\s+){0,2}?(?:businesses|clients|customers|buyers|brands|companies|people)\s+(?:that|who)\s+(?:need|want|will\s+pay\s+for|pay\s+for)\s+(?:it|you\b|your|them|what\s+you)`),
+  // Offering a service there, said to the reader ("offer logo design on Legiit", "start offering it on Legiit", "build
+  // a freelance career with Legiit"). Sellers described in the third person ("Legiit sellers offer logo design") are not.
+  new RegExp(String.raw`(?:^|[.!?:;]\s+|\b(?:and|to|you\s+can|you\s+could|why\s+not|just)\s+)(?:start(?:ing)?\s+)?offer(?:ing)?\s+(?:it|them|(?:[\w'-]+\s+){1,3}?)(?:on|at|through)\s+${LEGIIT_NAME}`),
+  new RegExp(String.raw`\b(?:build|building|start|starting|launch|launching|kick-?start|begin|grow|growing)\s+(?:a|your)\s+(?:new\s+)?freelance\s+career\b`),
+  new RegExp(String.raw`\bget(?:s|ting)?\s+paid\s+(?:through|on|via|with|by)\s+${LEGIIT_NAME}${FRAME_NOT_AFFILIATE}`),
+  new RegExp(String.raw`\byour\s+(?:[\w'-]+\s+){0,2}?(?:skills?|talents?|expertise|craft|know-?how)\s+(?:is|are)\s+(?:only\s+|really\s+|actually\s+)?worth\s+(?:money|paying\s+for|something|good\s+money|more|a\s+salary|\$)`),
+  // More of the same, from the second independent set: launching or offering a service there as the reader's means
+  // ("by offering copywriting on Legiit", "launching a service on Legiit"), listing what the reader does, the
+  // marketplace handing the reader buyers or a storefront, the reader's next client browsing Legiit, and earning more
+  // than a salary there.
+  new RegExp(String.raw`\b(?:by|while|from|life|start|started|starting)\s+(?:offering|selling|launching|listing)\s+(?:(?:a|your|my|their)\s+)?(?:[\w'-]+\s+){0,2}?(?:on|at|through)\s+${LEGIIT_NAME}`),
+  new RegExp(String.raw`\blaunch(?:es|ing)?\s+(?:a|your|my)\s+(?:first\s+|new\s+)?(?:service|gig|offer|listing)\s+(?:on|at)\s+${LEGIIT_NAME}`),
+  new RegExp(String.raw`\blist(?:s|ing)?\s+what\s+you\s+(?:do|know|offer|make|create)\b`),
+  new RegExp(String.raw`\b(?:gives?|giving|hands?|handing)\s+you\s+(?:the\s+|a\s+)?(?:storefront|shop|store|buyers|clients|customers|orders)\b`),
+  new RegExp(String.raw`\byour\s+next\s+(?:(?:\d+|two|three|five|ten|few)\s+)?(?:clients?|customers?|buyers?|orders?|gigs?)\s+(?:is|are)\s+(?:already\s+)?(?:browsing|on|searching|waiting|shopping|looking)\b[^.!?:;\n]{0,20}?${LEGIIT_NAME}`),
+  new RegExp(String.raw`\bearn(?:s|ing)?\s+more\s+than\s+(?:their|your|my|his|her)\s+(?:old\s+|former\s+|last\s+)?(?:salar(?:y|ies)|jobs?|paychecks?|wages?|day\s+jobs?)\b`),
+  // A first income or order earned there ("I made my first $400 on Legiit", "new sellers land an order in their first
+  // month"). A first order a buyer places, or money off it, is not.
+  new RegExp(String.raw`\b(?:my|your|their|our)\s+(?:very\s+)?first\s+\$[\d,.]+k?\b(?!\s*(?:orders?|purchases?|spend|off|discount|credit|budget|of\s+ad))[^.!?:;\n]{0,30}?\b(?:on|at|through|via|from|with)\s+${LEGIIT_NAME}`),
+  new RegExp(String.raw`\bland(?:s|ing|ed)?\s+(?:an?|their|your|my)\s+(?:first\s+)?(?:new\s+)?order\b`),
+  // What the reader's skills or work could earn ("what your skills could earn", "keep 80% of what you earn on Legiit").
+  new RegExp(String.raw`\byour\s+(?:[\w'-]+\s+){0,2}?(?:skills?|talents?|expertise|work|services?|gigs?|time)\s+(?:could|can|will|would|might)\s+(?:earn|make|pay|bring\s+in)\b|\bwhat\s+you\s+(?:earn|make)\s+(?:on|at|through|with)\s+${LEGIIT_NAME}`),
+  // Freelancing as something the reader does ("ready to freelance?", "freelance full-time").
+  new RegExp(String.raw`\b(?:ready|want|wants|time|how|decide|decided|able|chance|free|plan|planning|hoping|dream|dreaming|thinking\s+about|thought\s+about)\s+(?:of\s+|to\s+)?freelanc(?:e|ing)\b(?!\s+(?:writers?|designers?|developers?|editors?|marketers?|experts?|pros?|professionals?|talent|teams?|help|services?|workers?|seo|copywriters?|platforms?|marketplaces?|support|resources?))`),
+  new RegExp(String.raw`\bfreelanc(?:e|ing)\s+(?:full|part)[\s-]?time\b`),
+  // Buyers on the marketplace waiting for the reader ("buyers are looking for your skills on Legiit"). The clients of a
+  // business looking for it count only on Legiit: "your customers are searching for you" is an SEO buyer's pitch.
+  new RegExp(String.raw`\b(?:legiit(?:'s)?\s+|our\s+)?buyers\s+(?:on\s+legiit\s+)?(?:are\s+|is\s+)?(?:already\s+|actively\s+|now\s+|always\s+)?(?:waiting|looking|searching|hunting|asking|lining\s+up|ready\s+to\s+pay|paying|happy\s+to\s+pay)\s+(?:for\s+)?(?:you\b(?!r)|your\s+(?:[\w'-]+\s+){0,2}?${FRAME_SUPPLY}\b|people\s+like\s+you|someone\s+like\s+you)`),
+  new RegExp(String.raw`\b(?:clients?|customers?|businesses|companies|brands)\s+(?:are\s+|is\s+)?(?:already\s+|actively\s+|now\s+)?(?:waiting|looking|searching|hunting|asking|lining\s+up)\s+(?:for\s+)?(?:you\b(?!r)|your\s+(?:[\w'-]+\s+){0,2}?${FRAME_SUPPLY}\b)[^.!?:;\n]{0,20}?\b(?:on|at)\s+${LEGIIT_NAME}`),
+  // Legiit (or "we") looking for people of a trade ("Legiit is looking for talented web developers").
+  new RegExp(String.raw`\b(?:legiit|we|we're|we\s+are|our\s+(?:marketplace|platform|team|community))\s+(?:is\s+|are\s+)?(?:now\s+|always\s+|currently\s+)?(?:looking\s+for|seeking|searching\s+for|recruiting|hiring|accepting|welcoming|inviting|onboarding|in\s+need\s+of|needs?)\s+(?:(?:new|more|talented|skilled|experienced|top|great|freelance|independent|creative|reliable|passionate)\s+|[\w-]+\s+){0,3}?${FRAME_OCCUPATIONS}\b`),
+  // Putting one's skills on sale ("put them up for sale on Legiit", "sell what you know", "monetize your expertise").
+  new RegExp(String.raw`\bup\s+for\s+sale\b`),
+  new RegExp(String.raw`\b(?:sell|selling|monetize|monetise|monetizing|monetising|package|packaging|productize|productise|cash\s+in\s+on)\s+(?:what\s+you\s+(?:already\s+)?(?:know|do|love|can\s+do|do\s+best)|your\s+(?:[\w'-]+\s+){0,2}?(?:know-?how|knowledge|skills?|talents?|expertise|time|craft|hobby|passion))\b`),
+  // Leaving a job to work through the marketplace ("quit your 9-to-5", "fire your boss").
+  new RegExp(String.raw`\b(?:quit|leave|ditch|escape|fire|skip)\s+(?:your|the)\s+(?:9\s*(?:-\s*)?(?:to\s*-?\s*)?5|nine[\s-]+to[\s-]+five|day\s+job|boss|office\s+job|cubicle|commute|rat\s+race)\b`),
+  // The marketplace paying the reader ("Legiit pays you for it", "get paid to do it on Legiit"). Affiliates are paid
+  // for referrals, not for work, and stay eligible.
+  new RegExp(String.raw`\blegiit\s+(?:pays|will\s+pay|can\s+pay|could\s+pay)\s+you\b${FRAME_NOT_AFFILIATE}`),
+  new RegExp(String.raw`\bget(?:s|ting)?\s+paid\s+(?:to\s+(?:do|write|design|edit|create|build|code|teach|translate|draw|film|shoot|record|work)|for\s+(?:what\s+you|your\s+(?:[\w'-]+\s+){0,2}?(?:skills?|talents?|expertise|work|craft|know-?how|knowledge|time)|doing|(?:the\s+)?(?:[\w'-]+\s+){0,3}?you\s+(?:already\s+)?(?:do|make|create|write|know)))\b${FRAME_NOT_AFFILIATE}`),
+];
+const FRAME_WEAK: ReadonlyArray<{ cue: string; re: RegExp }> = [
+  { cue: "the reader's skills", re: new RegExp(String.raw`\byour\s+(?:own\s+)?(?:[\w'-]+\s+){0,2}?(?:skills?|talents?|expertise|gigs?|portfolio(?!\s+(?:site|website|page|shoot))|craft|know-?how)\b`) },
+  { cue: "the reader earning", re: new RegExp(String.raw`\b(?:get(?:s|ting)?\s+paid(?!\s+(?:search|social|ads?|media|traffic|advertising|campaigns?|placements?|promotions?|listings?|reach|clicks?|channels?))|make\s+(?:\$[\d,.]+k?|money|extra\s+money|real\s+money|cash|a\s+living|an?\s+income|a\s+full-?time\s+income)|earn(?:s|ing)?\s+(?:\$[\d,.]+k?|money|cash|a\s+living|an?\s+income|extra|side|more\s+money|real\s+money|on\s+your|from\s+your\s+(?:skills?|talents?|expertise|work|writing|designs?|craft))|side\s+(?:income|hustles?|cash|money)|extra\s+(?:income|cash|money)|passive\s+income|paychecks?|paid\s+gigs?|keep\s+(?:most|all|more|\d+\s*%)\s+of\s+what\s+you\s+(?:earn|make))\b${FRAME_NOT_AFFILIATE}`) },
+  { cue: "a profile or storefront to set up", re: new RegExp(String.raw`\b(?:create|creating|set\s+up|setting\s+up|build|building|start|starting|launch|launching|open|opening|make)\s+(?:a|an|your)\s+(?:free\s+)?(?:${LEGIIT_NAME}\s+)?(?:profile|portfolio(?!\s+(?:site|website|page|shoot))|storefront|store|shop)\b`) },
+  { cue: "a trade called on", re: new RegExp(String.raw`(?:^|[.!?]\s+)(?:[\w-]+\s+){0,2}?${FRAME_OCCUPATIONS}\s*(?:wanted\b|[,:]\s)|\b${FRAME_OCCUPATIONS}\s+wanted\b`) },
+  { cue: "buyers as the reader's market", re: new RegExp(String.raw`\b(?:to|for|with|reach|reaching|meet|serve|serving|win|winning|attract|attracting|land|landing|get|getting|connect(?:s|ing)?\s+you\s+(?:with|to))\s+(?:(?:thousands|hundreds|millions)\s+of\s+|\d[\d,.]*\s*k?\+?\s+|new\s+|more\s+|real\s+|eager\s+|ready\s+)?(?:legiit(?:'s)?\s+)?buyers\b`) },
+  { cue: "clients coming to the reader", re: new RegExp(String.raw`\blet\s+(?:the\s+)?(?:clients|customers|them)\s+(?:come\s+to|find)\s+you\b(?!\s+(?:more|new|the))|\b(?:clients|customers)\s+(?:will\s+)?come\s+to\s+you\b`) },
+  { cue: "buyers' demand", re: new RegExp(String.raw`\b(?:legiit(?:'s)?\s+)?buyers\s+(?:need|want|are\s+asking\s+for|order|buy|are\s+buying|are\s+ordering)\b`) },
+  { cue: "the reader working for clients", re: new RegExp(String.raw`\bwork(?:ing)?\s+(?:with|for)\s+(?:new\s+|more\s+|paying\s+|real\s+)?clients\b`) },
+  { cue: "a side hustle", re: new RegExp(String.raw`\bside\s+(?:hustles?|gigs?|income)\b`) },
+  { cue: "a job to leave", re: new RegExp(String.raw`\b(?:9\s*-?\s*(?:to\s*-?\s*)?5|nine[\s-]+to[\s-]+five|day\s+job|a\s+boss|boss's|between\s+jobs|only\s+paycheck|trading\s+(?:hours|time)\s+for)\b`) },
+  { cue: "work on the reader's terms", re: new RegExp(String.raw`\b(?:on\s+your\s+(?:own\s+)?(?:schedule|terms|time|hours)|set\s+your\s+own\s+(?:rates|prices|pricing|hours|schedule)|work\s+from\s+(?:home|anywhere)|be\s+your\s+own\s+boss|your\s+own\s+boss)\b`) },
+  { cue: "work for the reader to find", re: new RegExp(String.raw`\b(?:find|finding|get|getting|land|landing|steady|regular|paid|paying)\s+(?:steady\s+|regular\s+|paid\s+|paying\s+|remote\s+|more\s+)?(?:work|gigs?|jobs?|projects\s+to\s+work\s+on)\b(?!\s+done)`) },
+];
+
+/** The supplier frame found in readable text, or null (see above). */
+function supplierFrame(text: string): string | null {
+  if (!FRAME_LEGIIT.test(text)) return null;
+  for (const re of FRAME_STRONG) {
+    const m = text.match(re);
+    if (m) return m[0];
+  }
+  const weak = FRAME_WEAK.flatMap((w) => {
+    const m = text.match(w.re);
+    return m ? [`${w.cue}: ${m[0].trim()}`] : [];
+  });
+  return weak.length >= 2 ? weak.join("; ") : null;
 }
 
 const LEGIIT_HOSTS = /(?:^|\.)legiit\.com$/i;

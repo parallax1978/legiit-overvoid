@@ -500,7 +500,38 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
 **Context.** Chris reviewed commit 3b47db4 and named four cases. Each case was reproduced on 3b47db4 first. Each confirmed defect has a test that fails on the reviewed code and passes now. The architecture and scope are unchanged, and no review step, spending cap or quota was added.
 
 **1. The seller rule recognises recruitment by its structure (OD-09 to OD-12).**
-<!-- item 1 -->
+- **Before.** At 3b47db4, with a classifier that wrongly answered "not recruitment", "Join Legiit as a freelancer.", "Join Legiit as a seller." and "Get your first client on Legiit." passed intake, the work order, audience selection and the send gate. The wording checks named fixed phrases, so a platform name between the verb and the role, or a first-client appeal, went unmatched.
+- **Structural wording (seller-rule/2).**
+  - It recognises a way in, a place and the seller side as a role: "join Legiit as a freelancer", "sign up on our marketplace as an SEO seller".
+  - It also catches first-client, first-sale and first-listing appeals, and paraphrases of selling, earning, being sought or being found on Legiit.
+  - It covers English, Spanish, Portuguese, French, German, Italian and Dutch.
+  - Every bounded gap stops at a clause break, so "Be your own boss of your marketing: order SEO on Legiit." stays eligible.
+- **The supplier frame (seller-rule/3).** Phrase lists generalise poorly to wording they have not seen, so a second English check reads the role the copy gives its reader. Recruitment treats the reader as a supplier: their skills earn, buyers wait for their services, orders come to them, Legiit looks for people of their trade. Buyer copy treats the reader as a purchaser who places orders.
+  - The check applies only where the copy names the Legiit marketplace, not Legiit Leads, Command Center or courses.
+  - One strong cue blocks.
+  - Weaker cues block only in pairs, because each also appears in buyer copy: "your skills", earning, a profile to set up, a trade called on by name, or Legiit's buyers as the reader's market.
+- **Every surface of the actual request.**
+  - The send gate reads the exact provider request (`providerRequestSurfaces`): body, subject, captions, image text, ad headlines and descriptions, and every link.
+  - It checks destinations as rendered, through their redirects, at dispatch and again at every retry.
+  - Recipient names, ids and a site page's own document are not marketing copy and are not read.
+- **Evidence.**
+  - `tests/db/seller-rule-dispatch.test.ts`: each of the three phrases, with the classifier's verdict wrong, is retired before any provider call at the first dispatch and through every retry, while a buyer post beside it meets a transient fault, is retried and sent. Two more cases: a clean draft whose request subject recruits is never sent, and a destination that starts recruiting before a retry gets no second call.
+  - `src/core/policy/seller-rule.test.ts`: 719 cases, including recruitment and buyer look-alikes in every language. `tests/owner-decisions/seller-rule.test.ts` covers the four gates.
+- **Unchanged.**
+  - "Freelancer" alone never triggers the rule, and "Hire an SEO freelancer" stays eligible.
+  - Seller-only campaigns still go only to verified existing sellers.
+  - Excluded outcomes still earn no learning credit.
+  - No human review was added.
+- **Measured on wording the rule had never seen.** Before tuning, the first independent set of 25 recruitment and 25 buyer lines came in from a writer who never saw this code:
+  - seller-rule/2 blocked 5 of the 25 recruitment lines;
+  - the first version of the frame blocked 6;
+  - neither blocked a buyer line on that set.
+  The frame was then tuned on that set. On a second independent set, 30 recruitment and 30 buyer lines also never seen:
+  - seller-rule/2 blocked 8 of 30 recruitment lines;
+  - seller-rule/3 blocked 22 of 30;
+  - neither blocked any of the 30 buyer lines.
+  All four sets (164 lines) are now table cases and no longer measure generalisation.
+- **Known limit.** Wording checks cannot catch every paraphrase. On the second independent set about a quarter of novel English recruitment lines were caught only after tuning, so the model classifier remains a necessary second check, and each check can only add a block. The frame is English only: copy in the other six languages relies on the structural patterns. "Be your own boss with Legiit." is left eligible on purpose, because it is also said to people starting a business, who buy their logo or site.
 
 **2. Chris's speaking approval covers only what he agreed to (OD-13, OD-17 to OD-19).**
 - **Before.** The binding read the text added above the quoted pitch through a list of words that suggest an offer. With review controls on, "How about a weekly Q&A with Chris?" and "Could Chris cover local lead generation instead of hiring SEO help?" above the unchanged quote returned rule C satisfied, in the body and in the subject behind "Re:".

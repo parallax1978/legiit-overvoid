@@ -179,7 +179,8 @@
       "source": "Owner decision 9",
       "text": "**Legiit Overvoid never recruits new freelancers or sellers for Legiit.** This is permanent, is not a setting, and applies to all 22 families. Nothing may encourage anyone to become a seller, find freelance work on Legiit, create a first service or move from buying to selling.",
       "code": [
-        "src/core/policy/seller-rule.ts"
+        "src/core/policy/seller-rule.ts",
+        "src/engine/dispatch.ts"
       ],
       "tests": [
         "tests/owner-decisions/seller-rule.test.ts",
@@ -188,7 +189,8 @@
         "tests/families/01-virtual-cmo.test.ts",
         "tests/families/13-paid.test.ts",
         "tests/families/18-affiliate-existing-sellers.test.ts",
-        "tests/families/21-international.test.ts"
+        "tests/families/21-international.test.ts",
+        "tests/db/seller-rule-dispatch.test.ts"
       ],
       "status": "tested"
     },
@@ -209,7 +211,8 @@
         "tests/owner-decisions/seller-rule.test.ts",
         "src/core/policy/seller-rule.test.ts",
         "tests/families/08-landing-measurement.test.ts",
-        "tests/families/13-paid.test.ts"
+        "tests/families/13-paid.test.ts",
+        "tests/db/seller-rule-dispatch.test.ts"
       ],
       "status": "tested"
     },
@@ -225,7 +228,8 @@
       "tests": [
         "tests/families/22-operations-qa.test.ts",
         "tests/scenarios/s1-variants-seller.test.ts",
-        "tests/scenarios/s7-learning.test.ts"
+        "tests/scenarios/s7-learning.test.ts",
+        "src/core/policy/seller-rule.test.ts"
       ],
       "status": "tested"
     },
@@ -241,7 +245,8 @@
       "tests": [
         "tests/families/14-email.test.ts",
         "tests/families/18-affiliate-existing-sellers.test.ts",
-        "src/core/email-audience.test.ts"
+        "src/core/email-audience.test.ts",
+        "src/core/policy/seller-rule.test.ts"
       ],
       "status": "tested"
     },

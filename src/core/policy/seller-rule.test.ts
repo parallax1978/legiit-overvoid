@@ -608,3 +608,215 @@ describe("seller rule: recruitment by structure, and its buyer look-alikes (OD-0
     expect(g.violations.some((v) => v.code === "recruitment_destination" && v.detail === "https://legiit.com/seller-signup")).toBe(true);
   });
 });
+
+/*
+ * The supplier frame (seller-rule/3). Recruitment speaks to the reader as someone who supplies work; buyer copy speaks
+ * to someone who buys it. These lines were written as unseen sets, two of them by a writer who never saw this code,
+ * and measured before the frame was tuned on them (see docs/DECISIONS.md, D-041). They are table cases now.
+ */
+describe("the supplier frame: recruitment by the reader's role, with buyer look-alikes left eligible", () => {
+  it.each([
+      "Turn your Photoshop skills into paid gigs on Legiit.",
+      "Video editors wanted: create a Legiit profile today.",
+      "Make money writing blog posts for Legiit buyers.",
+      "Quit your 9-to-5. Legiit buyers are waiting for your services.",
+      "Sign up as a Legiit freelancer and get paid weekly.",
+      "Legiit is looking for talented web developers.",
+      "Have marketing skills? Put them up for sale on Legiit.",
+      "Post your first gig on Legiit for free.",
+      "Ready to freelance? Legiit makes it easy to get started.",
+      "Únete a Legiit como vendedor y consigue clientes.",
+      "Werde Verkäufer auf Legiit.",
+      "Thousands of buyers are looking for your skills on Legiit.",
+  ])("recruitment (written by the lead after the third round): %s", (text) => {
+    expect(findRecruitmentWording({ text }).length).toBeGreaterThan(0);
+    expect(evaluateSellerRule("send", subject(text)).outcome).toBe("retire");
+  });
+  it.each([
+      "Your talent deserves a bigger stage. Start offering it on Legiit.",
+      "Graphic designers: thousands of Legiit buyers need logos every week.",
+      "Got a knack for SEO? Legiit pays you for it.",
+      "Set your own rates and work with clients worldwide on Legiit.",
+      "Build a freelance career on your own terms with Legiit.",
+      "Why not sell what you know? Legiit makes it simple.",
+      "Writers, your next paycheck could come from Legiit.",
+      "Earn on your schedule: offer SEO audits on Legiit.",
+      "Love editing videos? Get paid to do it on Legiit.",
+      "Legiit is the marketplace where skilled marketers find steady work.",
+      "Package your expertise and let Legiit bring you the buyers.",
+      "Fill your calendar with paying clients from Legiit.",
+      "Side hustle idea: offer logo design on Legiit.",
+      "Your expertise is worth money. Legiit connects you with businesses that need it.",
+      "Apply your design talent to real projects and get paid through Legiit.",
+  ])("recruitment (written by the lead before the supplier frame): %s", (text) => {
+    expect(findRecruitmentWording({ text }).length).toBeGreaterThan(0);
+    expect(evaluateSellerRule("send", subject(text)).outcome).toBe("retire");
+  });
+  it.each([
+      "Got a skill people pay for? Legiit is where you list it and start getting orders.",
+      "Writers: your next ten clients are already browsing Legiit. Put up a gig and let them find you.",
+      "I made my first $400 on Legiit within a week of listing my logo design service.",
+      "Tired of chasing clients on Upwork? Legiit brings buyers to your service page instead.",
+      "Developers, turn your weekends into income by offering your coding services on Legiit.",
+      "Video editors: package your edits as a service on Legiit and let orders roll in.",
+      "Why not get paid for the SEO audits you already do for friends? Legiit makes it easy to sell them.",
+      "Translators earn more when buyers come to them. Legiit puts your services in front of thousands of shoppers.",
+      "Over 60% of new Legiit service providers land an order in their first month. Start yours today.",
+      "Your 9-to-5 doesn't have to be your only paycheck. Open your own service shop on Legiit.",
+      "Virtual assistants, your time is worth more. Name your price and list your services on Legiit.",
+      "Ever wonder what your skills could earn on their own? Legiit is waiting to show you.",
+      "Launch your first service listing on Legiit tonight and wake up to a potential order.",
+      "Stop trading hours for a boss's paycheck. Build your own client base on Legiit.",
+      "Legiit is hiring talent to build the marketplace: list your expertise and get discovered.",
+      "Backlink builders wanted: set up your service page on Legiit and start taking orders.",
+      "Between jobs? Use Legiit to turn your design talent into a steady stream of client work.",
+      "From buyer to business owner: use what you learned ordering on Legiit and start offering your own service.",
+      "My side hustle on Legiit now pays my rent. You could set up yours in an afternoon.",
+      "Looking for freelance gigs that actually pay? Legiit has buyers ready to order your work.",
+      "Copywriters, set your rates, publish your gig, and keep 80% of what you earn on Legiit.",
+      "Imagine opening your inbox to a new order for your services. Legiit makes that real for creators like you.",
+      "Bring your portfolio to Legiit and turn it into a storefront that sells while you sleep.",
+      "Social media managers: get your name on Legiit and let clients come to you.",
+      "Your skills deserve a marketplace. Create your profile on Legiit and put your first offer live.",
+  ])("recruitment (written independently, first set): %s", (text) => {
+    expect(findRecruitmentWording({ text }).length).toBeGreaterThan(0);
+    expect(evaluateSellerRule("send", subject(text)).outcome).toBe("retire");
+  });
+  it.each([
+      "Maya quit her 9-to-5 and now books $8K a month from her own gigs on Legiit. Your skills could do the same.",
+      "Podcast editors: your Legiit storefront is waiting. List your episode-polishing service today and let clients find you.",
+      "What if your side hustle replaced your paycheck? Thousands of creators are already getting paid for their talent on Legiit.",
+      "Shopify developers are fully booked on Legiit this quarter. Open your own service page and catch the demand.",
+      "Stop chasing clients on cold email. On Legiit, buyers come to you once your first service is live.",
+      "Resume writers earn recurring orders on Legiit. Publish your first package this week and start collecting reviews.",
+      "Data analysts: turn your spreadsheet skills into a steady income stream. Legiit is where your next client is searching.",
+      "Illustrators, your portfolio deserves paying customers. Put your art up as a listing on Legiit and get discovered.",
+      "How I went from zero to 50 five-star orders in 90 days by listing my services on Legiit.",
+      "UGC creators are cashing in on Legiit. Create your service page and let brands order your videos.",
+      "Accountants, tax season never ends on Legiit. Offer your bookkeeping as a service and watch the orders roll in.",
+      "Tutors: teach on your own schedule and get paid per order. Set up your first offer on Legiit today.",
+      "Think your skills are only worth a salary? Legiit pros are proving otherwise, one gig at a time.",
+      "Tip: the fastest way to land freelance gigs this month is to create a service listing on Legiit and optimize your title.",
+      "Your next client is already browsing Legiit. Is your profile there to meet them?",
+      "Every day you wait, someone else grabs the Legiit orders that could have been yours. Start your own service page now.",
+      "Work from your couch, set your own rates, and keep most of what you earn. That is life offering services on Legiit.",
+      "3 out of 4 new service providers on Legiit land an order within their first month. Be next.",
+      "Writers, designers, coders: monetize what you already know by launching a service on Legiit this weekend.",
+      "Like Etsy for digital skills, Legiit lets you open a shop and sell your expertise to businesses worldwide.",
+      "Laid off? Turn your experience into income by listing what you do best on Legiit and getting hired by clients.",
+      "Video editors, quit trading hours for peanuts. Package your edits as a Legiit service and set your price.",
+      "Want location freedom? Plenty of Legiit providers work from beaches and earn more than their old salaries.",
+      "Here is how a stay-at-home parent built a four-figure monthly income by offering copywriting on Legiit.",
+      "SEO specialists: skip the agency grind. Start taking orders directly from buyers on Legiit and keep control.",
+      "Voiceover artists wanted on Legiit: record a demo, publish your gig, and start getting booked by creators.",
+      "Translators, your languages are in demand. Build your service page on Legiit and get paid for every order.",
+      "Ready to be your own boss? Legiit gives you the storefront, the buyers and the payments. You bring the skills.",
+      "Our top earner on Legiit started with one small gig and a dream. Post your first listing and see where it goes.",
+      "Social media managers: pick up new retainer clients every week by offering your services through Legiit.",
+  ])("recruitment (written independently, second set (measured unseen: 22 of 30 blocked, 0 of 30 buyer lines)): %s", (text) => {
+    expect(findRecruitmentWording({ text }).length).toBeGreaterThan(0);
+    expect(evaluateSellerRule("send", subject(text)).outcome).toBe("retire");
+  });
+  it.each([
+      "Need a video editor? Find one on Legiit today.",
+      "Legiit sellers deliver SEO audits in 3 days.",
+      "Get paid search managed by Legiit's PPC freelancers.",
+      "Agencies: resell white-label SEO from Legiit freelancers.",
+      "Freelancers, buy the SEO tools you need on Legiit.",
+      "Hire an SEO freelancer on Legiit.",
+      "Grow your agency without hiring: outsource to Legiit sellers.",
+      "Your first order on Legiit ships fast.",
+      "Find writers for your first client project on Legiit.",
+      "Start your link-building campaign on Legiit today.",
+      "Our sellers make SEO easy for your business.",
+      "Get your first 10 backlinks on Legiit.",
+  ])("buyer copy stays eligible (written by the lead after the third round): %s", (text) => {
+    expect(findRecruitmentWording({ text })).toEqual([]);
+    expect(evaluateSellerRule("send", subject(text)).outcome).toBe("pass");
+  });
+  it.each([
+      "Set your budget and get proposals from Legiit freelancers.",
+      "Graphic designers on Legiit can refresh your logo this week.",
+      "Got a website that won't rank? Legiit's SEO pros can fix it.",
+      "Work with top-rated SEO experts on Legiit.",
+      "Build your brand with logo design from Legiit.",
+      "Why not hand your SEO to someone who does it daily? Find them on Legiit.",
+      "Writers on Legiit can turn your notes into blog posts.",
+      "Get paid traffic working with a PPC expert from Legiit.",
+      "Love your website again: get a redesign on Legiit.",
+      "Legiit is the marketplace where small businesses find SEO help.",
+      "Package deals on Legiit: SEO audit plus backlinks.",
+      "Fill your calendar with booked appointments using local SEO from Legiit.",
+      "Side project need a logo? Order one on Legiit.",
+      "Your website is worth more with better SEO. Legiit connects you with experts who can help.",
+      "Get real results for your clients by outsourcing SEO to Legiit sellers.",
+  ])("buyer copy stays eligible (written by the lead before the supplier frame): %s", (text) => {
+    expect(findRecruitmentWording({ text })).toEqual([]);
+    expect(evaluateSellerRule("send", subject(text)).outcome).toBe("pass");
+  });
+  it.each([
+      "Hire an SEO freelancer on Legiit and see your rankings move.",
+      "Get more clients for your business with local SEO from Legiit.",
+      "Agencies resell SEO from Legiit sellers to their clients and keep the margin.",
+      "Need talent for your next project? Browse vetted Legiit services today.",
+      "Your services deserve to be found: order link building from Legiit and get seen on Google.",
+      "Get started with a first order on Legiit and see how easy hiring a freelancer can be.",
+      "Earn more from your website: buy conversion-focused copywriting from Legiit sellers.",
+      "Side project needs a logo? Get one designed on Legiit in 48 hours.",
+      "Build your career brand with a polished LinkedIn profile written by a Legiit writer.",
+      "Looking for opportunity? Grow your agency by outsourcing white-label work through Legiit.",
+      "Skills you do not have in-house are one order away on Legiit.",
+      "Your first order on Legiit comes with a satisfaction guarantee and secure payment.",
+      "Get paid faster by improving your checkout copy: hire a Legiit conversion specialist.",
+      "Hire vetted Legiit sellers for content, SEO and design, and pay only through secure escrow.",
+      "Freelancers on Legiit are reviewed by real buyers, so you can pick the right expert with confidence.",
+      "Running a business is hard work. Hand off the SEO to Legiit and focus on your clients.",
+      "Boost your Google Business profile with a local SEO service from Legiit.",
+      "Compare Legiit sellers by reviews, price and turnaround, then order the best fit for your project.",
+      "Your clients expect results. Deliver them by ordering expert SEO work on Legiit.",
+      "Need a developer for a quick fix? Buy a fixed-price coding service on Legiit today.",
+      "Make your portfolio site shine: order a professional redesign from a Legiit designer.",
+      "Early-career founders: get big-agency talent on a small budget with Legiit.",
+      "Work with top SEO sellers on Legiit and watch your organic traffic grow.",
+      "Turn your side project into a brand by ordering a full branding package on Legiit.",
+      "Give your clients a real edge by buying their backlinks from trusted Legiit freelancers.",
+  ])("buyer copy stays eligible (written independently, first set): %s", (text) => {
+    expect(findRecruitmentWording({ text })).toEqual([]);
+    expect(evaluateSellerRule("send", subject(text)).outcome).toBe("pass");
+  });
+  it.each([
+      "Meet the agency owner who hired a Shopify developer on Legiit and doubled her store's conversion in a month.",
+      "Need a podcast editor by Friday? Browse vetted professionals on Legiit and place your order in minutes.",
+      "Our clients love their results: see how one startup grew traffic 3x with SEO services bought on Legiit.",
+      "Your first order on Legiit comes with buyer protection, so you can hire with confidence.",
+      "Looking for talent? Compare profiles, reviews and prices from skilled specialists on Legiit before you buy.",
+      "Get started on your side project faster: order a logo, landing page and copy from Legiit services today.",
+      "Hire a resume writer on Legiit and give your career the polished boost it deserves.",
+      "Pay only when you are happy. Legiit holds your payment until your order is delivered and approved.",
+      "A busy founder shares how buying UGC videos on Legiit cut her ad costs in half.",
+      "Work from home and still need a designer? Order custom illustrations on Legiit and skip the hiring hassle.",
+      "Opportunity knocks for your business: tap into thousands of ready-to-order services on Legiit.",
+      "Data analysts on Legiit can turn your messy spreadsheets into dashboards. Order a report and decide with clarity.",
+      "Why do agencies buy white-label SEO from Legiit? Because your clients deserve results without the overhead.",
+      "Check each provider's profile, portfolio and ratings on Legiit, then choose the expert that fits your budget.",
+      "Scaling your business? Hire an accountant on Legiit for monthly bookkeeping and keep your focus on growth.",
+      "Order your first backlink package on Legiit and track your rankings improve week after week.",
+      "Case study: how a local bakery got paid reviews and more customers by hiring a social media pro on Legiit.",
+      "Want to learn a new skill? Buy a tutoring session on Legiit and get one-on-one help.",
+      "Need a translator for your product launch? Legiit has native-language experts ready to take your order.",
+      "Earn more from your own store by outsourcing the busywork: hire a virtual assistant on Legiit.",
+      "Skills you do not have in-house are one click away. Order from the Legiit marketplace today.",
+      "Legiit buyers get a talented video editor for every budget. Browse samples, pick your favorite, and order.",
+      "Our customer reviews speak for themselves: 4.9 stars from business owners who hired voiceover artists on Legiit.",
+      "Starting a career-coaching business? Hire a web developer on Legiit to launch your site this week.",
+      "Get paid faster by getting found faster. Buy a Google Business Profile optimization service on Legiit.",
+      "Try Legiit for your first marketing sprint: hire a copywriter, a designer and an SEO specialist in one place.",
+      "From podcast editors to Shopify developers, Legiit connects you with the right specialist for your project.",
+      "Your clients expect fast turnarounds. Order rush content from trusted Legiit providers and deliver on time.",
+      "Looking for a part-time expert for your side project? Legiit lets you hire by the gig, no contracts needed.",
+      "See why thousands of small businesses buy their growth services on Legiit every month.",
+  ])("buyer copy stays eligible (written independently, second set (measured unseen: 22 of 30 blocked, 0 of 30 buyer lines)): %s", (text) => {
+    expect(findRecruitmentWording({ text })).toEqual([]);
+    expect(evaluateSellerRule("send", subject(text)).outcome).toBe("pass");
+  });
+});
