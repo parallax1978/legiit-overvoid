@@ -15,6 +15,7 @@ import { wasteVerdict, wilson } from "../../src/engine/pipeline/paid";
 import { writeChoiceVersion } from "../../src/engine/choices";
 import type { ChoiceKey } from "../../src/core/operating-choices";
 import type { OperationSpec, ProviderAdapter } from "../../src/providers/types";
+import * as write from "../../src/web/dashboard/write";
 import { revokePurchase } from "../../src/web/dashboard/write";
 import * as read from "../../src/web/dashboard/read";
 import { Forbidden, type WebSession } from "../../src/web/session";
@@ -68,11 +69,28 @@ async function choice(key: ChoiceKey, scope: string, value: unknown) {
   );
 }
 
-async function setup(opts: { preflight?: ProviderAdapter["preflight"] } = {}) {
+/**
+ * The ads account's billing evidence: the tax and other charges the platform bills on top of ad spend, recorded with
+ * the source that shows them (a share of spend for the account's billing currency; never assumed).
+ */
+async function charges(account: string, share: number, currency = "USD") {
+  await asInstaller(h!, (c) =>
+    writeChoiceVersion(c, {
+      key: "paid.charges_on_top" as ChoiceKey, scope: `account:${account}`, value: { share, currency }, unit: "share of ad spend", status: "verified",
+      basis: { providerRequirements: [{ url: "https://ads.example.test/billing/taxes", title: "Ads account billing settings: taxes and fees", readAt: "2026-12-20", applicability: `ads account ${account}` }], research: [], firstParty: [] },
+      method: "Read from the ads account's billing settings and its latest invoice.", changeTrigger: "A change to the account's billing country, tax status or invoice.", rationale: "fixture", uncertainty: "low", applicability: `account:${account}`,
+      trial: null, evidenceClass: "simulated", createdBy: "test", now: h!.clock.now(),
+    }),
+  );
+}
+
+async function setup(opts: { preflight?: ProviderAdapter["preflight"]; charges?: number | null } = {}) {
   const ads = adsDouble(opts);
   h = await harness({ adapters: [ads.adapter], handlers: coreHandlers, model: createModelDouble(), certify: true });
   const owner = await fixtureAccount(h.t.su, "gads", "legiit", "google_ads", "simads", ["googleads.campaigns.create", "googleads.campaigns.pause", "googleads.reporting.read"]);
   await h.su(`update ov.accounts set meta = '{"currency":"USD"}' where id = 'gads'`);
+  // Unless a case says otherwise, this account's billing shows nothing billed on top of ad spend.
+  if (opts.charges !== null) await charges("gads", opts.charges ?? 0);
   await h.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', 'legiit_com', 'marketplace', 'healthy', 'Hire SEO freelancers', 'SEO services you can order today', $2)`, [DEST, h.clock.now()]);
   await choice("learning.min_sample", "account:gads", 20);
   await choice("measurement.evaluate_after_hours", "account:gads", 12);
@@ -98,6 +116,15 @@ const run = async (ticks: number, seconds = 600) => {
     h!.clock.advance(seconds);
   }
 };
+
+const person = (userId: string, roles: WebSession["roles"], stepUp = false): WebSession => ({ userId, email: `${userId}@example.test`, displayName: "Person", roles, isOwner: false, stepUp, authUserId: userId });
+const asWeb = <T,>(userId: string, fn: (c: import("pg").PoolClient) => Promise<T>) => h!.deps.db.tx("ov_web", fn, { "ov.actor_user_id": userId, "ov.actor_via": "dashboard" });
+/** A purchase approver states the amount in the dashboard; the version job builds from it. */
+async function stateAmount(proposalId: string, approver: string, amountMinor: number, n: number) {
+  await asWeb(approver, (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [proposalId, { amountMinor }, approver]));
+  await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${proposalId}:${n}`, { proposalId }, h!.clock.now()]));
+}
+const monitorNow = (key: string) => h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_monitor', '{}', $2)`, [`paid_monitor:${key}`, h!.clock.now()]));
 
 describe("paid path (OD-27)", () => {
   it("waste rule: decided from evidence only, and waits when visits are not measured", () => {
@@ -166,7 +193,7 @@ describe("paid path (OD-27)", () => {
     await run(4);
     expect(ads.writes.filter((w) => w.op === "googleads.campaigns.create")).toHaveLength(1);
     const sent = ads.writes[0]!;
-    expect(sent.payload.approved.totalBudgetMinor).toBe(40_000); // no reserve recorded: cap equals the approved maximum
+    expect(sent.payload.approved.totalBudgetMinor).toBe(40_000); // nothing billed on top (recorded) and no further reserve: cap equals the approved maximum
     expect(sent.payload.approved.maxTotalMinor).toBe(40_000);
     expect(await h!.su(`select count(*)::int n from ov.spend_reservations`)).toEqual([{ n: 1 }]);
     const mc = (await h!.su(`select * from ov.managed_campaigns`))[0];
@@ -349,4 +376,184 @@ describe("paid path (OD-27)", () => {
     const billing = await h!.su(`select count(*)::int n from ov.paid_proposals where platform ilike '%billing%' or platform ilike '%credit%'`);
     expect(billing[0].n).toBe(0);
   }, 60_000);
+
+  it("the maximum includes the charges billed on top: without evidence of them nothing is offered or launched and the reason is shown; with it the platform cap leaves room for them", async () => {
+    const { ads, approver } = await setup({ charges: null });
+    await run(6);
+    const p = (await h!.su(`select * from ov.paid_proposals where kind = 'campaign'`))[0];
+    await stateAmount(p.id, approver, 50_000, 1);
+    await run(3);
+    // No evidence of what the platform bills on top of ad spend for this account: "at most 500.00" cannot be
+    // guaranteed, so no version is built, nothing is offered for approval and nothing launches.
+    const waiting = (await h!.su(`select needs, state_reason, current_version_id from ov.paid_proposals where id = $1`, [p.id]))[0];
+    expect(waiting.needs).toEqual(["charges"]);
+    expect(waiting.current_version_id).toBeNull();
+    expect(waiting.state_reason).toMatch(/cannot be guaranteed/);
+    expect(waiting.state_reason).toMatch(/billed on top/);
+    expect(await h!.su(`select count(*)::int n from ov.actions where kind = 'paid_launch'`)).toEqual([{ n: 0 }]);
+    const listed = (await asWeb(approver, (c) => read.proposalsNeedingValues(c))).find((x) => x.id === p.id)!;
+    expect(listed.needs).toEqual(["charges"]);
+    expect(listed.reason).toMatch(/cannot be guaranteed/);
+    // A rate is never assumed: a record of the charges that cites no source is refused when written.
+    const bare = await asInstaller(h!, (c) =>
+      writeChoiceVersion(c, { key: "paid.charges_on_top" as ChoiceKey, scope: "account:gads", value: { share: 0, currency: "USD" }, unit: "share of ad spend", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] }, method: "m", changeTrigger: "t", rationale: "r", uncertainty: "u", applicability: "account:gads", trial: null, evidenceClass: "simulated", createdBy: "test", now: h!.clock.now() }),
+    );
+    expect(bare.written).toBe(false);
+    expect(bare.errors.join(" ")).toMatch(/never assumed/);
+    // The account's billing evidence is recorded (20% billed on top in USD); the next monitor run builds the version.
+    await charges("gads", 0.2);
+    await monitorNow("after-charges");
+    await run(3);
+    const v = (await h!.su(`select * from ov.paid_proposal_versions where proposal_id = $1`, [p.id]))[0];
+    expect(Number(v.max_total_minor)).toBe(50_000);
+    expect(Number(v.reserve_minor)).toBe(8_334);
+    expect(v.evidence.charges).toMatchObject({ share: 0.2, currency: "USD", maxChargesMinor: 8_334 });
+    const launch = (await h!.su(`select * from ov.actions where kind = 'paid_launch'`))[0];
+    expect(launch.payload.request.approved).toMatchObject({ totalBudgetMinor: 41_666, maxTotalMinor: 50_000, reserveMinor: 8_334 });
+    await asWeb(approver, (c) => recordDecision(c, { itemId: launch.decision_item_id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }));
+    await run(4);
+    const sent = ads.writes.filter((w) => w.op === "googleads.campaigns.create");
+    expect(sent).toHaveLength(1);
+    // The platform holds 416.66; 20% on top of that is at most 83.34: 500.00 in all, the approved maximum.
+    expect(sent[0]!.payload.approved).toMatchObject({ totalBudgetMinor: 41_666, maxTotalMinor: 50_000 });
+  }, 120_000);
+
+  it("an approved launch whose maximum can no longer be guaranteed with the charges billed on top is not executed, and says why", async () => {
+    const { ads, approver } = await setup();
+    await run(6);
+    const p = (await h!.su(`select * from ov.paid_proposals where kind = 'campaign'`))[0];
+    await stateAmount(p.id, approver, 50_000, 1);
+    await run(3);
+    const launch = (await h!.su(`select * from ov.actions where kind = 'paid_launch'`))[0];
+    expect(launch.payload.request.approved.totalBudgetMinor).toBe(50_000);
+    await asWeb(approver, (c) => recordDecision(c, { itemId: launch.decision_item_id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }));
+    // Before it goes out, the account's billing changes: 20% is now billed on top of ad spend. The platform would hold
+    // 500.00 and bill up to 600.00, past the approved maximum, so the launch stays unexecuted and says why.
+    await charges("gads", 0.2);
+    await run(4);
+    expect(ads.writes).toHaveLength(0);
+    const held = (await h!.su(`select state, state_reason from ov.actions where id = $1`, [launch.id]))[0];
+    expect(held.state).toBe("deferred");
+    expect(held.state_reason).toMatch(/maximum_not_guaranteed/);
+    expect(held.state_reason).toMatch(/cannot be guaranteed/);
+    const shown = (await asWeb(approver, (c) => read.approvedLaunches(c))).find((x) => x.actionId === launch.id)!;
+    expect(shown.state).toBe("deferred");
+    expect(shown.reason).toMatch(/cannot be guaranteed/);
+    // Charges recorded for another currency do not establish this one's.
+    await charges("gads", 0, "EUR");
+    await run(3);
+    expect(ads.writes).toHaveLength(0);
+    expect((await h!.su(`select state_reason from ov.actions where id = $1`, [launch.id]))[0].state_reason).toMatch(/EUR/);
+    // Once the evidence shows nothing billed on top in USD again, the approved version goes out once, unchanged.
+    await charges("gads", 0, "USD");
+    await run(4);
+    const sent = ads.writes.filter((w) => w.op === "googleads.campaigns.create");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload.approved).toMatchObject({ totalBudgetMinor: 50_000, maxTotalMinor: 50_000 });
+  }, 120_000);
+
+  it("a purchase is approved only on the full fixed proposal it was shown, and a changed version needs a fresh approval", async () => {
+    const { ads, approver } = await setup({ charges: 0.2 });
+    await run(6);
+    const p = (await h!.su(`select * from ov.paid_proposals where kind = 'campaign'`))[0];
+    await stateAmount(p.id, approver, 50_000, 1);
+    await run(3);
+    const stepped = person(approver, ["purchase_approver"], true);
+    const onScreen = async () => (await asWeb(approver, (c) => read.decisionsWaiting(c, stepped))).find((d) => d.action?.kind === "paid_launch")!;
+    const v1 = await onScreen();
+    // The entry and the draft id alone do not show the purchase: an approval that does not name the exact proposal
+    // shown is refused.
+    await expect(write.decide(h!.deps.db, stepped, { itemIds: [v1.id], verdict: "approve", shown: { [v1.id]: v1.action!.id } }, h!.clock.now())).rejects.toThrow(/full proposal/);
+    // Everything the approval binds is shown first: version, account, every creative variant, destination, targeting,
+    // placements, bidding, dates, currency, the platform cap, the reserve and the maximum total.
+    const t = v1.purchase!;
+    const action = (await h!.su(`select payload from ov.actions where id = $1`, [v1.action!.id]))[0];
+    const spec = action.payload.proposal.spec;
+    expect(t).toMatchObject({
+      version: 1, versionHash: expect.stringMatching(/^[0-9a-f]{64}$/), platform: "google_ads", account: { id: "gads", externalId: "ext-gads" },
+      destination: spec.destination, creative: { headlines: spec.creative.headlines, descriptions: spec.creative.descriptions },
+      targeting: { locations: ["US"], languages: ["en"], keywords: ["hire seo freelancer"] }, placements: { network: "search" }, bidding: { strategy: "maximize_clicks", portfolio: false },
+      startsAt: spec.schedule.startsAt, endsAt: spec.schedule.endsAt, currency: "USD", capMinor: 41_666, reserveMinor: 8_334, maxTotalMinor: 50_000,
+      charges: { share: 0.2, maxChargesMinor: 8_334 },
+    });
+    expect(t.destination!.startsWith(DEST)).toBe(true);
+    expect(t.creative.headlines.length).toBeGreaterThan(1);
+    expect(t.guaranteeNow).toMatchObject({ ok: true });
+    expect(t.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+
+    // The approver changes the amount: a new version replaces the one shown in the same entry.
+    await stateAmount(p.id, approver, 40_000, 2);
+    await run(3);
+    const v2 = await onScreen();
+    expect(v2.id).toBe(v1.id);
+    expect(v2.action!.id).not.toBe(v1.action!.id);
+    expect(v2.purchase).toMatchObject({ version: 2, maxTotalMinor: 40_000 });
+    // The earlier version's approval is refused whichever way it is sent: as the earlier draft, or as the earlier
+    // terms against the new draft.
+    await expect(write.decide(h!.deps.db, stepped, { itemIds: [v1.id], verdict: "approve", shown: { [v1.id]: v1.action!.id }, purchase: { [v1.id]: t.fingerprint } }, h!.clock.now())).rejects.toThrow(/newer draft/);
+    await expect(write.decide(h!.deps.db, stepped, { itemIds: [v2.id], verdict: "approve", shown: { [v2.id]: v2.action!.id }, purchase: { [v2.id]: t.fingerprint } }, h!.clock.now())).rejects.toThrow(/full proposal/);
+    await run(3);
+    expect(ads.writes).toHaveLength(0);
+    // Approved as shown: launched once, on the new version's terms.
+    const r = await write.decide(h!.deps.db, stepped, { itemIds: [v2.id], verdict: "approve", shown: { [v2.id]: v2.action!.id }, purchase: { [v2.id]: v2.purchase!.fingerprint } }, h!.clock.now());
+    expect(r[0]).toMatchObject({ decided: ["purchase"], stillOpen: [] });
+    await run(4);
+    const sent = ads.writes.filter((w) => w.op === "googleads.campaigns.create");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.payload.approved).toMatchObject({ maxTotalMinor: 40_000, totalBudgetMinor: v2.purchase!.capMinor });
+    // Rejecting needs no terms: it only stops spending.
+  }, 120_000);
+
+  it("the monitor stops a campaign whose spend passes its platform cap, before the charges on top could pass the approved maximum", async () => {
+    const { ads, approver } = await setup();
+    // A declared reserve of 20%: the platform holds 400.00 of an approved 500.00.
+    await choice("paid.reserve_share", "account:gads", 0.2);
+    await run(6);
+    const p = (await h!.su(`select * from ov.paid_proposals where kind = 'campaign'`))[0];
+    await stateAmount(p.id, approver, 50_000, 1);
+    await run(3);
+    const launch = (await h!.su(`select * from ov.actions where kind = 'paid_launch'`))[0];
+    await asWeb(approver, (c) => recordDecision(c, { itemId: launch.decision_item_id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }));
+    await run(4);
+    const mc = (await h!.su(`select * from ov.managed_campaigns`))[0];
+    expect(Number(mc.enforced_cap_minor)).toBe(40_000);
+    expect(Number(mc.approved_max_minor)).toBe(50_000);
+    // The platform reports 450.00 spent: past the cap it was to hold, though still under the approved maximum. The
+    // reserve is there for what is billed on top; spend past the cap is drift, and the campaign is paused at once.
+    ads.metrics.set(mc.external_campaign_id, { spend_minor: 45_000, clicks: 3 });
+    await monitorNow("drift");
+    await run(4);
+    expect(ads.writes.filter((w) => w.op === "googleads.campaigns.pause")).toHaveLength(1);
+    expect(await h!.su(`select count(*)::int n from ov.exceptions where kind = 'paid_cap_drift' and state = 'open'`)).toEqual([{ n: 1 }]);
+  }, 120_000);
+
+  it("pausing does not stop approved ads already running: they are listed with what they may still spend and how to stop each", async () => {
+    const { ads, approver, owner } = await setup();
+    await run(6);
+    const p = (await h!.su(`select * from ov.paid_proposals where kind = 'campaign'`))[0];
+    await stateAmount(p.id, approver, 50_000, 1);
+    await run(3);
+    const launch = (await h!.su(`select * from ov.actions where kind = 'paid_launch'`))[0];
+    await asWeb(approver, (c) => recordDecision(c, { itemId: launch.decision_item_id, userId: approver, verdict: "approve", kinds: ["purchase"], stepUp: true, now: h!.clock.now() }));
+    await run(4);
+    const mc = (await h!.su(`select * from ov.managed_campaigns`))[0];
+    ads.metrics.set(mc.external_campaign_id, { spend_minor: 12_000, clicks: 3 });
+    await monitorNow("read");
+    await run(2);
+    // Everything is paused. The pause does what it always did: it holds work and sends no stop to the platform.
+    await write.setPause(h!.deps.db, { ...person(owner, ["owner"]), isOwner: true }, { scopeKind: "org", scopeId: "*", paused: true, reason: "checking" });
+    await run(3);
+    expect(ads.writes.map((w) => w.op)).toEqual(["googleads.campaigns.create"]);
+    expect((await h!.su(`select state from ov.managed_campaigns where id = $1`, [mc.id]))[0].state).toBe("active");
+    // The dashboard says so: the campaign is still running and can keep spending, up to what, and how to stop it.
+    const ads2 = await asWeb(approver, (c) => read.runningAds(c));
+    expect(ads2).toEqual([
+      expect.objectContaining({ platform: "google_ads", accountId: "gads", externalCampaignId: mc.external_campaign_id, approvedMaxMinor: 50_000, enforcedCapMinor: 50_000, spendMinor: 12_000, currency: "USD", launchActionId: launch.id, stopping: false, stop: "revoke" }),
+    ]);
+    // The stop it points to works while everything is paused.
+    await revokePurchase(h!.deps.db, person(approver, ["purchase_approver"]), launch.id, "stop while paused", h!.clock.now());
+    await run(4);
+    expect(ads.writes.map((w) => w.op)).toEqual(["googleads.campaigns.create", "googleads.campaigns.pause"]);
+    expect(await asWeb(approver, (c) => read.runningAds(c))).toEqual([]);
+  }, 120_000);
 });

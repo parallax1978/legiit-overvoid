@@ -3,7 +3,7 @@ import { INITIAL_PRIORITIES, select, lowerMayGoFirst, type Candidate } from "./p
 import { funnel, breakdown, classifyVisitor, destinationGroup, decisionsHeldBack, learnable, type SessionRecord } from "./measurement";
 import { validateChoice, requireChoice, deriveSchedulerInterval, tuneSchedulerInterval, monitorThresholds, percentile, NoOperatingChoice, type OperatingChoice } from "./operating-choices";
 import { score, INITIAL_SCORING } from "./scoring";
-import { importImpact, isSafeReduction, enforcedCap } from "./money";
+import { importImpact, isSafeReduction, enforcedCap, chargesOnTopMinor, maximumForSpend, shareToPpm, splitMaximum, withinMaximum } from "./money";
 import { evaluatePolicy, type DispatchFacts } from "./policy/engine";
 import { evaluateSellerRule } from "./policy/seller-rule";
 import type { ActionForPolicy } from "./policy/approvals";
@@ -131,6 +131,13 @@ describe("operating choices (OD-20 to OD-22)", () => {
     expect(validateChoice(base)).toEqual([]);
     expect(validateChoice({ ...base, method: "", basis: { providerRequirements: [], research: [], firstParty: [] } }).length).toBeGreaterThan(0);
   });
+  it("records the charges billed on top of ad spend only per ads account, as a share and currency, with the evidence that shows them", () => {
+    const charges = { ...base, key: "paid.charges_on_top", scope: "account:gads", status: "verified", value: { share: 0.2, currency: "USD" }, trial: null } as OperatingChoice;
+    expect(validateChoice(charges)).toEqual([]);
+    expect(validateChoice({ ...charges, status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] } }).join(" ")).toMatch(/never assumed/);
+    expect(validateChoice({ ...charges, scope: "global" }).join(" ")).toMatch(/per ads account/);
+    for (const value of [{ share: 1, currency: "USD" }, { share: -0.1, currency: "USD" }, { share: 0.1234567, currency: "USD" }, { share: 0.2, currency: "usd" }, { share: "0.2", currency: "USD" }, 0.2]) expect(validateChoice({ ...charges, value }).join(" ")).toMatch(/share of ad spend/);
+  });
   it("derives the scheduler interval from host and job needs, never below the host minimum", () => {
     const src = { url: "https://vercel.com/docs/cron-jobs", title: "Cron", readAt: "2026-12-19", applicability: "pulse" };
     expect(deriveSchedulerInterval({ hostMinIntervalSeconds: 60, hostSource: src, jobNeeds: [{ jobClass: "dispatch", maxPickupLatencySeconds: 300, why: "w" }, { jobClass: "monitor", maxPickupLatencySeconds: 600, why: "w" }] }).seconds).toBe(300);
@@ -182,6 +189,40 @@ describe("scoring, money", () => {
     expect(isSafeReduction({ kind: "restart", sharedBudget: false, portfolioBidding: false, managed: true })).toBe(false);
     expect(enforcedCap(10000, 500)).toBe(9500);
   });
+  it("splits an approved maximum so the platform cap plus the charges billed on top of it never passes the maximum", () => {
+    expect(shareToPpm(0.2)).toBe(200_000);
+    expect(shareToPpm(0)).toBe(0);
+    expect(shareToPpm(0.000001)).toBe(1);
+    expect(shareToPpm(1)).toBeNull();
+    expect(shareToPpm(0.1234567)).toBeNull();
+    expect(chargesOnTopMinor(41_666, 200_000)).toBe(8_334);
+    expect(chargesOnTopMinor(1, 1)).toBe(1);
+    expect(splitMaximum(50_000, 200_000)).toEqual({ capMinor: 41_666, reserveMinor: 8_334, chargesMinor: 8_334, extraReserveMinor: 0 });
+    expect(splitMaximum(50_000, 0)).toEqual({ capMinor: 50_000, reserveMinor: 0, chargesMinor: 0, extraReserveMinor: 0 });
+    expect(splitMaximum(50_000, 200_000, 10_000)).toMatchObject({ capMinor: 33_333, reserveMinor: 16_667 });
+    expect(withinMaximum(41_666, 50_000, 200_000)).toEqual({ ok: true, chargesMinor: 8_334, worstCaseMinor: 50_000 });
+    expect(withinMaximum(50_000, 50_000, 200_000)).toMatchObject({ ok: false, worstCaseMinor: 60_000 });
+    expect(() => splitMaximum(1, 999_999)).toThrow(/nothing for ad spend/);
+    // The cap is the largest whole amount that fits, for every maximum and rate tried.
+    for (const ppm of [0, 1, 70_000, 77_500, 190_000, 200_000, 270_000, 999_999]) {
+      for (const max of [2, 3, 7, 99, 100, 101, 999, 10_001, 49_999, 50_000, 1_234_567]) {
+        if (max < 2 && ppm > 0) continue;
+        let r: ReturnType<typeof splitMaximum>;
+        try {
+          r = splitMaximum(max, ppm);
+        } catch {
+          expect(1 + chargesOnTopMinor(1, ppm)).toBeGreaterThan(max);
+          continue;
+        }
+        expect(r.capMinor + chargesOnTopMinor(r.capMinor, ppm)).toBeLessThanOrEqual(max);
+        expect(r.capMinor + 1 + chargesOnTopMinor(r.capMinor + 1, ppm)).toBeGreaterThan(max);
+        expect(r.capMinor + r.reserveMinor).toBe(max);
+      }
+    }
+    // The smallest maximum whose cap still covers the spend a test needs.
+    expect(maximumForSpend(41_666, 200_000)).toBe(50_000);
+    expect(splitMaximum(maximumForSpend(12_345, 77_500, 0.1), 77_500, Math.floor(maximumForSpend(12_345, 77_500, 0.1) * 0.1)).capMinor).toBeGreaterThanOrEqual(12_345);
+  });
 });
 
 describe("policy engine", () => {
@@ -223,6 +264,14 @@ describe("policy engine", () => {
     expect(run({ exclusions: { hits: [], invalid: 1 } }).verdict).toBe("block");
     // A safe pause of a managed campaign is never stopped by a content restriction.
     expect(run({ exclusions: { hits: [hit], invalid: 1 }, paid: { kind: "stop", managed: true, sharedBudget: false, portfolioBidding: false, targetMatches: true } }, { kind: "paid_pause", spendEffect: "reduce_or_stop", operation: "googleads.campaigns.pause" }).refusals.map((x) => x.code)).not.toContain("owner_exclusion");
+  });
+  it("leaves a launch unexecuted while its approved maximum cannot be guaranteed with the charges billed on top", () => {
+    const launch = { kind: "paid_launch" as const, spendEffect: "may_commit_or_increase" as const, operation: "googleads.campaigns.create" };
+    const paid = (ok: boolean) => ({ kind: "launch" as const, currentVersion: true, proposalOpen: true, guarantee: { ok, detail: ok ? "cap + charges within the maximum" : "the approved maximum cannot be guaranteed" } });
+    const held = run({ paid: paid(false) }, launch);
+    expect(held.verdict).toBe("block");
+    expect(held.blocks).toContainEqual({ code: "maximum_not_guaranteed", detail: "the approved maximum cannot be guaranteed" });
+    expect(run({ paid: paid(true) }, launch).blocks.map((b) => b.code)).not.toContain("maximum_not_guaranteed");
   });
 });
 

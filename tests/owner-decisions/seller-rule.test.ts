@@ -308,6 +308,7 @@ async function gadsAccount(w: FamilyWorld) {
   await w.h.su(`update ov.accounts set meta = '{"currency":"USD","googleAds":{"loginCustomerId":"1234567890"}}' where id = 'gads-legiit'`);
   await w.choice("learning.min_sample", "account:gads-legiit", 100);
   await w.choice("measurement.evaluate_after_hours", "account:gads-legiit", 12);
+  await w.charges("gads-legiit", 0);
 }
 const provenAngle = (summary: string, keywords: string[]) => ({ kind: "proven_angle", summary: `Proven on x: ${summary}`, products: ["marketplace"], meta: { destination: SEO, keywords, country: "US", organicChannel: "x", value: 14, actionId: `organic-${keywords[0]}` } });
 /** Proposals drafted, the amount stated by the approver, the version built, and the launch held for its purchase approval. */

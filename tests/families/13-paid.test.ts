@@ -37,6 +37,8 @@ describe("family 13: paid", () => {
     for (const a of ["gads-legiit", "meta-legiit"]) {
       await w.choice("learning.min_sample", `account:${a}`, 20);
       await w.choice("measurement.evaluate_after_hours", `account:${a}`, 12);
+      // What each account is billed on top of ad spend, from its billing settings: nothing here (no tax added).
+      await w.charges(a, 0);
     }
     await w.destination({ url: SEO, product: "marketplace" });
     await w.destination({ url: LINKS, product: "marketplace", title: "Link building services", mainOffer: "Link building packages you can order today" });

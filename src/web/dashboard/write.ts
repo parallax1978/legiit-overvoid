@@ -11,6 +11,7 @@ import { recordDecision, StaleDraft } from "../../engine/decisions";
 import { hasAuthority, scopeFor } from "../../core/policy/approvals";
 import { toPolicyAction, type ActionRow } from "../../engine/action-model";
 import { REVOKED_SQL } from "../../engine/pipeline/paid";
+import { purchaseTerms, termsFingerprint } from "../../engine/pipeline/paid-terms";
 import { PRODUCTS, type RequirementKind, type Role } from "../../core/types";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import { ExclusionZ } from "../../core/policy/exclusions";
@@ -52,6 +53,9 @@ const DecideInput = z.object({
   /** The draft shown on screen for each entry (entry id → action id). An approval covers exactly that draft: when a
    * newer draft has replaced it in the entry since, the decision is refused and the person decides on the new one. */
   shown: z.record(z.string().uuid(), z.string().uuid()).optional(),
+  /** For a paid launch, the fingerprint of the full fixed proposal shown on screen (entry id → fingerprint). A purchase
+   * approval that does not name exactly the proposal now in the entry is refused (OD-27). */
+  purchase: z.record(z.string().uuid(), z.string().regex(/^[0-9a-f]{64}$/)).optional(),
 });
 
 export interface DecideResult {
@@ -81,7 +85,10 @@ export async function decide(db: Db, s0: WebSession | null, input: unknown, now:
       const asked = v.kinds ? open.filter((k) => v.kinds!.includes(k)) : open;
       const mine = asked.filter((k) => hasAuthority(roles, k));
       if (!mine.length) throw new Forbidden(asked.length ? "you have no authority for these requirements" : "nothing open for you to decide on this entry");
-      if (mine.includes("purchase") && v.verdict === "approve") requireStepUp(s);
+      if (mine.includes("purchase") && v.verdict === "approve") {
+        requireStepUp(s);
+        await requireShownPurchase(c, item.current_action_id, v.purchase?.[itemId]);
+      }
       const r = await recordDecision(c, { itemId, userId: s.userId, verdict: v.verdict, kinds: mine, stepUp: s.stepUp, note: v.note, now }).catch((e) => {
         throw e instanceof StaleDraft ? new InvalidInput(e.message) : e;
       });
@@ -89,6 +96,21 @@ export async function decide(db: Db, s0: WebSession | null, input: unknown, now:
     }
     return out;
   });
+}
+
+/**
+ * A paid launch is approved only on the full fixed proposal the person was shown: its version, account, every creative
+ * variant, destination, targeting, placements, bidding, dates, currency, platform cap, reserve and maximum total. The
+ * form carries the fingerprint of what it displayed; anything else (no terms, an earlier version's) is refused, and a
+ * request that differs from its fixed version cannot be approved at all. Rejecting needs no terms: it only stops spend.
+ */
+async function requireShownPurchase(c: import("pg").PoolClient, actionId: string, shown: string | undefined) {
+  const a = await one(c, `select kind from ov.actions where id = $1`, [actionId]);
+  if (a?.kind !== "paid_launch") return;
+  const t = await purchaseTerms(c, actionId);
+  if (!t) throw new InvalidInput("this purchase has no fixed proposal version to approve");
+  if (t.problems.length) throw new InvalidInput(`this purchase cannot be approved: ${t.problems.join("; ")}`);
+  if (shown !== termsFingerprint(t)) throw new InvalidInput("a purchase is approved only on the full proposal shown with it (version, account, creative, destination, targeting, placements, bidding, dates, currency, cap, reserve and maximum); open the current proposal and decide again");
 }
 
 /** States in which an approved launch can still be stopped: not yet sent, being sent, or running. */

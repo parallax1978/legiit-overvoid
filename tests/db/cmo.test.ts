@@ -115,6 +115,9 @@ describe("what the chat may change", () => {
     await expect(cmo.pauseOrResume(t.db, await chat("viewer"), NOW, { scopeKind: "channel", scopeId: "x", paused: true })).rejects.toBeInstanceOf(Forbidden);
     const r = (await cmo.pauseOrResume(t.db, await chat("operator"), NOW, { scopeKind: "channel", scopeId: "x", paused: true, reason: "stop everything scheduled on X" })) as any;
     expect(r.done).toBe("paused");
+    // What a pause does is said as it is: approved ads already running keep spending, and how to stop them.
+    expect(r.note).toMatch(/does not stop approved ads already running/);
+    expect(r.note).toMatch(/Revoke approval and stop/);
     expect(r.channel.sentAndPublic).toHaveLength(1);
     expect(r.channel.heldByPause).toHaveLength(1);
     expect(r.channel.scheduled).toHaveLength(0);

@@ -59,7 +59,9 @@ export async function decideAction(form: FormData) {
     const itemIds = list(form, "itemId");
     const shown = Object.fromEntries(list(form, "shown").map((x) => x.split(":") as [string, string]).filter((x) => x.length === 2));
     if (itemIds.some((id) => !shown[id])) throw new w.InvalidInput("the decision does not name the draft it was made on; reload the page and decide again");
-    const r = await w.decide(db, s, { itemIds, verdict, kinds: list(form, "kind").length ? list(form, "kind") : undefined, note: str(form, "note") || undefined, shown }, now);
+    // A purchase form also names the full proposal it displayed ("<entry id>:<fingerprint>"); the server compares it.
+    const purchase = Object.fromEntries(list(form, "purchase").map((x) => x.split(":") as [string, string]).filter((x) => x.length === 2));
+    const r = await w.decide(db, s, { itemIds, verdict, kinds: list(form, "kind").length ? list(form, "kind") : undefined, note: str(form, "note") || undefined, shown, purchase }, now);
     const open = r.flatMap((x) => x.stillOpen);
     const what = verdict === "approve" ? "Approved" : "Rejected";
     return { notice: open.length ? `${what}. Still waiting for: ${[...new Set(open)].map(label).join(", ")}.` : `${what}.`, anchor: "decisions" };
@@ -79,7 +81,8 @@ export async function pauseAction(form: FormData) {
   return run(form, async ({ db, s }) => {
     const paused = str(form, "paused") === "true";
     await w.setPause(db, s, { scopeKind: str(form, "scopeKind"), scopeId: str(form, "scopeId") || "*", paused, reason: str(form, "reason") || undefined });
-    return { notice: paused ? "Paused." : "Resumed.", anchor: "status" };
+    // What a pause does is unchanged: it holds queued work and stops no ad already running on a platform (D-036).
+    return { notice: paused ? "Paused. Approved ads already running are not stopped by a pause: Status lists any that can still spend, with how to stop each." : "Resumed.", anchor: "status" };
   });
 }
 

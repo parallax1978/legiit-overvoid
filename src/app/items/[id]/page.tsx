@@ -8,6 +8,7 @@ import { decideAction } from "../../actions";
 import { plain, when } from "../../_ui/format";
 import type { SitePreview } from "../../../site/preview";
 import { describeRedirect } from "../../../site/render";
+import { PurchaseTerms } from "../../_ui/purchase";
 
 export const dynamic = "force-dynamic";
 
@@ -124,6 +125,7 @@ export default async function Item({ params, searchParams }: { params: Promise<{
               <blockquote className="preview full">{d.item.preview.text}</blockquote>
             </>
           )}
+          {d.item.purchase && <PurchaseTerms t={d.item.purchase} />}
           <h2>Recipients</h2>
           <ul>
             {d.item.preview.recipients.map((r) => (
@@ -155,6 +157,7 @@ export default async function Item({ params, searchParams }: { params: Promise<{
             <form action={decideAction} className="row">
               <input type="hidden" name="itemId" value={d.item.id} />
               {d.item.action ? <input type="hidden" name="shown" value={`${d.item.id}:${d.item.action.id}`} /> : null}
+              {d.item.purchase ? <input type="hidden" name="purchase" value={`${d.item.id}:${d.item.purchase.fingerprint}`} /> : null}
               <input type="hidden" name="returnTo" value={`/items/${d.item.id}`} />
               {d.item.requirements
                 .filter((r) => r.youCanDecide)
@@ -162,7 +165,7 @@ export default async function Item({ params, searchParams }: { params: Promise<{
                   <input key={r.kind} type="hidden" name="kind" value={r.kind} />
                 ))}
               <input name="note" placeholder="Note (optional)" aria-label="Note" />
-              <button type="submit" name="verdict" value="approve">
+              <button type="submit" name="verdict" value="approve" disabled={!!d.item.purchase?.problems.length && d.item.requirements.some((r) => r.youCanDecide && r.kind === "purchase")}>
                 Approve
               </button>
               <button type="submit" name="verdict" value="reject" className="secondary">

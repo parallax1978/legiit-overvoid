@@ -1,22 +1,24 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
-import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, revokePurchaseAction, staffListAction, storeKeyAction } from "../actions";
+import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, staffListAction, storeKeyAction } from "../actions";
 import type { ConnectOptions } from "../../web/dashboard/connect-options";
 import { CHOICE_KEYS } from "../../core/operating-choices";
 import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, measured, money, pct, pct1, perVisit, plain, when, type Measured } from "./format";
+import { PurchaseTerms, RevokeForm, RunningAds } from "./purchase";
 
 type R<F extends (...a: never[]) => unknown> = Awaited<ReturnType<F>>;
 const can = (s: WebSession, role: string) => s.isOwner || s.roles.includes(role as never);
 const SHORT: Record<string, string> = { review_a: "review A", review_b: "review B", rule_c: "rule C", purchase: "purchase" };
 const short = (k: string) => SHORT[k] ?? k.replace(/^exception:/, "").replace(/_/g, " ");
 
-export function Status({ st, stages, isolated, dead, s, now }: { st: R<typeof read.status>; stages: R<typeof read.stages>; isolated: R<typeof read.isolatedJobClasses>; dead: R<typeof read.deadJobs>; s: WebSession; now: Date }) {
+export function Status({ st, stages, isolated, dead, running, s, now }: { st: R<typeof read.status>; stages: R<typeof read.stages>; isolated: R<typeof read.isolatedJobClasses>; dead: R<typeof read.deadJobs>; running: R<typeof read.runningAds>; s: WebSession; now: Date }) {
   const pulseLate = st.pulse.last && st.pulse.intervalSeconds ? st.pulse.last.ageSeconds > st.pulse.intervalSeconds * 3 : null;
   return (
     <section id="status" aria-labelledby="h-status" className="card">
       <h2 id="h-status">Status</h2>
       <p className={st.orgPaused ? "state bad" : "state ok"}>{st.orgPaused ? "Everything is paused." : "Running."}</p>
+      <RunningAds ads={running} paused={st.orgPaused} canRevoke={can(s, "purchase_approver")} now={now} />
       <ul className="facts">
         <li>
           Scheduler pulse: {st.pulse.last ? `last ${when(st.pulse.last.at, now)}` : "no pulse recorded yet"}
@@ -106,6 +108,12 @@ export function Status({ st, stages, isolated, dead, s, now }: { st: R<typeof re
           <input type="hidden" name="paused" value={st.orgPaused ? "false" : "true"} />
           {!st.orgPaused && <input name="reason" placeholder="Reason (optional)" aria-label="Reason for pausing everything" />}
           <button type="submit" className={st.orgPaused ? "" : "danger"}>{st.orgPaused ? "Resume everything" : "Pause everything"}</button>
+          {!st.orgPaused && (
+            <p className="muted">
+              Pausing holds Overvoid&apos;s queued work. It does not stop approved ads already running on a platform
+              {running.length ? `: ${running.length} can keep spending up to ${running.length === 1 ? "its" : "their"} platform cap. To stop one, use Revoke approval and stop above` : ""}.
+            </p>
+          )}
         </form>
       ) : (
         <p className="muted">Pausing needs the operator role.</p>
@@ -164,6 +172,7 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
               <blockquote className="preview">{i.preview.text.slice(0, 600) || i.preview.title || i.summary}</blockquote>
               {i.preview.recipients.length > 0 && <p>To: {i.preview.recipients.map((r) => r.name ?? r.address ?? r.id).join(", ")}</p>}
               {i.preview.attachments.length > 0 && <p>Attachments: {i.preview.attachments.map((a) => a.name ?? a.hash.slice(0, 8)).join(", ")}</p>}
+              {i.purchase && <PurchaseTerms t={i.purchase} />}
               <ul className="reqs">
                 {i.requirements.map((r) => (
                   <Requirement key={r.kind} r={r} />
@@ -173,11 +182,12 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
                 <form action={decideAction} className="row">
                   <input type="hidden" name="itemId" value={i.id} />
                   {i.action ? <input type="hidden" name="shown" value={`${i.id}:${i.action.id}`} /> : null}
+                  {i.purchase ? <input type="hidden" name="purchase" value={`${i.id}:${i.purchase.fingerprint}`} /> : null}
                   {mine.map((r) => (
                     <input key={r.kind} type="hidden" name="kind" value={r.kind} />
                   ))}
                   <input name="note" placeholder="Note (optional)" aria-label="Note" />
-                  <button type="submit" name="verdict" value="approve">
+                  <button type="submit" name="verdict" value="approve" disabled={!!i.purchase?.problems.length && mine.some((r) => r.kind === "purchase")}>
                     {step ? "Approve (second sign-in step first)" : `Approve ${mine.map((r) => short(r.kind)).join(" + ")}`}
                   </button>
                   <button type="submit" name="verdict" value="reject" className="secondary">
@@ -200,9 +210,16 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
               <p>
                 {p.platform} · needs {p.needs.join(", ")}
               </p>
+              {p.reason && <p className={p.needs.includes("charges") ? "error" : "muted"}>{p.reason}</p>}
+              {p.needs.includes("charges") && (
+                <p className="muted">
+                  The owner records <code>paid.charges_on_top</code> for <code>account:{p.accountId}</code> under Learning, Record an operating value: the share of ad spend the platform bills on top (tax and other charges) and the billing currency, with the
+                  account&apos;s billing evidence. A rate is never assumed. The proposal is then built and offered for approval.
+                </p>
+              )}
               {p.needs.includes("amount") && (
                 <label>
-                  Maximum total (including fees and overdelivery reserve) <input name="amount" inputMode="decimal" required />
+                  Maximum total (including tax and other charges billed on top, and any reserve) <input name="amount" inputMode="decimal" required />
                 </label>
               )}
               {p.needs.includes("currency") && (
@@ -220,9 +237,11 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
                   Days to run <input name="runDays" inputMode="numeric" required />
                 </label>
               )}
-              <button type="submit" disabled={!can(s, "purchase_approver")}>
-                Record values
-              </button>
+              {p.needs.some((n) => ["amount", "currency", "locations", "schedule"].includes(n)) && (
+                <button type="submit" disabled={!can(s, "purchase_approver")}>
+                  Record values
+                </button>
+              )}
             </form>
           ))}
         </>
@@ -935,7 +954,7 @@ export function Connections({ c, s, now, connect }: { c: R<typeof read.connectio
   );
 }
 
-export function Controls({ st, p, s }: { st: R<typeof read.status>; p: R<typeof read.priorities>; s: WebSession }) {
+export function Controls({ st, p, running, s }: { st: R<typeof read.status>; p: R<typeof read.priorities>; running: R<typeof read.runningAds>; s: WebSession }) {
   return (
     <section id="controls" aria-labelledby="h-controls" className="card">
       <h2 id="h-controls">Controls</h2>
@@ -957,8 +976,12 @@ export function Controls({ st, p, s }: { st: R<typeof read.status>; p: R<typeof 
         ))}
       </ul>
       <p className="muted">Turning a review off applies to new work only; anything already waiting stays waiting. Turning it on holds every affected unsent action at once. Pitches proposing Chris always wait for him.</p>
+      <p className="muted" id="pause-scope-note">
+        A pause holds Overvoid&apos;s queued work in its scope. It does not stop approved ads already running on a platform{running.length ? ` (${running.length} now)` : ""}: they keep spending up to their platform cap until their end date. To stop one, use Revoke approval and stop under{" "}
+        <a href="#status">Status</a>.
+      </p>
       {can(s, "operator") && (
-        <form action={pauseAction} className="row">
+        <form action={pauseAction} className="row" aria-describedby="pause-scope-note">
           <label>
             Pause or resume{" "}
             <select name="scopeKind" defaultValue="channel">
@@ -1306,16 +1329,3 @@ const LAUNCH_STATE: Record<string, string> = {
   unverified: "launch outcome unconfirmed: check the platform",
 };
 const launchState = (s: string) => LAUNCH_STATE[s] ?? s;
-
-function RevokeForm({ launchActionId, label }: { launchActionId: string; label: string }) {
-  return (
-    <form action={revokePurchaseAction} className="inline">
-      <input type="hidden" name="returnTo" value="/" />
-      <input type="hidden" name="launchActionId" value={launchActionId} />
-      <input name="note" placeholder="reason (optional)" aria-label="Reason for revoking" />
-      <button type="submit" className="secondary">
-        {label}
-      </button>
-    </form>
-  );
-}

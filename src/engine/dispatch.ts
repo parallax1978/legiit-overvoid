@@ -16,6 +16,7 @@ import type { RequirementKind } from "../core/types";
 import { toPolicyAction, type ActionRow } from "./action-model";
 import { holdForReview, loadDecisions, rolesLookup } from "./decisions";
 import { loadChoices, num, numOrNull } from "./choices";
+import { launchGuarantee } from "./pipeline/paid";
 import { enqueue, stopMark } from "./jobs";
 import { nextStep } from "../core/recovery";
 import { redact } from "../core/redact";
@@ -480,8 +481,11 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
   if (a.kind === "paid_launch") {
     // A version built before the values now on the proposal is stale: the edit voids its approval, and the launch waits
     // for the new version (which voids this action) instead of going out on the old terms.
-    const v = p.proposalVersionId ? await one(c, `select p.state, p.current_version_id = v.id as current, p.requested is distinct from v.built_from as edited from ov.paid_proposal_versions v join ov.paid_proposals p on p.id = v.proposal_id where v.id = $1`, [p.proposalVersionId]) : null;
-    paid = { kind: "launch", currentVersion: !!v?.current, proposalOpen: !!v && ["draft", "waiting", "approved"].includes(v.state), editPending: !!v?.current && !!v?.edited };
+    const v = p.proposalVersionId ? await one(c, `select p.state, p.current_version_id = v.id as current, p.requested is distinct from v.built_from as edited, v.max_total_minor, v.reserve_minor, v.currency from ov.paid_proposal_versions v join ov.paid_proposals p on p.id = v.proposal_id where v.id = $1`, [p.proposalVersionId]) : null;
+    // The approved maximum includes what the platform bills on top: the request's platform cap plus the worst-case
+    // charges under the account's evidence as it stands now must fit within it, at dispatch and at every retry.
+    const guarantee = v ? launchGuarantee(choices, a.account_id, { maxTotalMinor: Number(v.max_total_minor), reserveMinor: Number(v.reserve_minor), currency: v.currency }, p.request, now, env) : undefined;
+    paid = { kind: "launch", currentVersion: !!v?.current, proposalOpen: !!v && ["draft", "waiting", "approved"].includes(v.state), editPending: !!v?.current && !!v?.edited, guarantee };
   } else if (a.kind === "paid_pause" || a.kind === "paid_reduce") {
     const m = p.managedCampaignId ? await one(c, `select * from ov.managed_campaigns where id = $1`, [p.managedCampaignId]) : null;
     const target = p.request?.campaignId ?? null;
