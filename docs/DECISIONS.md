@@ -435,3 +435,46 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
 - `cooldown.repeat_topic_days` is not read either: repeated topics are held back by opportunity de-duplication and conflict checks only.
 
 **Trigger to revisit.** The first production month's data for accounts with no history, or a late-delivery incident after an outage.
+
+## D-040 Correction pass on the released build (2026-12-20)
+
+**Context.** A review of commit 08bfab1 named eight issues. Each was reproduced first; each confirmed defect has a regression test that fails on the old code and passes now. The architecture and scope are unchanged.
+
+**1. Learning uses the evidence that used the setting (OD-20 to OD-23).**
+- `concludeTrial` (`src/core/learning.ts`) keeps a trial only when both sides of the comparison meet the recorded minimum sample (`learning.min_sample`), results are at or above the earlier level and fatigue has not risen. It returns to the earlier value on a significant fall or a fatigue rise, and otherwise extends the trial unchanged and labelled. A trial is never promoted because no decline was found. Its verdict records separate checks for delivery, comparison, improvement and fatigue.
+- `trialEvidence` (`src/engine/pipeline/learn.ts`) counts only work of the kind that reads the value (`READ_BY`), on the trial's account and segment, created while the trial's value was in force, with a reading on the deciding metric. The "before" side is the same scope under the earlier version.
+- Trial length (`learning.trial_days`), the frequency comparison window (`learning.compare_window_days`) and the learning horizon (`learning.horizon_days`) are recorded operating choices with their basis. They are no longer constants in learn.ts or calibrate.ts; without a recorded horizon, learning judges nothing.
+- Country trials (family 21) use the same rule: a trial that lacks a comparison meeting the sample is extended, not stopped or scaled, and "improvement" is reported only when the rise is significant.
+- Evidence: `tests/db/learning-trials.test.ts` (the seven-day spacing trial with no newsletter and one X post stays unverified; another account with the same segment name, another segment, unrelated kinds and missing metrics are not evidence; a valid comparison concludes; the horizon is read from its record), `tests/unit/learning.test.ts`, `tests/families/21-international.test.ts`.
+
+**2. One real visit counts once (OD-03, OD-05, OD-06, OD-08).**
+- Each visit records its site. Where sources overlap on a site, only the source ranked first by `measurement.visit_source_precedence` counts (seed: tag, then Clicky, then GA4; a labelled assumption with its sources). The other sources' visits are kept with `counted = false`. No identity is invented across sources.
+- Per-source totals stay available in the period report (`visits.bySource`). A site that no source covers reads unknown, never zero, whatever another site's coverage.
+- Learning credits a link only when the delivered content carried one tagged with its work order, a short link exists, or visits are attributed to the action. A planned destination alone gives nothing. A link-free post is compared on a metric it could earn, and link-free awareness is kept apart from visits.
+- Evidence: `tests/db/visit-sources.test.ts`, `tests/unit/measurement/visit-sources.test.ts`, `tests/unit/providers/ga4.test.ts`.
+
+**3. Chris's exact pitch, and requested items in the actual message (OD-14, OD-17 to OD-19).**
+- Rule C binds the proposal the outgoing message makes (`ruleCProposal`). An unchanged pitch under a neutral reminder stays covered. New proposal text above an unchanged quote, a changed pitch, or a subject line that proposes something new needs his fresh approval at dispatch and at every retry. Recipient, account and attachment checks are unchanged.
+- The bulk approval form shows each full pitch with its subject, sending account and named recipients.
+- A requested article or kit must appear whole, once, in the message the provider is sent. A reply that says it is attached while it is missing is not prepared, is refused at dispatch (`requested_item_not_in_message`) and cannot count as delivered. The reviewer sees the item itself.
+- Evidence: `tests/owner-decisions/rule-c-follow-ups.test.ts`, `tests/owner-decisions/requested-items.test.ts`, `src/core/policy/approvals.test.ts`, `tests/browser/decision-previews.spec.ts`.
+
+**4. Purchase approvals show everything and hold to the ceiling (OD-26, OD-27).**
+- The approval screen shows the fixed proposal version, account, every creative variant, destination, targeting, placements, bidding, dates, currency, provider cap, reserve and maximum total. An approval names the exact terms it was shown, so a changed version needs a fresh one.
+- Charges billed on top (tax, fees) are recorded per ad account (`paid.charges_on_top`), from the account's own billing evidence. Without that record the maximum cannot be guaranteed, and the purchase waits unexecuted with the reason. At launch and at every retry the provider cap plus worst-case charges must fit inside the approved maximum.
+- The pause control and the status screen say that approved ads already running keep spending under a pause, and show how to stop them. What a pause does is unchanged. Routine metered use of the configured APIs and hosting still needs no approval.
+- Evidence: `tests/db/paid.test.ts`, `src/core/core.test.ts`, `tests/browser/purchases.spec.ts` (phone and desktop).
+
+**5. Deployment target and honest proof of unattended operation (OD-28; plan sections 14 and 19).**
+- Before any write, deploy and bootstrap identify both the migration and runtime connections (project ref, then the database's system identifier, OID and name) and refuse a wrong or mismatched target, even an empty one.
+- The stages are reported separately, each with its evidence class (simulated, sandbox, live). Installed is not activated. Activated needs the grant, a passing check of that operation on the same account, and certified model capabilities for the activity claimed. Unattended operation needs two distinct scheduled cycles with work done and a missed-run recovery or confirmed alert; a manual pulse does not count. Current health is shown apart from historical proof.
+- Improvement is shown only with a measured comparison: metric, baseline, direction and size. A losing or inconclusive experiment is labelled so.
+- Evidence: `tests/db/bootstrap-target.test.ts`, `tests/db/operating-stages.test.ts`, `tests/scenarios/s8-commissioning.test.ts`.
+
+**6. Discovery finds new pages by itself (OD-24).**
+- Pages found by configured sources (answer-engine citations, prospect pages that invite guests or speakers) are queued in `ov.found_pages`, normalized and de-duplicated, and read by the web prospect, podcast and speaking readers. The staff lists remain optional direction.
+- How many new pages a reader fetches per run is a recorded choice (`discovery.max_new_pages_per_run`).
+- A source that needs a connection is listed as such (an answer-engine API key and grant). Nothing is subscribed to.
+- Evidence: `tests/db/found-pages.test.ts`.
+
+**Trigger to revisit.** The first real month's data: trials extended for want of a sample, sources whose per-site totals diverge, pitches held for fresh approval, purchases waiting on charges evidence.
