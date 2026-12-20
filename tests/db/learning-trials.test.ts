@@ -317,19 +317,26 @@ describe("calibration records each trial for its account, for the recorded trial
     await h!.su(`delete from ov.operating_choices where key = 'learning.horizon_days'`);
     expect(await learn()).toEqual({ skipped: "no learning horizon is recorded (learning.horizon_days)" });
   });
-  it("a newsletter spacing trial on a segment names the account it is judged on; the length is learning.trial_days", async () => {
+  it("a newsletter spacing trial for a list is the account's own record, judged on that account; the length is learning.trial_days", async () => {
     // The family kit closes this world after the test.
     const w = await familyWorld();
     await w.account("list-legiit", "email", ["getresponse.newsletters.send"]);
+    await w.account("list-other", "email", ["getresponse.newsletters.send"]);
     await w.account("mail-legiit", "outreach", ["gmail.messages.send"]);
-    // The owner records a longer trial length for the list's account; the sending account keeps the installed one.
+    // The owner records a longer trial length for the list's account; the other accounts keep the installed one.
     await w.choice("learning.trial_days", "account:list-legiit", 21);
     await w.run(2);
     const days = (t: { startedAt: string; expiresAt: string }) => (Date.parse(t.expiresAt) - Date.parse(t.startedAt)) / DAY;
-    const [spacing] = await w.q(`select status, trial from ov.operating_choices where key = 'newsletter.min_days_between_issues' and scope = 'segment:all' and superseded_at is null`);
+    const spacingOf = (scope: string) => w.q(`select status, trial from ov.operating_choices where key = 'newsletter.min_days_between_issues' and scope = $1 and superseded_at is null`, [scope]).then((r) => r[0]);
+    const spacing = await spacingOf("account:list-legiit");
     expect(spacing).toMatchObject({ status: "trial", trial: { accountId: "list-legiit", bound: expect.stringContaining("for 21 days") } });
     expect(days(spacing.trial)).toBe(21);
     const [installed] = await w.q(`select value from ov.operating_choices where key = 'learning.trial_days' and scope = 'global' and superseded_at is null`);
+    // Each account's whole list has its own spacing: one account's record never governs another account's list.
+    const other = await spacingOf("account:list-other");
+    expect(other).toMatchObject({ status: "trial", trial: { accountId: "list-other" } });
+    expect(days(other.trial)).toBe(Number(installed.value));
+    expect(await spacingOf("segment:all")).toBeUndefined();
     for (const key of ["outreach.max_new_per_day", "outreach.follow_up_max", "outreach.follow_up_gap_days"]) {
       const [rec] = await w.q(`select status, trial from ov.operating_choices where key = $1 and scope = 'account:mail-legiit' and superseded_at is null`, [key]);
       expect(rec, key).toMatchObject({ status: "trial", trial: { accountId: "mail-legiit" } });

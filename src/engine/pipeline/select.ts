@@ -4,6 +4,7 @@
  * with reasons, turns expired viable opportunities into missed-window records, and creates work orders through
  * the work-order seller gate. "Nothing qualifies" is a recorded outcome, never a reason to post filler.
  */
+import { spacingScopes } from "./newsletter-spacing";
 import type pg from "pg";
 import type { Handler } from "../runner";
 import { envClass } from "../deps";
@@ -223,7 +224,7 @@ async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<Retur
     return { slots: Math.max(0, max - open - wo), reason: open + wo >= max ? `${open} open paid proposals of ${max}` : undefined };
   }
   if (kind === "newsletter") {
-    const days = numOrNull(choices, "newsletter.min_days_between_issues", [`segment:${rest}`, `account:${account}`], now, env);
+    const days = numOrNull(choices, "newsletter.min_days_between_issues", spacingScopes(account ?? "", rest), now, env);
     if (days === null) return { slots: 0, reason: `no recorded newsletter frequency for ${rest}` };
     const last = await one(c, `select max(created_at) at from ov.actions where account_id = $1 and kind in ('newsletter', 'return_campaign') and payload->>'segment' = $2 and state not in ('voided', 'retired', 'declined', 'skipped')`, [account, rest]);
     const ok = !last?.at || now.getTime() - new Date(last.at).getTime() >= days * 24 * HOUR;

@@ -25,6 +25,7 @@
  * Trial lengths and frequency comparison windows are recorded operating choices (learning.trial_days,
  * learning.compare_window_days), never constants here.
  */
+import { spacingScope, spacingScopes } from "./newsletter-spacing";
 import type pg from "pg";
 import type { Handler } from "../runner";
 import { envClass } from "../deps";
@@ -268,7 +269,7 @@ export const READ_BY: Partial<Record<ChoiceKey, { kinds: ReadonlyArray<string>; 
   "posting.min_gap_minutes": { kinds: ["original"], scopes: accountThenChannel },
   "timing.active_hours_utc": { kinds: RESULT_KINDS, scopes: accountThenChannel },
   "timing.quiet_hours_utc": { kinds: RESULT_KINDS, scopes: accountThenChannel },
-  "newsletter.min_days_between_issues": { kinds: ["newsletter", "return_campaign"], scopes: (r) => [`segment:${r.segment ?? "all"}`, `account:${r.accountId}`, "global"] },
+  "newsletter.min_days_between_issues": { kinds: ["newsletter", "return_campaign"], scopes: (r) => [...spacingScopes(r.accountId, r.segment), "global"] },
   "outreach.max_new_per_day": { kinds: ["cold_outreach"], scopes: (r) => [`account:${r.accountId}`, "global"] },
   "outreach.follow_up_max": { kinds: ["follow_up"], scopes: (r) => [`account:${r.accountId}`, "global"] },
   "outreach.follow_up_gap_days": { kinds: ["follow_up"], scopes: (r) => [`account:${r.accountId}`, "global"] },
@@ -727,10 +728,11 @@ export const learnHandler: Handler = async (ctx) => {
     for (const r of sendersTo.size ? await all(c, `select id, account_id from ov.audiences where id = any($1) and account_id is not null`, [[...sendersTo.keys()]]) : []) segmentOwners.set(r.id, r.account_id);
     for (const [k, issues] of segments) {
       const [acct, segment] = JSON.parse(k) as [string, string];
-      const scope = `segment:${segment}`;
-      const cur = valueOrNull<number>(choices, "newsletter.min_days_between_issues", [scope, `account:${acct}`], now, env);
+      // The whole list is the account's own record; a named segment's record is read first (spacingScopes).
+      const scope = spacingScope(acct, segment);
+      const cur = valueOrNull<number>(choices, "newsletter.min_days_between_issues", spacingScopes(acct, segment), now, env);
       if (cur === null) continue;
-      const named = choices.get<number>("newsletter.min_days_between_issues", scope)?.trial?.accountId ?? segmentOwners.get(segment) ?? null;
+      const named = scope.startsWith("account:") ? acct : (choices.get<number>("newsletter.min_days_between_issues", scope)?.trial?.accountId ?? segmentOwners.get(segment) ?? null);
       const segmentSenders = sendersTo.get(segment)!;
       const owner = named ?? (segmentSenders.size === 1 ? acct : null);
       if (owner !== acct) {

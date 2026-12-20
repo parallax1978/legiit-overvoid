@@ -12,6 +12,7 @@
  * Runs under the learning role, the only role that writes operating choices. Source scheduling (reactivating a
  * source once its cadence exists) is done under the application role.
  */
+import { spacingScope } from "./newsletter-spacing";
 import { syncSources } from "./sources-sync";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
@@ -209,7 +210,8 @@ export const calibrateHandler: Handler = async (ctx) => {
     if (newsletter) {
       const segments = await all(c, `select id from ov.audiences where account_id = $1`, [accountId]).catch(() => [] as any[]);
       for (const seg of [{ id: "all" }, ...segments]) {
-        const s = `segment:${seg.id}`;
+        // The whole list is this account's own list: its spacing is the account's record, not one shared by accounts.
+        const s = spacingScope(accountId, seg.id);
         if (!needs(choices, "newsletter.min_days_between_issues", s, now)) continue;
         const campaigns = history.filter((h) => h.kind === "campaign" && (seg.id === "all" || h.meta?.segment === seg.id)).map((h) => new Date(h.observedAt).getTime()).sort((a, b) => a - b);
         const gaps = campaigns.slice(1).map((t, i) => (t - campaigns[i]!) / DAY);
