@@ -23,6 +23,7 @@ import { familyById, sourceKindById } from "../../families/registry";
 import type { FamilyContext, FamilyModule, FindingDraft, FindingRow, OpportunityDraft } from "../../families/types";
 import type { DiscoveryItem } from "../../providers/types";
 import { familyContext } from "./context";
+import { queueFoundPages, readFoundPages } from "./found-pages";
 import { evidenceClassOfEnv } from "../../core/types";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -66,13 +67,22 @@ export const discoverHandler: Handler = async (ctx) => {
     }
     const choices = await ctx.tx("ov_app", (c) => loadChoices(c));
     const maxReads = numOrNull(choices, "listening.max_reads_per_cycle", [`source:${source.id}`], now, env);
-    ctx.usage.providerCalls++;
-    try {
-      const res = await reg.adapter.read(deps.providerCtx, { operation: kind.operation, accountId: source.account_id, externalAccountId, cursor, params: { ...kind.params?.({ config: source.config, cursor, choice: (key) => numOrNull(choices, key, [`source:${source.id}`, ...(source.account_id ? [`account:${source.account_id}`] : [])], now, env) }), maxItems: maxReads ?? undefined } });
-      items = res.items as DiscoveryItem[];
-      cursor = res.cursor;
-    } catch (e) {
-      return finishSource(ctx, source, now, { error: (e as Error).message.slice(0, 500) });
+    // A page reader's staff list is optional direction: with none it reads only the pages discovery found for it.
+    const listed = !kind.readsFoundPages || (Array.isArray(source.config?.urls) && source.config.urls.length > 0);
+    if (listed) {
+      ctx.usage.providerCalls++;
+      try {
+        const res = await reg.adapter.read(deps.providerCtx, { operation: kind.operation, accountId: source.account_id, externalAccountId, cursor, params: { ...kind.params?.({ config: source.config, cursor, choice: (key) => numOrNull(choices, key, [`source:${source.id}`, ...(source.account_id ? [`account:${source.account_id}`] : [])], now, env) }), maxItems: maxReads ?? undefined } });
+        items = res.items as DiscoveryItem[];
+        cursor = res.cursor;
+      } catch (e) {
+        return finishSource(ctx, source, now, { error: (e as Error).message.slice(0, 500) });
+      }
+    }
+    if (kind.readsFoundPages) {
+      const found = await readFoundPages((fn) => ctx.tx("ov_app", fn), reg.adapter.read.bind(reg.adapter), deps.providerCtx, source, kind, choices, now, env);
+      if (found.read) ctx.usage.providerCalls++;
+      items = [...items, ...found.items];
     }
   }
 
@@ -85,6 +95,10 @@ export const discoverHandler: Handler = async (ctx) => {
       if (r) fresh.push({ id: r.id, item: it });
     }
   });
+
+  // Pages the new readings point to (the pages an answer engine cited, a prospect page inviting guests) are queued
+  // for the page readers, each once (found-pages.ts).
+  if (kind.pages && fresh.length) await ctx.tx("ov_app", (c) => queueFoundPages(c, { id: source.id, kind }, fresh, now, evidenceClass));
 
   // A first-party record the source keeps current (the catalog feed's seller status) is updated from every new
   // reading before any finding is made from it, so the audience and send gates read the record as of this read.

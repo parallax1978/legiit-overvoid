@@ -177,6 +177,8 @@ export type CrawlResult =
   | { kind: "transport"; url: string; error: "timeout" | "network"; detail: string; redirectChain: string[] };
 
 const REDIRECT = new Set([301, 302, 303, 307, 308]);
+/** How long one request may take before it is abandoned as a timeout (robots.txt and each page alike). */
+export const FETCH_TIMEOUT_MS = 30_000;
 
 export class Crawler {
   private robots = new Map<string, Promise<RobotsRules>>();
@@ -190,7 +192,7 @@ export class Crawler {
     private readonly opts: { userAgent: string; maps?: HostMap[]; timeoutMs?: number; respectRobots?: boolean },
   ) {
     this.userAgent = opts.userAgent;
-    this.timeoutMs = opts.timeoutMs ?? 30_000;
+    this.timeoutMs = opts.timeoutMs ?? FETCH_TIMEOUT_MS;
   }
 
   private mapFor(u: URL): { publicOrigin: string; base: URL } | null {

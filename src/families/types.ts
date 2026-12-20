@@ -238,6 +238,20 @@ export interface SourceKindDef {
   /** For sources that ask the same thing again: what identifies a retest and what is compared. The source's interval
    * is then set from its own retest record (src/engine/pipeline/retest.ts). */
   retest?: import("../engine/pipeline/retest").RetestDecl;
+  /** Public pages a new reading points to that a page reader should read (the pages an answer engine cited, a prospect
+   * page that invites guests). Discovery queues each once per reader of that kind (src/engine/pipeline/found-pages.ts). */
+  pages?: (item: import("../providers/types").DiscoveryItem) => PageLead[];
+  /** A page reader: besides the pages a staff list gives it (config.urls, optional), it reads the pages discovery found
+   * for it, each once. Such a page's item carries `meta.found` and `meta.relevance`. */
+  readsFoundPages?: boolean;
+}
+
+/** A public page found in a reading, for the page reader of kind `for`, with how and under what words it was found. */
+export interface PageLead {
+  url: string;
+  for: string;
+  via: string;
+  context: string;
 }
 
 export interface FamilyModule {

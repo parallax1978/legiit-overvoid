@@ -55,6 +55,8 @@ export const CHOICE_KEYS = [
   // Per provider or global: warn once when prepaid credits would run out within this many hours at the measured burn.
   "alerts.low_balance_runway_hours",
   "listening.max_reads_per_cycle", // per source
+  // Per page reader, its kind or global: how many pages discovery found by itself a reader fetches in one run.
+  "discovery.max_new_pages_per_run",
   "search.compare_period_days", // per search property: the window compared with the window before it
   "reconcile.probe_after_minutes",
   "catchup.max_items_after_outage",

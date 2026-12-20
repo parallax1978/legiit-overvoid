@@ -15,7 +15,7 @@ import { asInstaller, harness, fixtureAccount, type Harness } from "../support/h
 import { coreHandlers } from "../../src/engine/handlers";
 import { createModelDouble, type ModelDoubleOptions } from "../../packages/emulators/src/model-double";
 import { ADAPTERS } from "../../src/providers/registry";
-import type { DiscoveryItem, OperationSpec, ProviderAdapter } from "../../src/providers/types";
+import type { DiscoveryItem, Fetch, OperationSpec, ProviderAdapter } from "../../src/providers/types";
 import { writeChoiceVersion } from "../../src/engine/choices";
 import type { ChoiceKey } from "../../src/core/operating-choices";
 import { ingestFindings } from "../../src/engine/pipeline/discover";
@@ -263,7 +263,11 @@ export const SHORT_LINK_BASE = "https://go.overvoid.test";
  * connector to the site's own route handlers and database tables, so a page published here is live on the marketing
  * host and later changes bind to its real state. Writes are still recorded in the ledger.
  */
-export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string; specs?: OperationSpec[]; site?: boolean; media?: boolean | "video" } = {}): Promise<FamilyWorld> {
+/**
+ * `adapters` and `fetch` put real adapters in front of the double for their own operations, reaching emulators through
+ * `fetch` (for example the answer engines and the public web fetcher), so a case exercises their real reads.
+ */
+export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string; specs?: OperationSpec[]; site?: boolean; media?: boolean | "video"; adapters?: ProviderAdapter[]; fetch?: Fetch } = {}): Promise<FamilyWorld> {
   let clock: () => Date = () => new Date(opts.start ?? RANDOM_TIMES.start);
   const mediaStore = new MemoryMediaStore();
   const dbl = channelDouble(() => clock(), opts.specs ?? []);
@@ -278,13 +282,13 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     },
   };
   const h = await harness({
-    adapters: opts.site ? [dbl.adapter, recordedSite] : [dbl.adapter], handlers: coreHandlers, model: createModelDouble(opts.model ?? {}), certify: true, start: opts.start,
+    adapters: [dbl.adapter, ...(opts.site ? [recordedSite] : []), ...(opts.adapters ?? [])], handlers: coreHandlers, model: createModelDouble(opts.model ?? {}), certify: true, start: opts.start,
     // Short links are served from a test host (a configured OV_SHORT_LINK_BASE in production).
     links: { base: SHORT_LINK_BASE },
     // `media: true`: rendered images go to an in-memory media store (no video tooling), as a configured store would.
     // `media: "video"`: the same store with the container's ffmpeg, so clips and vertical video are really rendered.
     ...(opts.media ? { media: { store: mediaStore, ffmpeg: opts.media === "video" ? ffmpegFromEnv() : null } } : {}),
-    ...(opts.site ? { fetch: siteNetwork, credential: async (id: string) => siteKeys.get(id) ?? "test-token" } : {}),
+    ...(opts.site ? { fetch: siteNetwork, credential: async (id: string) => siteKeys.get(id) ?? "test-token" } : opts.fetch ? { fetch: opts.fetch } : {}),
   });
   clock = h.clock.now;
   if (opts.site) {
