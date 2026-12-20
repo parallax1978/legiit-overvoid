@@ -521,7 +521,34 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
   - `tests/scenarios/s9-accounts-measurement-approvals.test.ts`: phase 6, where the held writes stay at 5.
 
 **3. Visits are counted from evidence of each interval (OD-03, OD-05, OD-06, OD-08, OD-22, OD-24).**
-<!-- item 3 -->
+- **Before.** At 3b47db4 a source counted as covering a site from its first to its last visit. A tag visit on days 1 and 3 therefore made the tag authoritative for day 2, and GA4's 100 sessions that day were set aside even though the tag had failed all day. Two visits were counted instead of 102.
+- **Evidence of coverage, per interval** (`ov.visit_coverage`, migration 0043):
+  - the tag records a UTC day as covered when it received at least one human event from the site that day, including a page view by someone already browsing, not only a new visit;
+  - GA4 and Clicky record the interval each read states it covered (`ReadResult.covered`), in the property's own calendar;
+  - a confirmed outage (`recordVisitOutage`) records the source, the interval, the reason and who confirmed it.
+  Health and outages are never inferred from visit counts.
+- **How a day is decided.** The precedence choice still ranks the per-visit sources before GA4's aggregates.
+  - Each day counts the first ranked source that is evidenced for the whole of it.
+  - A higher source that is not evidenced for that day, or that has a confirmed outage in it, falls back to the next evidenced source.
+  - Visits of the sources set aside are kept, so each source's own totals stay, but they are not counted.
+  - Calendars are compared by the instants they share, across daylight-saving changes.
+- **What stays unknown.** An interval no counted source covers reads unknown with its reason and is never read as zero. It is left out of learning, the report's visit counts, the cost per qualified visit, and the paid waste decision, which now waits with the reason instead of pausing on an unmeasured day. The spend-cap check still runs.
+- **What is preserved.** One real visit counts once through reprocessing, reporting, costs, attribution and learning, and replays change nothing. A link-free post is still never compared on visits it could not bring.
+- **Evidence.** `tests/db/visit-sources.test.ts` covers:
+  - the owner's case, which counts 102 with GA4 reporting days in UTC and in New York;
+  - a healthy zero-visit tag day, which is a real zero;
+  - an uncovered interval, which reads unknown;
+  - a partial confirmed outage;
+  - late data and a late confirmation, which reopen the decision;
+  - two sites;
+  - the paid waste decision, which waits on an unmeasured day and still decides when GA4 covers it.
+  The unit cases are in `tests/unit/measurement/visit-sources.test.ts`. The existing paid waste tests (`tests/db/paid.test.ts`, `tests/families/13-paid.test.ts`) now record the tag's coverage before their results arrive; no assertion changed.
+- **Limits.**
+  - Tag evidence is per UTC day, so an unconfirmed failure later in a day the tag already reported is not detected. Such partial outages are recognised only when confirmed through `recordVisitOutage`, which has no dashboard form yet.
+  - A GA4 read is taken as evidence that the property collected the interval the read states.
+  - Once an unmeasured interval falls inside a paid campaign's run, its waste decision waits for the rest of the run unless late evidence covers the gap, because the platform's click total cannot be split by interval.
+
+**Also fixed: concurrent writes of one operating choice (OD-20).** Two jobs writing the same choice at once (calibration beside learning, or two accounts that share a scope) both computed the same next version, and the second failed on the unique key until its retry. Writers of one key and scope now take turns (`pg_advisory_xact_lock` in `writeChoiceVersion`). `tests/db/choice-versions.test.ts` failed with the duplicate key before the change and passes now.
 
 **4. Setup from a clean installation (OD-13, OD-17, OD-20, OD-24, OD-28; brief section 1).**
 - **Two settings had no owner path.** At 3b47db4 the outreach sender identity (`outreach.sender`) and the answer-panel model per answer surface (`ai.panel.models`) could only be written straight into the database. The message for a missing sender pointed to a dashboard setting that did not exist.

@@ -33,6 +33,10 @@ export function numOrNull(reader: ChoiceReader, key: ChoiceKey, scopes: string[]
  */
 export async function writeChoiceVersion(c: pg.PoolClient, ch: Omit<OperatingChoice, "version" | "createdAt"> & { now: Date }): Promise<{ written: boolean; version: number; errors: string[] }> {
   const { validateChoice } = await import("../core/operating-choices");
+  // Writers of the same (key, scope) take turns until commit. Without this, two jobs that both find no current version
+  // (or lock the same one, which the first then supersedes) both compute the same next version, and the second fails
+  // on the unique key.
+  await c.query(`select pg_advisory_xact_lock(hashtext($1))`, [`choice:${ch.key}:${ch.scope}`]);
   const cur = await c.query(`select version, value, status, trial from ov.operating_choices where key = $1 and scope = $2 and superseded_at is null for update`, [ch.key, ch.scope]);
   const prev = cur.rows[0];
   const version = (prev?.version ?? 0) + 1;

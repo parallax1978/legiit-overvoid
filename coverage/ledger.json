@@ -49,14 +49,18 @@
         "src/engine/pipeline/learn.ts",
         "src/measurement/funnel.ts",
         "src/measurement/classify.ts",
-        "src/measurement/visit-sources.ts"
+        "src/measurement/visit-sources.ts",
+        "supabase/migrations/0043_visit_coverage.sql",
+        "src/providers/ga4/adapter.ts",
+        "src/providers/clicky/adapter.ts"
       ],
       "tests": [
         "tests/scenarios/s7-learning.test.ts",
         "tests/families/22-operations-qa.test.ts",
         "tests/families/19-creators.test.ts",
         "tests/unit/learning.test.ts",
-        "tests/db/visit-sources.test.ts"
+        "tests/db/visit-sources.test.ts",
+        "tests/unit/measurement/visit-sources.test.ts"
       ],
       "status": "tested"
     },
@@ -86,7 +90,10 @@
         "src/engine/pipeline/visits.ts",
         "src/engine/pipeline/tag-visits.ts",
         "src/engine/pipeline/learn.ts",
-        "src/measurement/visit-sources.ts"
+        "src/measurement/visit-sources.ts",
+        "supabase/migrations/0043_visit_coverage.sql",
+        "src/providers/ga4/adapter.ts",
+        "src/providers/clicky/adapter.ts"
       ],
       "tests": [
         "tests/families/14-email.test.ts",
@@ -94,7 +101,8 @@
         "tests/db/visits.test.ts",
         "tests/db/measurement.test.ts",
         "tests/db/visit-sources.test.ts",
-        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
+        "tests/unit/measurement/visit-sources.test.ts"
       ],
       "status": "tested"
     },
@@ -107,7 +115,10 @@
         "src/measurement/awareness.ts",
         "src/engine/pipeline/reports.ts",
         "src/web/dashboard/read.ts",
-        "src/measurement/visit-sources.ts"
+        "src/measurement/visit-sources.ts",
+        "supabase/migrations/0043_visit_coverage.sql",
+        "src/providers/ga4/adapter.ts",
+        "src/providers/clicky/adapter.ts"
       ],
       "tests": [
         "tests/families/22-operations-qa.test.ts",
@@ -149,14 +160,17 @@
       "code": [
         "src/measurement/classify.ts",
         "src/engine/seller-status.ts",
-        "src/core/types.ts"
+        "src/core/types.ts",
+        "src/measurement/visit-sources.ts",
+        "supabase/migrations/0043_visit_coverage.sql"
       ],
       "tests": [
         "tests/families/22-operations-qa.test.ts",
         "tests/families/14-email.test.ts",
         "tests/families/10-video-podcasts.test.ts",
         "tests/db/visits.test.ts",
-        "tests/db/visit-sources.test.ts"
+        "tests/db/visit-sources.test.ts",
+        "tests/unit/measurement/visit-sources.test.ts"
       ],
       "status": "tested"
     },
@@ -414,7 +428,8 @@
         "tests/db/daily-limits.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/db/pipeline.test.ts",
-        "src/engine/pipeline/capacity-pools.test.ts"
+        "src/engine/pipeline/capacity-pools.test.ts",
+        "tests/db/choice-versions.test.ts"
       ],
       "status": "tested"
     },
@@ -442,13 +457,17 @@
       "code": [
         "src/engine/pipeline/calibrate.ts",
         "src/engine/pipeline/country-trials.ts",
-        "src/engine/pipeline/learn.ts"
+        "src/engine/pipeline/learn.ts",
+        "src/measurement/visit-sources.ts",
+        "src/engine/pipeline/visits.ts",
+        "src/engine/pipeline/tag-visits.ts"
       ],
       "tests": [
         "tests/families/21-international.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/scenarios/s7-learning.test.ts",
-        "tests/db/learning-trials.test.ts"
+        "tests/db/learning-trials.test.ts",
+        "tests/db/visit-sources.test.ts"
       ],
       "status": "tested"
     },
@@ -479,7 +498,10 @@
         "src/providers/registry.ts",
         "src/engine/reconcile.ts",
         "src/engine/pipeline/found-pages.ts",
-        "src/providers/x/adapter.ts"
+        "src/providers/x/adapter.ts",
+        "src/measurement/visit-sources.ts",
+        "src/engine/pipeline/learn.ts",
+        "src/engine/pipeline/paid.ts"
       ],
       "tests": [
         "tests/families/02-research-listening.test.ts",
@@ -491,7 +513,10 @@
         "tests/db/clean-install.test.ts",
         "tests/db/setup-settings.test.ts",
         "tests/db/engine.test.ts",
-        "tests/unit/providers/x.test.ts"
+        "tests/unit/providers/x.test.ts",
+        "tests/db/visit-sources.test.ts",
+        "tests/unit/providers/ga4.test.ts",
+        "tests/unit/providers/clicky.test.ts"
       ],
       "status": "tested"
     },
@@ -553,7 +578,8 @@
         "tests/families/13-paid.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/browser/purchases.spec.ts",
-        "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
+        "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
+        "tests/db/visit-sources.test.ts"
       ],
       "status": "tested"
     },

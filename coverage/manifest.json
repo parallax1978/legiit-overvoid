@@ -4050,6 +4050,7 @@
       "code": "src/providers/googleads",
       "tests": [
         "tests/db/paid.test.ts",
+        "tests/db/visit-sources.test.ts",
         "tests/families/13-paid.test.ts",
         "tests/families/22-operations-qa.test.ts",
         "tests/owner-decisions/seller-rule.test.ts",
@@ -4099,6 +4100,7 @@
       "code": "src/providers/googleads",
       "tests": [
         "tests/db/paid.test.ts",
+        "tests/db/visit-sources.test.ts",
         "tests/families/13-paid.test.ts",
         "tests/owner-decisions/seller-rule.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
