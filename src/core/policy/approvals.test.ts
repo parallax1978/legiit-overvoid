@@ -232,6 +232,22 @@ describe("rule C on a follow-up that quotes the approved pitch (OD-17, OD-18)", 
     expect(state(followUp("Just checking whether my note below reached you.", { pitch: "A changed pitch for Chris" }))).toBe("void");
     expect(state(act({ ...first, pitch: "A changed pitch for Chris" }))).toBe("void");
   });
+  it("a subject line that offers something new needs Chris's fresh approval; the approved subject under 'Re:' with a neutral reminder stays covered", () => {
+    const subject = "Chris Walker as a guest on The Agency Operators Podcast";
+    const titled = act({ ...first, subject });
+    const list = [decide("chris", titled, ["rule_c"])];
+    const neutral = "Just checking whether my note below reached you.";
+    const on = (a: ActionForPolicy) => evaluateRequirements(a, ["rule_c"], list, rolesOf)[0]!.state;
+    expect(on(followUp(neutral, { subject: `Re: ${subject}` }))).toBe("satisfied");
+    // The body is the unchanged quote under a neutral reminder; only the subject now offers a series.
+    expect(on(followUp(neutral, { subject: "Re: Chris for a three-episode series on your show?" }))).toBe("void");
+    expect(on(act({ ...titled, subject: "Chris could also join your panel at the spring summit" }))).toBe("void");
+    // A subject that proposes nothing is not part of what he approves.
+    const plain = act({ ...first, subject: "Quick question" });
+    const plainList = [decide("chris", plain, ["rule_c"])];
+    expect(evaluateRequirements(followUp(neutral, { subject: "Re: Following up" }), ["rule_c"], plainList, rolesOf)[0]!.state).toBe("satisfied");
+    expect(ruleCProposal(followUp(neutral, { subject: "Re: Chris for a three-episode series on your show?" }))).toBe(`Subject: Chris for a three-episode series on your show?\n\n${pitch}`);
+  });
   it("ruleCProposal names what the approval binds", () => {
     expect(ruleCProposal(followUp("Just checking whether my note below reached you."))).toBe(pitch);
     expect(ruleCProposal(followUp(series))).toBe(followUp(series).text);

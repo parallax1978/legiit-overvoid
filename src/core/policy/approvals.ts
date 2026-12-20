@@ -49,6 +49,8 @@ export interface ActionForPolicy {
   pitch?: string;
   /** The message body the provider is sent, when the action sends one (rule C reads the proposal in it). */
   body?: string;
+  /** The subject line the provider is sent with that body, when the operation sends one (rule C reads it too). */
+  subject?: string;
   /** Structured financial commitment, e.g. accepting a fee, a sponsorship, a commission. */
   financial?: { commits: boolean; amountMinor?: number; currency?: string; description?: string };
   exceptions?: ExceptionKind[];
@@ -262,8 +264,23 @@ export function proposesSomething(text: string): boolean {
  * - When new text proposes something above an unchanged quote, the whole body; when the recorded pitch is not in the
  *   body as it stands, the pitch and the body together. Either needs his fresh approval. Being recomputed on the
  *   action as it stands, it is checked at dispatch and at every retry.
+ * - A subject line that proposes something is bound as well, read without "Re:" or "Fwd:".
  */
-export function ruleCProposal(a: Pick<ActionForPolicy, "pitch" | "text" | "body">): string {
+export function ruleCProposal(a: Pick<ActionForPolicy, "pitch" | "text" | "body" | "subject">): string {
+  const bound = bodyProposal(a);
+  // The subject line is part of the message the recipient reads. One that proposes something is bound with the body,
+  // so a new offer in it needs Chris's fresh approval. A follow-up keeps the first pitch's subject ("Re: " aside), so
+  // a neutral reminder under it stays covered; a subject that proposes nothing changes nothing.
+  const subject = threadSubject(a.subject);
+  return subject && proposesSomething(subject) ? `Subject: ${subject}\n\n${bound}` : bound;
+}
+
+/** A subject without the reply and forward prefixes a mail client adds to it in a thread. */
+export function threadSubject(s: string | undefined | null): string {
+  return String(s ?? "").replace(/^\s*(?:(?:re|fwd?|aw|sv)\s*:\s*)+/i, "").trim();
+}
+
+function bodyProposal(a: Pick<ActionForPolicy, "pitch" | "text" | "body">): string {
   const text = a.body ?? a.text;
   const { pitch } = a;
   if (!pitch?.trim()) return text;

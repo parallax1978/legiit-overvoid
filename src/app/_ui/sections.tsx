@@ -176,6 +176,7 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
                   {p.action ? <input type="hidden" name="shown" value={`${p.id}:${p.action.id}`} /> : null}
                 </label>
                 <div id={`pitch-${p.id}`}>
+                  {p.preview.subject ? <p>Subject: {p.preview.subject}</p> : null}
                   <blockquote className="preview full">{p.preview.text || p.preview.title || p.summary}</blockquote>
                   <p>To: {p.preview.recipients.map(named).join(", ") || "no named recipient"}</p>
                   {p.preview.attachments.length > 0 && <p>Attachments: {p.preview.attachments.map((a) => a.name ?? a.hash.slice(0, 8)).join(", ")}</p>}
@@ -202,6 +203,7 @@ export function Decisions({ items, proposals, s, now }: { items: R<typeof read.d
               </p>
               {i.preview.before !== null && i.preview.before !== undefined ? <p className="muted">Change to published content: see the exact before and after.</p> : null}
               {/* A pitch proposing Chris is shown whole: he approves the exact pitch (rule C). */}
+              {i.preview.subject ? <p>Subject: {i.preview.subject}</p> : null}
               {i.requirements.some((r) => r.kind === "rule_c") ? (
                 <blockquote className="preview full">{i.preview.text || i.preview.title || i.summary}</blockquote>
               ) : (

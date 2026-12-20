@@ -50,7 +50,7 @@ export interface DecisionView {
   requestedAt: string;
   expiresAt: string | null;
   requestCount: number;
-  preview: { text: string; title: string | null; before: unknown; after: unknown; recipients: Array<{ id: string; name?: string; address?: string }>; attachments: Array<{ name?: string; hash: string }>; channel: string; account: string | null; site: SitePreview | null; items: Array<{ id: string; kind: string; title: string; body: string; inMessage: number }> };
+  preview: { text: string; title: string | null; subject: string | null; before: unknown; after: unknown; recipients: Array<{ id: string; name?: string; address?: string }>; attachments: Array<{ name?: string; hash: string }>; channel: string; account: string | null; site: SitePreview | null; items: Array<{ id: string; kind: string; title: string; body: string; inMessage: number }> };
   action: { id: string; channel: string; operation: string; kind: string; accountId: string | null; accountName: string | null; identity: string | null } | null;
   requirements: RequirementView[];
   /**
@@ -86,6 +86,7 @@ export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise
     preview: {
       text: String(i.preview?.text ?? ""),
       title: i.preview?.title ?? null,
+      subject: typeof i.preview?.subject === "string" && i.preview.subject ? i.preview.subject : null,
       before: i.preview?.before ?? null,
       after: i.preview?.after ?? null,
       recipients: Array.isArray(i.preview?.recipients) ? i.preview.recipients : [],

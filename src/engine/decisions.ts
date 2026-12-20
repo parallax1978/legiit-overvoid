@@ -32,7 +32,8 @@ export async function holdForReview(c: pg.PoolClient, a: ActionRow, kinds: Requi
   const av = a.asset_version_id ? await one(c, `select inputs from ov.asset_versions where id = $1`, [a.asset_version_id]) : null;
   const sent = outgoingText(a.payload);
   const items = recordedItems(av?.inputs).map((x) => ({ ...x, inMessage: occurrences(sent, x.body) }));
-  const preview = { text: a.payload?.text ?? "", title: a.payload?.title ?? null, before: a.payload?.before ?? null, after: a.payload?.after ?? null, recipients: a.recipients, attachments: a.attachments, channel: a.channel, account: a.account_id, requirements: kinds, ...(site ? { site } : {}), ...(items.length ? { items } : {}) };
+  // The reviewer reads the message as it will be sent: the body and subject line the provider is given.
+  const preview = { text: pa.body ?? a.payload?.text ?? "", title: a.payload?.title ?? null, subject: pa.subject ?? null, before: a.payload?.before ?? null, after: a.payload?.after ?? null, recipients: a.recipients, attachments: a.attachments, channel: a.channel, account: a.account_id, requirements: kinds, ...(site ? { site } : {}), ...(items.length ? { items } : {}) };
   const existing = await one(c, `select * from ov.decision_items where item_key = $1 and state = 'waiting' for update`, [key]);
   let itemId: string;
   let newRequest = false;

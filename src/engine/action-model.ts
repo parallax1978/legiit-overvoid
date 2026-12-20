@@ -58,6 +58,7 @@ export function toPolicyAction(a: ActionRow): ActionForPolicy {
     proposesChris: p.proposesChris ?? false,
     pitch: p.pitch ?? undefined,
     body: typeof p.request?.text === "string" ? p.request.text : typeof p.text === "string" ? p.text : undefined,
+    subject: typeof p.request?.subject === "string" ? p.request.subject : typeof p.subject === "string" ? p.subject : undefined,
     financial: p.financial ?? undefined,
     exceptions: p.exceptions ?? [],
   };

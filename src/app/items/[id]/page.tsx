@@ -123,6 +123,7 @@ export default async function Item({ params, searchParams }: { params: Promise<{
           ) : (
             <>
               {d.item.preview.title && <h2>{d.item.preview.title}</h2>}
+              {d.item.preview.subject && d.item.preview.subject !== d.item.preview.title ? <p>Subject: {d.item.preview.subject}</p> : null}
               <blockquote className="preview full">{d.item.preview.text}</blockquote>
             </>
           )}
