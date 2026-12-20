@@ -46,13 +46,15 @@
         "src/core/scoring.ts",
         "src/engine/pipeline/learn.ts",
         "src/measurement/funnel.ts",
-        "src/measurement/classify.ts"
+        "src/measurement/classify.ts",
+        "src/measurement/visit-sources.ts"
       ],
       "tests": [
         "tests/scenarios/s7-learning.test.ts",
         "tests/families/22-operations-qa.test.ts",
         "tests/families/19-creators.test.ts",
-        "tests/unit/learning.test.ts"
+        "tests/unit/learning.test.ts",
+        "tests/db/visit-sources.test.ts"
       ],
       "status": "tested"
     },
@@ -81,13 +83,15 @@
         "src/measurement/classify.ts",
         "src/engine/pipeline/visits.ts",
         "src/engine/pipeline/tag-visits.ts",
-        "src/engine/pipeline/learn.ts"
+        "src/engine/pipeline/learn.ts",
+        "src/measurement/visit-sources.ts"
       ],
       "tests": [
         "tests/families/14-email.test.ts",
         "tests/families/22-operations-qa.test.ts",
         "tests/db/visits.test.ts",
-        "tests/db/measurement.test.ts"
+        "tests/db/measurement.test.ts",
+        "tests/db/visit-sources.test.ts"
       ],
       "status": "tested"
     },
@@ -99,12 +103,15 @@
         "src/measurement/funnel.ts",
         "src/measurement/awareness.ts",
         "src/engine/pipeline/reports.ts",
-        "src/web/dashboard/read.ts"
+        "src/web/dashboard/read.ts",
+        "src/measurement/visit-sources.ts"
       ],
       "tests": [
         "tests/families/22-operations-qa.test.ts",
         "tests/families/21-international.test.ts",
-        "tests/db/visits.test.ts"
+        "tests/db/visits.test.ts",
+        "tests/db/visit-sources.test.ts",
+        "tests/unit/measurement/visit-sources.test.ts"
       ],
       "status": "tested"
     },
@@ -143,7 +150,8 @@
         "tests/families/22-operations-qa.test.ts",
         "tests/families/14-email.test.ts",
         "tests/families/10-video-podcasts.test.ts",
-        "tests/db/visits.test.ts"
+        "tests/db/visits.test.ts",
+        "tests/db/visit-sources.test.ts"
       ],
       "status": "tested"
     },
@@ -251,7 +259,8 @@
         "tests/owner-decisions/reviews.test.ts",
         "tests/families/15-outreach.test.ts",
         "tests/families/12-community.test.ts",
-        "tests/unit/engine/action-model.test.ts"
+        "tests/unit/engine/action-model.test.ts",
+        "tests/owner-decisions/requested-items.test.ts"
       ],
       "status": "tested"
     },
@@ -304,7 +313,10 @@
         "tests/owner-decisions/reviews.test.ts",
         "tests/owner-decisions/overlapping-approvals.test.ts",
         "tests/families/20-events.test.ts",
-        "tests/families/10-video-podcasts.test.ts"
+        "tests/families/10-video-podcasts.test.ts",
+        "tests/owner-decisions/rule-c-follow-ups.test.ts",
+        "src/core/policy/approvals.test.ts",
+        "tests/browser/decision-previews.spec.ts"
       ],
       "status": "tested"
     },
@@ -324,7 +336,10 @@
         "tests/owner-decisions/overlapping-approvals.test.ts",
         "tests/db/dashboard.test.ts",
         "tests/browser/dashboard.spec.ts",
-        "tests/scenarios/s4-recovery.test.ts"
+        "tests/scenarios/s4-recovery.test.ts",
+        "tests/db/daily-limits.test.ts",
+        "tests/db/catch-up.test.ts",
+        "tests/browser/decision-previews.spec.ts"
       ],
       "status": "tested"
     },
@@ -341,7 +356,9 @@
       "tests": [
         "tests/owner-decisions/overlapping-approvals.test.ts",
         "tests/families/15-outreach.test.ts",
-        "tests/families/17-partnerships.test.ts"
+        "tests/families/17-partnerships.test.ts",
+        "tests/owner-decisions/rule-c-follow-ups.test.ts",
+        "tests/owner-decisions/requested-items.test.ts"
       ],
       "status": "tested"
     },
@@ -356,7 +373,8 @@
         "src/engine/pipeline/scheduler-tune.ts",
         "supabase/migrations/0025_owner_operating_choices.sql",
         "src/engine/pipeline/sequences.ts",
-        "src/engine/pipeline/retention.ts"
+        "src/engine/pipeline/retention.ts",
+        "src/engine/pipeline/newsletter-spacing.ts"
       ],
       "tests": [
         "tests/families/22-operations-qa.test.ts",
@@ -364,7 +382,11 @@
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/scenarios/s7-learning.test.ts",
         "tests/families/15-outreach.test.ts",
-        "tests/db/retention.test.ts"
+        "tests/db/retention.test.ts",
+        "tests/db/learning-trials.test.ts",
+        "tests/db/catch-up.test.ts",
+        "tests/db/repeat-topic.test.ts",
+        "tests/db/daily-limits.test.ts"
       ],
       "status": "tested"
     },
@@ -397,7 +419,8 @@
       "tests": [
         "tests/families/21-international.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
-        "tests/scenarios/s7-learning.test.ts"
+        "tests/scenarios/s7-learning.test.ts",
+        "tests/db/learning-trials.test.ts"
       ],
       "status": "tested"
     },
@@ -408,11 +431,13 @@
       "code": [
         "src/core/types.ts",
         "supabase/migrations/0033_production_evidence.sql",
-        "src/engine/pipeline/learn.ts"
+        "src/engine/pipeline/learn.ts",
+        "src/engine/operating-proof.ts"
       ],
       "tests": [
         "tests/db/production-evidence.test.ts",
-        "tests/scenarios/s6-boundaries.test.ts"
+        "tests/scenarios/s6-boundaries.test.ts",
+        "tests/db/operating-stages.test.ts"
       ],
       "status": "tested"
     },
@@ -424,14 +449,16 @@
         "src/engine/pipeline/discover.ts",
         "src/engine/pipeline/sources-sync.ts",
         "src/providers/registry.ts",
-        "src/engine/reconcile.ts"
+        "src/engine/reconcile.ts",
+        "src/engine/pipeline/found-pages.ts"
       ],
       "tests": [
         "tests/families/02-research-listening.test.ts",
         "tests/unit/providers/registry.test.ts",
         "tests/unit/providers/contract.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
-        "tests/families/22-operations-qa.test.ts"
+        "tests/families/22-operations-qa.test.ts",
+        "tests/db/found-pages.test.ts"
       ],
       "status": "tested"
     },
@@ -491,7 +518,8 @@
       "tests": [
         "tests/db/paid.test.ts",
         "tests/families/13-paid.test.ts",
-        "tests/scenarios/s6-boundaries.test.ts"
+        "tests/scenarios/s6-boundaries.test.ts",
+        "tests/browser/purchases.spec.ts"
       ],
       "status": "tested"
     },
@@ -502,10 +530,13 @@
       "code": [
         "src/deploy/deploy.ts",
         "src/engine/grants.ts",
-        "scripts/deploy.ts"
+        "scripts/deploy.ts",
+        "src/engine/operating-proof.ts"
       ],
       "tests": [
-        "tests/scenarios/s8-commissioning.test.ts"
+        "tests/scenarios/s8-commissioning.test.ts",
+        "tests/db/bootstrap-target.test.ts",
+        "tests/db/operating-stages.test.ts"
       ],
       "status": "tested",
       "pending": "Live: deployment to Chris's authorized target waits for that authorization and its credentials."
@@ -738,14 +769,17 @@
         "src/core/measurement.ts",
         "src/core/learning.ts",
         "src/engine/pipeline/learn.ts",
-        "packages/tracking-tag"
+        "packages/tracking-tag",
+        "src/measurement/visit-sources.ts"
       ],
       "tests": [
         "src/core/core.test.ts",
         "tests/unit/measurement/measurement.test.ts",
         "tests/scenarios/s7-learning.test.ts",
         "tests/db/measurement.test.ts",
-        "tests/families/22-operations-qa.test.ts"
+        "tests/families/22-operations-qa.test.ts",
+        "tests/db/visit-sources.test.ts",
+        "tests/db/learning-trials.test.ts"
       ],
       "status": "tested"
     },
