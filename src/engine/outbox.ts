@@ -60,19 +60,22 @@ export async function createAction(c: pg.PoolClient, n: NewAction): Promise<{ id
 }
 
 /**
- * Turning a review back on covers every affected unsent action at once, including scheduled actions and retries:
- * they are moved to pending review immediately (dispatch would also hold them, since it reads the current state).
+ * Turning a review back on covers every affected unsent action at once, including scheduled actions and retries
+ * (OD-16): each is moved to "Decisions waiting" now (dispatch would also hold it, since it reads the current state).
+ * An action already waiting for another decision gains the requirement in the same entry, with no second request.
+ * Work the control does not cover is untouched, and nothing already failed or retired is revived.
  */
-export async function applyControlTurnedOn(c: pg.PoolClient, control: "review_a" | "review_b", now: Date): Promise<number> {
-  const rows = await all<ActionRow>(c, `select * from ov.actions where state in ('eligible', 'scheduled', 'deferred', 'failed')`);
+export async function applyControlTurnedOn(c: pg.PoolClient, control: "review_a" | "review_b", now: Date, expiryHours: (channel: string) => number | null): Promise<number> {
+  const rows = await all<ActionRow>(c, `select * from ov.actions where state in ('eligible', 'scheduled', 'deferred', 'pending_review') order by created_at for update skip locked`);
   const { holdForReview } = await import("./decisions");
   let n = 0;
   for (const a of rows) {
     const req = collectRequirements(toPolicyAction(a), { openConversationHandles: new Set(), heldReplyDraftIds: new Set() }, { review_a: control === "review_a", review_b: control === "review_b" }).requirements.filter((k) => k === control);
     if (!req.length) continue;
-    await holdForReview(c, a, req, now, null);
+    if (a.state === "pending_review" && (await one(c, `select 1 from ov.action_requirements where action_id = $1 and kind = $2`, [a.id, control]))) continue;
+    const hours = expiryHours(a.channel);
+    await holdForReview(c, a, req, now, hours === null ? null : new Date(now.getTime() + hours * 3600_000));
     n++;
   }
-  void now;
   return n;
 }

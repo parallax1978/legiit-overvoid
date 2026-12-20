@@ -27,7 +27,7 @@ export default defineConfig({
         resolve: { alias },
         test: {
           name: "db",
-          include: ["tests/db/**/*.test.ts", "tests/families/**/*.test.ts", "src/families/**/*.db.test.ts"],
+          include: ["tests/db/**/*.test.ts", "tests/families/**/*.test.ts", "tests/owner-decisions/**/*.test.ts", "src/families/**/*.db.test.ts"],
           environment: "node",
           testTimeout: 600_000,
           hookTimeout: 120_000,

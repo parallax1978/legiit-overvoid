@@ -65,8 +65,11 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" = "pulse"): Pro
     const batch = num(choices, "scheduler.claim_batch_size", [], now, env);
     const lease = num(choices, "jobs.lease_seconds", [], now, env);
     const monitorStaleAfter = numOrNull(choices, "monitor.incident_after_seconds", [], now, env);
+    // A monitor that has never run is measured from installation, as the monitor measures a pulse that never ran
+    // (migration 0010): the first pulse after a deploy raises nothing, a timer that never starts is still caught.
     const mon = await one(c, `select at from ov.heartbeats where name = 'monitor'`);
-    if (monitorStaleAfter !== null && (!mon || now.getTime() - new Date(mon.at).getTime() > monitorStaleAfter * 1000)) {
+    const since = mon?.at ?? (await one(c, `select created_at from ov.env_identity where id = 1`))?.created_at ?? now;
+    if (monitorStaleAfter !== null && now.getTime() - new Date(since).getTime() > monitorStaleAfter * 1000) {
       // The scheduler alerts directly when the monitor's heartbeat is missing.
       res.monitorStale = true;
       await c.query(`select ov.open_incident('monitor_missing', 'global', $1, $2)`, [{ lastMonitor: mon?.at ?? null }, now]);

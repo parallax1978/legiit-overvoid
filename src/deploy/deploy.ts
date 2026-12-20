@@ -1,0 +1,324 @@
+/**
+ * `pnpm overvoid:deploy --env staging|production` (plan section 14): preflight against the authorized target → migrations
+ * → installation → the pulse interval and its registration → secrets into the database vault and the host's settings →
+ * the app deployed with its pulse → the database monitor's timer → activation proof → report.
+ *
+ * Every step is idempotent, so an interrupted run is finished by running the command again, and a second run over a
+ * finished one changes nothing. Preflight refuses, before any change, a host project or database that is not the one
+ * Chris authorized for the environment, a database that holds another product's tables or functions, and a project
+ * that carries a domain outside the record. Deployment starts no marketing: no grant is recorded here.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import pg from "pg";
+import { bootstrap } from "../db/bootstrap";
+import { migrate } from "../db/migrate";
+import { loadChoices, writeChoiceVersion } from "../engine/choices";
+import { evidenceClassOfEnv } from "../core/types";
+import { parseCandidates } from "../gate/candidates";
+import { redact } from "../core/redact";
+import { hostIssues } from "../providers/registry";
+import type { OperatingChoice } from "../core/operating-choices";
+import { DeployRefused, type AuthorizedTarget, type DeployEnv, type DeployReport, type HostPort, type StepResult } from "./types";
+
+/** Schemas that belong to Postgres or the database platform (Supabase's managed schemas) or to Overvoid itself. */
+const PLATFORM_SCHEMAS = new Set(["information_schema", "auth", "storage", "realtime", "_realtime", "_analytics", "extensions", "graphql", "graphql_public", "vault", "pgbouncer", "pgsodium", "pgsodium_masks", "supabase_functions", "supabase_migrations", "net", "cron"]);
+const OURS = new Set(["ov", "ov_contacts"]);
+export const PULSE_PATH = "/api/tick";
+const VAULT = { recovery: "overvoid_recovery_token", cron: "overvoid_cron_secret", alert: "overvoid_alert_url" } as const;
+/** Settings the deploy sets on the host itself; a value for one of these in the forwarded settings is refused. */
+const OWN_KEYS = new Set(["OV_DATABASE_URL", "OV_ENV", "OV_PROJECT_REF", "CRON_SECRET", "OV_RECOVERY_TOKEN", "OV_PULSE_SECONDS", "OV_ALERT_URL"]);
+const SENSITIVE = new Set(["OV_DATABASE_URL", "CRON_SECRET", "OV_RECOVERY_TOKEN", "OV_ALERT_URL"]);
+
+export interface DeployInput {
+  env: DeployEnv;
+  authorized: AuthorizedTarget | null;
+  /** Direct database connection for migrations and installation (Supabase recommends it for migrations). */
+  adminDatabaseUrl: string;
+  /** The connection the app uses (for serverless functions, the transaction pooler). */
+  runtimeDatabaseUrl: string;
+  /** Other runtime settings forwarded to the host as they are (provider keys, OAuth clients, OV_* options). */
+  runtimeEnv: Record<string, string>;
+  /** Supplied tokens; when absent they are taken from the database vault, or generated once and kept there. */
+  cronSecret: string | null;
+  recoveryToken: string | null;
+  alertUrl: string | null;
+  modelCandidates: string | null;
+  /** The source revision being deployed; part of what makes a second run a no-op. */
+  revision: string;
+}
+
+export interface DeployDeps {
+  host: HostPort;
+  now(): Date;
+  fetch: typeof fetch;
+  log(line: string): void;
+}
+
+/** A cron expression for a registered period, exactly (Vercel accepts five-field expressions in UTC, no seconds). */
+export function cronFor(seconds: number): string {
+  if (seconds === 60) return "* * * * *";
+  if (seconds % 60 === 0 && seconds < 3600 && 3600 % seconds === 0) return `*/${seconds / 60} * * * *`;
+  if (seconds === 3600) return "0 * * * *";
+  if (seconds % 3600 === 0 && seconds < 86_400 && 86_400 % seconds === 0) return `0 */${seconds / 3600} * * *`;
+  if (seconds === 86_400) return "0 0 * * *";
+  throw new DeployRefused(`a pulse period of ${seconds} s has no exact cron expression`);
+}
+
+export function parseAuthorizedTarget(raw: string | undefined | null): AuthorizedTarget | null {
+  if (!raw?.trim()) return null;
+  const v = JSON.parse(raw);
+  const str = (x: unknown, name: string) => {
+    if (typeof x !== "string" || !x.trim()) throw new DeployRefused(`OV_AUTHORIZED_TARGET: ${name} is missing`);
+    return x.trim();
+  };
+  if (v.env !== "staging" && v.env !== "production") throw new DeployRefused("OV_AUTHORIZED_TARGET: env must be staging or production");
+  if (v.host !== "vercel") throw new DeployRefused("OV_AUTHORIZED_TARGET: host must be vercel (the only host adapter so far)");
+  const appUrl = new URL(str(v.appUrl, "appUrl"));
+  if (appUrl.protocol !== "https:") throw new DeployRefused("OV_AUTHORIZED_TARGET: appUrl must be https");
+  return {
+    env: v.env, host: v.host, plan: str(v.plan, "plan"), databaseRef: str(v.databaseRef, "databaseRef"), appUrl: appUrl.origin,
+    project: { id: str(v.project?.id, "project.id"), name: str(v.project?.name, "project.name"), accountId: str(v.project?.accountId, "project.accountId") },
+    domains: Array.isArray(v.domains) ? v.domains.map((d: unknown) => str(d, "domains[]").toLowerCase()) : [],
+  };
+}
+
+async function withClient<T>(url: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  try {
+    return await fn(c);
+  } finally {
+    await c.end();
+  }
+}
+
+async function tx<T>(c: pg.Client, fn: () => Promise<T>): Promise<T> {
+  await c.query("begin");
+  try {
+    const r = await fn();
+    await c.query("commit");
+    return r;
+  } catch (e) {
+    await c.query("rollback").catch(() => undefined);
+    throw e;
+  }
+}
+
+/** Tables, views and functions outside Postgres, the platform and Overvoid (extension members excluded). */
+export async function foreignObjects(c: pg.Client): Promise<string[]> {
+  const rels = await c.query(
+    `select n.nspname || '.' || r.relname as name from pg_class r join pg_namespace n on n.oid = r.relnamespace
+      where r.relkind in ('r', 'p', 'v', 'm', 'f') and n.nspname not like 'pg\\_%'
+        and not exists (select 1 from pg_depend d where d.objid = r.oid and d.deptype = 'e')
+      order by 1`,
+  );
+  const fns = await c.query(
+    `select n.nspname || '.' || p.proname || '()' as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname not like 'pg\\_%' and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
+      order by 1`,
+  );
+  return [...rels.rows, ...fns.rows]
+    .map((r) => r.name as string)
+    .filter((n) => {
+      const schema = n.split(".")[0]!;
+      return !PLATFORM_SCHEMAS.has(schema) && !OURS.has(schema) && n !== "public.overvoid_migrations";
+    });
+}
+
+async function hasVault(c: pg.Client): Promise<boolean> {
+  return !!(await c.query(`select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'vault' and p.proname = 'create_secret'`)).rowCount;
+}
+
+async function vaultGet(c: pg.Client, name: string): Promise<{ id: string; value: string } | null> {
+  const r = (await c.query(`select id, decrypted_secret from vault.decrypted_secrets where name = $1`, [name])).rows[0];
+  return r ? { id: String(r.id), value: String(r.decrypted_secret) } : null;
+}
+
+/** Create or update a named vault secret; returns whether anything changed. */
+async function vaultPut(c: pg.Client, name: string, value: string, description: string): Promise<boolean> {
+  const cur = await vaultGet(c, name);
+  if (cur?.value === value) return false;
+  if (cur) await c.query(`select vault.update_secret($1::uuid, $2, $3, $4)`, [cur.id, value, name, description]);
+  else await c.query(`select vault.create_secret($1, $2, $3)`, [value, name, description]);
+  return true;
+}
+
+async function setting(c: pg.Client, key: string): Promise<unknown> {
+  return (await c.query(`select value from ov.settings where key = $1`, [key])).rows[0]?.value ?? null;
+}
+
+async function putSetting(c: pg.Client, key: string, value: unknown): Promise<boolean> {
+  if (JSON.stringify(await setting(c, key)) === JSON.stringify(value)) return false;
+  await c.query(`insert into ov.settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value`, [key, JSON.stringify(value)]);
+  return true;
+}
+
+const fingerprintOf = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+
+export async function deploy(input: DeployInput, deps: DeployDeps): Promise<DeployReport> {
+  const steps: StepResult[] = [];
+  const pending: string[] = [];
+  const step = (s: StepResult) => {
+    steps.push(s);
+    deps.log(`${s.step.padEnd(12)} ${s.outcome}: ${s.detail}`);
+  };
+  const report = (ok: boolean, appUrl: string | null): DeployReport => ({ env: input.env, ok, steps, pending, appUrl });
+  try {
+    // ---- Preflight: nothing changes before every check passes.
+    const t = input.authorized;
+    if (!t) throw new DeployRefused(`no authorized target for ${input.env}: Chris names the isolated host project and database in OV_AUTHORIZED_TARGET`);
+    if (t.env !== input.env) throw new DeployRefused(`the authorized target is for ${t.env}, not ${input.env}`);
+    if (t.host !== deps.host.kind) throw new DeployRefused(`the authorized target is on ${t.host}, not ${deps.host.kind}`);
+    const proj = await deps.host.project();
+    if (proj.id !== t.project.id || proj.name !== t.project.name || proj.accountId !== t.project.accountId) {
+      throw new DeployRefused(`the host credentials reach project ${proj.name} (${proj.id}, account ${proj.accountId}), not the authorized ${t.project.name} (${t.project.id}, account ${t.project.accountId})`);
+    }
+    const allowed = new Set([...t.domains, new URL(t.appUrl).hostname]);
+    const strange = proj.domains.map((d) => d.toLowerCase()).filter((d) => !allowed.has(d));
+    if (strange.length) throw new DeployRefused(`the host project carries domains outside the authorized record: ${strange.join(", ")}`);
+    const facts = deps.host.facts(t.plan);
+    const ownKeys = Object.keys(input.runtimeEnv).filter((k) => OWN_KEYS.has(k));
+    if (ownKeys.length) throw new DeployRefused(`these settings are set by the deploy itself and may not be forwarded: ${ownKeys.join(", ")}`);
+    const db = await withClient(input.adminDatabaseUrl, async (c) => {
+      const installed = !!(await c.query(`select 1 from pg_class r join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'ov' and r.relname = 'env_identity'`)).rowCount;
+      if (installed) {
+        const row = (await c.query(`select name, project_ref from ov.env_identity where id = 1`)).rows[0];
+        if (row && (row.name !== input.env || row.project_ref !== t.databaseRef)) throw new DeployRefused(`the database belongs to ${row.name}/${row.project_ref}, not ${input.env}/${t.databaseRef}`);
+      }
+      const foreign = await foreignObjects(c);
+      if (foreign.length) throw new DeployRefused(`the database holds objects that are not Overvoid's (${foreign.slice(0, 5).join(", ")}${foreign.length > 5 ? `, and ${foreign.length - 5} more` : ""}): it is not an isolated target`);
+      return { installed, vault: await hasVault(c) };
+    });
+    step({ step: "preflight", outcome: "done", detail: `${t.project.name} (${t.project.id}) on ${t.host} ${t.plan}, database ${t.databaseRef}${db.installed ? " (installed before)" : " (empty)"}` });
+    // Provider hosts the app cannot reach yet: only their operations wait (each reports needs_connection with this fix).
+    const hosts = hostIssues(input.runtimeEnv, input.env === "production" ? "real" : "emulator");
+    if (hosts.length) pending.push(`provider hosts not set for this environment (${hosts.length}): ${hosts.map((h) => h.hostKey).join(", ")}. ${input.env === "production" ? "Each has no documented default; set OV_HOST_<KEY> when its interface exists." : "Outside production every provider host must be an emulator named in OV_HOST_<KEY>; real provider and Legiit hosts are refused."}`);
+
+    // ---- Migrations.
+    const applied = await migrate(input.adminDatabaseUrl);
+    step({ step: "migrations", outcome: applied.length ? "done" : "unchanged", detail: applied.length ? `applied ${applied.length}: ${applied[0]} … ${applied.at(-1)}` : "nothing to apply" });
+
+    return await withClient(input.adminDatabaseUrl, async (c) => {
+      const now = deps.now();
+      // ---- Installation: environment identity, operating choices with their basis, schedules. Starts no marketing.
+      const count = async () => (await c.query(`select (select count(*) from ov.operating_choices) + (select count(*) from ov.schedules) + (select count(*) from ov.products) + (select count(*) from ov.role_versions) as n`)).rows[0].n;
+      const before = await count();
+      await tx(c, async () => {
+        await bootstrap(c, { env: input.env, projectRef: t.databaseRef, host: facts, now });
+        // A plan or host change moves the host's minimum: recorded as a new version from the host's documentation.
+        const reader = await loadChoices(c as unknown as pg.PoolClient);
+        const rec = reader.get<number>("scheduler.host_min_interval_seconds", "global");
+        if (rec && Number(rec.value) !== facts.minPulseSeconds) {
+          const w = await writeChoiceVersion(c as unknown as pg.PoolClient, {
+            ...(rec as OperatingChoice), value: facts.minPulseSeconds, basis: { providerRequirements: [facts.source], research: [], firstParty: [] },
+            rationale: `Host ${facts.name}: the pulse can never be shorter than this.`, applicability: `host ${facts.name}`, evidenceClass: evidenceClassOfEnv(input.env), createdBy: "deploy", now,
+          });
+          if (w.errors.length) throw new DeployRefused(`the host minimum could not be recorded: ${w.errors.join("; ")}`);
+        }
+      });
+      const after = await count();
+      step({ step: "install", outcome: after === before ? "unchanged" : "done", detail: `${input.env} for database ${t.databaseRef}; ${after - before} records added` });
+
+      // ---- Pulse: the interval must have a recorded basis; the host scheduler runs at the host's minimum (D-024).
+      const reader = await loadChoices(c as unknown as pg.PoolClient);
+      const interval = reader.get<number>("scheduler.pulse_interval_seconds", "global");
+      const hostMin = reader.get<number>("scheduler.host_min_interval_seconds", "global");
+      if (!interval || !hostMin || !interval.basis || !interval.rationale) throw new DeployRefused("the pulse interval has no operating-choice record with its basis; nothing was registered");
+      const registered = Number(hostMin.value);
+      if (Number(interval.value) < registered) throw new DeployRefused(`the recorded pulse interval (${interval.value} s) is shorter than the host's minimum (${registered} s)`);
+      const pulseCron = cronFor(registered);
+      const regChanged = await putSetting(c, "scheduler.registered_pulse_seconds", registered);
+      step({ step: "pulse", outcome: regChanged ? "done" : "unchanged", detail: `host scheduler every ${registered} s (${pulseCron}); recorded interval ${interval.value} s (version ${interval.version}, ${interval.status})` });
+
+      // ---- Secrets: the database vault keeps what the monitor needs; the host keeps what the app needs.
+      let cronSecret = input.cronSecret;
+      let recoveryToken = input.recoveryToken;
+      let secretsChanged = false;
+      if (db.vault) {
+        cronSecret ??= (await vaultGet(c, VAULT.cron))?.value ?? randomBytes(32).toString("hex");
+        recoveryToken ??= (await vaultGet(c, VAULT.recovery))?.value ?? randomBytes(32).toString("hex");
+        secretsChanged = (await vaultPut(c, VAULT.cron, cronSecret, "Overvoid: the host scheduler's bearer token for the pulse")) || secretsChanged;
+        secretsChanged = (await vaultPut(c, VAULT.recovery, recoveryToken, "Overvoid: the database monitor's bearer token for the recovery route")) || secretsChanged;
+        if (input.alertUrl) {
+          secretsChanged = (await vaultPut(c, VAULT.alert, input.alertUrl, "Overvoid: the alert destination Chris chose")) || secretsChanged;
+          const r = await c.query(`insert into ov.alert_destinations (id, kind, secret_ref) values ('owner', 'webhook', $1) on conflict (id) do update set secret_ref = excluded.secret_ref where ov.alert_destinations.secret_ref is distinct from excluded.secret_ref`, [VAULT.alert]);
+          secretsChanged = !!r.rowCount || secretsChanged;
+        }
+      } else {
+        if (!cronSecret || !recoveryToken) throw new DeployRefused("this database has no vault: supply CRON_SECRET and OV_RECOVERY_TOKEN to the deploy");
+        pending.push("the database has no vault, so the independent monitor cannot call the recovery route or post alerts from the database; the host scheduler's own alert path still works");
+      }
+      if (cronSecret.length < 32 || recoveryToken.length < 32) throw new DeployRefused("CRON_SECRET and OV_RECOVERY_TOKEN must be at least 32 characters");
+      if (!input.alertUrl) pending.push("no alert destination (OV_ALERT_URL): an outage would raise no alert until one is set");
+      secretsChanged = (await putSetting(c, "recovery_url", `${t.appUrl}/api/recover`)) || secretsChanged;
+      if (input.modelCandidates?.trim()) {
+        const value = parseCandidates(input.modelCandidates);
+        await tx(c, async () => {
+          await c.query("set local role ov_gate");
+          secretsChanged = (await putSetting(c, "model.candidates", value)) || secretsChanged;
+        });
+      } else if ((await setting(c, "model.candidates")) === null) {
+        pending.push("no model candidates (OV_MODEL_CANDIDATES): the private model gate cannot certify a model, so capabilities that need one stay out of live use");
+      }
+      step({ step: "secrets", outcome: secretsChanged ? "done" : "unchanged", detail: `${db.vault ? "vault holds the pulse and recovery tokens" : "tokens supplied to the deploy"}${input.alertUrl ? " and the alert destination" : ""}; recovery route ${t.appUrl}/api/recover` });
+
+      // ---- Host settings and the app, with the pulse. Skipped when this exact revision and settings are already live.
+      const hostEnv: Record<string, string> = {
+        ...input.runtimeEnv, OV_DATABASE_URL: input.runtimeDatabaseUrl, OV_ENV: input.env, OV_PROJECT_REF: t.databaseRef,
+        CRON_SECRET: cronSecret, OV_RECOVERY_TOKEN: recoveryToken, OV_PULSE_SECONDS: String(registered), ...(input.alertUrl ? { OV_ALERT_URL: input.alertUrl } : {}),
+      };
+      const fingerprint = fingerprintOf([input.revision, Object.entries(hostEnv).sort(([a], [b]) => a.localeCompare(b)), pulseCron, t.project.id]);
+      const last = (await setting(c, `deploy.last.${input.env}`)) as { fingerprint?: string; reference?: string } | null;
+      let reference = last?.reference ?? null;
+      if (last?.fingerprint === fingerprint) {
+        step({ step: "app", outcome: "unchanged", detail: `revision ${input.revision} with these settings is already deployed (${reference})` });
+      } else {
+        await deps.host.setEnv(hostEnv, SENSITIVE);
+        reference = (await deps.host.deploy({ pulseCron, pulsePath: PULSE_PATH })).reference;
+        // Recorded as soon as the host accepted it, so a run interrupted after this point does not deploy again.
+        await putSetting(c, `deploy.last.${input.env}`, { fingerprint, reference, revision: input.revision, at: deps.now().toISOString() });
+        step({ step: "app", outcome: "done", detail: `revision ${input.revision} deployed (${reference}); ${Object.keys(hostEnv).length} settings on the host (names only: ${Object.keys(hostEnv).sort().join(", ")})` });
+      }
+
+      // ---- The independent monitor's timer (Supabase pg_cron); absent elsewhere.
+      const timer = !!(await c.query(`select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'ov' and p.proname = 'install_monitor_timer'`)).rowCount;
+      if (timer) {
+        const want = reader.get<string>("monitor.timer_cron", "global")?.value;
+        const has = (await c.query(`select schedule from cron.job where jobname = 'overvoid-monitor'`)).rows[0]?.schedule ?? null;
+        if (has === want) step({ step: "monitor", outcome: "unchanged", detail: `database timer ${has}` });
+        else step({ step: "monitor", outcome: "done", detail: `database timer ${(await c.query(`select ov.install_monitor_timer() as s`)).rows[0].s}` });
+      } else {
+        pending.push("no database timer (pg_cron and pg_net are absent): the independent monitor does not run on this database");
+        step({ step: "monitor", outcome: "pending", detail: "no database timer on this database" });
+      }
+
+      // ---- Activation proof: the pulse refuses a caller without its token, runs with it, and the monitor checks in.
+      const started = deps.now();
+      const anon = await deps.fetch(`${t.appUrl}${PULSE_PATH}`, { redirect: "manual" });
+      await anon.body?.cancel().catch(() => undefined);
+      if (anon.status !== 401) throw new Error(`the pulse answered ${anon.status} to a caller without its token; expected 401`);
+      const res = await deps.fetch(`${t.appUrl}${PULSE_PATH}`, { headers: { authorization: `Bearer ${cronSecret}` }, redirect: "manual" });
+      const body = res.headers.get("content-type")?.includes("json") ? await res.json().catch(() => null) : (await res.text(), null);
+      if (res.status !== 200 || !body?.ok) throw new Error(`the pulse answered ${res.status}${body?.reason ? ` (${body.reason})` : ""}`);
+      const beat = (await c.query(`select at from ov.heartbeats where name = 'tick'`)).rows[0]?.at as Date | undefined;
+      const fresh = beat && (body.skipped ? started.getTime() - beat.getTime() <= Number(interval.value) * 1000 + 60_000 : beat.getTime() >= started.getTime() - 5_000);
+      if (!fresh) throw new Error("the pulse answered but recorded no fresh heartbeat");
+      const mon = await tx(c, async () => {
+        await c.query("set local role ov_monitor");
+        return (await c.query(`select ov.monitor_check() as r`)).rows[0].r as Record<string, unknown>;
+      });
+      if (mon?.status === "unconfigured") throw new Error("the monitor has no recorded thresholds");
+      const grants = Number((await c.query(`select count(*)::int n from ov.grants where revoked_at is null`)).rows[0].n);
+      const connected = Number((await c.query(`select count(*)::int n from ov.connections where status = 'connected'`)).rows[0].n);
+      step({ step: "activation", outcome: "done", detail: `pulse ${body.skipped ? "answered (not yet due)" : "ran"} at ${beat!.toISOString()}; monitor checked in; ${connected} connections, ${grants} account grants` });
+      if (!grants) pending.push("publishing: no account is granted; nothing is published until a person grants an account on the dashboard and its operations pass their read-only checks");
+      await putSetting(c, `deploy.activated.${input.env}`, { reference, revision: input.revision, at: deps.now().toISOString() });
+      return report(true, t.appUrl);
+    });
+  } catch (e) {
+    const refused = e instanceof DeployRefused;
+    step({ step: steps.length ? "stopped" : "preflight", outcome: refused ? "refused" : "pending", detail: redact(e instanceof Error ? e.message : String(e)) });
+    if (!refused) pending.push("the deploy stopped before activation was proven; running the command again resumes it");
+    return report(false, null);
+  }
+}

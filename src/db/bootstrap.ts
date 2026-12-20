@@ -6,7 +6,7 @@ import type pg from "pg";
 import { seedChoices, type HostFacts } from "../core/choice-seed";
 import { INITIAL_PRIORITIES } from "../core/priority";
 import { INITIAL_SCORING } from "../core/scoring";
-import type { EvidenceClass } from "../core/types";
+import { evidenceClassOfEnv, type EvidenceClass } from "../core/types";
 import type { EnvironmentName } from "../core/policy/engine";
 import { seedRoles } from "../roles/harness";
 import { destinationGroup } from "../core/measurement";
@@ -15,10 +15,11 @@ export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "lea
 
 export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: EnvironmentName; projectRef: string; host: HostFacts; now: Date }): Promise<void> {
   const targetKind = input.env === "production" ? "real" : "emulator";
-  await c.query(`insert into ov.env_identity (id, name, target_kind, project_ref) values (1, $1, $2, $3) on conflict (id) do nothing`, [input.env, targetKind, input.projectRef]);
+  // Installation time on the installer's clock, the one every later pulse and monitor check is measured against.
+  await c.query(`insert into ov.env_identity (id, name, target_kind, project_ref, created_at) values (1, $1, $2, $3, $4) on conflict (id) do nothing`, [input.env, targetKind, input.projectRef, input.now]);
   const row = (await c.query(`select name, project_ref from ov.env_identity where id = 1`)).rows[0];
   if (row.name !== input.env || row.project_ref !== input.projectRef) throw new Error(`database belongs to ${row.name}/${row.project_ref}, not ${input.env}/${input.projectRef}`);
-  const evidence: EvidenceClass = input.env === "simulation" || input.env === "test" ? "simulated" : "live";
+  const evidence: EvidenceClass = evidenceClassOfEnv(input.env);
   for (const ch of seedChoices(input.host, evidence, "install", input.now)) {
     await c.query(
       `insert into ov.operating_choices (key, scope, version, value, unit, status, basis, method, change_trigger, rationale, uncertainty, applicability, trial, evidence_class, created_at, created_by)

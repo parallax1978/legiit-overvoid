@@ -116,7 +116,10 @@ export function classifyConversational(a: ActionForPolicy, ctx: PolicyContext): 
   if (a.kind === "reply" || a.kind === "requested_item" || a.conversationId) return "reply";
   const derivedFromHeld = (a.derivedFrom ?? []).some((id) => ctx.heldReplyDraftIds.has(id));
   if (derivedFromHeld) return "side_door";
-  if ((a.mentions ?? []).some((h) => ctx.openConversationHandles.has(h.toLowerCase()))) return "reply";
+  // Handles compare without case or a leading "@", however a provider reported the person.
+  const handle = (h: string) => h.trim().toLowerCase().replace(/^@/, "");
+  const open = new Set([...ctx.openConversationHandles].map(handle));
+  if ((a.mentions ?? []).some((h) => open.has(handle(h)))) return "reply";
   return "not_conversational";
 }
 

@@ -246,12 +246,20 @@ export const calibrateHandler: Handler = async (ctx) => {
 };
 
 /** Health probe (schedule): read-only per-operation checks; then calibration for every granted account. */
+const WAITING_FIX = "waiting for this operation's first read-only check, which runs at the next pulse after the grant";
+
 export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
-  const rows = await ctx.tx("ov_app", (c) => all(c, `select g.account_id, a.external_id, op from ov.grants g join ov.accounts a on a.id = g.account_id cross join lateral unnest(g.operations) op where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1)`, [now]));
+  // A probe started by a grant checks that grant's operations; the scheduled probe checks every granted operation.
+  const grantId = typeof ctx.job.payload?.grantId === "string" ? ctx.job.payload.grantId : null;
+  const rows = await ctx.tx("ov_app", (c) => all(c, `select g.account_id, a.external_id, op from ov.grants g join ov.accounts a on a.id = g.account_id cross join lateral unnest(g.operations) op where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1) and ($2::uuid is null or g.id = $2::uuid)`, [now, grantId]));
   let ok = 0;
   let degraded = 0;
+  // A granted operation is out of use until its first check passes: the grant alone starts nothing (OD-28).
+  await ctx.tx("ov_app", async (c) => {
+    for (const r of rows) await c.query(`insert into ov.capability_status (operation, account_id, status, last_check_at, fix) values ($1, $2, 'needs_connection', $3, $4) on conflict (operation, account_id) do nothing`, [r.op, r.account_id, now, WAITING_FIX]);
+  });
   for (const r of rows) {
     const reg = deps.providers.op(r.op);
     // A platform rule outranks any probe: an operation the platform does not allow to be automated stays blocked,
@@ -261,7 +269,12 @@ export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
       await ctx.tx("ov_app", (c) => c.query(`update ov.capability_status set status = $3, last_check_at = $4, fix = $5 where operation = $1 and account_id = $2 and status <> $3`, [r.op, r.account_id, restricted.status, now, restricted.fix]));
       continue;
     }
-    if (!reg?.adapter.probe) continue;
+    if (!reg) continue;
+    if (!reg.adapter.probe) {
+      // No read-only check exists for this operation: its first real call is the check (a failure marks it degraded).
+      await ctx.tx("ov_app", (c) => c.query(`update ov.capability_status set status = 'implemented_unverified', last_check_at = $3, fix = null where operation = $1 and account_id = $2 and status = 'needs_connection' and fix = $4`, [r.op, r.account_id, now, WAITING_FIX]));
+      continue;
+    }
     ctx.usage.providerCalls++;
     const p: { ok: boolean; detail: string; status?: "needs_connection" } = await reg.adapter.probe(deps.providerCtx, { operation: r.op, accountId: r.account_id, externalAccountId: r.external_id }).catch((e) => ({ ok: false, detail: (e as Error).message }));
     await ctx.tx("ov_app", async (c) => {

@@ -3715,6 +3715,7 @@
         "tests/families/19-creators.test.ts",
         "tests/families/20-events.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
+        "tests/scenarios/s8-commissioning.test.ts",
         "tests/unit/providers/gmail.test.ts"
       ]
     },
@@ -3794,6 +3795,7 @@
         "tests/families/20-events.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s7-learning.test.ts",
+        "tests/scenarios/s8-commissioning.test.ts",
         "tests/unit/providers/gmail.test.ts"
       ]
     },
@@ -6151,6 +6153,7 @@
         "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
+        "tests/scenarios/s8-commissioning.test.ts",
         "tests/unit/providers/x.test.ts"
       ]
     },
@@ -6209,6 +6212,8 @@
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s7-learning.test.ts",
+        "tests/scenarios/s8-commissioning.test.ts",
+        "tests/unit/engine/action-model.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/x.test.ts",
         "tests/unit/sim-judge.test.ts",
@@ -6298,6 +6303,7 @@
         "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
+        "tests/scenarios/s8-commissioning.test.ts",
         "tests/unit/providers/x.test.ts"
       ]
     },
@@ -6341,6 +6347,7 @@
         "tests/db/sources.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
+        "tests/scenarios/s8-commissioning.test.ts",
         "tests/unit/providers/x.test.ts"
       ]
     },
@@ -6382,6 +6389,7 @@
       "tests": [
         "tests/db/pipeline.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
+        "tests/scenarios/s8-commissioning.test.ts",
         "tests/unit/providers/x.test.ts"
       ]
     },

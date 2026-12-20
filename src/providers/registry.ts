@@ -93,23 +93,49 @@ const DEFAULTS: Record<string, string> = Object.fromEntries(
 );
 
 export class HostNotConfigured extends Error {
-  constructor(readonly hostKey: string) {
-    super(`host "${hostKey}" is not configured: set OV_HOST_${envKey(hostKey)} to ${CONFIGURED_HOSTS[hostKey] ?? "its documented base URL"}`);
+  constructor(readonly hostKey: string, reason?: string) {
+    super(reason ? `host "${hostKey}" is not configured: ${reason}` : `host "${hostKey}" is not configured: set OV_HOST_${envKey(hostKey)} to ${CONFIGURED_HOSTS[hostKey] ?? "its documented base URL"}`);
   }
 }
 
 const envKey = (hostKey: string) => hostKey.replace(/[^a-z0-9]/gi, "_").toUpperCase();
 
-/** The production base URL for a host key: an explicit OV_HOST_<KEY> setting, else the documented default. */
-export function productionBaseUrl(hostKey: string, env: Record<string, string | undefined> = process.env): string {
+/** Hosts that are production Legiit itself, never a target outside production (the brief: leave legiit.com untouched). */
+const LEGIIT_DOMAINS = ["legiit.com", "legiitleads.com"];
+const REAL_HOSTS = new Set(Object.values(DEFAULTS).map((u) => new URL(u).hostname));
+
+/** A documented production provider host, or production Legiit. */
+export function isRealHost(url: string): boolean {
+  const host = new URL(url).hostname.toLowerCase();
+  return REAL_HOSTS.has(host) || LEGIIT_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
+}
+
+export class RealHostOutsideProduction extends HostNotConfigured {
+  constructor(hostKey: string, url: string) {
+    super(hostKey, `OV_HOST_${envKey(hostKey)} names ${new URL(url).hostname}, a real provider or Legiit host: outside production every provider host is an emulator`);
+  }
+}
+
+/**
+ * The base URL for a host key. Production: an explicit OV_HOST_<KEY> setting, else the documented default. Anywhere
+ * else (`target` "emulator", from the environment identity): only an explicit setting or this deployment's own site,
+ * and never a documented provider host or production Legiit, so test content cannot reach a real target (plan
+ * section 9, item 18).
+ */
+export function productionBaseUrl(hostKey: string, env: Record<string, string | undefined> = process.env, target: "real" | "emulator" = "real"): string {
   const set = env[`OV_HOST_${envKey(hostKey)}`];
   if (set) {
     const u = new URL(set);
     if (u.protocol !== "https:") throw new Error(`OV_HOST_${envKey(hostKey)} must be an https URL`);
+    if (target === "emulator" && isRealHost(set)) throw new RealHostOutsideProduction(hostKey, set);
     return set.replace(/\/+$/, "");
   }
   const derived = DERIVED[hostKey]?.(env);
-  if (derived) return derived;
+  if (derived) {
+    if (target === "emulator" && isRealHost(derived)) throw new RealHostOutsideProduction(hostKey, derived);
+    return derived;
+  }
+  if (target === "emulator") throw new HostNotConfigured(hostKey, `outside production every provider host is an emulator: set OV_HOST_${envKey(hostKey)} to the emulator's https URL`);
   const d = DEFAULTS[hostKey];
   if (!d) throw new HostNotConfigured(hostKey);
   return d;
@@ -120,10 +146,10 @@ export function allHostKeys(adapters: ProviderAdapter[] = ADAPTERS): string[] {
   return [...new Set(adapters.flatMap((a) => a.hostKeys))].sort();
 }
 
-export function unconfiguredHosts(env: Record<string, string | undefined> = process.env, adapters: ProviderAdapter[] = ADAPTERS): Array<{ hostKey: string; fix: string }> {
+export function unconfiguredHosts(env: Record<string, string | undefined> = process.env, adapters: ProviderAdapter[] = ADAPTERS, target: "real" | "emulator" = "real"): Array<{ hostKey: string; fix: string }> {
   return allHostKeys(adapters).flatMap((k) => {
     try {
-      productionBaseUrl(k, env);
+      productionBaseUrl(k, env, target);
       return [];
     } catch (e) {
       return [{ hostKey: k, fix: (e as Error).message }];
@@ -131,8 +157,13 @@ export function unconfiguredHosts(env: Record<string, string | undefined> = proc
   });
 }
 
+/** The host keys an environment cannot use yet, for the deploy report (each operation on them reports the fix). */
+export function hostIssues(env: Record<string, string | undefined>, target: "real" | "emulator"): Array<{ hostKey: string; fix: string }> {
+  return unconfiguredHosts(env, ADAPTERS, target);
+}
+
 /** The production provider context: the network fetch (with the app's public-address fetcher), real hosts, and
  * credentials from the vault. */
-export function productionProviderContext(input: { fetch: Fetch; credential: (accountId: string) => Promise<string | null>; now: () => Date; env?: Record<string, string | undefined> }): ProviderContext {
-  return { fetch: input.fetch, baseUrl: (k) => productionBaseUrl(k, input.env), credential: input.credential, now: input.now };
+export function productionProviderContext(input: { fetch: Fetch; credential: (accountId: string) => Promise<string | null>; now: () => Date; env?: Record<string, string | undefined>; target?: "real" | "emulator" }): ProviderContext {
+  return { fetch: input.fetch, baseUrl: (k) => productionBaseUrl(k, input.env, input.target ?? "real"), credential: input.credential, now: input.now };
 }

@@ -2,7 +2,7 @@
  * Test harness: fake clock, deterministic random, in-process executor, and an installed database.
  */
 import type pg from "pg";
-import { freshDb, type TestDb } from "./db";
+import { attachDb, freshDb, type TestDb } from "./db";
 import { bootstrap } from "../../src/db/bootstrap";
 import { withClock } from "../../src/db/pool";
 import { InProcessExecutor } from "../../src/engine/executor";
@@ -50,16 +50,20 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Record<string, Handler>; fetch?: Fetch; credential?: (id: string) => Promise<string | null>; model?: ModelPort | null; strategies?: Partial<Strategies>; start?: string; env?: "test" | "simulation"; seed?: number; monitor?: boolean; certify?: boolean; host?: HostFacts; media?: Deps["media"]; links?: Deps["links"] }): Promise<Harness> {
-  const t = await freshDb();
+export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Record<string, Handler>; fetch?: Fetch; credential?: (id: string) => Promise<string | null>; model?: ModelPort | null; strategies?: Partial<Strategies>; start?: string; env?: "test" | "simulation" | "staging"; seed?: number;
+  /** A database installed elsewhere (by the deploy command): used as it is, never bootstrapped or dropped here. */
+  db?: { name: string; url: string }; monitor?: boolean; certify?: boolean; host?: HostFacts; media?: Deps["media"]; links?: Deps["links"] }): Promise<Harness> {
+  const t = opts.db ? attachDb(opts.db) : await freshDb();
   const clock = new FakeClock(Date.parse(opts.start ?? "2027-01-04T12:00:00Z"));
-  const c = await t.su.connect();
-  try {
-    await c.query("select set_config('ov.now', $1, false)", [clock.now().toISOString()]);
-    await bootstrap(c, { env: opts.env ?? "test", projectRef: t.name, host: opts.host ?? TEST_HOST, now: clock.now() });
-  } finally {
-    await c.query("select set_config('ov.now', '', false)").catch(() => undefined);
-    c.release();
+  if (!opts.db) {
+    const c = await t.su.connect();
+    try {
+      await c.query("select set_config('ov.now', $1, false)", [clock.now().toISOString()]);
+      await bootstrap(c, { env: opts.env ?? "test", projectRef: t.name, host: opts.host ?? TEST_HOST, now: clock.now() });
+    } finally {
+      await c.query("select set_config('ov.now', '', false)").catch(() => undefined);
+      c.release();
+    }
   }
   const executor = new InProcessExecutor(opts.handlers);
   const fetchImpl: Fetch = opts.fetch ?? (async () => new Response("no network in tests", { status: 599 }));

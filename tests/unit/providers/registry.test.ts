@@ -45,6 +45,23 @@ describe("provider registry (plan section 9, items 9 and 16)", () => {
     for (const k of allHostKeys()) expect(() => productionBaseUrl(k, Object.fromEntries(allHostKeys().map((h) => [`OV_HOST_${h.replace(/[^a-z0-9]/gi, "_").toUpperCase()}`, `https://${h}.example`])))).not.toThrow();
   });
 
+  it("outside production only emulator hosts named explicitly are used: no documented default, no real provider or Legiit host", () => {
+    // Nothing falls back to a documented real host: every host key waits for its emulator setting.
+    expect(unconfiguredHosts({}, ADAPTERS, "emulator").map((m) => m.hostKey).sort()).toEqual([...allHostKeys()].sort());
+    expect(() => productionBaseUrl("x", {}, "emulator")).toThrow(/outside production every provider host is an emulator: set OV_HOST_X/);
+    expect(productionBaseUrl("x", { OV_HOST_X: "https://x.emulator.example/" }, "emulator")).toBe("https://x.emulator.example");
+    // A real provider host or production Legiit is refused, however it is configured; production accepts the same.
+    expect(() => productionBaseUrl("x", { OV_HOST_X: "https://api.x.com" }, "emulator")).toThrow(/api\.x\.com, a real provider or Legiit host/);
+    expect(() => productionBaseUrl("blog", { OV_HOST_BLOG: "https://api.legiit.com/blog/v1" }, "emulator")).toThrow(/real provider or Legiit host/);
+    expect(() => productionBaseUrl("legiit", { OV_HOST_LEGIIT: "https://legiit.com" }, "emulator")).toThrow(/real provider or Legiit host/);
+    expect(productionBaseUrl("x", { OV_HOST_X: "https://api.x.com" })).toBe("https://api.x.com");
+    // The deployment's own site API follows from its public address in every environment.
+    expect(productionBaseUrl("site", { OV_PUBLIC_URL: "https://overvoid-staging.example" }, "emulator")).toBe("https://overvoid-staging.example/api/site/v1");
+    // Every key named with an emulator: nothing is missing.
+    const all = Object.fromEntries(allHostKeys().map((h) => [`OV_HOST_${h.replace(/[^a-z0-9]/gi, "_").toUpperCase()}`, `https://${h}.emulator.example`]));
+    expect(unconfiguredHosts(all, ADAPTERS, "emulator")).toEqual([]);
+  });
+
   it("starts an operation the platform does not allow, or whose rules are unverified, as blocked or awaiting review", () => {
     const restricted = ADAPTERS.flatMap((a) => a.operations).filter((o) => o.restriction.automated === "not_allowed" || o.restriction.automated === "unverified");
     expect(restricted.length).toBeGreaterThan(0);

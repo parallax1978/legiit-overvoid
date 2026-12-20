@@ -48,11 +48,18 @@ export function toPolicyAction(a: ActionRow): ActionForPolicy {
     attachments: a.attachments ?? [],
     liveTarget: a.live_target ?? undefined,
     conversationId: a.conversation_id ?? undefined,
-    mentions: p.mentions ?? [],
-    derivedFrom: p.derivedFrom ?? [],
+    // Handles named in the text count as mentions whatever the payload lists, so a post that names a person with an
+    // open conversation is classed as a reply to them (OD-14, no side door).
+    mentions: [...new Set([...(Array.isArray(p.mentions) ? p.mentions.map(String) : []), ...mentionsIn(text)])],
+    derivedFrom: Array.isArray(p.derivedFrom) ? p.derivedFrom.filter(Boolean).map(String) : [],
     proposesChris: p.proposesChris ?? false,
     pitch: p.pitch ?? undefined,
     financial: p.financial ?? undefined,
     exceptions: p.exceptions ?? [],
   };
+}
+
+/** Social handles named in a text ("@name"); an address such as editor@example.test is not a mention. */
+export function mentionsIn(text: string): string[] {
+  return [...text.matchAll(/(?<![\w.@])@([A-Za-z0-9_](?:[A-Za-z0-9_.]{0,48}[A-Za-z0-9_])?)/g)].map((m) => m[1]!.toLowerCase());
 }

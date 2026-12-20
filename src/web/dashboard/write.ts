@@ -97,13 +97,15 @@ export async function decide(db: Db, s0: WebSession | null, input: unknown, now:
  * Review A or B, each independently, by the owner only. Turning one off releases nothing already waiting; turning
  * one back on holds every affected unsent action at dispatch and at retry (the engine reads the control there).
  */
-export async function setReviewControl(db: Db, s0: WebSession | null, control: unknown, enabled: unknown) {
+export async function setReviewControl(db: Db, s0: WebSession | null, control: unknown, enabled: unknown, now: Date = new Date()) {
   const s = requireOwner(requireSession(s0));
   const ctl = parse(z.enum(["review_a", "review_b"]), control);
   const on = parse(z.boolean(), enabled);
   return webTx(db, s, async (c) => {
     const row = await one(c, `update ov.review_controls set enabled = $2 where control = $1 returning control, enabled, changed_at`, [ctl, on]);
     await audit(c, s, `review_control.${on ? "on" : "off"}`, ctl, {});
+    // Back on: every affected unsent action is held at once (the engine's review_control_on job, at the next pulse).
+    if (on) await c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'review_control_on', $2, $3) on conflict (key) do nothing`, [`review_control_on:${ctl}:${now.toISOString()}`, { control: ctl }, now]);
     return row;
   });
 }
@@ -380,6 +382,9 @@ export async function grantAccount(db: Db, s0: WebSession | null, input: unknown
     const audiences = v.audiences ?? (Array.isArray(prior?.audiences) ? prior.audiences : []);
     const g = await one(c, `insert into ov.grants (account_id, identity, operations, granted_by, expires_at, exclusions, audiences) values ($1, $2, $3, $4, $5, $6, $7) returning id`, [v.accountId, acct.identity, v.operations, s.userId, v.expiresAt ?? null, JSON.stringify(v.exclusions ?? []), JSON.stringify(audiences)]);
     if (v.audiences) await recordAudiences(c, s, v.accountId, v.audiences, now);
+    // The granted operations' read-only checks run at the next pulse, not at the next scheduled probe: eligible work
+    // starts as soon as they pass (OD-28).
+    await c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'health_probe', $2, $3) on conflict (key) do nothing`, [`health_probe:grant:${g.id}`, { grantId: g.id, accountId: v.accountId }, now]);
     await audit(c, s, "grant.set", v.accountId, { operations: v.operations, exclusions: v.exclusions ?? [], ...(v.audiences ? { audiences: v.audiences } : {}) });
     return g.id as string;
   });

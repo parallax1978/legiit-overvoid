@@ -19,3 +19,6 @@ next-env.d.ts
 .claude/worktrees/
 test-results/
 playwright-report/
+
+# written by the deploy command from the recorded pulse interval; uploaded with the build (see .vercelignore)
+/vercel.json

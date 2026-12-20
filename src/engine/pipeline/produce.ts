@@ -440,6 +440,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         classifier: { proposesChris: responderFlags.proposesChris, commitsMoney: responderFlags.acceptsFee },
         attachments: attachments.map((x) => ({ id: x.id, hash: x.hash, kind: x.kind, title: x.title })),
         conversationId: draft.conversationId ?? null,
+        // What this item was made from (assets or actions), so dispatch can refuse one made from a held reply.
+        derivedFrom: Array.isArray(wo.meta?.derivedFrom) ? wo.meta.derivedFrom.filter(Boolean).map(String) : [],
         sequenceId: seq?.id ?? wo.meta?.sequenceId ?? undefined,
         sendAt: sendAt.toISOString(),
         decisionItemKey: wo.meta?.decisionItemKey ?? undefined,

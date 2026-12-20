@@ -37,6 +37,7 @@ describe("what runs and what waits (OD-13 to OD-15)", () => {
   });
   it("a post that mentions a handle with an open conversation is a reply", () => {
     expect(collectRequirements(act({ mentions: ["@pub"] }), ctx, ON).requirements).toEqual(["review_a"]);
+    expect(collectRequirements(act({ mentions: ["PUB"] }), ctx, ON).requirements).toEqual(["review_a"]);
   });
   it("a held reply can never leave as a post or on another channel", () => {
     const r = collectRequirements(act({ derivedFrom: ["draft-held"] }), ctx, ON);

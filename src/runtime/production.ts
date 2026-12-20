@@ -89,7 +89,7 @@ export function productionDeps(ports: ProductionPorts, env: Record<string, strin
   const deps = (async () => {
     const db = withClock(createDb(cfg.databaseUrl, { max: cfg.dbPoolMax }), () => systemClock.now());
     const { targetKind } = await checkEnvironmentIdentity(db, cfg);
-    const providerCtx = productionProviderContext({ fetch: createSafeFetch(), credential: ports.credential ?? noCredentials, now: () => systemClock.now(), env });
+    const providerCtx = productionProviderContext({ fetch: createSafeFetch(), credential: ports.credential ?? noCredentials, now: () => systemClock.now(), env, target: targetKind });
     const d: Deps = {
       db, clock: systemClock, random: Math.random, env: { name: cfg.env, targetKind },
       providers: createRegistry(ADAPTERS), providerCtx, model: modelPortFor(cfg, env), executor: ports.executor,

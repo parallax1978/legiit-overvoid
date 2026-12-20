@@ -1,0 +1,23 @@
+# What `vercel deploy` leaves out of the upload. The Vercel CLI (69.6.0, read from its bundled source) skips only its own
+# defaults (.git, .next, .vercel, node_modules, .env.local, .env.*.local and a few more) and this file: it does not read
+# .gitignore. So every local-only path from .gitignore is repeated here, above all local secrets and the local database.
+# vercel.json is ignored by Git but must be uploaded: the deploy command writes the pulse into it.
+.env
+.env.*
+!.env.example
+.pg/
+.sim-out/
+.output/
+.eve/
+.swc/
+.turbo/
+.claude/worktrees/
+dist/
+coverage-report/
+test-results/
+playwright-report/
+artifacts/tmp/
+src/app/.well-known/
+*.log
+*.tsbuildinfo
+next-env.d.ts

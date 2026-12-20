@@ -49,6 +49,20 @@ export interface TestDb {
   drop(): Promise<void>;
 }
 
+/** A database created and installed elsewhere (scenario 8's deploy). Closing it closes the pools; its owner drops it. */
+export function attachDb(existing: { name: string; url: string }): TestDb {
+  const db = createDb(existing.url, { max: 8 });
+  const su = new pg.Pool({ connectionString: existing.url, max: 4 });
+  su.on("error", () => undefined);
+  return {
+    name: existing.name, url: existing.url, db, su,
+    async drop() {
+      await db.close();
+      await su.end();
+    },
+  };
+}
+
 export async function freshDb(): Promise<TestDb> {
   await ensureTemplate();
   const name = `ov_t_${randomBytes(5).toString("hex")}`;

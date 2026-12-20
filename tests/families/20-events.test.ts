@@ -190,8 +190,8 @@ describe("family 20: events", () => {
     // Asked for a date, the drafting model writes a reply that would book him (a double of a model getting it wrong).
     const w = await familyWorld({ model: { overrides: { responder: (i: any) => (/thursday/i.test(String(i.classification?.summary ?? "")) ? { text: "Great, Chris will speak at your summit on Thursday the 14th at 2pm.", attachesItem: false, proposesChris: false, acceptsFee: false } : RESPONDERS.responder!(i)) } } });
     const owner = await w.session("owner");
-    await write.setReviewControl(w.h.t.db, owner, "review_a", false);
-    await write.setReviewControl(w.h.t.db, owner, "review_b", false);
+    await write.setReviewControl(w.h.t.db, owner, "review_a", false, w.h.clock.now());
+    await write.setReviewControl(w.h.t.db, owner, "review_b", false, w.h.clock.now());
     await w.account("mail-legiit", "outreach", [SEND, INBOX]);
     await w.choice("outreach.max_new_per_day", "account:mail-legiit", 5);
     await w.choice("outreach.follow_up_max", "account:mail-legiit", 1);
@@ -292,7 +292,7 @@ describe("family 20: events", () => {
 
     // Review A back on: a reply proposing him needs a reviewer and Chris; the reviewer's approval leaves it waiting
     // for him.
-    await write.setReviewControl(w.h.t.db, owner, "review_a", true);
+    await write.setReviewControl(w.h.t.db, owner, "review_a", true, w.h.clock.now());
     w.pushInbound(INBOX, message("r-c2", C, to(C)[0]!, "One more: would Chris speak on our keynote stage as well?"));
     held = [];
     for (let i = 0; i < 8 && !held.length; i++) {

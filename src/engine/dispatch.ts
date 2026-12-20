@@ -85,7 +85,13 @@ export const dispatchHandler: Handler = async (ctx) => {
     const choices = await loadChoices(c);
     const controls = await loadControls(c);
     const { facts, gate } = await gatherFacts(c, ctx, a, choices);
-    const heldDrafts = new Set((await all(c, `select av.asset_id::text as id from ov.actions x join ov.asset_versions av on av.id = x.asset_version_id where x.state = 'pending_review'`)).map((r) => r.id));
+    // A held reply is known by its action, its asset and its asset version: whichever an item records it was made
+    // from, it cannot leave as a post or on another channel.
+    const heldDrafts = new Set(
+      (await all(c, `select unnest(array[x.id::text, av.asset_id::text, x.asset_version_id::text]) as id from ov.actions x left join ov.asset_versions av on av.id = x.asset_version_id where x.state = 'pending_review' and (x.kind in ('reply', 'requested_item') or x.conversation_id is not null)`))
+        .map((r) => r.id)
+        .filter(Boolean),
+    );
     const openHandles = new Set((await all(c, `select lower(handle) as h from ov.conversations where state = 'open' and handle is not null and channel = $1`, [a.channel])).map((r) => r.h));
     const policy = evaluatePolicy({
       action: toPolicyAction(a),
@@ -237,6 +243,8 @@ async function nextCheck(c: pg.PoolClient, now: Date, env: "production" | "other
 
 type Phase1 = { stop: string } | { action: ActionRow };
 
+const satisfiedIn = (p: PolicyResult): ReadonlySet<RequirementKind> => new Set(p.requirements.filter((r) => r.state === "satisfied").map((r) => r.kind));
+
 async function applyVerdict(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, p: PolicyResult, gate: GateResult | null, rate: { ok: true } | { ok: false; until: Date; why: string }, choices: Awaited<ReturnType<typeof loadChoices>>): Promise<Phase1> {
   const now = ctx.now;
   const env = envClass(ctx.deps);
@@ -259,12 +267,12 @@ async function applyVerdict(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, p: Poli
       await c.query(`update ov.actions set state = 'deferred', wake_at = $2, state_reason = $3 where id = $1`, [a.id, wake, reason([...p.deferrals, ...p.blocks])]);
       // Review requirements are requested even while the action is blocked for another reason.
       const open = p.requirements.filter((r) => r.state !== "satisfied").map((r) => r.kind);
-      if (open.length && p.verdict === "block") await requestReview(c, a, open, now, choices, env, wake);
+      if (open.length && p.verdict === "block") await requestReview(c, a, open, satisfiedIn(p), now, choices, env, wake);
       return { stop: p.verdict };
     }
     case "hold": {
       const open = p.requirements.filter((r) => r.state !== "satisfied").map((r) => r.kind);
-      await requestReview(c, a, [...new Set([...open, ...p.requirementKinds])], now, choices, env, null);
+      await requestReview(c, a, [...new Set([...open, ...p.requirementKinds])], satisfiedIn(p), now, choices, env, null);
       return { stop: "held" };
     }
     case "allow": {
@@ -291,7 +299,7 @@ async function applyVerdict(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, p: Poli
   }
 }
 
-async function requestReview(c: pg.PoolClient, a: ActionRow, kinds: RequirementKind[], now: Date, choices: Awaited<ReturnType<typeof loadChoices>>, env: "production" | "other", _wake: Date | null) {
+async function requestReview(c: pg.PoolClient, a: ActionRow, kinds: RequirementKind[], satisfiedNow: ReadonlySet<RequirementKind>, now: Date, choices: Awaited<ReturnType<typeof loadChoices>>, env: "production" | "other", _wake: Date | null) {
   const hours = numOrNull(choices, "review.draft_expiry_hours", [`channel:${a.channel}`], now, env);
   const expires = hours === null ? null : new Date(now.getTime() + hours * 3600_000);
   if (a.decision_item_id) {
@@ -303,6 +311,11 @@ async function requestReview(c: pg.PoolClient, a: ActionRow, kinds: RequirementK
     }
   }
   await holdForReview(c, a, kinds, now, expires);
+  // What the recheck found unsatisfied is open again, even where its scope is unchanged: an approval whose decider has
+  // since lost the authority (a removed role, a deactivated user) no longer counts, and the entry must show it as
+  // waiting so that someone with the authority can decide it.
+  const unsatisfied = kinds.filter((k) => !satisfiedNow.has(k));
+  if (unsatisfied.length) await c.query(`update ov.action_requirements set state = 'open', decision_id = null, updated_at = $3 where action_id = $1 and kind = any($2::text[]) and state <> 'open'`, [a.id, unsatisfied, now]);
 }
 
 /** Rate ceilings from operating choices (a ceiling, never a quota). */
