@@ -82,7 +82,9 @@ export const reconcileHandler: Handler = async (ctx) => {
       case "submitted":
         await c.query(`insert into ov.receipts (action_id, kind, evidence, evidence_class) values ($1, 'provider_confirmed', $2, $3)`, [a.id, r.evidence, a.evidence_class]);
         if (a.state === "uncertain") await c.query(`update ov.actions set state = 'submitted', external_id = coalesce(external_id, $2) where id = $1`, [a.id, (r.evidence as any).externalId ?? null]);
-        return again("public check pending");
+        // The adapter's reason the public check could not run yet (for X, no app-only token) is kept, so an action that
+        // ends unverified says what was missing.
+        return again(typeof (r.evidence as { publicCheck?: unknown })?.publicCheck === "string" ? `public check pending (${(r.evidence as { publicCheck: string }).publicCheck})` : "public check pending");
       case "not_found":
         if (a.state === "uncertain") {
           // The provider has no record matching the embedded key: the earlier call did not take effect. Still never resend

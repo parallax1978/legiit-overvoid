@@ -37,6 +37,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     costs: await read.costs(c, now),
     touches: await read.touches(c, now),
     connections: await read.connections(c),
+    setup: await read.setupSettings(c),
     instructions: await read.instructions(c),
     lists: await read.staffLists(c),
     facts: await read.facts(c),
@@ -69,7 +70,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Results r={d.results} />
         <Learning l={d.learning} a={d.activity} now={now} s={s} />
         <Costs c={d.costs} t={d.touches} p={d.purchases} l={d.launches} s={s} now={now} />
-        <Connections c={d.connections} s={s} now={now} connect={connect} />
+        <Connections c={d.connections} s={s} now={now} connect={connect} setup={d.setup} />
         <Developers list={d.tickets} now={now} />
         <Controls st={d.status} p={d.priorities} running={d.running} s={s} />
         <Instructions ins={d.instructions} lists={d.lists} s={s} now={now} />

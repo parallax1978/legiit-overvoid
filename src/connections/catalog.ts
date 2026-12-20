@@ -251,7 +251,7 @@ export const API_KEY_PROVIDERS: Record<string, { title: string; secret: string; 
 
 /** Application-level keys (no identity). `derived` keys can also come from the configured OAuth client. */
 export const APP_KEYS: Record<string, { title: string; usedBy: string; derivedFrom?: SignInId }> = {
-  "app:x": { title: "X app-only bearer token", usedBy: "x (public search and lookups without an account)" },
+  "app:x": { title: "X app-only bearer token", usedBy: "x (the signed-out check that each post is public, and public search and lookups without an account)" },
   "app:facebook": { title: "Meta app access token", usedBy: "facebook (public Page reads)", derivedFrom: "meta" },
   "app:youtube": { title: "YouTube Data API key", usedBy: "youtube (public search and video reads)" },
   "app:googleads": { title: "Google Ads developer token (optional; Google ignores the header since September 2026)", usedBy: "googleads" },

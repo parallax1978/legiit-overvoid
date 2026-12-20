@@ -36,6 +36,7 @@ import { LEARNABLE_CHOICE_KEYS, type ChoiceKey, type ChoiceReader } from "../../
 import { validateNoRecruitmentSteps } from "../../core/policy/seller-rule";
 import { decideCountryTrials } from "./country-trials";
 import { DIMENSIONS } from "./variants";
+import { poolKey } from "./capacity-pools";
 import { USABLE_CAPABILITY } from "./context";
 import { priorityClass, type PriorityClass, type PriorityRecord } from "../../core/priority";
 import type { Product } from "../../core/types";
@@ -633,7 +634,7 @@ export const learnHandler: Handler = async (ctx) => {
       if (!metric) continue;
       const perPost = (from: Date, to: Date) => mine.filter((r) => r.verifiedAt >= from && r.verifiedAt < to).map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number");
       const fatigue = (from: Date, to: Date) => mine.filter((r) => r.verifiedAt >= from && r.verifiedAt < to).map(fatigueOf).filter((v): v is number => v !== null);
-      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [`post:${p.account_id}:${p.channel}`, recentStart]);
+      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [poolKey("post", p.account_id, p.channel), recentStart]);
       const reg = deps.providers.adapters;
       let providerMax: number | null = null;
       for (const a of reg.values()) for (const s of a.operations) if (s.channel === p.channel && !s.isRead && s.limits?.perDay) providerMax = providerMax === null ? s.limits.perDay : Math.min(providerMax, s.limits.perDay);
@@ -683,7 +684,7 @@ export const learnHandler: Handler = async (ctx) => {
       const perMessage = (from: Date, to: Date) => inWindow(from, to).map((m) => byId.get(m.id)?.metrics[metric]).filter((v): v is number => typeof v === "number");
       const delivery = (from: Date, to: Date) =>
         inWindow(from, to).filter((m) => m.bounced || byId.has(m.id)).map((m) => (m.bounced ? 1 : 0) + (typeof byId.get(m.id)?.metrics.complaints === "number" ? (byId.get(m.id)!.metrics.complaints as number) : 0));
-      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [`outreach:${p.account_id}`, recentStart]);
+      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [poolKey("outreach", p.account_id), recentStart]);
       let providerMax: number | null = null;
       for (const a of deps.providers.adapters.values()) for (const s of a.operations) if (s.channel === "outreach" && !s.isRead && s.limits?.perDay) providerMax = providerMax === null ? s.limits.perDay : Math.min(providerMax, s.limits.perDay);
       const step = frequencyStep({ current: cur, providerMax, capacityLimitedDays: limited?.n ?? 0, perPostRecent: perMessage(recentStart, now), perPostPrior: perMessage(priorStart, recentStart), fatigueRecent: delivery(recentStart, now), fatiguePrior: delivery(priorStart, recentStart), minSample });
@@ -749,7 +750,7 @@ export const learnHandler: Handler = async (ctx) => {
       const per = (rs: ActionResult[]) => rs.map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number");
       const tired = (rs: ActionResult[]) => rs.map(fatigueOf).filter((v): v is number => v !== null);
       const since = recent[recent.length - 1]?.verifiedAt ?? now;
-      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [`newsletter:${acct}:${segment}`, since]);
+      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [poolKey("newsletter", acct, segment), since]);
       // Spacing is the inverse of a rate: a step up in frequency is a step down in days, never below one day.
       const step = frequencyStep({ current: cur, providerMax: null, capacityLimitedDays: limited?.n ?? 0, perPostRecent: per(recent), perPostPrior: per(prior), fatigueRecent: tired(recent), fatiguePrior: tired(prior), minSample });
       const next = Math.max(1, cur - (step.next - cur));

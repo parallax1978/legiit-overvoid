@@ -230,7 +230,7 @@ export const xAdapter: ProviderAdapter = {
     }
     // Public status: an app-only lookup returns only what the public can see.
     const app = await ctx.credential(APP_CREDENTIAL);
-    if (!app) return { state: "submitted", evidence: { externalId: id, publicCheck: "no app-only credential; public status not yet checked" } };
+    if (!app) return { state: "submitted", evidence: { externalId: id, publicCheck: "no X app-only bearer token is stored (Paste a key → X app-only bearer token), so public status was not checked" } };
     const r = await readWithFields(ctx, app, `/2/tweets/${encodeURIComponent(id)}`, {});
     if (r.kind === "response" && r.status === 404) return { state: "not_found", evidence: { externalId: id, appOnlyLookup: 404 } };
     const ok = okResponse(r);

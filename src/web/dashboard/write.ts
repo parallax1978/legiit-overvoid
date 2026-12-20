@@ -22,6 +22,7 @@ import { InvalidFactInput, recordFact } from "../../engine/pipeline/facts";
 import { CHOICE_KEYS } from "../../core/operating-choices";
 import { writeChoiceVersion } from "../../engine/choices";
 import { parseListText, staffList, validateStaffList } from "../../core/staff-lists";
+import { parseSetupSetting, recordedPanelModels, setupSetting, type SetupSettingKey } from "../../core/setup-settings";
 import { evidenceClassOfEnv } from "../../core/types";
 
 export class InvalidInput extends Error {
@@ -539,6 +540,37 @@ export async function setStaffList(db: Db, s0: WebSession | null, key: unknown, 
     await c.query(`insert into ov.staff_lists (key, items) values ($1, $2) on conflict (key) do update set items = excluded.items`, [def.key, JSON.stringify(items)]);
     await audit(c, s, "staff_list.set", def.key, { added: items.filter((i) => !before.includes(i)).slice(0, 50), removed: before.filter((i) => !items.includes(i)).slice(0, 50), count: items.length });
     return { title: def.title, count: items.length, changed: true };
+  });
+}
+
+/**
+ * Record one setup setting (Accounts, permissions and connections → Setup settings): the outreach sender identity or the
+ * answer-panel models. Operators and the owner, as for every account setting; the database checks the role again
+ * (migration 0015) and refuses any model.* key (migration 0031). Only the settings in SETUP_SETTINGS can be written
+ * here, and none of them holds a credential. Recording one closes the "Needs attention" item that was waiting on it;
+ * work that waited picks it up at its next attempt (the panel's sources are synced at the next pulse).
+ */
+export async function setSetupSetting(db: Db, s0: WebSession | null, key: unknown, value: unknown, now: Date) {
+  const s = requireRole(requireSession(s0), ["operator"]);
+  const def = setupSetting(parse(z.string().max(100), key));
+  if (!def) throw new InvalidInput("unknown setting: the dashboard records the outreach sender identity and the answer-panel models here");
+  const v = parseSetupSetting(def.key as SetupSettingKey, value);
+  if (!v.ok) throw new InvalidInput(`${def.title}: ${v.errors.slice(0, 5).join("; ")}`);
+  return webTx(db, s, async (c) => {
+    const prev = await one(c, `select value, value = $2::jsonb as same from ov.settings where key = $1`, [def.key, JSON.stringify(v.value)]);
+    if (prev?.same) return { title: def.title, changed: false };
+    await c.query(`insert into ov.settings (key, value, updated_at) values ($1, $2, $3) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`, [def.key, JSON.stringify(v.value), now]);
+    if (def.key === "outreach.sender") {
+      // Drafting retries on its own; if the recipients' rules still need something not recorded, it says so again.
+      await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $1 where kind = 'outreach_sender_identity' and state = 'open'`, [now]);
+    } else {
+      const surfaces = Object.keys(recordedPanelModels(v.value)).map((x) => `ai.panel.models:${x}`);
+      await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'setup_setting' and scope = any($1) and state = 'open'`, [surfaces, now]);
+      // The panel's sources carry the models: the sync that applies them runs at the next pulse.
+      await c.query(`insert into ov.jobs (key, class, payload, due_at, fairness_key) values ($1, 'sources_sync', $2, $3, 'sources_sync') on conflict (key) do nothing`, [`sources_sync:setup:${def.key}:${now.toISOString()}`, { setting: def.key }, now]);
+    }
+    await audit(c, s, "setup_setting.set", def.key, { before: prev?.value ?? null, after: v.value });
+    return { title: def.title, changed: true };
   });
 }
 

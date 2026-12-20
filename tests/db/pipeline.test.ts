@@ -40,21 +40,22 @@ function buyerPost(w: SimWorld, at: Date, text: string): void {
   w.xSearch.push({ externalId: `q${serial}`, observedAt: at.toISOString(), url: `https://simx/p/q${serial}`, text, kind: "post", author: `@buyer${serial}`, metrics: { likes: 3, replies: 1 } });
 }
 
-async function setup(): Promise<SimWorld> {
+/** Account ids: the fixtures' short names by default; an account bound through a sign-in is `<provider>:<external id>`. */
+async function setup(ids: { x: string; mail: string } = { x: "x-legiit", mail: "mail-legiit" }): Promise<SimWorld> {
   const w = simWorld();
   h = await harness({ adapters: simAdapters(w), handlers: coreHandlers, model: createModelDouble(), certify: true });
-  await fixtureAccount(h.t.su, "x-legiit", "legiit", "x", "simx", ["x.search.recent", "x.users.posts", "x.mentions.read", "x.posts.create", "x.posts.reply"]);
-  await fixtureAccount(h.t.su, "mail-legiit", "legiit", "outreach", "simmail", ["gmail.messages.send", "gmail.inbox.read"]);
+  await fixtureAccount(h.t.su, ids.x, "legiit", "x", "simx", ["x.search.recent", "x.users.posts", "x.mentions.read", "x.posts.create", "x.posts.reply"]);
+  await fixtureAccount(h.t.su, ids.mail, "legiit", "outreach", "simmail", ["gmail.messages.send", "gmail.inbox.read"]);
   const now = h.clock.now();
   await h.su(
     `insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', 'legiit_com', 'marketplace', 'healthy', 'Hire SEO freelancers', 'SEO services you can order today', $2)`,
     [DEST, now],
   );
-  await h.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-x', '02-research-listening', 'x.search', 'x', 'x-legiit', '{"query":"hire seo"}', $1)`, [now]);
+  await h.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-x', '02-research-listening', 'x.search', 'x', $2, '{"query":"hire seo"}', $1)`, [now, ids.x]);
   // Small, labelled values so a few simulated days reach measurement and learning decisions.
-  await fixtureChoice("learning.min_sample", "account:x-legiit", 4);
-  await fixtureChoice("posting.max_per_day", "account:x-legiit", 6);
-  await fixtureChoice("measurement.evaluate_after_hours", "account:x-legiit", 12);
+  await fixtureChoice("learning.min_sample", `account:${ids.x}`, 4);
+  await fixtureChoice("posting.max_per_day", `account:${ids.x}`, 6);
+  await fixtureChoice("measurement.evaluate_after_hours", `account:${ids.x}`, 12);
   return w;
 }
 
@@ -192,6 +193,28 @@ describe("pipeline (plan sections 5, 6, 10 and 17)", () => {
     expect(seqs.map((s) => s.state)).toEqual(["stopped", "completed"]);
     // The interested reply is drafted and held for review A.
     expect(await count(`select count(*)::int n from ov.actions where account_id = 'mail-legiit' and kind = 'reply' and state = 'pending_review'`)).toBe(1);
+  }, 180_000);
+
+  it("accounts bound through a sign-in (ids <provider>:<external id>) get their own recorded posting and outreach limits", async () => {
+    // The connect flow names every bound account `<provider>:<external id>` (connections/service.ts bindAsset).
+    const ids = { x: "x:1500000000000000001", mail: "gmail:outreach@legiit.example" };
+    const w = await setup(ids);
+    const pages = prospectPages(w);
+    await h!.su(`insert into ov.settings (key, value) values ('outreach.sender', $1)`, [SENDER]);
+    await h!.su(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ('src-web', '15-outreach', 'web.prospects', 'outreach', null, $1, $2)`, [{ urls: pages }, h!.clock.now()]);
+    await fixtureChoice("outreach.max_new_per_day", `account:${ids.mail}`, 5);
+    for (let hour = 0; hour < 12; hour++) {
+      if (hour % 3 === 0) buyerPost(w, h!.clock.now(), `Need to hire an SEO freelancer for a site audit, any good recommendations (${hour})?`);
+      await h!.tick();
+      h!.clock.advance(HOUR);
+    }
+    const reasons = (await h!.su(`select distinct decision->>'reason' as r from ov.opportunities where decision ? 'reason'`)).map((r) => String(r.r));
+    expect(reasons.filter((r) => /no recorded (outreach volume|posting ceiling)/.test(r))).toEqual([]);
+    const sends = w.writes.filter((x) => x.op === "gmail.messages.send");
+    expect(sends.map((x) => String(x.payload.recipients?.[0]?.address)).sort()).toEqual(["editor1@example.test", "editor2@example.test"]);
+    expect(await count(`select count(*)::int n from ov.actions where account_id = $1 and kind = 'cold_outreach'`, [ids.mail])).toBe(2);
+    expect(w.writes.filter((x) => x.op === "x.posts.create").length).toBeGreaterThan(0);
+    expect(await count(`select count(*)::int n from ov.actions where account_id = $1 and kind = 'original'`, [ids.x])).toBeGreaterThan(0);
   }, 180_000);
 
   it("cold outreach waits for the sender identity its recipients' rules require, and says so once", async () => {

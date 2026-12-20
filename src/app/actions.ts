@@ -15,6 +15,7 @@ import { BindRefused, ConnectInputError, StateRejected, bindCandidate, disconnec
 import { API_KEY_PROVIDERS, APP_KEYS } from "../connections/catalog";
 import { parseExclusionLines } from "../core/policy/exclusions";
 import { parseAudienceLines } from "../core/email-audience";
+import { parsePanelModelLines } from "../core/setup-settings";
 
 type Done = { notice: string; anchor?: string };
 const label = (k: string) => ({ review_a: "review A", review_b: "review B", rule_c: "Chris (rule C)", purchase: "a purchase approval" })[k] ?? k;
@@ -134,6 +135,23 @@ export async function staffListAction(form: FormData) {
   return run(form, async ({ db, s }) => {
     const r = await w.setStaffList(db, s, str(form, "key"), str(form, "items"));
     return { notice: r.changed ? `${r.title} saved (${r.count}). Discovery uses it from the next pulse.` : `${r.title} is unchanged.`, anchor: "lists" };
+  });
+}
+
+/** Setup settings: the outreach sender identity, or the answer-panel models as "surface = model id" lines. */
+export async function setupSettingAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const key = str(form, "key");
+    let value: unknown;
+    if (key === "ai.panel.models") {
+      const lines = parsePanelModelLines(typeof form.get("models") === "string" ? String(form.get("models")) : "");
+      if (!lines.ok) throw new w.InvalidInput(`Answer-panel models: ${lines.errors.join(" ")}`);
+      value = lines.value;
+    } else {
+      value = { name: str(form, "name"), postalAddress: str(form, "postalAddress") || null, replyAddress: str(form, "replyAddress") || null };
+    }
+    const r = await w.setSetupSetting(db, s, key, value, now);
+    return { notice: r.changed ? `${r.title} saved. Work waiting on it picks it up from the next pulse.` : `${r.title} is unchanged.`, anchor: "setup" };
   });
 }
 

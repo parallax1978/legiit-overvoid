@@ -275,9 +275,12 @@ async function finishSource(ctx: JobCtx, source: any, now: Date, r: { cursor?: R
       return { kind: "done" as const, result: { ...r, disabled: "no cadence" } };
     }
     const next = new Date(now.getTime() + cadence * 1000);
+    // A source whose configuration changed while it ran (a list saved, a panel model recorded) ran on the old one: it
+    // runs again at the next pulse with the new one instead of waiting a whole cadence.
     await c.query(
-      `update ov.sources set cursor = coalesce($2, cursor), last_run_at = $3, last_found_at = case when $4::int > 0 then $3 else last_found_at end, next_run_at = $5, last_error = $6 where id = $1`,
-      [source.id, r.cursor ?? null, now, r.found ?? 0, next, r.error ?? null],
+      `update ov.sources set cursor = coalesce($2, cursor), last_run_at = $3, last_found_at = case when $4::int > 0 then $3 else last_found_at end,
+         next_run_at = case when config is distinct from $7::jsonb then $3 else $5 end, last_error = $6 where id = $1`,
+      [source.id, r.cursor ?? null, now, r.found ?? 0, next, r.error ?? null, JSON.stringify(source.config ?? {})],
     );
     await enqueue(c, { key: `discover:${source.id}:${next.toISOString()}`, class: "discover", payload: { sourceId: source.id, family: source.family, channel: source.channel, accountId: source.account_id }, dueAt: next, fairnessKey: `discover:${source.channel ?? source.family}` });
     return { kind: "done" as const, result: r };

@@ -107,6 +107,19 @@ describe("engine (plan sections 9 and 11)", () => {
     expect(L.ledger).toHaveLength(1);
   });
 
+  it("an action whose public check could not run ends unverified with the adapter's reason (for X: no app-only token)", async () => {
+    const { L } = await setup();
+    const { id } = await newAction("original", "Agency owners: outsource link building");
+    L.adapter.reconcile = async () => ({ state: "submitted", evidence: { externalId: "ext-1", publicCheck: "no X app-only bearer token is stored (Paste a key → X app-only bearer token), so public status was not checked" } });
+    for (let i = 0; i < 40; i++) {
+      h!.clock.advance(600);
+      await h!.tick();
+    }
+    expect(await state(id)).toBe("unverified");
+    expect((await h!.su(`select state_reason from ov.actions where id = $1`, [id]))[0].state_reason).toBe("could not be confirmed: public check pending (no X app-only bearer token is stored (Paste a key → X app-only bearer token), so public status was not checked)");
+    expect(L.ledger).toHaveLength(1);
+  });
+
   it("only the reconciler can record delivery states", async () => {
     await setup();
     const { id } = await newAction("original", "Hire an SEO freelancer");

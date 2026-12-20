@@ -19,6 +19,7 @@ import type { FamilyContext, OpportunityRow, WorkOrderDraft } from "../../famili
 import { familyContext } from "./context";
 import { learnableClasses, visitSourceAvailable } from "./learn";
 import { countryTrialGate } from "./country-trials";
+import { poolKey, poolParts } from "./capacity-pools";
 import type { Product } from "../../core/types";
 
 const HOUR = 3600_000;
@@ -280,24 +281,24 @@ function hoursLeft(c: Candidate): number {
 }
 
 function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
-  if (d.actionKind === "newsletter" || d.actionKind === "return_campaign") return `newsletter:${d.accountId}:${d.audience.segment ?? "all"}`;
-  if (d.actionKind === "cold_outreach") return `outreach:${d.accountId}`;
+  if (d.actionKind === "newsletter" || d.actionKind === "return_campaign") return poolKey("newsletter", d.accountId, d.audience.segment ?? "all");
+  if (d.actionKind === "cold_outreach") return poolKey("outreach", d.accountId);
   // An answer sent privately to a person's own request (a journalist's call for quotes) is neither a new post nor cold
   // contact: it draws on no posting or outreach ceiling, and each one waits for review A, so people set the pace.
-  if (d.actionKind === "requested_item" && d.channel === "outreach") return `respond:${d.accountId}`;
-  if (d.actionKind === "paid_launch") return `paid:${d.accountId}`;
-  if (d.actionKind === "internal" || o.work_kind === "ticket") return `internal:${o.family}`;
+  if (d.actionKind === "requested_item" && d.channel === "outreach") return poolKey("respond", d.accountId);
+  if (d.actionKind === "paid_launch") return poolKey("paid", d.accountId);
+  if (d.actionKind === "internal" || o.work_kind === "ticket") return poolKey("internal", o.family);
   // A change to something already published is not a new post: it draws on no posting ceiling. Its only limit is
   // that one change per live target is in flight at a time (each waits for review B while it applies).
   // A change that is itself an experiment on the asset (new packaging for a video) also waits until the previous change
   // has been measured, so the next one follows its result.
-  if (d.actionKind === "modify_published") return `${d.meta?.afterMeasured === true ? "modify_after" : "modify"}:${d.accountId}:${d.liveTarget?.assetId ?? o.id}`;
-  return `post:${d.accountId}:${d.channel}`;
+  if (d.actionKind === "modify_published") return poolKey(d.meta?.afterMeasured === true ? "modify_after" : "modify", d.accountId, d.liveTarget?.assetId ?? o.id);
+  return poolKey("post", d.accountId, d.channel);
 }
 
 /** A pool's free slots now, why there are none, and (where the ceiling is a rolling count) when the next one opens. */
 async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<{ slots: number; reason?: string; freesAt?: Date }> {
-  const [kind, account, ...restParts] = pool.split(":");
+  const [kind, account, ...restParts] = poolParts(pool);
   const rest = restParts.join(":");
   if (kind === "internal" || kind === "respond") return { slots: 1000 };
   if (kind === "modify" || kind === "modify_after") {
@@ -369,7 +370,7 @@ export function delayCostOf(deadline: Date | string | null, now: Date, gapHours:
 
 /** Hours between one slot of a pool and the next: the account's recorded posting gap, else a day over its ceiling. */
 function slotGapHours(pool: string, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): number {
-  const [kind, account, ...rest] = pool.split(":");
+  const [kind, account, ...rest] = poolParts(pool);
   if (kind !== "post") return 24;
   const scopes = [`account:${account}`, `channel:${rest.join(":")}`];
   const gap = numOrNull(choices, "posting.min_gap_minutes", scopes, now, env);
@@ -391,7 +392,7 @@ async function displaceCommitted(c: pg.PoolClient, rec: PriorityRecord, cands: R
   const waiting = cands.filter((x) => x.qualifies && !x.poorFit && !decision.selected.includes(x.id) && x.hoursToClose !== null && priorityClass(rec, x.products) !== "primary" && comps.get(x.id)!.placementReadiness >= 1 && x.capacityPool.startsWith("post:") && capacity[x.capacityPool] === 0);
   const pools = [...new Set(waiting.map((x) => x.capacityPool))];
   for (const pool of pools) {
-    const [, account, ...rest] = pool.split(":");
+    const [, account, ...rest] = poolParts(pool);
     const gapHours = slotGapHours(pool, choices, now, env);
     const committed = await all(c,
       `select a.id, a.work_order_id, o.id as opportunity_id, o.deadline, o.score_value

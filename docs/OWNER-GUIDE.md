@@ -35,11 +35,20 @@ When one action needs several of these, it waits for each. A staff approval neve
 Follow **docs/OWNER-CONNECTIONS.md → Minimum launch set**. In short:
 
 1. Deploy to the one target Chris authorized and sign in as the owner (`OV_OWNER_EMAIL`).
-2. Configure one model provider. The private model check runs by itself; a capability is used live only once a model has passed it.
+2. Configure one model provider, with the models the check may certify in `OV_MODEL_CANDIDATES`. The private model check runs by itself; a capability is used live only once a model has passed it.
 3. Set one alert destination, so an outage is reported even when the dashboard is closed.
 4. Connect one account that can publish, bind it and grant it.
 
-After step 4 nothing else is needed. The first eligible original work goes out on that account at a time its own data supports, and **Status → Stages** shows each stage as it is reached.
+**What the first channel also needs, only when it is that channel:**
+
+- **X:** the **X app-only bearer token** (**Paste a key**). It is the signed-out check that a post is public; without it each X post ends unverified, with that reason under **Activity → Not delivered**.
+- **Cold outreach from a mailbox:** **Accounts, permissions and connections → Setup settings → Outreach sender identity** (name, postal address, reply address), and pages to pitch. An AI answer engine finds pages nobody listed: paste its key with the surface name (openai, anthropic or perplexity) as the account, bind and grant it, then name its search-capable model under **Setup settings → Answer-panel models** (`openai = <model id>`). Or staff list pages under **Watched pages**.
+
+**Optional, any time:** every other account, answer engines when outreach is not the first channel, and the staff lists. Discovery starts with none of them, from Legiit's public sitemap.
+
+After that nothing else is needed. The first eligible work goes out on that account at a time its own data supports, and **Status → Stages** shows each stage as it is reached.
+
+**When something is missing**, **Needs attention** names the setting and exactly where to set it (for example "Setup settings → Answer-panel models: add the line "openai = <model id>"", or "the deploy setting OV_MODEL_CANDIDATES"), **Setup settings** marks it as waiting, and only the work that needs it waits; everything else runs. The item closes by itself once the setting is saved, and the waiting work continues from the next pulse.
 
 A successful install is not activation. **Status → Stages** shows *Installed* separately from *Activated*, which needs a grant, a passing check of a granted operation on that same account, and a model certified for that activity. *Unattended operation verified* needs two separate scheduled cycles that did work, plus a recovered missed run or a confirmed alert; the deploy command's own manual pulse does not count. Each stage shows whether its evidence is simulated, sandbox or live, and the current health of the scheduler and monitor is shown apart from this history. Improvement is claimed only from a measured comparison, with its metric, baseline, direction and size.
 
@@ -54,7 +63,7 @@ A successful install is not activation. **Status → Stages** shows *Installed* 
 | Reviewer | Decide review A and review B items |
 | Instruction editor | Record directions, shared instructions, the lists discovery reads, facts and events |
 | Purchase approver | State values for paid proposals, approve or reject purchases, revoke a purchase approval |
-| Operator | Connect, bind and grant accounts; revoke grants; pause and resume; release an isolated job class; replay a dead job |
+| Operator | Connect, bind and grant accounts; revoke grants; record the setup settings (outreach sender identity, answer-panel models); pause and resume; release an isolated job class; replay a dead job |
 | Viewer | See everything, change nothing |
 
 Only the owner switches reviews A and B, decides rule C, edits priorities and operating choices, and grants or connects Chris's personal accounts.
@@ -70,7 +79,7 @@ Only the owner switches reviews A and B, decides rule C, edits priorities and op
 | **Results** | Last 24 hours and last 7 days: visits by destination (Legiit.com, Legiit Leads, other), new, returning and unknown visitors, qualified visits with measurement coverage, link-free awareness apart from visits |
 | **What it learned and what it will do next** | Lessons, playbook versions, trials, next actions, and every operating choice with its basis |
 | **Usage and costs, last 30 days** | Cost by provider (provider report or labelled estimate), ad spend apart, approved purchases and managed campaigns, and how much the month needed people |
-| **Accounts, permissions and connections** | Connections, accounts found and not yet bound, grants, and the status of every granted operation with its fix |
+| **Accounts, permissions and connections** | Setup settings (outreach sender identity, answer-panel models), connections, accounts found and not yet bound, grants, and the status of every granted operation with its fix |
 | **For Legiit's developers** | Tickets for Legiit-side work (page fixes, SEO defects), URL by URL |
 | **Controls** | Reviews A and B, scoped pauses, Chris's priorities |
 | **Direction and shared instructions** | Directions, shared instructions and the lists discovery reads |

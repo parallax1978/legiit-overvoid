@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
-import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, staffListAction, storeKeyAction } from "../actions";
+import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, setupSettingAction, staffListAction, storeKeyAction } from "../actions";
 import type { ConnectOptions } from "../../web/dashboard/connect-options";
 import { CHOICE_KEYS } from "../../core/operating-choices";
 import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, measured, money, pct, pct1, perVisit, plain, when, type Measured } from "./format";
@@ -804,7 +804,16 @@ export function Costs({ c, t, p, l, s, now }: { c: R<typeof read.costs>; t: R<ty
   );
 }
 
-export function Connections({ c, s, now, connect }: { c: R<typeof read.connections>; s: WebSession; now: Date; connect: ConnectOptions }) {
+const senderField = (v: unknown, k: "name" | "postalAddress" | "replyAddress") => (v && typeof v === "object" && typeof (v as Record<string, unknown>)[k] === "string" ? String((v as Record<string, unknown>)[k]) : "");
+const modelLines = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v as Record<string, unknown>).map(([k, m]) => `${k} = ${String(m)}`).join("\n") : "");
+function setupValueLine(key: string, v: unknown): string {
+  if (key === "ai.panel.models") return modelLines(v).split("\n").join(" · ");
+  const reply = senderField(v, "replyAddress");
+  const postal = senderField(v, "postalAddress");
+  return [senderField(v, "name"), postal, reply ? `replies to ${reply}` : ""].filter(Boolean).join(" · ");
+}
+
+export function Connections({ c, s, now, connect, setup }: { c: R<typeof read.connections>; s: WebSession; now: Date; connect: ConnectOptions; setup: R<typeof read.setupSettings> }) {
   const mayChange = (identity: string) => can(s, "operator") && (identity !== "chris_personal" || s.isOwner);
   const who = (identity: string) => (identity === "chris_personal" ? "Chris personal" : "Legiit");
   return (
@@ -898,6 +907,47 @@ export function Connections({ c, s, now, connect }: { c: R<typeof read.connectio
           </li>
         ))}
         {c.connections.length === 0 && <li className="muted">None yet.</li>}
+      </ul>
+      <h3 id="setup">Setup settings</h3>
+      <p className="muted">Values the engine reads, none of them secret. Each is needed only for the work it names; keys and tokens go under Paste a key.</p>
+      <ul className="items">
+        {setup.map((x) => (
+          <li key={x.key} className={x.waiting.length ? "item bad" : "item"}>
+            <strong>{x.title}</strong> · {x.set ? `set${x.by ? ` by ${x.by}` : ""}${x.at ? `, ${when(x.at, now)}` : ""}` : "not set"}
+            <p className="muted">
+              Needed for {x.neededFor}. {x.help}
+            </p>
+            {x.set && <p>{setupValueLine(x.key, x.value)}</p>}
+            {x.waiting.map((t) => (
+              <p key={t}>Waiting on it: {t}</p>
+            ))}
+            {can(s, "operator") && x.key === "outreach.sender" && (
+              <form action={setupSettingAction} className="row">
+                <input type="hidden" name="key" value={x.key} />
+                <label>
+                  Sender name <input name="name" required defaultValue={senderField(x.value, "name")} />
+                </label>
+                <label>
+                  Postal address <input name="postalAddress" defaultValue={senderField(x.value, "postalAddress")} />
+                </label>
+                <label>
+                  Reply address <input name="replyAddress" type="email" defaultValue={senderField(x.value, "replyAddress")} />
+                </label>
+                <button type="submit">Save sender identity</button>
+              </form>
+            )}
+            {can(s, "operator") && x.key === "ai.panel.models" && (
+              <form action={setupSettingAction} className="row">
+                <input type="hidden" name="key" value={x.key} />
+                <label>
+                  Answer-panel models, one line per surface (surface = model id)
+                  <textarea name="models" rows={2} defaultValue={modelLines(x.value)} placeholder="openai = model id" />
+                </label>
+                <button type="submit">Save panel models</button>
+              </form>
+            )}
+          </li>
+        ))}
       </ul>
       {can(s, "operator") && (
         <details>
