@@ -16,6 +16,7 @@ import type { Deps } from "../engine/deps";
 import { one } from "../db/pool";
 import { ModelMismatch, type ModelUsage } from "./model";
 import { ROLE_SPECS, type RoleId, type RoleInput, type RoleOutput, type RoleSpec } from "./specs";
+import { evidenceClassOfEnv } from "../core/types";
 
 export type RolePurpose = "live" | "gate" | "simulation";
 
@@ -194,7 +195,7 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
     opts.usage.inputTokens += usage.inputTokens ?? 0;
     opts.usage.outputTokens += usage.outputTokens ?? 0;
   }
-  const evidenceClass = deps.env.name === "production" ? "live" : deps.env.name === "staging" ? "sandbox" : "simulated";
+  const evidenceClass = evidenceClassOfEnv(deps.env.name);
   const run = await deps.db.tx("ov_app", (c) =>
     one<{ id: string }>(
       c,

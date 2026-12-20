@@ -13,6 +13,7 @@ import { classifyVisitor, classifyVisitSellerStatus, destinationGroup, type Visi
 import { isExcludedOutcome, type OutcomeEventType, type RegistrationType } from "../../core/policy/seller-rule";
 import type { DiscoveryItem } from "../../providers/types";
 import { USABLE_CAPABILITY } from "./context";
+import { evidenceClassOfEnv } from "../../core/types";
 
 const FILTERS = new Set(["bot", "staff", "preview", "synthetic", "link_scanner", "prefetch"]);
 
@@ -119,7 +120,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
       let o = 0;
       for (const item of res.items as DiscoveryItem[]) {
         if (item.kind === "outcome") {
-          o += await recordOutcome(c, item, r.operation, deps.env.name === "production" ? "live" : "simulated");
+          o += await recordOutcome(c, item, r.operation, evidenceClassOfEnv(deps.env.name));
           continue;
         }
         const opts = { sourceConsentRecorded: typeof r.meta?.consentBasis === "string" && r.meta.consentBasis.trim().length > 0 };
@@ -141,7 +142,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
         await c.query(
           `insert into ov.visits (event_id, occurred_at, session_key, filter_reason, measurable, qualified, destination_group, visitor_status, seller_status, campaign_id, asset_id, placement_id, variant_id, action_id, landing_url, metric_version, evidence_class)
            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
-          [row.eventId, row.occurredAt, row.sessionKey, row.filterReason, row.measurable, row.qualified, row.destinationGroup, row.visitorStatus, row.sellerStatus, row.campaignId, asset?.asset_id ?? null, action ? String(action.payload?.request?.form ?? "") || null : null, action ? JSON.stringify(action.payload?.variant ?? {}) : null, action?.id ?? null, row.landingUrl, def.version, action?.evidence_class ?? (deps.env.name === "production" ? "live" : "simulated")],
+          [row.eventId, row.occurredAt, row.sessionKey, row.filterReason, row.measurable, row.qualified, row.destinationGroup, row.visitorStatus, row.sellerStatus, row.campaignId, asset?.asset_id ?? null, action ? String(action.payload?.request?.form ?? "") || null : null, action ? JSON.stringify(action.payload?.variant ?? {}) : null, action?.id ?? null, row.landingUrl, def.version, action?.evidence_class ?? evidenceClassOfEnv(deps.env.name)],
         );
         v++;
       }

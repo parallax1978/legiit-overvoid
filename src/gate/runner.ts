@@ -36,6 +36,7 @@ import { casesFor } from "./cases";
 import { check } from "./expectations";
 import { repairNotes, withNotes } from "./notes";
 import type { GateCase, GateDefect, StepOutcome } from "./types";
+import { evidenceClassOfEnv } from "../core/types";
 
 /** The order capabilities are certified in: discovery's extraction and the seller-rule classifier come first. */
 export const GATE_ORDER = ["extract", "classify", "strategy", "write", "review", "analyse"] as const;
@@ -539,7 +540,7 @@ export const modelGateHandler: Handler = async (ctx) => {
   if (more) {
     // Continue at the next pulse rather than the next scheduled check, so a long attempt is not spread over hours.
     const n = await ctx.tx("ov_app", async (c) => Number((await one(c, `select count(*)::int as n from ov.gate_results`))!.n));
-    await ctx.tx("ov_app", (c) => enqueue(c, { key: `model_gate:continue:${n}`, class: "model_gate", payload: {}, dueAt: deps.clock.now(), evidenceClass: deps.env.name === "production" ? "live" : deps.env.name === "staging" ? "sandbox" : "simulated" }));
+    await ctx.tx("ov_app", (c) => enqueue(c, { key: `model_gate:continue:${n}`, class: "model_gate", payload: {}, dueAt: deps.clock.now(), evidenceClass: evidenceClassOfEnv(deps.env.name) }));
   }
   return { kind: "done", result: { capabilities: results, more } };
 };

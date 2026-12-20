@@ -3714,6 +3714,7 @@
         "tests/families/18-affiliate-existing-sellers.test.ts",
         "tests/families/19-creators.test.ts",
         "tests/families/20-events.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts",
         "tests/unit/providers/gmail.test.ts"
       ]
     },
@@ -3791,6 +3792,7 @@
         "tests/families/18-affiliate-existing-sellers.test.ts",
         "tests/families/19-creators.test.ts",
         "tests/families/20-events.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s7-learning.test.ts",
         "tests/unit/providers/gmail.test.ts"
       ]
@@ -6148,6 +6150,7 @@
         "tests/db/pipeline.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts",
         "tests/unit/providers/x.test.ts"
       ]
     },
@@ -6204,6 +6207,7 @@
         "tests/families/21-international.test.ts",
         "tests/families/22-operations-qa.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s7-learning.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/x.test.ts",
@@ -6293,6 +6297,7 @@
         "tests/db/pipeline.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts",
         "tests/unit/providers/x.test.ts"
       ]
     },
@@ -6335,6 +6340,7 @@
         "tests/db/pipeline.test.ts",
         "tests/db/sources.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts",
         "tests/unit/providers/x.test.ts"
       ]
     },
@@ -6375,6 +6381,7 @@
       "code": "src/providers/x",
       "tests": [
         "tests/db/pipeline.test.ts",
+        "tests/scenarios/s6-boundaries.test.ts",
         "tests/unit/providers/x.test.ts"
       ]
     },

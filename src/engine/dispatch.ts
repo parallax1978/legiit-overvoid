@@ -18,6 +18,7 @@ import { holdForReview, loadDecisions, rolesLookup } from "./decisions";
 import { loadChoices, num, numOrNull } from "./choices";
 import { enqueue } from "./jobs";
 import { nextStep } from "../core/recovery";
+import { redact } from "../core/redact";
 import { requireChoice, NoOperatingChoice } from "../core/operating-choices";
 import { openException } from "./exceptions";
 import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
@@ -133,7 +134,9 @@ export const dispatchHandler: Handler = async (ctx) => {
   }
   ctx.usage.providerCalls++;
   const acct = await deps.db.tx("ov_app", (c) => one(c, `select external_id from ov.accounts where id = $1`, [a.account_id]));
-  const result = await reg.adapter.execute(deps.providerCtx, { operation: a.operation, accountId: a.account_id ?? "", externalAccountId: acct?.external_id ?? "", actionKey: a.action_key, payload: request });
+  const raw = await reg.adapter.execute(deps.providerCtx, { operation: a.operation, accountId: a.account_id ?? "", externalAccountId: acct?.external_id ?? "", actionKey: a.action_key, payload: request });
+  // What a provider said is stored and shown only with credentials removed, whichever adapter reported it.
+  const result: typeof raw = raw.outcome === "failed" ? { ...raw, failure: { ...raw.failure, message: redact(raw.failure.message) } } : raw.outcome === "unknown" ? { ...raw, reason: redact(raw.reason) } : raw;
 
   // Phase 3: record the outcome.
   return ctx.tx("ov_app", async (c) => {

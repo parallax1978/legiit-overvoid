@@ -23,6 +23,7 @@ import { familyById, sourceKindById } from "../../families/registry";
 import type { FamilyContext, FamilyModule, FindingDraft, FindingRow, OpportunityDraft } from "../../families/types";
 import type { DiscoveryItem } from "../../providers/types";
 import { familyContext } from "./context";
+import { evidenceClassOfEnv } from "../../core/types";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -76,7 +77,7 @@ export const discoverHandler: Handler = async (ctx) => {
   }
 
   // 2. Store signals; only new ones go further.
-  const evidenceClass = deps.env.name === "production" ? "live" : deps.env.name === "staging" ? "sandbox" : "simulated";
+  const evidenceClass = evidenceClassOfEnv(deps.env.name);
   const fresh: Array<{ id: string; item: DiscoveryItem }> = [];
   await ctx.tx("ov_app", async (c) => {
     for (const it of items) {

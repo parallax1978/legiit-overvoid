@@ -12,6 +12,7 @@
  *   strings removed.
  */
 import { classifyHttp, type FailureInfo } from "../core/recovery";
+import { redact } from "../core/redact";
 import type { ExecuteResult, ProviderContext } from "./types";
 
 export interface HttpRequest {
@@ -83,12 +84,8 @@ export type HttpResponse = Extract<HttpResult, { kind: "response" }>;
 export const okResponse = (r: HttpResult): HttpResponse | null => (r.kind === "response" && r.status >= 200 && r.status < 300 ? r : null);
 export const statusOf = (r: HttpResult): number | string => (r.kind === "response" ? r.status : r.error);
 
-/** Remove anything that looks like a credential before a provider message is stored. */
-export function redact(s: string): string {
-  return s
-    .replace(/(bearer|token|key|secret|password|authorization)(["'\s:=]+)[A-Za-z0-9._\-~+/]{8,}=*/gi, "$1$2[redacted]")
-    .replace(/\b(ya29\.|EAA|xox[abp]-|sk-|AKIA)[A-Za-z0-9._-]{6,}/g, "[redacted]");
-}
+/** Remove anything that looks like a credential before a provider message is stored (src/core/redact.ts). */
+export { redact };
 
 /**
  * Seconds until the provider says a retry may succeed. Order: Retry-After (delta seconds or HTTP date), then the

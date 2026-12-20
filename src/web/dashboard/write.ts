@@ -19,6 +19,7 @@ import { InvalidFactInput, recordFact } from "../../engine/pipeline/facts";
 import { CHOICE_KEYS } from "../../core/operating-choices";
 import { writeChoiceVersion } from "../../engine/choices";
 import { parseListText, staffList, validateStaffList } from "../../core/staff-lists";
+import { evidenceClassOfEnv } from "../../core/types";
 
 export class InvalidInput extends Error {
   readonly status = 400;
@@ -159,7 +160,7 @@ export async function setOperatingChoice(db: Db, s0: WebSession | null, input: u
   const v = parse(ChoiceInput, input);
   return webTx(db, s, async (c) => {
     const env = await one(c, `select name from ov.env_identity where id = 1`);
-    const evidenceClass = env?.name === "production" ? "live" : env?.name === "staging" ? "sandbox" : "simulated";
+    const evidenceClass = evidenceClassOfEnv(env?.name);
     const r = await writeChoiceVersion(c, { ...v, trial: v.trial ?? null, evidenceClass, createdBy: s.userId, now });
     if (r.errors.length) throw new InvalidInput(`not recorded: ${r.errors.join("; ")}`);
     await audit(c, s, "operating_choice.set", `${v.key}@${v.scope}`, { version: r.version, written: r.written });

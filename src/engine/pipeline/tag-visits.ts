@@ -20,6 +20,7 @@ import { loadChoices, numOrNull } from "../choices";
 import { destinationGroup } from "../../core/measurement";
 import type { DiscoveryItem } from "../../providers/types";
 import { campaignAction, classifyVisit, loadDefinition, type QualifiedVisitDefinition } from "./visits";
+import { evidenceClassOfEnv } from "../../core/types";
 
 export interface StoredTagEvent {
   eventId: string;
@@ -117,7 +118,7 @@ export const tagVisitsHandler: Handler = async (ctx) => {
   const lease = await ctx.tx("ov_reconciler", async (c) => numOrNull(await loadChoices(c), "jobs.lease_seconds", [], now, env));
   const budgetMs = lease === null ? null : (lease * 1000) / 2;
   const started = performance.now();
-  const defaultClass = deps.env.name === "production" ? "live" : "simulated";
+  const defaultClass = evidenceClassOfEnv(deps.env.name);
   const totals = { events: 0, inserted: 0, updated: 0, unchanged: 0, human: 0, more: false };
   for (;;) {
     const page = await ctx.tx("ov_reconciler", async (c) => {

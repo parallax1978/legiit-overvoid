@@ -17,7 +17,7 @@ import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/t
 import { contentHashOf, createAction } from "../outbox";
 import { openException } from "../exceptions";
 import type { ActionKind, ChannelId, Product } from "../../core/types";
-import { untrusted, adCreativeDefects } from "../../roles/specs";
+import { untrusted, adCreativeDefects, foreignUrls, recordUrls } from "../../roles/specs";
 import { chooseVariant, DIMENSIONS } from "./variants";
 import { nextSendTime } from "./timing";
 import { openSequence } from "./sequences";
@@ -268,6 +268,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         locale: wo.meta?.locale ?? null,
         facts,
         destinationUrl: destination,
+        pageUrl: draft.liveTarget?.url ?? null,
         cta: s1.output.cta,
         maxChars,
         ad: adLimits,
@@ -347,6 +348,17 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       content = m.content;
       defects = [...defects, ...m.defects, ...mediaClaims];
     }
+    // Links are checked in code on what will actually be sent, whatever the writers' own checks returned: only the
+    // planned destination may appear, so a link a model was led to by text it read never goes out (plan section 9
+    // item 14). Lines written in code (an approved pitch quoted in a follow-up, the sender's required lines) are not
+    // the writers' and are left out. A requested item is checked the same way.
+    const written = (t: string) => t.split("\n").filter((l) => !codeLines.includes(l)).join("\n");
+    const linkable = [destination, draft.liveTarget?.url, ...recordUrls(facts.map((f) => f.statement))];
+    const linkDefects = [
+      ...foreignUrls([content.title ?? "", written(content.text), ...(content.headlines ?? []), ...(content.descriptions ?? [])].join("\n"), linkable),
+      ...attachments.flatMap((a) => foreignUrls(`${a.title}\n${written(a.body ?? "")}`, linkable).map((d) => ({ ...d, detail: `item: ${d.detail}` }))),
+    ];
+    for (const ld of linkDefects) if (!defects.some((x) => x.code === ld.code && (x.detail === ld.detail || x.detail === `item: ${ld.detail}`))) defects.push(ld);
     const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? []), content.captions ?? ""].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     // The final asset is reviewed; a review of exactly this title and text inside the repair loop stands for it.
     const review = reviewed && reviewed.title === content.title && reviewed.text === content.text ? reviewed.run : await reviewOf(content, strat.output.angle, strat.output.cta);

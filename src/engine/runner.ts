@@ -10,6 +10,7 @@ import type { DbRole } from "../db/pool";
 import { one } from "../db/pool";
 import { loadChoices, numOrNull } from "./choices";
 import { backoffSeconds } from "../core/recovery";
+import { redact } from "../core/redact";
 
 export interface JobCtx {
   deps: Deps;
@@ -63,14 +64,17 @@ export async function runJob(deps: Deps, handlers: Record<string, Handler>, jobI
 }
 
 async function genericFailure(deps: Deps, job: JobRow, e: Error): Promise<JobOutcome> {
-  deps.log("job_error", { job: job.key, error: e.message });
+  // A thrown error can carry what the code that threw it had in hand (a URL with a token, a header): it is stored,
+  // shown on the dead-letter list and logged only with credentials removed.
+  const message = redact(String(e?.message ?? e));
+  deps.log("job_error", { job: job.key, error: message });
   const env = envClass(deps);
   const now = deps.clock.now();
   const choices = await deps.db.tx("ov_app", (c) => loadChoices(c));
   const max = numOrNull(choices, "jobs.max_attempts", [`job_class:${job.class}`], now, env);
   const base = numOrNull(choices, "jobs.retry_base_seconds", [`job_class:${job.class}`], now, env);
   const cap = numOrNull(choices, "jobs.retry_cap_seconds", [`job_class:${job.class}`], now, env);
-  if (max === null || base === null || cap === null) return { kind: "dead", error: `${e.message} (no retry operating choice recorded)` };
-  if (job.attempts >= max) return { kind: "dead", error: e.message };
-  return { kind: "retry", afterSeconds: backoffSeconds(job.attempts, base, cap, deps.random), error: e.message };
+  if (max === null || base === null || cap === null) return { kind: "dead", error: `${message} (no retry operating choice recorded)` };
+  if (job.attempts >= max) return { kind: "dead", error: message };
+  return { kind: "retry", afterSeconds: backoffSeconds(job.attempts, base, cap, deps.random), error: message };
 }

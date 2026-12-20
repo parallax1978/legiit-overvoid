@@ -15,6 +15,7 @@ import { normEmail, selectRecipients, statusFromRecords, type AudienceDef } from
 import type { DiscoveryItem } from "../../providers/types";
 import { USABLE_CAPABILITY } from "./context";
 import { createAction } from "../outbox";
+import { evidenceClassOfEnv } from "../../core/types";
 
 interface PassState {
   passStartedAt: string;
@@ -186,7 +187,7 @@ export const contactsImportHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
   const r = ctx.job.payload as unknown as ImportRequest;
-  const evidenceClass = deps.env.name === "production" ? "live" : deps.env.name === "staging" ? "sandbox" : "simulated";
+  const evidenceClass = evidenceClassOfEnv(deps.env.name);
   return ctx.tx("ov_app", async (c) => {
     const ops = await all(c, `select op from ov.grants g cross join lateral unnest(g.operations) op join ov.capability_status s on s.operation = op and s.account_id = g.account_id where g.account_id = $1 and g.revoked_at is null and (g.expires_at is null or g.expires_at > $2) and s.status = any($3)`, [r.accountId, now, USABLE_CAPABILITY]);
     const op = ops.map((o) => deps.providers.op(String(o.op))).find((x) => x && !x.spec.isRead && x.spec.id.endsWith(".contacts.import"));

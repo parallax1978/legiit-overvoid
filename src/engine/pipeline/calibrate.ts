@@ -20,6 +20,7 @@ import { restrictedCapability, type DiscoveryItem, type OperationSpec } from "..
 import type { EvidenceClass, SourceRef } from "../../core/types";
 import { sourceKindById } from "../../families/registry";
 import { USABLE_CAPABILITY } from "./context";
+import { evidenceClassOfEnv } from "../../core/types";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -27,7 +28,7 @@ const DAY = 24 * HOUR;
 const TRIAL_DAYS = 14;
 
 function evidenceClassOf(envName: string): EvidenceClass {
-  return envName === "production" ? "live" : envName === "staging" ? "sandbox" : "simulated";
+  return evidenceClassOfEnv(envName);
 }
 
 function srcOf(spec: OperationSpec | undefined): SourceRef[] {

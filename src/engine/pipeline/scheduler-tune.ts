@@ -11,12 +11,13 @@ import { all, one } from "../../db/pool";
 import { loadChoices, num, numOrNull, writeChoiceVersion } from "../choices";
 import { monitorThresholds, percentile, tuneSchedulerInterval } from "../../core/operating-choices";
 import type { EvidenceClass } from "../../core/types";
+import { evidenceClassOfEnv } from "../../core/types";
 
 export const schedulerTuneHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
   const env = envClass(deps);
-  const evidenceClass: EvidenceClass = deps.env.name === "production" ? "live" : deps.env.name === "staging" ? "sandbox" : "simulated";
+  const evidenceClass: EvidenceClass = evidenceClassOfEnv(deps.env.name);
   const result = await ctx.tx("ov_learning", async (c) => {
     const choices = await loadChoices(c);
     const windowSeconds = num(choices, "schedule.cadence_seconds", ["schedule:scheduler_tune"], now, env);

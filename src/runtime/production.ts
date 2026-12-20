@@ -10,6 +10,7 @@
 import { createGateway } from "@ai-sdk/gateway";
 import type { LanguageModel } from "ai";
 import { createDb, withClock, one, type Db } from "../db/pool";
+import { redact } from "../core/redact";
 import { createRegistry, type Deps, type Executor } from "../engine/deps";
 import { defaultStrategies } from "../engine/strategies";
 import { ADAPTERS, productionProviderContext } from "../providers/registry";
@@ -71,7 +72,7 @@ export function modelPortFor(cfg: Pick<RuntimeConfig, "modelProvider">, env: Rec
 
 /** Structured logs without secrets: callers pass identifiers and counts, never payloads or credentials. */
 export function jsonLog(event: string, detail?: Record<string, unknown>): void {
-  console.log(JSON.stringify({ at: new Date().toISOString(), event, ...detail }));
+  console.log(redact(JSON.stringify({ at: new Date().toISOString(), event, ...detail })));
 }
 
 export interface ProductionPorts {

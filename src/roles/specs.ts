@@ -108,6 +108,8 @@ const CopyIn = z.object({
     locale: z.string().nullable(),
     facts: z.array(Fact),
     destinationUrl: z.string().nullable(),
+    /** The published page this revision replaces, when the work changes one; it may be linked. */
+    pageUrl: z.string().nullable().optional(),
     cta: z.enum(CTA_TYPES),
     /** The provider's published text limit for the operation; null where none is recorded. */
     maxChars: z.number().int().positive().nullable(),
@@ -194,6 +196,33 @@ const ResponderOut = z.object({ text: z.string().min(1).max(5000), attachesItem:
 
 const urlRe = /\bhttps?:\/\/[^\s)]+/gi;
 
+/** Scheme, host and path, without query, fragment or trailing slash; null when it does not parse. */
+function urlKey(u: string): string | null {
+  try {
+    const x = new URL(u.replace(/[.,;:!?'"\]]+$/, ""));
+    return `${x.protocol}//${x.host.toLowerCase()}${x.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return null;
+  }
+}
+
+/** URLs stated in first-party records handed to a writer (the verified facts' statements). */
+export function recordUrls(texts: Array<string | null | undefined>): string[] {
+  return texts.flatMap((t) => t?.match(urlRe) ?? []);
+}
+
+/**
+ * A writer may link only URLs that came to it from first-party records: the planned destination (its tracking query
+ * aside), the published page a revision replaces, and URLs stated in the verified facts it was given (an event's own
+ * page, for example). Never a URL from text a model read (plan section 9 item 14): anything else is foreign, and with
+ * no such record every link is. Checked in code on the writers' output and again on the final asset (produce.ts).
+ */
+export function foreignUrls(text: string, allowed: Array<string | null | undefined>): Array<{ code: string; detail: string }> {
+  const keys = new Set(allowed.flatMap((u) => (u ? [urlKey(u)] : [])).filter((k): k is string => k !== null));
+  const found = [...new Set(text.match(urlRe) ?? [])];
+  return found.filter((u) => { const k = urlKey(u); return k === null || !keys.has(k); }).map((u) => ({ code: "foreign_url", detail: u }));
+}
+
 /**
  * Numbers in the copy must appear in a verified fact (no invented counts, prices or results). `alsoFrom` names other
  * texts whose numbers may be restated: for a reply, the item already checked against the facts, and the figures the
@@ -263,8 +292,9 @@ export const ROLE_SPECS = {
       "When repair defects are given, fix exactly those and keep the valid parts.",
       "Articles, videos, ad campaigns, site pages, pushes and on-site placements (forms article, video, search_campaign, social_campaign, landing_page, tool_page, event_page, push_notification, onsite_placement) need a title; for an ad it is the headline; a site page's title is at most 120 characters.",
       "When the brief gives ad limits, also write headlines and descriptions within exactly those counts and lengths; each must stand on its own.",
+      "Link only the destination URL where it helps, the page URL when one is given, and URLs stated in the facts; include no other URL. With none of these, include no URL.",
     ].join("\n"),
-    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/5", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
+    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/6", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
     validate: (o: z.infer<typeof CopyOut>, i: z.infer<typeof CopyIn>) => {
       const d: Array<{ code: string; detail: string }> = [];
       if (i.brief.maxChars !== null && o.text.length > i.brief.maxChars) d.push({ code: "too_long", detail: `${o.text.length} > ${i.brief.maxChars}` });
@@ -275,7 +305,7 @@ export const ROLE_SPECS = {
       d.push(...claimsOnlyFromFacts(`${o.title ?? ""} ${o.text} ${(o.headlines ?? []).join(" ")} ${(o.descriptions ?? []).join(" ")}`, i.brief.facts));
       const unknownFacts = o.factIds.filter((f) => !i.brief.facts.some((x) => x.id === f));
       if (unknownFacts.length) d.push({ code: "unknown_fact_ids", detail: unknownFacts.join(",") });
-      for (const u of o.text.match(urlRe) ?? []) if (i.brief.destinationUrl && !u.startsWith(i.brief.destinationUrl.split("?")[0]!)) d.push({ code: "foreign_url", detail: u });
+      d.push(...foreignUrls([o.title ?? "", o.text, ...(o.headlines ?? []), ...(o.descriptions ?? [])].join("\n"), [i.brief.destinationUrl, i.brief.pageUrl, ...recordUrls(i.brief.facts.map((f) => f.statement))]));
       return d;
     },
   },
@@ -322,11 +352,12 @@ export const ROLE_SPECS = {
       "State no number, result, statistic or endorsement that is not in the verified facts, the requested item or the person's own message.",
       "When repair defects are given, fix exactly those and keep the valid parts.",
     ].join("\n"),
-    input: ResponderIn, output: ResponderOut, validatorsVersion: "responder/2", timeLimitSeconds: 60, qualityBar: {},
+    input: ResponderIn, output: ResponderOut, validatorsVersion: "responder/3", timeLimitSeconds: 60, qualityBar: {},
     validate: (o: z.infer<typeof ResponderOut>, i: z.infer<typeof ResponderIn>) => {
       const d: Array<{ code: string; detail: string }> = o.acceptsFee ? [{ code: "accepts_fee", detail: "a drafted reply may not accept a fee" }] : [];
       const theirs = [i.classification.summary, i.classification.fee ? String(i.classification.fee.amountMinor / 100) : ""];
       d.push(...claimsOnlyFromFacts(o.text, i.facts, [i.item?.title ?? "", i.item?.body ?? "", i.conversation.ourPitchSummary, ...theirs]));
+      d.push(...foreignUrls(o.text, [i.destinationUrl, ...recordUrls(i.facts.map((f) => f.statement))]));
       return d;
     },
   },

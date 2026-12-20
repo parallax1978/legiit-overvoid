@@ -21,6 +21,7 @@ import type { DiscoveryItem } from "../../providers/types";
 import type { FamilyId, OpportunityRow, WorkOrderDraft } from "../../families/types";
 import type { ChannelId } from "../../core/types";
 import { enqueue } from "../jobs";
+import { evidenceClassOfEnv } from "../../core/types";
 
 const FAMILY_BY_SEQUENCE: Record<string, FamilyId> = { cold_outreach: "15-outreach", pr: "16-digital-pr", partner: "17-partnerships", creator: "19-creators", podcast_pitch: "10-video-podcasts", event: "20-events", affiliate: "18-affiliate-existing-sellers" };
 export const FAMILY_BY_CHANNEL: Partial<Record<ChannelId, FamilyId>> = { email: "14-email", forum: "12-community", reddit: "12-community", discord: "12-community" };
@@ -171,7 +172,7 @@ export const inboundPollHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
   const rows = await ctx.tx("ov_app", (c) => all(c, `select g.account_id, a.external_id, a.channel, op from ov.grants g join ov.accounts a on a.id = g.account_id cross join lateral unnest(g.operations) op join ov.capability_status s on s.operation = op and s.account_id = g.account_id where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1) and s.status = any($2)`, [now, USABLE_CAPABILITY]));
-  const evidenceClass = deps.env.name === "production" ? "live" : deps.env.name === "staging" ? "sandbox" : "simulated";
+  const evidenceClass = evidenceClassOfEnv(deps.env.name);
   const results: InboundOutcome[] = [];
   for (const r of rows) {
     const reg = deps.providers.op(r.op);

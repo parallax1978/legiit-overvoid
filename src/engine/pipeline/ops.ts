@@ -170,19 +170,26 @@ export const costCollectHandler: Handler = async (ctx) => {
   const now = deps.clock.now();
   const env = envClass(deps);
   return ctx.tx("ov_app", async (c) => {
+    const choices = await loadChoices(c);
+    // Usage is counted by when it happened (a send's submitted_at, a run's finish), and other jobs write those rows in
+    // their own transactions, which can commit after this one reads. A period therefore closes one job lease ago:
+    // every job that could still write into it has committed or lost its lease (writes are fenced by the lease), so a
+    // send made as a period closed is counted in the next one instead of in neither.
+    const lease = numOrNull(choices, "jobs.lease_seconds", [], now, env);
+    const end = lease === null ? now : new Date(now.getTime() - lease * 1000);
     const last = await one(c, `select max(period_end) as at from ov.costs where basis = 'estimate'`);
-    const start = last?.at ? new Date(last.at) : new Date(now.getTime() - DAY);
-    if (now.getTime() - start.getTime() < HOUR) return { kind: "done" as const, result: { skipped: "period too short" } };
+    const start = last?.at ? new Date(last.at) : new Date(end.getTime() - DAY);
+    if (end.getTime() - start.getTime() < HOUR) return { kind: "done" as const, result: { skipped: "period too short" } };
     const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
     const rows: Array<{ provider: string; category: string; amount: number | null; usage: Record<string, unknown>; jobClass: string | null }> = [];
     // Model usage by model id.
-    for (const m of await all(c, `select model_id, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp, count(*)::int as runs from ov.role_runs where created_at > $1 and created_at <= $2 and purpose = 'live' group by model_id`, [start, now])) {
+    for (const m of await all(c, `select model_id, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp, count(*)::int as runs from ov.role_runs where created_at > $1 and created_at <= $2 and purpose = 'live' group by model_id`, [start, end])) {
       const r = rates.models?.[m.model_id];
       const amount = r ? Math.round((Number(m.inp) / 1e6) * r.inPerMTokMinor + (Number(m.outp) / 1e6) * r.outPerMTokMinor) : null;
       rows.push({ provider: `model:${m.model_id}`, category: "model", amount, usage: { inputTokens: Number(m.inp), outputTokens: Number(m.outp), runs: m.runs, rate: r ?? null }, jobClass: null });
     }
     // Durable job events and rendering, by job class.
-    const usage = await all(c, `select j.class, coalesce(sum((r.usage->>'events')::numeric), 0) as events, coalesce(sum((r.usage->>'renderSeconds')::numeric), 0) as render, coalesce(sum((r.usage->>'providerCalls')::numeric), 0) as calls, count(*)::int as runs from ov.job_runs r join ov.jobs j on j.id = r.job_id where r.finished_at > $1 and r.finished_at <= $2 group by j.class`, [start, now]);
+    const usage = await all(c, `select j.class, coalesce(sum((r.usage->>'events')::numeric), 0) as events, coalesce(sum((r.usage->>'renderSeconds')::numeric), 0) as render, coalesce(sum((r.usage->>'providerCalls')::numeric), 0) as calls, count(*)::int as runs from ov.job_runs r join ov.jobs j on j.id = r.job_id where r.finished_at > $1 and r.finished_at <= $2 group by j.class`, [start, end]);
     for (const u of usage) {
       const ev = Number(u.events);
       const rs = Number(u.render);
@@ -192,15 +199,14 @@ export const costCollectHandler: Handler = async (ctx) => {
       if (rs > 0) rows.push({ provider: "render", category: "render", amount: rr ? Math.round((rs / 3600) * rr.value) : null, usage: { renderSeconds: rs }, jobClass: u.class });
     }
     // Provider calls priced per operation (sends counted from the outbox).
-    for (const o of await all(c, `select operation, count(*)::int as n from ov.actions where submitted_at > $1 and submitted_at <= $2 group by operation`, [start, now])) {
+    for (const o of await all(c, `select operation, count(*)::int as n from ov.actions where submitted_at > $1 and submitted_at <= $2 group by operation`, [start, end])) {
       const r = rates.operations?.[o.operation];
       rows.push({ provider: o.operation.split(".")[0]!, category: "api", amount: r ? r.perCallMinor * o.n : null, usage: { operation: o.operation, calls: o.n }, jobClass: "dispatch" });
     }
     for (const r of rows) {
-      await c.query(`insert into ov.costs (provider, category, amount_minor, usage, period_start, period_end, basis, job_class) values ($1, $2, $3, $4, $5, $6, 'estimate', $7)`, [r.provider, r.category, r.amount, r.usage, start, now, r.jobClass]);
+      await c.query(`insert into ov.costs (provider, category, amount_minor, usage, period_start, period_end, basis, job_class) values ($1, $2, $3, $4, $5, $6, 'estimate', $7)`, [r.provider, r.category, r.amount, r.usage, start, end, r.jobClass]);
     }
     // Usage guard: compare each job class's events and calls with its own prior daily range.
-    const choices = await loadChoices(c);
     const factor = numOrNull(choices, "alerts.usage_outlier_factor", [], now, env);
     const isolated: string[] = [];
     if (factor !== null) {

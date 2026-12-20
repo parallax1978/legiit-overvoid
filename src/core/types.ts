@@ -32,6 +32,11 @@ export type DestinationGroup = "legiit_com" | "legiit_leads" | "other";
 /** Evidence class on every receipt and metric. Only `live` may reach production learning or operating choices (OD-23). */
 export type EvidenceClass = "live" | "sandbox" | "simulated" | "assisted";
 
+/** The evidence class of what an environment records: live in production, sandbox in staging, simulated elsewhere. */
+export function evidenceClassOfEnv(name: string | null | undefined): EvidenceClass {
+  return name === "production" ? "live" : name === "staging" ? "sandbox" : "simulated";
+}
+
 export const CHANNELS = [
   "legiit_destinations",
   "legiit_blog",
