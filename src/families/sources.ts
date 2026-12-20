@@ -333,6 +333,13 @@ export const AI_PANEL: SourceKindDef = {
   // the fact checks are written into the source's config by source sync from verified facts and staff settings.
   id: "ai.panel", operation: "ai.answers.query", needsAccount: true, extraction: "code",
   params: (s) => ({ questions: s.config.questions ?? [], models: s.config.models ?? {}, checks: s.config.checks ?? [], panelVersion: s.config.panelVersion ?? "" }),
+  // The pages an answer engine cites or consults for a buyer question are where that question is answered today: each
+  // goes to the prospect readers, which read it once and take it up only where its own words make it relevant.
+  pages: (it) => {
+    const question = String(it.meta?.question ?? "");
+    const urls = (k: "citedUrls" | "consultedUrls") => ((it.meta?.[k] as unknown[] | undefined) ?? []).filter((u): u is string => typeof u === "string");
+    return [...urls("citedUrls").map((url) => ({ url, for: WEB_PROSPECTS_ID, via: "ai_panel_cited", context: question })), ...urls("consultedUrls").map((url) => ({ url, for: WEB_PROSPECTS_ID, via: "ai_panel_consulted", context: question }))];
+  },
   toFindings: (items, src) =>
     items.flatMap((it) => {
       const out: FindingDraft[] = [];
@@ -369,32 +376,37 @@ export const PODCAST_FEED: SourceKindDef = {
 };
 
 /**
- * Shows staff list for Chris (config urls), read as public pages. A show that asks for guests is a guest-pitch
- * opening: the pitch proposes Chris and waits for his approval of the exact pitch and recipients (rule C). Any other
- * show page gives the ordinary prospect readings (a pitch for a mention, under the outreach rules).
+ * Show pages, read as public pages: those a staff list gives for Chris (config urls, optional) and those discovery
+ * found inviting guests (found-pages.ts). A show that asks for guests is a guest-pitch opening: the pitch proposes
+ * Chris and waits for his approval of the exact pitch and recipients (rule C). Any other show page gives the ordinary
+ * prospect readings (a pitch for a mention, under the outreach rules). A found page is taken up only where its own
+ * words make it relevant.
  */
 export const PODCAST_SHOWS: SourceKindDef = {
-  id: "podcast.shows", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }),
+  id: "podcast.shows", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }), readsFoundPages: true,
   toFindings: (items, src, now) =>
     items.flatMap((it) => {
       if (!it.meta?.acceptsGuests) return WEB_PROSPECTS.toFindings!([it], src, now);
+      if (unqualified(it)) return [];
       const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
       const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: it.text, relevantToRecipientsWork: true }) : null;
-      return [f({ kind: "podcast_guest_invitation", summary: `${it.meta?.title ?? it.url} is booking guests`, quote: `${String(it.meta?.guestInvitationExcerpt ?? "")} ${it.text.slice(0, 240)}`.trim().slice(0, 400), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: null, meta: { contact, contactBasis: eligibility?.status ?? null, eligibility, title: it.meta?.title ?? null, country: eligibility?.country ?? null }, dedupeKey: `${src.id}:guest:${it.url}` })];
+      return [f({ kind: "podcast_guest_invitation", summary: `${it.meta?.title ?? it.url} is booking guests`, quote: `${String(it.meta?.guestInvitationExcerpt ?? "")} ${it.text.slice(0, 240)}`.trim().slice(0, 400), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: null, meta: { contact, contactBasis: eligibility?.status ?? null, eligibility, title: it.meta?.title ?? null, country: eligibility?.country ?? null, ...foundMeta(it) }, dedupeKey: `${src.id}:guest:${it.url}` })];
     }),
 };
 
 /**
- * Event pages staff list (config urls), read as public pages. A page with a public call for speakers is a speaking
- * opening for Chris (family 20): the pitch proposes him, and he approves the exact pitch and its named recipients
- * together before anything is sent (rule C). Audience fit is read from the page's own words (the buyer audiences it
- * names, quoted); a page that names none is a weak fit. Nothing here accepts or schedules anything.
+ * Event pages, read as public pages: those a staff list gives (config urls, optional) and those discovery found
+ * inviting speakers (found-pages.ts). A page with a public call for speakers is a speaking opening for Chris (family
+ * 20): the pitch proposes him, and he approves the exact pitch and its named recipients together before anything is
+ * sent (rule C). Audience fit is read from the page's own words (the buyer audiences it names, quoted); a page that
+ * names none is a weak fit, and a found page that names nothing relevant is not taken up. Nothing here accepts or
+ * schedules anything.
  */
 export const EVENT_SPEAKING: SourceKindDef = {
-  id: "events.speaking", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }),
+  id: "events.speaking", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }), readsFoundPages: true,
   toFindings: (items, src) =>
     items.flatMap((it) => {
-      if (!it.meta?.acceptsSpeakers) return [];
+      if (!it.meta?.acceptsSpeakers || unqualified(it)) return [];
       const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
       const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: it.text, relevantToRecipientsWork: true }) : null;
       const overlap = audienceOverlap(it.text);
@@ -419,6 +431,7 @@ export const EVENT_SPEAKING: SourceKindDef = {
             overlapQuote: overlap.quote,
             invitationExcerpt: excerpt,
             components: { audienceRelevance: overlap.terms.length ? Math.min(0.9, 0.6 + 0.1 * overlap.terms.length) : 0.2 },
+            ...foundMeta(it),
           },
           dedupeKey: `${src.id}:speak:${it.url}`,
         }),
@@ -439,9 +452,15 @@ const AUDIENCE_TERMS: Array<[string, RegExp]> = [
   ["SEO", /\bseo\b|\bsearch engine optimi[sz]ation\b/i],
 ];
 export function audienceOverlap(text: string): { terms: string[]; quote: string } {
+  return termsIn(text, AUDIENCE_TERMS);
+}
+
+/** Each named term the text contains (once, case aside), and the sentence around the first, quoted. */
+function termsIn(text: string, named: ReadonlyArray<[string, RegExp]>): { terms: string[]; quote: string } {
   const terms: string[] = [];
   let quote = "";
-  for (const [name, re] of AUDIENCE_TERMS) {
+  for (const [name, re] of named) {
+    if (terms.some((t) => t.toLowerCase() === name.toLowerCase())) continue;
     const m = re.exec(text);
     if (!m) continue;
     terms.push(name);
@@ -454,19 +473,53 @@ export function audienceOverlap(text: string): { terms: string[]; quote: string 
   return { terms, quote };
 }
 
+/**
+ * Why a page nobody listed is relevant, from its own words: it names Legiit, one of Legiit's verified categories
+ * (`topics`, the names of the verified category facts) or a buyer audience Legiit serves (AUDIENCE_TERMS). Each term is
+ * found in the page and the sentence around the first is quoted. A found page with no such term is not taken up: being
+ * cited by an answer engine or linked from somewhere does not make a page relevant.
+ */
+export function foundPageRelevance(text: string, topics: readonly string[]): { terms: string[]; quote: string } {
+  const escape = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const named: Array<[string, RegExp]> = [
+    ["Legiit", /\blegiit\b/i],
+    ...topics.map((t) => t.trim()).filter(Boolean).map((t): [string, RegExp] => [t, new RegExp(`(?<![\\p{L}\\p{N}])${escape(t)}(?![\\p{L}\\p{N}])`, "iu")]),
+    ...AUDIENCE_TERMS,
+  ];
+  return termsIn(text, named);
+}
+
+/** Where a page discovery found came from and why it is relevant (found-pages.ts), carried onto its findings. */
+const foundMeta = (it: DiscoveryItem): Record<string, unknown> => (it.meta?.found ? { found: it.meta.found, relevance: it.meta.relevance ?? { terms: [], quote: "" } } : {});
+/** A found page whose own words name nothing relevant gives no finding; a page a staff list gives always is read as listed. */
+const unqualified = (it: DiscoveryItem): boolean => !!it.meta?.found && !((it.meta?.relevance as { terms?: unknown[] } | undefined)?.terms?.length);
+
+const WEB_PROSPECTS_ID = "web.prospects";
+
+/**
+ * Prospect pages, read as public pages: those a staff list gives (config urls, optional) and those discovery found
+ * (found-pages.ts: the pages answer engines cite or consult for the panel's buyer questions). A found page is taken
+ * up only where its own words make it relevant, or where it links to an old Legiit address. A prospect page that
+ * invites podcast guests or speakers goes on to the show and event readers.
+ */
 export const WEB_PROSPECTS: SourceKindDef = {
-  id: "web.prospects", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }),
+  id: WEB_PROSPECTS_ID, operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }), readsFoundPages: true,
+  pages: (it) => [
+    ...(it.meta?.acceptsGuests ? [{ url: it.url, for: PODCAST_SHOWS.id, via: "page_invites_guests", context: String(it.meta?.guestInvitationExcerpt ?? "").slice(0, 300) }] : []),
+    ...(it.meta?.acceptsSpeakers ? [{ url: it.url, for: EVENT_SPEAKING.id, via: "page_invites_speakers", context: String(it.meta?.speakerInvitationExcerpt ?? "").slice(0, 300) }] : []),
+  ],
   toFindings: (items, src) =>
     items.flatMap((it) => {
       const text = it.text.toLowerCase();
       const links = (it.meta?.links as string[] | undefined) ?? [];
       const legiitLink = links.some((l) => /(^|\/\/)(www\.)?legiit\.com/i.test(l));
       const oldHost = links.find((l) => /(^|\/\/)[a-z0-9-]+\.legiit\.(net|io)|legiit\.com\/(old|blog-old)\//i.test(l));
+      if (!oldHost && unqualified(it)) return [];
       // Contact eligibility from the verified rules for the recipient's location (core/policy/contact-eligibility):
       // only a published email address; every prospect finding is about the recipient's own page.
       const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
       const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: it.text, relevantToRecipientsWork: true }) : null;
-      const base = { url: it.url, observedAt: it.observedAt, products: [] as string[], meta: { contact, contactBasis: eligibility?.status ?? null, eligibility, title: it.meta?.title ?? null, country: eligibility?.country ?? null } };
+      const base = { url: it.url, observedAt: it.observedAt, products: [] as string[], meta: { contact, contactBasis: eligibility?.status ?? null, eligibility, title: it.meta?.title ?? null, country: eligibility?.country ?? null, ...foundMeta(it) } };
       if (oldHost) return [f({ ...base, kind: "dead_link_old_host", summary: `${it.meta?.title ?? it.url} links to an old Legiit address`, quote: oldHost, evidenceStrength: 0.85, freshHours: null, dedupeKey: `${src.id}:dead:${it.url}` })];
       // A partner programme (the page's purpose, ahead of any mention of Legiit on it): a candidate only where the page
       // itself shows the audience it serves overlaps Legiit's buyers (quoted), never on the programme alone.

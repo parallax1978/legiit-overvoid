@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { audienceOverlap, judgeCreator, LEGIIT_CATALOG, sellerLinkFor, WEB_PROSPECTS, YOUTUBE_CREATORS, YOUTUBE_OWN, youtubeQuery } from "./sources";
+import { AI_PANEL, audienceOverlap, EVENT_SPEAKING, foundPageRelevance, judgeCreator, LEGIIT_CATALOG, PODCAST_SHOWS, sellerLinkFor, WEB_PROSPECTS, YOUTUBE_CREATORS, YOUTUBE_OWN, youtubeQuery } from "./sources";
 import { retentionNoise, retentionPeaks } from "@/providers/youtube/adapter";
 import type { DiscoveryItem } from "@/providers/types";
 
@@ -66,6 +66,60 @@ describe("partner candidates from public pages (family 17)", () => {
   });
   it("names each audience term at most once and quotes the first sentence that shows one", () => {
     expect(audienceOverlap("We build tools. Built for agencies. Agencies and founders love it.")).toEqual({ terms: ["agencies", "startups"], quote: "Built for agencies." });
+  });
+});
+
+describe("pages discovery finds without a staff list", () => {
+  const at = "2027-01-04T12:00:00Z";
+  const found = { via: "ai_panel_cited", from: "05-ai-search:ai.panel:ai-openai", signal: null, context: "Where can I hire someone for seo?", foundAt: at };
+  const page = (text: string, meta: Record<string, unknown> = {}): DiscoveryItem => ({
+    externalId: `https://guide.example/list#${text.length}`, observedAt: at, url: "https://guide.example/list", text, kind: "page", author: null,
+    meta: { title: "A list", finalUrl: "https://guide.example/list", links: [], isResourceList: true, listExcerpt: "Five vendors", contact: "editor@guide.example", contactType: "email", ...meta },
+  });
+  const read = (pg: DiscoveryItem) => WEB_PROSPECTS.toFindings!([pg], { id: "web.prospects", config: {} }, new Date(at));
+
+  it("takes the pages an answer engine cited, then those it consulted, for the prospect readers, under the panel question", () => {
+    const answer: DiscoveryItem = { externalId: "a1", observedAt: at, url: "https://guide.example/list", text: "Answer.", kind: "answer", meta: { question: "Where can I hire someone for seo?", citedUrls: ["https://guide.example/list"], consultedUrls: ["https://show.example/", 42] } };
+    expect(AI_PANEL.pages!(answer)).toEqual([
+      { url: "https://guide.example/list", for: "web.prospects", via: "ai_panel_cited", context: "Where can I hire someone for seo?" },
+      { url: "https://show.example/", for: "web.prospects", via: "ai_panel_consulted", context: "Where can I hire someone for seo?" },
+    ]);
+  });
+
+  it("sends a prospect page that invites guests or speakers in its own words on to the show and event readers", () => {
+    expect(WEB_PROSPECTS.pages!(page("A podcast.", { acceptsGuests: true, guestInvitationExcerpt: "We are now booking guests." }))).toEqual([{ url: "https://guide.example/list", for: "podcast.shows", via: "page_invites_guests", context: "We are now booking guests." }]);
+    expect(WEB_PROSPECTS.pages!(page("A summit.", { acceptsSpeakers: true, speakerInvitationExcerpt: "Our call for speakers is open." }))).toEqual([{ url: "https://guide.example/list", for: "events.speaking", via: "page_invites_speakers", context: "Our call for speakers is open." }]);
+    expect(WEB_PROSPECTS.pages!(page("A list of vendors."))).toEqual([]);
+  });
+
+  it("finds relevance only in the page's own words: Legiit, a verified category, or a buyer audience, each once", () => {
+    expect(foundPageRelevance("Where agencies hire SEO help. Legiit is one option.", ["SEO", "Writing & Translation"])).toEqual({ terms: ["Legiit", "SEO", "agencies"], quote: "Legiit is one option." });
+    expect(foundPageRelevance("Our writing & translation partners.", ["Writing & Translation"]).terms).toEqual(["Writing & Translation"]);
+    expect(foundPageRelevance("The best hiking trails near Boise.", ["SEO"])).toEqual({ terms: [], quote: "" });
+  });
+
+  it("takes up a found page only where its own words make it relevant, and records where it was found", () => {
+    const relevant = foundPageRelevance("Vendors for SEO agencies.", ["SEO"]);
+    expect(read(page("The best hiking trails.", { found, relevance: { terms: [], quote: "" } }))).toEqual([]);
+    const [f] = read(page("Vendors for SEO agencies.", { found, relevance: relevant }));
+    expect(f).toMatchObject({ kind: "resource_page_omits_legiit", meta: { found, relevance: relevant } });
+    // A page linking to an old Legiit address is about Legiit whatever else it says.
+    expect(read(page("The best hiking trails.", { found, relevance: { terms: [], quote: "" }, links: ["https://blog.legiit.net/post"] })).map((x) => x.kind)).toEqual(["dead_link_old_host"]);
+    // A staff-listed page is read as listed: no relevance is asked of it, and nothing is added to its finding.
+    const [listed] = read(page("The best hiking trails."));
+    expect(listed!.kind).toBe("resource_page_omits_legiit");
+    expect(listed!.meta).not.toHaveProperty("found");
+  });
+
+  it("holds found show and event pages to the same test", () => {
+    const show = (meta: Record<string, unknown>) => page("A weekly podcast. We are now booking guests.", { acceptsGuests: true, guestInvitationExcerpt: "We are now booking guests.", ...meta });
+    const event = (meta: Record<string, unknown>) => page("A conference. Our call for speakers is open.", { acceptsSpeakers: true, speakerInvitationExcerpt: "Our call for speakers is open.", ...meta });
+    const none = { found, relevance: { terms: [], quote: "" } };
+    const some = { found, relevance: { terms: ["agencies"], quote: "For agencies." } };
+    expect(PODCAST_SHOWS.toFindings!([show(none)], { id: "podcast.shows", config: {} }, new Date(at))).toEqual([]);
+    expect(PODCAST_SHOWS.toFindings!([show(some)], { id: "podcast.shows", config: {} }, new Date(at))[0]).toMatchObject({ kind: "podcast_guest_invitation", meta: some });
+    expect(EVENT_SPEAKING.toFindings!([event(none)], { id: "events.speaking", config: {} }, new Date(at))).toEqual([]);
+    expect(EVENT_SPEAKING.toFindings!([event(some)], { id: "events.speaking", config: {} }, new Date(at))[0]).toMatchObject({ kind: "speaking_invitation", meta: some });
   });
 });
 

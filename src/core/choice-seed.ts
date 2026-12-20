@@ -6,6 +6,7 @@
 import type { OperatingChoice, ChoiceKey } from "./operating-choices";
 import { deriveSchedulerInterval } from "./operating-choices";
 import type { EvidenceClass, SourceRef } from "./types";
+import { FETCH_TIMEOUT_MS } from "../legiit/crawl";
 
 const READ = "2026-12-19";
 const BRIEF: SourceRef = { url: "https://github.com/parallax1978/legiit-overvoid/blob/claude/friendly-cori-plqhyf/docs/BRIEF.md", title: "Owner brief and decisions", readAt: READ, applicability: "owner requirements" };
@@ -32,6 +33,10 @@ export function seedChoices(host: HostFacts, evidenceClass: EvidenceClass, creat
   ];
   const pulse = deriveSchedulerInterval({ hostMinIntervalSeconds: host.minPulseSeconds, hostSource: host.source, jobNeeds });
   const lease = host.maxFunctionSeconds * 2;
+  // A page on a host not read before takes two requests (robots.txt, then the page), each bounded by the fetcher's
+  // timeout; one such slot is left for the staff-listed pages and for storing what was read.
+  const fetchSeconds = FETCH_TIMEOUT_MS / 1000;
+  const foundPagesPerRun = Math.max(1, Math.floor(host.maxFunctionSeconds / (2 * fetchSeconds)) - 1);
   const seeds: Seed[] = [
     {
       key: "scheduler.pulse_interval_seconds", scope: "global", value: pulse.seconds, unit: "seconds", status: "labelled_assumption",
@@ -90,6 +95,11 @@ export function seedChoices(host: HostFacts, evidenceClass: EvidenceClass, creat
     la("schedule.cadence_seconds", "schedule:paid_monitor", 3600, "seconds", "Managed campaigns run under a platform-enforced total and an end date, so the monitor guards against waste and drift rather than unbounded spend. Ad platforms report spend with a delay of hours; an hourly read sees each update soon after it lands without spending reporting quota.", "Hourly read of spend and results for active managed campaigns, plus an immediate run after each verified launch or pause.", "The connected ad platform's documented reporting latency, or waste caught later than one reporting update.", "medium"),
     la("paid.run_days", "global", 14, "days", "A paid test of a proven organic angle needs enough days for delivery to settle and for clicks to reach the learning sample. With no Legiit paid history, two weeks keeps the test bounded and the decision timely. No provider guidance on delivery learning periods has been read for this value yet.", "End date = start + this many days. A longer run needs a new proposal and approval.", "Measured days to reach the learning sample on the account's own campaigns.", "high"),
     la("schedule.cadence_seconds", "source_kind:ai.panel", 604800, "seconds", "Each panel question is a billed search on the answer engine (Anthropic: $10 per 1,000 searches plus tokens; Perplexity: $0.0025 per standard web search; read 2026-12-19). No research on how quickly answer engines' answers change has been read, so the panel starts weekly as a labelled assumption.", "Every source of kind ai.panel asks the whole panel once per interval.", "The retest record: answers unchanged across consecutive runs lengthen the interval; changed citations shorten it.", "high"),
+    la("discovery.max_new_pages_per_run", "global", foundPagesPerRun, "pages per reader run",
+      `A page discovery found by itself (cited by an answer engine, or inviting guests or speakers) is usually on a host not read before, so reading it takes two requests, robots.txt and then the page, each abandoned after the fetcher's ${fetchSeconds}s timeout. A discovery run has to finish inside the job route's configured maximum duration (${host.maxFunctionSeconds}s on ${host.name}): ${Math.floor(host.maxFunctionSeconds / (2 * fetchSeconds))} such pages fit in the worst case, less one slot left for the reader's staff-listed pages and for storing what was read. At a reader's calibrated hourly cadence that is up to ${foundPagesPerRun * 24} new pages a day per reader; pages waiting longer are read oldest first. No measured fetch durations exist yet, and a redirect adds a request, so this is a bound from timeouts, not from observed speed.`,
+      "Worst-case seconds per new page (two requests at the fetcher's timeout) against the job route's maximum duration, less one slot.",
+      "Measured discovery run durations (raise while runs finish well inside the limit, lower if any approaches it), or found pages that wait more than a day to be read.",
+      "medium: derived from the fetcher's timeout and the route's configured maximum; fetch durations not yet measured", [host.source]),
     la("search.compare_period_days", "global", 28, "days", "Search clicks follow a weekly pattern, so a whole number of weeks compares like with like. Search Console reports final data two to three days late (developers.google.com/webmaster-tools/v1/how-tos/all-your-data, read 2026-12-19), so a window shorter than a few weeks is dominated by noise for pages with modest traffic. Four weeks is a starting assumption, not a measured value for Legiit.", "The latest window of this many final days is compared with the window before it, per page, query and country.", "The property's own click volume: the window is shortened when most compared pages reach the learning sample in fewer weeks, and lengthened when they do not.", "high"),
     ...connectionSeeds(),
     la("events.milestones", "global", { announce: { offsetHours: -336, windowHours: 72 }, reminder: { offsetHours: -24, windowHours: 20 }, replay: { offsetHours: 24, windowHours: 72 } }, "hours relative to the event's start",

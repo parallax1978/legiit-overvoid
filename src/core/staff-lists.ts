@@ -1,5 +1,6 @@
 /**
- * Staff lists that steer discovery (task 19). Each list is plain items, one per line on the dashboard. Queries and
+ * Staff lists that steer discovery (task 19). They are optional direction: with every list empty, discovery still
+ * finds pages by itself (engine/pipeline/found-pages.ts). Each list is plain items, one per line on the dashboard. Queries and
  * questions are checked against the seller rule when they are saved (and again where they are used); pages must be
  * public http(s) addresses and are fetched through the public-address fetcher like any other read.
  */
@@ -25,10 +26,10 @@ export interface StaffListDef {
 export const STAFF_LISTS: ReadonlyArray<StaffListDef> = [
   { key: "listening_queries", title: "Listening queries", help: "Buyer searches to listen for on every granted network, beside one per Legiit category. One per line.", kind: "text", sourceKind: null, maxItems: 100, maxLength: 200 },
   { key: "ai_panel_questions", title: "AI answer-panel questions", help: "Buyer questions asked on every answer surface, beside those from Legiit's categories and verified facts. One per line.", kind: "text", sourceKind: null, maxItems: 100, maxLength: 300 },
-  { key: "watched_pages", title: "Watched pages", help: "Public pages to read for link and mention openings: resource lists, roundups, partner and creator pages. One address per line.", kind: "url", sourceKind: "web.prospects", maxItems: 200, maxLength: 2000 },
+  { key: "watched_pages", title: "Watched pages", help: "Optional direction: public pages to read for link and mention openings (resource lists, roundups, partner and creator pages). With an answer engine connected, the pages it cites or consults for the panel's questions are read without being listed. One address per line.", kind: "url", sourceKind: "web.prospects", maxItems: 200, maxLength: 2000 },
   { key: "podcast_feeds", title: "Podcast feeds", help: "RSS feeds of Chris's own shows, for clips and episode posts. One address per line.", kind: "url", sourceKind: "podcast.feed", maxItems: 50, maxLength: 2000 },
-  { key: "podcast_shows", title: "Podcast shows", help: "Show pages to watch for guest bookings. A pitch that proposes Chris always waits for his approval. One address per line.", kind: "url", sourceKind: "podcast.shows", maxItems: 200, maxLength: 2000 },
-  { key: "speaking_events", title: "Event pages", help: "Event pages to watch for calls for speakers. A pitch that proposes Chris always waits for his approval. One address per line.", kind: "url", sourceKind: "events.speaking", maxItems: 200, maxLength: 2000 },
+  { key: "podcast_shows", title: "Podcast shows", help: "Optional direction: show pages to watch for guest bookings. Pages found inviting guests are read without being listed. A pitch that proposes Chris always waits for his approval. One address per line.", kind: "url", sourceKind: "podcast.shows", maxItems: 200, maxLength: 2000 },
+  { key: "speaking_events", title: "Event pages", help: "Optional direction: event pages to watch for calls for speakers. Pages found inviting speakers are read without being listed. A pitch that proposes Chris always waits for his approval. One address per line.", kind: "url", sourceKind: "events.speaking", maxItems: 200, maxLength: 2000 },
 ];
 
 export const staffList = (key: string): StaffListDef | undefined => STAFF_LISTS.find((l) => l.key === key);

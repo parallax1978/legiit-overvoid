@@ -1,6 +1,7 @@
 /**
  * Public web page fetcher for prospect discovery. Read-only, no account. Fetches only the URLs it is given (it does
- * not follow links to other pages), as a signed-out client:
+ * not follow links to other pages): those a staff list names and those discovery found (engine/pipeline/found-pages.ts),
+ * as a signed-out client:
  *
  * - http and https only; localhost, private, loopback, link-local (cloud metadata), shared, multicast and reserved IP
  *   literals, *.local, *.internal and other non-public names, embedded credentials and non-default ports are refused;
@@ -26,7 +27,7 @@ export const SOURCES = {
 const src = (url: string) => ({ url, readAt: READ_AT });
 
 const R_WEB: Restriction = {
-  summary: "Signed-out fetches of public pages named by the source's configuration, with robots.txt honoured. No crawling beyond the given URLs, no sign-in, no forms.",
+  summary: "Signed-out fetches of public pages named by the source's configuration or found by discovery itself (a page an answer engine cited or consulted for a panel question, or a prospect page's own guest or speaker invitation; each found page is read once), with robots.txt honoured. No crawling beyond the given URLs, no sign-in, no forms.",
   automated: "allowed_with_conditions",
   conditions: [
     "robots.txt honoured for every URL and every redirect hop (RFC 9309); a site that answers robots.txt with 429 or 5xx is not fetched.",
