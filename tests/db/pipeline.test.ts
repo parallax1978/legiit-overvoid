@@ -85,7 +85,9 @@ describe("pipeline (plan sections 5, 6, 10 and 17)", () => {
     const w = await setup();
     const topics = ["Need to hire an SEO freelancer for backlinks, any good recommendations?", "Looking for someone to outsource SEO audits for my clients. Recommend anyone?", "Any good freelancer for local SEO? Need to hire this week."];
     for (let hour = 0; hour < 24 * 5; hour++) {
-      if (hour % 3 === 0) buyerPost(w, h!.clock.now(), `${topics[hour % topics.length]} (${hour})`);
+      // Each buyer's question is its own conversation, its serial part of the question, as in the simulated world (the
+      // same question asked again is a repeat topic and waits for the account's recorded cooldown).
+      if (hour % 3 === 0) buyerPost(w, h!.clock.now(), `${topics[hour % topics.length]!.replace(/\?$/, "")} (${hour})?`);
       await h!.tick();
       h!.clock.advance(HOUR);
     }

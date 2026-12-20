@@ -22,6 +22,7 @@ import type { DiscoveryItem } from "../../providers/types";
 import { campaignAction, classifyVisit, loadDefinition, type QualifiedVisitDefinition } from "./visits";
 import { evidenceClassOfEnv } from "../../core/types";
 import { reconcileVisitSources, utcDay } from "../../measurement/visit-sources";
+import type { ChoiceReader } from "../../core/operating-choices";
 
 export interface StoredTagEvent {
   eventId: string;
@@ -84,7 +85,7 @@ async function tagEvents(c: pg.PoolClient, where: string, params: unknown[]): Pr
 }
 
 /** Re-derive one visit from everything recorded for it; insert it, or update a changed classification. */
-async function deriveVisit(c: pg.PoolClient, landingId: string, def: { version: number; definition: QualifiedVisitDefinition }, defaultClass: string, touched: Array<{ site: string; day: string }>): Promise<"inserted" | "updated" | "unchanged" | "not_landing"> {
+async function deriveVisit(c: pg.PoolClient, landingId: string, def: { version: number; definition: QualifiedVisitDefinition }, defaultClass: string, attribution: { choices: ChoiceReader; now: Date; env: "production" | "other" }, touched: Array<{ site: string; day: string }>): Promise<"inserted" | "updated" | "unchanged" | "not_landing"> {
   const [landing] = await tagEvents(c, `event_id = $1`, [landingId]);
   if (!landing || !isLanding(landing.payload)) return "not_landing";
   let events = await tagEvents(c, `payload->>'page_event_id' = $1`, [landingId]);
@@ -92,8 +93,10 @@ async function deriveVisit(c: pg.PoolClient, landingId: string, def: { version: 
   if (evidence) events = await tagEvents(c, `payload->>'page_event_id' = $1 or payload->>'session_key' = $2`, [landingId, evidence.payload.session_key]);
   const item = tagVisitItem(landing, events);
   const pre = classifyVisit(item, def.definition, null);
-  const action = await campaignAction(c, pre.campaignId);
-  const row = classifyVisit(item, def.definition, action?.destination_url ? destinationGroup(action.destination_url) : null);
+  const found = await campaignAction(c, pre.campaignId, { ...attribution, occurredAt: pre.occurredAt });
+  const row = classifyVisit(item, def.definition, found?.destination_url ? destinationGroup(found.destination_url) : null);
+  // Credited to the action (its asset and variant) only inside its attribution window; the campaign stays.
+  const action = found?.credited ? found : null;
   const existing = await one(c, `select measurable, qualified, filter_reason, visitor_status, session_key from ov.visits where event_id = $1`, [landingId]);
   if (existing) {
     if (existing.measurable === row.measurable && existing.qualified === row.qualified && existing.filter_reason === row.filterReason && existing.visitor_status === row.visitorStatus && existing.session_key === row.sessionKey) return "unchanged";
@@ -104,7 +107,7 @@ async function deriveVisit(c: pg.PoolClient, landingId: string, def: { version: 
   await c.query(
     `insert into ov.visits (event_id, occurred_at, session_key, filter_reason, measurable, qualified, destination_group, visitor_status, seller_status, campaign_id, asset_id, placement_id, variant_id, action_id, landing_url, metric_version, evidence_class, site)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-    [row.eventId, row.occurredAt, row.sessionKey, row.filterReason, row.measurable, row.qualified, row.destinationGroup, row.visitorStatus, row.sellerStatus, row.campaignId, asset?.asset_id ?? null, action ? String(action.payload?.request?.form ?? "") || null : null, action ? JSON.stringify(action.payload?.variant ?? {}) : null, action?.id ?? null, row.landingUrl, def.version, action?.evidence_class ?? defaultClass, row.site],
+    [row.eventId, row.occurredAt, row.sessionKey, row.filterReason, row.measurable, row.qualified, row.destinationGroup, row.visitorStatus, row.sellerStatus, row.campaignId, asset?.asset_id ?? null, action ? String(action.payload?.request?.form ?? "") || null : null, action ? JSON.stringify(action.payload?.variant ?? {}) : null, action?.id ?? null, row.landingUrl, def.version, found?.evidence_class ?? defaultClass, row.site],
   );
   if (row.site) touched.push({ site: row.site, day: utcDay(row.occurredAt) });
   return "inserted";
@@ -117,7 +120,8 @@ export const tagVisitsHandler: Handler = async (ctx) => {
   const def = await ctx.tx("ov_reconciler", (c) => loadDefinition(c));
   if (!def) return { kind: "done", result: { skipped: "no qualified-visit definition recorded" } };
   // Stop well inside the lease so a long backlog never outlives this run's lease; the next run continues.
-  const lease = await ctx.tx("ov_reconciler", async (c) => numOrNull(await loadChoices(c), "jobs.lease_seconds", [], now, env));
+  const choices = await ctx.tx("ov_reconciler", (c) => loadChoices(c));
+  const lease = numOrNull(choices, "jobs.lease_seconds", [], now, env);
   const budgetMs = lease === null ? null : (lease * 1000) / 2;
   const started = performance.now();
   const defaultClass = evidenceClassOfEnv(deps.env.name);
@@ -143,7 +147,7 @@ export const tagVisitsHandler: Handler = async (ctx) => {
       await c.query(`update ov.events_raw set processed_at = $2 where id = any($1)`, [batch.map((e) => e.id), now]);
       const touched: Array<{ site: string; day: string }> = [];
       for (const id of candidates) {
-        const r = await deriveVisit(c, id, def, defaultClass, touched);
+        const r = await deriveVisit(c, id, def, defaultClass, { choices, now, env }, touched);
         if (r === "inserted") totals.inserted++;
         else if (r === "updated") totals.updated++;
         else if (r === "unchanged") totals.unchanged++;

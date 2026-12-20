@@ -28,6 +28,9 @@ export const selectHandler: Handler = async (ctx) => {
   const now = deps.clock.now();
   const env = envClass(deps);
   return ctx.tx("ov_app", async (c) => {
+    // Selection runs one at a time: each run reads every account's remaining capacity after the previous run's work
+    // orders, so two runs never both fill the same account's last slot.
+    await c.query(`select pg_advisory_xact_lock(hashtext('select-capacity'))`);
     const choices = await loadChoices(c);
     const priorities = (await one(c, `select record from ov.priorities order by version desc limit 1`))!.record as PriorityRecord;
     const model = (await one(c, `select model from ov.scoring_models order by version desc limit 1`))!.model as ScoringModel;
@@ -47,33 +50,100 @@ export const selectHandler: Handler = async (ctx) => {
     const plans = new Map<string, WorkOrderDraft[]>();
     const comps = new Map<string, ScoreComponents & { trial: boolean }>();
     const why = new Map<string, string[]>();
+    // Capacity per pool: a ceiling from recorded operating choices, minus work already committed in the window. Each
+    // account's own pool is read, whichever of an opportunity's accounts it is.
+    const capacity: Record<string, number> = {};
+    const capacityReason: Record<string, string> = {};
+    const freesAt: Record<string, Date> = {};
+    const poolCapacity = async (pool: string): Promise<number> => {
+      if (!(pool in capacity)) {
+        const cap = await capacityOf(c, pool, choices, now, env);
+        capacity[pool] = cap.slots;
+        if (cap.reason) capacityReason[pool] = cap.reason;
+        if (cap.freesAt) freesAt[pool] = cap.freesAt;
+      }
+      return capacity[pool]!;
+    };
+    // Repeat-topic cooldown (cooldown.repeat_topic_days): original work on a topic an account already has posted,
+    // scheduled or in production within the recorded days waits on that account until the cooldown ends, inside its
+    // window; the opportunity's other accounts are unaffected. Without a record a topic goes once per account.
+    const topics = new Map<string, Array<{ topic: string; at: Date; opp: string }>>();
+    const cooldown = async (o: OpportunityRow, d: WorkOrderDraft): Promise<{ until: Date | null; why: string } | null> => {
+      const topic = topicOf(o.angle);
+      if (d.actionKind !== "original" || !d.accountId || !topic) return null;
+      const days = numOrNull(choices, "cooldown.repeat_topic_days", [`account:${d.accountId}`, `channel:${d.channel}`], now, env);
+      const since = days === null ? new Date(0) : new Date(now.getTime() - days * 24 * HOUR);
+      if (!topics.has(d.accountId)) {
+        const rows = await all(c, `select w.opportunity_id, o.angle, w.created_at from ov.work_orders w join ov.opportunities o on o.id = w.opportunity_id where w.account_id = $1 and w.action_kind = 'original' and w.created_at > $2 and w.state <> 'retired' and not (w.state = 'closed' and coalesce(w.meta->>'closed', '') = 'no action was delivered')`, [d.accountId, since]);
+        topics.set(d.accountId, rows.map((r) => ({ topic: topicOf(r.angle), at: new Date(r.created_at), opp: String(r.opportunity_id) })));
+      }
+      const last = topics.get(d.accountId)!.filter((x) => x.opp !== o.id && x.topic === topic && x.at > since).sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+      if (!last) return null;
+      return days === null
+        ? { until: null, why: `${d.accountId} already has work on this topic and no repeat-topic cooldown is recorded: once per account` }
+        : { until: new Date(last.at.getTime() + days * 24 * HOUR), why: `${d.accountId} has work on this topic from ${last.at.toISOString()}; cooldown.repeat_topic_days ${days}` };
+    };
+    type Wait = { accountId: string | null; channel: string; pool: string };
+    const cooled = new Map<string, Wait[]>();
+    // A cooldown that ends inside the opportunity's window is a wait for that account, rechecked when it ends.
+    const coolWait = (o: OpportunityRow, d: WorkOrderDraft, cd: { until: Date | null; why: string }): Wait | null => {
+      if (!cd.until || (o.deadline && cd.until >= new Date(o.deadline))) return null;
+      const pool = `cooldown:${d.accountId}:${d.channel}`;
+      freesAt[pool] = freesAt[pool] && freesAt[pool]! < cd.until ? freesAt[pool]! : cd.until;
+      capacityReason[pool] = cd.why;
+      return { accountId: d.accountId, channel: d.channel, pool };
+    };
     for (const o of opps) {
       const fam = familyById(o.family);
-      const drafts = fam ? fam.plan(fctx, o) : [];
+      const planned = fam ? fam.plan(fctx, o) : [];
+      // An account this opportunity already has work on (made while another of its accounts waited for a slot) is not
+      // planned twice; only work that gave its slot to time-sensitive work is planned again.
+      const unplanned = await notYetPlanned(c, o.id, planned);
+      const drafts: WorkOrderDraft[] = [];
+      const cool: Wait[] = [];
+      let coolWhy: { pool: string; why: string } | null = null;
+      for (const d of unplanned) {
+        const cd = await cooldown(o, d);
+        if (!cd) {
+          drafts.push(d);
+          continue;
+        }
+        coolWhy ??= { pool: `cooldown:${d.accountId}:${d.channel}`, why: cd.why };
+        const wait = coolWait(o, d, cd);
+        if (wait) cool.push(wait);
+      }
+      if (planned.length && !drafts.length) {
+        if (!cool.length && (!coolWhy || unplanned.length < planned.length)) {
+          await c.query(`update ov.opportunities set state = case when exists (select 1 from ov.actions a join ov.work_orders w on w.id = a.work_order_id where w.opportunity_id = $1) then 'acted' else 'selected' end, updated_at = $2 where id = $1`, [o.id, now]);
+          continue;
+        }
+        // Every remaining account is cooling down on this topic: rechecked when the first cooldown ends inside the
+        // window; one outlasting it lets the opportunity expire as held (not as a missed window).
+        const next = cool.map((x) => freesAt[x.pool]!).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+        await c.query(`update ov.opportunities set state = 'scored', next_check_at = $2, decision = $3, updated_at = $4 where id = $1`, [o.id, next, { reason: cool.length ? capacityReason[cool[0]!.pool] : coolWhy!.why, pool: cool[0]?.pool ?? coolWhy!.pool, waiting: cool }, now]);
+        continue;
+      }
+      cooled.set(o.id, cool);
       plans.set(o.id, drafts);
       const minSample = numOrNull(choices, "learning.min_sample", [`family:${o.family}`, "global"], now, env);
       const sc = await components(c, o, drafts, fctx, now, minSample, visitsAvailable);
       comps.set(o.id, sc);
       const r = score(model, sc);
       why.set(o.id, r.reasons);
-      const first = drafts[0];
-      const pool = first ? poolOf(first, o) : `unplanned:${o.id}`;
+      // The opportunity competes in the pool of its first account with a free slot: one account at its daily limit
+      // does not hold back the others. Its work for each further account takes a slot of that account's own pool after
+      // selection, and waits where that account has none (and is checked again at send, dispatch.ts).
+      const pools = drafts.map((d) => poolOf(d, o));
+      for (const p of pools) await poolCapacity(p);
+      const lead = Math.max(0, pools.findIndex((p) => capacity[p]! > 0));
+      const first = drafts[lead];
+      const pool = first ? pools[lead]! : `unplanned:${o.id}`;
+      await poolCapacity(pool);
       const poorFit = Array.isArray(first?.meta?.poorFitOn) && (first!.meta!.poorFitOn as Array<{ accountId: string }>).some((x) => x.accountId === first!.accountId);
       candidates.push({ id: o.id, products: o.products as Product[], qualifies: r.qualifies, score: r.score, evidence: sc.evidenceStrength, relevance: sc.audienceRelevance, hoursToClose: sc.timeLeft, delayCost: delayCostOf(o.deadline, now, slotGapHours(pool, choices, now, env)), capacityPool: pool, expectedVolume: null, poorFit });
       await c.query(`update ov.opportunities set state = 'scored', score = $2, score_value = $3, qualifies = $4, trial_candidate = $5, updated_at = $6 where id = $1`, [o.id, { components: sc, reasons: r.reasons, modelVersion: model.version }, r.score, r.qualifies, r.trialCandidate, now]);
     }
 
-    // Capacity per pool: a ceiling from recorded operating choices, minus work already committed in the window.
-    const capacity: Record<string, number> = {};
-    const capacityReason: Record<string, string> = {};
-    const freesAt: Record<string, Date> = {};
-    for (const cand of candidates) {
-      if (cand.capacityPool in capacity) continue;
-      const cap = await capacityOf(c, cand.capacityPool, choices, now, env);
-      capacity[cand.capacityPool] = cap.slots;
-      if (cap.reason) capacityReason[cand.capacityPool] = cap.reason;
-      if (cap.freesAt) freesAt[cand.capacityPool] = cap.freesAt;
-    }
     // Exploration share: where proven options exist in a pool, trials take at most the recorded share.
     const share = numOrNull(choices, "experiment.share", ["global"], now, env);
     const decision = deps.strategies.select(priorities, candidates, capacity);
@@ -85,15 +155,44 @@ export const selectHandler: Handler = async (ctx) => {
       decision.overrides.push({ lower: d.lower, displacedPrimary: d.displaced, reason: d.reason });
     }
 
+    // Each selected opportunity holds one slot of its own pool, as the strategy counted it. Its work for any further
+    // account takes a slot of that account's own pool, in selection order; where the account has none left, that part
+    // waits for the account's next slot while the rest goes ahead (OD-02: a ceiling, never a target).
+    const left: Record<string, number> = { ...capacity };
+    for (const id of selected) {
+      const p = candidates.find((x) => x.id === id)!.capacityPool;
+      left[p] = (left[p] ?? 0) - 1;
+    }
     let created = 0;
     for (const id of selected) {
       const o = opps.find((x) => x.id === id)!;
-      let drafts = plans.get(id)!;
+      const cand = candidates.find((x) => x.id === id)!;
+      const plan = plans.get(id)!;
+      const own = plan.findIndex((d) => poolOf(d, o) === cand.capacityPool);
+      let drafts: WorkOrderDraft[] = [];
+      const taken: string[] = [];
+      const waits: Wait[] = [...(cooled.get(id) ?? [])];
+      for (const [i, d] of plan.entries()) {
+        // A topic another opportunity took on this account earlier in this run cools down like one taken before.
+        const cd = await cooldown(o, d);
+        if (cd) {
+          const wait = coolWait(o, d, cd);
+          if (wait) waits.push(wait);
+          continue;
+        }
+        const p = poolOf(d, o);
+        if (i === own) drafts.push(d);
+        else if ((left[p] ?? 0) > 0) {
+          left[p]!--;
+          taken.push(p);
+          drafts.push(d);
+        } else waits.push({ accountId: d.accountId, channel: d.channel, pool: p });
+      }
       let trial = comps.get(id)!.trial;
       // Work for a country with no verified results yet is one bounded, labelled trial; more waits for its decision.
       const country = await countryTrialGate(c, o, drafts, choices, now, env);
       if (country.kind === "hold") {
-        const cand = candidates.find((x) => x.id === id)!;
+        for (const p of taken) left[p]!++;
         await c.query(`update ov.opportunities set next_check_at = $2, decision = $3, updated_at = $4 where id = $1`, [id, new Date(now.getTime() + Math.min(recheck, hoursLeft(cand) * 3600 / 2 || recheck) * 1000), { reason: country.reason, ...(country.pool ? { pool: country.pool } : {}) }, now]);
         continue;
       }
@@ -103,7 +202,19 @@ export const selectHandler: Handler = async (ctx) => {
       }
       const n = await createWorkOrders(c, o, drafts, trial, now);
       created += n;
-      await c.query(`update ov.opportunities set state = $2, decision = $3, updated_at = $4 where id = $1`, [id, n ? "selected" : "scored", { selected: !!n, at: now.toISOString(), overrides: decision.overrides.filter((x) => x.lower === id), ...(country.kind === "go" ? { experiment: country.label } : {}) }, now]);
+      for (const d of drafts) if (d.actionKind === "original" && d.accountId) topics.get(d.accountId)?.push({ topic: topicOf(o.angle), at: now, opp: id });
+      const made = { selected: !!n, at: now.toISOString(), overrides: decision.overrides.filter((x) => x.lower === id), ...(country.kind === "go" ? { experiment: country.label } : {}) };
+      if (!waits.length) {
+        await c.query(`update ov.opportunities set state = $2, decision = $3, updated_at = $4 where id = $1`, [id, n ? "selected" : "scored", made, now]);
+        continue;
+      }
+      // The accounts at their limit: the opportunity stays in selection for them, rechecked when the first of their
+      // slots opens (never after its own window), and its expiry reads as capacity-limited, not as a missed window.
+      const fallback = new Date(now.getTime() + Math.min(recheck, hoursLeft(cand) * 3600 / 2 || recheck) * 1000);
+      const opens = waits.map((x) => freesAt[x.pool]).filter((d): d is Date => !!d && d > now).sort((a, b) => a.getTime() - b.getTime())[0];
+      const next = opens && opens < fallback ? opens : fallback;
+      const pool = waits[0]!.pool;
+      await c.query(`update ov.opportunities set state = 'scored', next_check_at = $2, decision = $3, updated_at = $4 where id = $1`, [id, next, { ...made, partial: true, pool, reason: capacityReason[pool] ?? "the account's recorded ceiling is used for now: waits for its next slot", waiting: waits, ...(next === opens ? { slotOpensAt: opens.toISOString() } : {}) }, now]);
     }
     for (const d of decision.declined) {
       const cand = candidates.find((x) => x.id === d.id)!;
@@ -203,7 +314,9 @@ async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<Retur
     const since = new Date(now.getTime() - 24 * HOUR);
     const counted = `from ov.actions where account_id = $1 and kind in ('original') and created_at > $2 and state not in ('voided', 'retired', 'declined', 'skipped', 'expired')`;
     const used = Number((await one(c, `select count(*)::int n ${counted}`, [account, since]))!.n);
-    const wo = Number((await one(c, `select count(*)::int n from ov.work_orders where account_id = $1 and channel = $2 and state in ('queued', 'producing', 'checking', 'repairing') and created_at > $3`, [account, rest, since]))!.n);
+    // Work orders still in production count as the posts they will become; other kinds on the account (an issue, a
+    // placement's companion push) draw on their own ceilings, not on the posting one.
+    const wo = Number((await one(c, `select count(*)::int n from ov.work_orders where account_id = $1 and channel = $2 and action_kind = 'original' and state in ('queued', 'producing', 'checking', 'repairing') and created_at > $3`, [account, rest, since]))!.n);
     const slots = Math.max(0, ceiling - used - wo);
     return { slots, freesAt: slots ? undefined : await opensAt(c, `select created_at as at ${counted} order by created_at, id`, [account, since], used + wo - ceiling) };
   }
@@ -292,7 +405,7 @@ async function displaceCommitted(c: pg.PoolClient, rec: PriorityRecord, cands: R
       const reason = `evidence ${l.evidence}, relevance ${l.relevance}, closes in ${Math.round(l.hoursToClose ?? 0)}h; the committed post loses ${v.delayCost.toFixed(2)} by running at the next slot`;
       const r = await c.query(`update ov.actions set state = 'retired', state_reason = $2 where id = $1 and state in ('eligible', 'scheduled')`, [v.id, `gave its slot to time-sensitive work; runs at the next slot (${reason})`.slice(0, 500)]);
       if (!r.rowCount) continue;
-      await c.query(`update ov.work_orders set state = 'retired', meta = meta || $2, updated_at = $3 where id = $1`, [v.work_order_id, { retired: "gave its slot to time-sensitive work; its opportunity runs at the next slot" }, now]);
+      await c.query(`update ov.work_orders set state = 'retired', meta = meta || $2, updated_at = $3 where id = $1`, [v.work_order_id, { retired: "gave its slot to time-sensitive work; its opportunity runs at the next slot", displaced: true }, now]);
       await c.query(`update ov.opportunities set state = 'scored', next_check_at = $2, decision = $3, updated_at = $2 where id = $1`, [v.opportunity_id, now, { reason: "runs later: a time-sensitive opportunity went first", displacedBy: l.id, pool }]);
       out.push({ lower: l.id, displaced: v.opportunity_id, reason });
       break;
@@ -368,6 +481,21 @@ export function limitTrials(decision: Pick<SelectionDecision, "selected" | "over
     }
   }
   return out;
+}
+
+/** The topic of a piece of work for the repeat-topic cooldown: its opportunity's angle without case, spacing or punctuation. */
+export function topicOf(angle: string | null | undefined): string {
+  return String(angle ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/**
+ * The drafts for accounts this opportunity has no work order on yet. A work order that gave its slot to time-sensitive
+ * work (displaceCommitted) does not count: that account's work is planned again for its next slot.
+ */
+async function notYetPlanned(c: pg.PoolClient, opportunityId: string, drafts: WorkOrderDraft[]): Promise<WorkOrderDraft[]> {
+  if (!drafts.length) return drafts;
+  const made = await all(c, `select account_id, channel, operation from ov.work_orders where opportunity_id = $1 and not (state = 'retired' and coalesce(meta->>'displaced', '') = 'true')`, [opportunityId]);
+  return drafts.filter((d) => !made.some((m) => (m.account_id ?? null) === (d.accountId ?? null) && m.channel === d.channel && m.operation === d.operation));
 }
 
 /** Work orders through the work-order seller gate, before any content is generated. */
