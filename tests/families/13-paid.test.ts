@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { expectRecruitmentStopped, familyWorld, type FamilyWorld } from "./kit";
 import * as write from "../../src/web/dashboard/write";
+import { reconcileVisitSources, recordCoverage, utcDay } from "../../src/measurement/visit-sources";
 
 const SEO = "https://legiit.com/categories/seo";
 const LINKS = "https://legiit.com/categories/link-building";
@@ -19,6 +20,20 @@ async function stateAmounts(w: FamilyWorld, amountMinor: number) {
   const open = await w.q(`select id from ov.paid_proposals where kind = 'campaign' and 'amount' = any(needs)`);
   for (const p of open) await write.setPaidValues(w.h.t.db, s, p.id, { amountMinor }, w.h.clock.now());
   return open.length;
+}
+
+/**
+ * Evidence that a visits source covered `site` on every UTC day from `from` to now, recorded as the tag_visits job
+ * records the tag's days. The waste decision reads a campaign's visits only where its run is shown to be measured.
+ */
+async function tagCovered(w: FamilyWorld, site: string, from: Date) {
+  const now = w.h.clock.now();
+  const start = new Date(`${utcDay(from)}T00:00:00Z`);
+  const end = new Date(Date.parse(`${utcDay(now)}T00:00:00Z`) + 86_400_000);
+  await w.h.deps.db.tx("ov_reconciler", async (c) => {
+    await recordCoverage(c, { source: "tag", site, status: "covered", from: start, to: end, calendar: "UTC", basis: { fixture: "tag events on each day" }, recordedBy: "tag_visits", evidenceClass: "simulated", now });
+    await reconcileVisitSources(c, [{ site, day: utcDay(start) }], now, "other");
+  });
 }
 
 const proposals = (w: FamilyWorld) =>
@@ -129,7 +144,9 @@ describe("family 13: paid", () => {
     expect(w.writes.filter((x) => x.op === "googleads.campaigns.create")).toHaveLength(1);
 
     // Results: 40 clicks, measured visits, none qualified. Evidenced waste pauses the managed campaign, and only it:
-    // an unrelated campaign in the same ads account with worse numbers is never touched.
+    // an unrelated campaign in the same ads account with worse numbers is never touched. (The tag measured legiit.com
+    // on every day of the run: the campaign's visits are measured throughout.)
+    await tagCovered(w, "legiit.com", new Date((await w.q(`select verified_at from ov.actions where id = $1`, [mc.launch_action_id]))[0].verified_at));
     w.metrics.set(mc.external_campaign_id, { spend_minor: 12_000, clicks: 40, impressions: 3000 });
     w.metrics.set("unrelated-campaign", { spend_minor: 90_000, clicks: 400, impressions: 30_000 });
     for (let i = 0; i < 25; i++) {

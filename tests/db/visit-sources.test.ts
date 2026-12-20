@@ -18,7 +18,9 @@
  * confirmed tag outage on the middle of three days falls back to GA4's complete coverage of that day; a healthy tag
  * day with no visit stays authoritative; an interval no source is shown to cover reads unknown and is left out of the
  * decisions that need it; a partial outage is never counted twice; late data and late confirmations reopen the
- * decision, and replaying everything changes nothing; one site's outage never touches another site.
+ * decision, and replaying everything changes nothing; one site's outage never touches another site. A paid
+ * campaign's waste decision never reads an unmeasured day as zero visits: it waits with the reason while spend against
+ * the cap still stops the campaign, and once a working source covers the day its visits count and the decision runs.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { harness, fixtureAccount, asInstaller, type Harness } from "../support/harness";
@@ -35,7 +37,7 @@ import { loadResults } from "../../src/engine/pipeline/learn";
 import { writeChoiceVersion } from "../../src/engine/choices";
 import type { ChoiceKey } from "../../src/core/operating-choices";
 import { familyWorld } from "../families/kit";
-import type { DiscoveryItem } from "../../src/providers/types";
+import type { DiscoveryItem, OperationSpec, ProviderAdapter } from "../../src/providers/types";
 import { recordVisitOutage, siteCoverage } from "../../src/measurement/visit-sources";
 
 const HOUR = 3_600_000;
@@ -56,11 +58,11 @@ afterEach(async () => {
 });
 
 /** GA4 (adapter + emulator) and the tag (events route), on a fresh database; recurring schedules moved out of the way. */
-async function world(start?: string): Promise<Ga4Emulator> {
+async function world(start?: string, adapters: ProviderAdapter[] = []): Promise<Ga4Emulator> {
   const router = createRouter();
   const ga4 = createGa4Emulator({ now: () => h!.clock.now() });
   router.register(ga4.host, ga4.handle);
-  h = await harness({ adapters: [ga4Adapter], handlers: coreHandlers, model: null, fetch: router.fetch, credential: async () => "ga-token", ...(start ? { start } : {}) });
+  h = await harness({ adapters: [ga4Adapter, ...adapters], handlers: coreHandlers, model: null, fetch: router.fetch, credential: async () => "ga-token", ...(start ? { start } : {}) });
   ga4.grant("ga-token", PROPERTY);
   await fixtureAccount(h.t.su, "ga-legiit", "legiit", "analytics", "ga4", ["ga4.sessions.read"]);
   await h.su(`update ov.accounts set external_id = $1 where id = 'ga-legiit'`, [PROPERTY]);
@@ -72,7 +74,7 @@ async function world(start?: string): Promise<Ga4Emulator> {
 }
 
 let serial = 0;
-async function job(cls: "visits_collect" | "tag_visits" | "learn"): Promise<any> {
+async function job(cls: "visits_collect" | "tag_visits" | "learn" | "paid_monitor"): Promise<any> {
   const key = `${cls}:visit-sources:${++serial}`;
   await h!.su(`insert into ov.jobs (key, class, payload, due_at, fairness_key) values ($1, $2, '{}', $3, $2)`, [key, cls, h!.clock.now()]);
   await h!.tick();
@@ -156,8 +158,11 @@ async function post(p: Post): Promise<{ wo: string; action: string; link: string
   }
 }
 
-/** A paid campaign Overvoid launched from `launch` under an approved proposal version, with the spend the platform reported. */
-async function managedCampaign(launch: string, spendMinor: number): Promise<string> {
+/**
+ * A paid campaign Overvoid launched from `launch` under an approved proposal version, with the spend the platform
+ * reported (and, where given, the ads account and the platform-enforced cap).
+ */
+async function managedCampaign(launch: string, spendMinor: number, o: { account?: string; capMinor?: number } = {}): Promise<string> {
   const now = h!.clock.now();
   const c = await h!.t.su.connect();
   try {
@@ -169,14 +174,42 @@ async function managedCampaign(launch: string, spendMinor: number): Promise<stri
       [proposal, new Date(now.getTime() - DAY), new Date(now.getTime() + 7 * DAY)],
     )).rows[0].id;
     return (await c.query(
-      `insert into ov.managed_campaigns (platform, external_campaign_id, origin, shared_budget, portfolio_bidding, approved_version_id, proposal_id, state, spend_minor, spend_reported_at, launch_action_id, currency, created_at)
-       values ('google_ads', $1, 'created', false, false, $2, $3, 'active', $4, $5, $6, 'USD', $5) returning id`,
-      [`cmp-${launch.slice(0, 8)}`, version, proposal, spendMinor, now, launch],
+      `insert into ov.managed_campaigns (platform, external_campaign_id, origin, shared_budget, portfolio_bidding, approved_version_id, proposal_id, state, spend_minor, spend_reported_at, launch_action_id, currency, created_at, account_id, enforced_cap_minor)
+       values ('google_ads', $1, 'created', false, false, $2, $3, 'active', $4, $5, $6, 'USD', $5, $7, $8) returning id`,
+      [`cmp-${launch.slice(0, 8)}`, version, proposal, spendMinor, now, launch, o.account ?? null, o.capMinor ?? null],
     )).rows[0].id;
   } finally {
     await c.query(`set session_replication_role = origin`);
     c.release();
   }
+}
+
+/** An ads platform double at the provider boundary: it reports each campaign's spend and clicks and records any write. */
+function adsDouble() {
+  const writes: Array<{ op: string; payload: any }> = [];
+  const metrics = new Map<string, Record<string, number>>();
+  const R = { summary: "test double", automated: "allowed" as const, conditions: [], sources: [] };
+  const operations: OperationSpec[] = [
+    { id: "googleads.campaigns.pause", provider: "simads", channel: "google_ads", title: "pause", spendEffect: "reduce_or_stop", actionKinds: ["paid_pause"], verification: "provider_read", isRead: false, restriction: R, endpoint: { method: "POST", url: "https://simads/pause", docs: "test double" } },
+    { id: "googleads.reporting.read", provider: "simads", channel: "google_ads", title: "report", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "metrics", restriction: R, endpoint: { method: "GET", url: "https://simads/report", docs: "test double" } },
+  ];
+  const adapter: ProviderAdapter = {
+    id: "simads", hostKeys: ["simads"], operations,
+    async execute(_ctx, input) {
+      writes.push({ op: input.operation, payload: input.payload });
+      return { outcome: "submitted", externalId: String(input.payload.campaignId) };
+    },
+    async reconcile() {
+      return { state: "not_found", evidence: {} };
+    },
+    async metrics(_ctx, input) {
+      return { items: input.externalIds.flatMap((id) => Object.entries(metrics.get(id) ?? {}).map(([metric, value]) => ({ externalId: id, metric, value, observedAt: h!.clock.now().toISOString() }))) };
+    },
+    async probe() {
+      return { ok: true, detail: "ok" };
+    },
+  };
+  return { adapter, writes, metrics };
 }
 
 const summary = (start: Date) => h!.deps.db.tx("ov_app", (c) => periodSummary(c, start, h!.clock.now()));
@@ -658,5 +691,113 @@ describe("visit sources: coverage comes from evidence of each interval, never fr
     const v = (await summary(new Date(Date.parse(`${D1}T00:00:00Z`) - HOUR))).visits as any;
     expect(v.byDestination.legiit_com.qualified).toBe(102);
     expect(v.byDestination.legiit_leads).toEqual({ new: 0, returning: 0, unknown: 9, qualified: 9, filtered: 0 });
+  });
+
+  describe("a paid campaign's waste decision", () => {
+    const LOCAL = "https://legiit.com/categories/seo/local";
+    /** The ads account, its learning sample, a launch through a tracked link and the managed campaign it became. */
+    async function campaign(ga4Zone?: string) {
+      const ads = adsDouble();
+      const ga4 = await world(`${D1}T12:00:00Z`, [ads.adapter]);
+      if (ga4Zone) ga4.timeZone = ga4Zone;
+      await fixtureAccount(h!.t.su, "gads", "legiit", "google_ads", "simads", ["googleads.campaigns.pause", "googleads.reporting.read"]);
+      await asInstaller(h!, (c) =>
+        writeChoiceVersion(c, {
+          key: "learning.min_sample" as ChoiceKey, scope: "account:gads", value: 20, unit: "test", status: "labelled_assumption", basis: { providerRequirements: [], research: [], firstParty: [] },
+          method: "test fixture", changeTrigger: "test fixture", rationale: "small values so a test reaches a decision", uncertainty: "fixture", applicability: "account:gads",
+          trial: null, evidenceClass: "simulated", createdBy: "test", now: h!.clock.now(),
+        }),
+      );
+      const launch = await post({ destination: LOCAL, kind: "paid_launch", channel: "google_ads", operation: "googleads.campaigns.create", account: "gads", at: new Date(`${D1}T06:00:00Z`) });
+      const id = await managedCampaign(launch.action, 0, { account: "gads", capMinor: 5000 });
+      return { ads, ga4, launch, id, external: `cmp-${launch.action.slice(0, 8)}` };
+    }
+    /** `n` people arrive through the campaign's link at `at` and leave after two seconds (no qualified visit). */
+    async function bounces(link: string, at: string, n: number) {
+      setClock(at);
+      for (let i = 0; i < n; i++) {
+        const b = new FakeBrowser(ENDPOINT);
+        b.open(link, { referrer: "https://www.google.com/", dataLayer: GRANTED }).leaveAfter(2);
+        await deliver(b);
+      }
+      await job("tag_visits");
+    }
+    const campaignVisits = (action: string) =>
+      h!.su(`select e.source, count(*) filter (where v.counted)::int counted, count(*) filter (where v.counted and v.qualified)::int qualified from ov.visits v join ov.events_raw e on e.event_id = v.event_id where v.action_id = $1 group by 1 order by 1`, [action]);
+    const managed = async (id: string) => (await h!.su(`select state, state_reason, stop_action_id, spend_minor, last_check from ov.managed_campaigns where id = $1`, [id]))[0];
+    const stops = () => h!.su(`select kind, payload->>'reason' as reason from ov.actions where kind in ('paid_pause', 'paid_reduce') order by created_at`);
+
+    it("an unmeasured day never reads as zero visits: with the tag out and no other source that day, the visit-based decision waits with the reason, and spend against the cap still stops the campaign", async () => {
+      const { ads, launch, id, external } = await campaign();
+      // Ten people bounce on day 1 and ten on day 3. On day 2 the events route was down all day (confirmed); no other
+      // source covers legiit.com, so whoever the campaign brought that day is unknown.
+      await bounces(launch.link!, `${D1}T15:00:00Z`, 10);
+      setClock(`${D3}T09:00:00Z`);
+      await outage({ source: "tag", site: "legiit.com", from: `${D2}T00:00:00Z`, to: `${D3}T00:00:00Z`, reason: "events route unavailable all day" });
+      await bounces(launch.link!, `${D3}T15:00:00Z`, 10);
+      setClock(`${D4}T12:00:00Z`);
+      // The platform reports 40 clicks, the learning sample: read as zero, day 2 would make this "no qualified visit".
+      ads.metrics.set(external, { spend_minor: 2000, clicks: 40 });
+      const r = await job("paid_monitor");
+
+      expect(await campaignVisits(launch.action)).toEqual([{ source: "tag", counted: 20, qualified: 0 }]);
+      const why = "visits not measured on legiit.com (visits on legiit.com are not measured from 2027-01-05T00:00:00.000Z to 2027-01-06T00:00:00.000Z (tag outage: events route unavailable all day))";
+      const m = await managed(id);
+      expect(m.last_check.waste).toEqual({ waste: false, waits: "visit coverage", detail: `${why}: the waste decision waits until the campaign's run is measured` });
+      expect(r.waits).toContain(`${external}: visit coverage`);
+      expect(m).toMatchObject({ state: "active", stop_action_id: null });
+      expect(Number(m.spend_minor)).toBe(2000);
+      // The cost per qualified visit reads unknown for the same reason, never as spend with no qualified visit.
+      const cost = (await summary(new Date(`${D1}T00:00:00Z`))).paid.campaigns.find((x) => x.managedCampaignId === id)!;
+      expect(cost.costPerQualifiedVisit).toEqual({ kind: "unknown", reason: why });
+      // Run again (a retry, the next cycle): still no reduce or pause from the unknown day, and nothing sent.
+      await job("paid_monitor");
+      await h!.tick();
+      expect(await stops()).toEqual([]);
+      expect(ads.writes).toEqual([]);
+
+      // Spend against the platform-enforced cap uses no visits and keeps running: spend past the cap stops it.
+      h!.clock.advance(3600);
+      ads.metrics.set(external, { spend_minor: 6000, clicks: 44 });
+      await job("paid_monitor");
+      expect(await stops()).toEqual([{ kind: "paid_pause", reason: "spend 6000 above the platform-enforced cap 5000 (approved maximum unknown)" }]);
+      expect((await managed(id)).state_reason).toBe("pausing: spend 6000 above the platform-enforced cap 5000 (approved maximum unknown)");
+    });
+
+    it.each([
+      { engaged: 8, outcome: "decided: not waste" },
+      { engaged: 0, outcome: "decided: waste, paused" },
+    ])("once a working source covers the outage day its visits count normally and the decision runs ($outcome)", async ({ engaged }) => {
+      const { ads, ga4, launch, id, external } = await campaign("UTC");
+      await bounces(launch.link!, `${D1}T15:00:00Z`, 10);
+      setClock(`${D3}T09:00:00Z`);
+      await outage({ source: "tag", site: "legiit.com", from: `${D2}T00:00:00Z`, to: `${D3}T00:00:00Z`, reason: "events route unavailable all day" });
+      await bounces(launch.link!, `${D3}T15:00:00Z`, 10);
+      // GA4 covers every day completely: the same twenty bounces on days 1 and 3, and on day 2 eight sessions through
+      // the campaign's link (`engaged` of them engaged).
+      ga4Row(ga4, D1, launch.link!, 10, 0);
+      ga4Row(ga4, D2, launch.link!, 8, engaged);
+      ga4Row(ga4, D3, launch.link!, 10, 0);
+      setClock(`${D4}T12:00:00Z`);
+      await job("visits_collect");
+      ads.metrics.set(external, { spend_minor: 2000, clicks: 40 });
+      await job("paid_monitor");
+
+      // The tag's days count, and GA4's day 2 counts in place of the tag's outage: each visit once.
+      expect(await campaignVisits(launch.action)).toEqual([
+        { source: "ga4.sessions.read", counted: 8, qualified: engaged },
+        { source: "tag", counted: 20, qualified: 0 },
+      ]);
+      const m = await managed(id);
+      if (engaged) {
+        expect(m.last_check.waste).toEqual({ waste: false, detail: "8 qualified visits from 40 clicks; no organic baseline with enough clicks to compare" });
+        expect(m).toMatchObject({ state: "active", stop_action_id: null });
+        expect(await stops()).toEqual([]);
+      } else {
+        expect(m.last_check.waste).toMatchObject({ waste: true, detail: expect.stringMatching(/^40 clicks and no qualified visit/) });
+        expect(m.state_reason).toMatch(/^pausing: waste: 40 clicks and no qualified visit/);
+        expect(await stops()).toEqual([{ kind: "paid_pause", reason: expect.stringMatching(/^waste: 40 clicks and no qualified visit/) }]);
+      }
+    });
   });
 });
