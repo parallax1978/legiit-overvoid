@@ -556,7 +556,7 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
 - **Evidence of coverage, per interval** (`ov.visit_coverage`, migration 0043):
   - the tag records a UTC day as covered when it received at least one human event from the site that day, including a page view by someone already browsing, not only a new visit;
   - GA4 and Clicky record the interval each read states it covered (`ReadResult.covered`), in the property's own calendar;
-  - a confirmed outage (`recordVisitOutage`) records the source, the interval, the reason and who confirmed it.
+  - a confirmed outage records the source, the interval, the reason and who confirmed it. Staff with the operator role record one under Results → Tracking outages; the times are UTC, the end cannot be in the future, the source must be one Overvoid already reads, and the same outage recorded twice is kept once. A job records it under the reconciler's role (`recordVisitOutage`) and the affected days are decided again.
   Health and outages are never inferred from visit counts.
 - **How a day is decided.** The precedence choice still ranks the per-visit sources before GA4's aggregates.
   - Each day counts the first ranked source that is evidenced for the whole of it.
@@ -569,13 +569,13 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
   - the owner's case, which counts 102 with GA4 reporting days in UTC and in New York;
   - a healthy zero-visit tag day, which is a real zero;
   - an uncovered interval, which reads unknown;
-  - a partial confirmed outage;
+  - a partial confirmed outage, and the same outage recorded by an operator on the dashboard (a viewer is refused, a future end and an unknown source are rejected, a repeat is kept once, the change is audited);
   - late data and a late confirmation, which reopen the decision;
   - two sites;
   - the paid waste decision, which waits on an unmeasured day and still decides when GA4 covers it.
   The unit cases are in `tests/unit/measurement/visit-sources.test.ts`. The existing paid waste tests (`tests/db/paid.test.ts`, `tests/families/13-paid.test.ts`) now record the tag's coverage before their results arrive; no assertion changed.
 - **Limits.**
-  - Tag evidence is per UTC day, so an unconfirmed failure later in a day the tag already reported is not detected. Such partial outages are recognised only when confirmed through `recordVisitOutage`, which has no dashboard form yet.
+  - Tag evidence is per UTC day, so an unconfirmed failure later in a day the tag already reported is not detected. Such partial outages are recognised only when someone records them under Results → Tracking outages.
   - A GA4 read is taken as evidence that the property collected the interval the read states.
   - Once an unmeasured interval falls inside a paid campaign's run, its waste decision waits for the rest of the run unless late evidence covers the gap, because the platform's click total cannot be split by interval.
 

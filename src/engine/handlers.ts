@@ -10,7 +10,7 @@ import { calibrateHandler, healthProbeHandler } from "./pipeline/calibrate";
 import { inboundPollHandler } from "./pipeline/inbound";
 import { calendarRollHandler, missedWindowScanHandler } from "./pipeline/calendar";
 import { sequenceStepHandler } from "./pipeline/sequences";
-import { visitsCollectHandler } from "./pipeline/visits";
+import { visitsCollectHandler, visitOutageHandler } from "./pipeline/visits";
 import { alertDeliverHandler, costCollectHandler, destinationCheckHandler } from "./pipeline/ops";
 import { reportDailyHandler, reportWeeklyHandler } from "./pipeline/reports";
 import { paidMonitorHandler, paidVersionHandler } from "./pipeline/paid";
@@ -43,6 +43,7 @@ export const coreHandlers: Record<string, Handler> = {
   missed_window_scan: missedWindowScanHandler,
   sequence_step: sequenceStepHandler,
   visits_collect: visitsCollectHandler,
+  visit_outage: visitOutageHandler,
   destination_check: destinationCheckHandler,
   cost_collect: costCollectHandler,
   alert_deliver: alertDeliverHandler,

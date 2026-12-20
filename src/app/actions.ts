@@ -155,6 +155,14 @@ export async function setupSettingAction(form: FormData) {
   });
 }
 
+/** A confirmed outage of a visits source (Results → Record a tracking outage). */
+export async function visitOutageAction(form: FormData) {
+  return run(form, async ({ db, now, s }) => {
+    const r = await w.recordVisitSourceOutage(db, s, { source: str(form, "source"), site: str(form, "site") || null, from: str(form, "from"), to: str(form, "to"), reason: str(form, "reason") }, now);
+    return { notice: r.queued ? `Outage recorded for ${r.site ?? "every site"} from ${r.from} to ${r.to}. The affected days are decided again at the next pulse.` : "That outage is already recorded.", anchor: "outages" };
+  });
+}
+
 export async function directionAction(form: FormData) {
   return run(form, async ({ db, s }) => {
     const id = str(form, "id");

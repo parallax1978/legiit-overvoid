@@ -287,6 +287,16 @@ export async function setupSettings(c: pg.PoolClient) {
   });
 }
 
+/** Visits sources staff can name in an outage, and the outages confirmed so far (newest first). */
+export async function visitOutages(c: pg.PoolClient) {
+  const sources = (await all(c, `select distinct source from ov.visit_coverage union select distinct source from ov.visit_source_sites union select 'tag' order by 1`)).map((r) => String(r.source));
+  const recent = await all(c, `select source, site, from_at, to_at, basis->>'reason' as reason, recorded_at from ov.visit_coverage where status = 'outage' order by recorded_at desc, id desc limit 10`);
+  return {
+    sources,
+    recent: recent.map((r) => ({ source: String(r.source), site: (r.site as string | null) ?? null, from: new Date(r.from_at).toISOString(), to: new Date(r.to_at).toISOString(), reason: String(r.reason ?? ""), at: new Date(r.recorded_at).toISOString() })),
+  };
+}
+
 /**
  * The facts ledger: every fact with what it says (a claim's statement, an event's title and start), its status, its
  * source page, when that page last confirmed it and the verification note. Staff-recorded ones come first, newest

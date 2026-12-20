@@ -574,6 +574,45 @@ export async function setSetupSetting(db: Db, s0: WebSession | null, key: unknow
   });
 }
 
+/**
+ * Staff confirm that a visits source stopped measuring for an interval (the tag failed to load after a release, a GA4
+ * property stopped collecting). Overvoid never infers an outage from visit counts, so a partial-day failure is known
+ * only when someone confirms it here. The reconciler records it and decides the affected days again: a working source
+ * counts instead, otherwise the interval reads unknown and stays out of learning, costs and the paid waste check.
+ */
+export async function recordVisitSourceOutage(db: Db, s0: WebSession | null, input: unknown, now: Date) {
+  const s = requireRole(requireSession(s0), ["operator"]);
+  const i = parse(
+    z.object({
+      source: z.string().trim().min(1).max(100),
+      site: z.string().trim().max(253).optional().nullable(),
+      from: z.string().trim().min(1).max(40),
+      to: z.string().trim().min(1).max(40),
+      reason: z.string().trim().min(3).max(300),
+    }),
+    input,
+  );
+  // A datetime-local value has no zone: the form states UTC.
+  const at = (v: string) => new Date(/(?:z|[+-]\d\d:?\d\d)$/i.test(v) ? v : `${v.length === 16 ? `${v}:00` : v}Z`);
+  const from = at(i.from);
+  const to = at(i.to);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new InvalidInput("give the start and end of the outage as a date and time (UTC)");
+  if (from >= to) throw new InvalidInput("the outage must end after it starts");
+  if (to.getTime() > now.getTime()) throw new InvalidInput("an outage can be confirmed only up to now");
+  const raw = (i.site ?? "").toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, "");
+  if (raw && !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(raw)) throw new InvalidInput("the site is a host name such as legiit.com, or empty for every site the source measures");
+  const site = raw || null;
+  return webTx(db, s, async (c) => {
+    const known = (await all(c, `select distinct source from ov.visit_coverage union select distinct source from ov.visit_source_sites union select 'tag'`)).map((r) => String(r.source));
+    if (!known.includes(i.source)) throw new InvalidInput(`unknown visits source: choose one of ${known.sort().join(", ")}`);
+    const payload = { source: i.source, site, from: from.toISOString(), to: to.toISOString(), reason: i.reason, confirmedBy: `staff:${s.userId}` };
+    const key = `visit_outage:${i.source}:${site ?? "*"}:${payload.from}:${payload.to}`;
+    const r = await c.query(`insert into ov.jobs (key, class, payload, due_at, fairness_key) values ($1, 'visit_outage', $2, $3, 'visit_outage') on conflict (key) do nothing`, [key, payload, now]);
+    if (r.rowCount) await audit(c, s, "visit_outage.confirm", `${i.source}:${site ?? "*"}`, payload);
+    return { queued: !!r.rowCount, site, from: payload.from, to: payload.to };
+  });
+}
+
 /** Release a job class the system isolated for unusual usage; its exception closes. It can be isolated again later. */
 export async function releaseJobClass(db: Db, s0: WebSession | null, jobClass: unknown, now: Date) {
   const s = requireRole(requireSession(s0), ["operator"]);

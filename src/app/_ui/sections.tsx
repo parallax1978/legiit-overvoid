@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
-import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, setupSettingAction, staffListAction, storeKeyAction } from "../actions";
+import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, setupSettingAction, staffListAction, storeKeyAction, visitOutageAction } from "../actions";
 import type { ConnectOptions } from "../../web/dashboard/connect-options";
 import { CHOICE_KEYS } from "../../core/operating-choices";
 import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, measured, money, pct, pct1, perVisit, plain, when, type Measured } from "./format";
@@ -533,7 +533,7 @@ function Paid({ p }: { p: unknown }) {
   );
 }
 
-export function Results({ r }: { r: R<typeof read.results> }) {
+export function Results({ r, outages, s, now }: { r: R<typeof read.results>; outages?: R<typeof read.visitOutages>; s?: WebSession; now?: Date }) {
   return (
     <section id="results" aria-labelledby="h-results" className="card">
       <h2 id="h-results">Results</h2>
@@ -560,6 +560,50 @@ export function Results({ r }: { r: R<typeof read.results> }) {
           </div>
         );
       })}
+      {outages && (
+        <>
+          <h3 id="outages">Tracking outages</h3>
+          <p className="muted">
+            Overvoid never guesses an outage from visit counts. If a visits source stopped measuring for part of a day (the tag failed after a release, a property stopped collecting), record it here: a source that did cover that time counts instead, otherwise the time reads unknown and is left out of learning, costs and the paid waste check.
+          </p>
+          <ul className="items">
+            {outages.recent.map((o) => (
+              <li key={`${o.source}${o.site}${o.from}${o.to}`} className="item">
+                <strong>{o.source}</strong> on {o.site ?? "every site"} · {o.from} to {o.to} (UTC) · {o.reason}
+                {now && <span className="muted"> · recorded {when(o.at, now)}</span>}
+              </li>
+            ))}
+            {outages.recent.length === 0 && <li className="muted">None recorded.</li>}
+          </ul>
+          {s && can(s, "operator") && (
+            <form action={visitOutageAction} className="row">
+              <label>
+                Source{" "}
+                <select name="source" required defaultValue="tag">
+                  {outages.sources.map((x) => (
+                    <option key={x} value={x}>
+                      {x}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Site <input name="site" placeholder="legiit.com (empty: every site)" />
+              </label>
+              <label>
+                From (UTC) <input name="from" type="datetime-local" required />
+              </label>
+              <label>
+                To (UTC) <input name="to" type="datetime-local" required />
+              </label>
+              <label>
+                Reason <input name="reason" required minLength={3} maxLength={300} />
+              </label>
+              <button type="submit">Record outage</button>
+            </form>
+          )}
+        </>
+      )}
     </section>
   );
 }

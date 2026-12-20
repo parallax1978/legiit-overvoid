@@ -15,7 +15,7 @@ import type { DiscoveryItem } from "../../providers/types";
 import { USABLE_CAPABILITY } from "./context";
 import { evidenceClassOfEnv } from "../../core/types";
 import { envClass } from "../deps";
-import { reconcileVisitSources, recordCoverage, siteOf, statedInterval, utcDay } from "../../measurement/visit-sources";
+import { reconcileVisitSources, recordCoverage, recordVisitOutage, siteOf, statedInterval, utcDay } from "../../measurement/visit-sources";
 import { loadChoices, numOrNull } from "../choices";
 import type { ChoiceReader } from "../../core/operating-choices";
 
@@ -223,3 +223,18 @@ async function recordOutcome(c: pg.PoolClient, item: DiscoveryItem, source: stri
   );
   return row ? 1 : 0;
 }
+
+/**
+ * A visits-source outage confirmed by staff on the dashboard (Results → Tracking outages): the source, the site
+ * (or every site the source measures), the interval and the reason. Recorded under the reconciler's role, and the
+ * affected days are decided again at once: a working source counts instead, otherwise the interval reads unknown.
+ */
+export const visitOutageHandler: Handler = async (ctx) => {
+  const { deps, job } = ctx;
+  const p = job.payload as { source: string; site: string | null; from: string; to: string; reason: string; confirmedBy: string };
+  const now = deps.clock.now();
+  const r = await ctx.tx("ov_reconciler", (c) =>
+    recordVisitOutage(c, { source: p.source, site: p.site, from: new Date(p.from), to: new Date(p.to), reason: p.reason, confirmedBy: p.confirmedBy, evidenceClass: evidenceClassOfEnv(deps.env.name) }, now, envClass(deps)),
+  );
+  return { kind: "done", result: r };
+};

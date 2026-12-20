@@ -87,9 +87,12 @@ Manager on **All Pages**:
 On Overvoid's side, Chris sets `OV_EVENT_ORIGINS` to each exact origin that runs the tag (for example
 `https://legiit.com,https://www.legiit.com,https://legiitleads.com`). Events from any other origin are refused.
 
-The tag runs beside GA4 and Clicky without double counting. Where several sources cover the same site and day,
-Overvoid counts each visit from one source only (by default the tag, then Clicky, then GA4) and keeps the other
-sources' totals for diagnosis. No identifier is matched across sources.
+The tag runs beside GA4 and Clicky without double counting. Each day of each site is counted from one source only:
+the highest-ranked source with evidence that it worked that whole day (by default the tag, then Clicky, then GA4).
+The tag's evidence is that it received events from the site that day; GA4's and Clicky's is the period each read
+states it covered. The other sources' totals are kept for diagnosis, and no identifier is matched across sources.
+If a release stops the tag for part of a day, tell Chris or his staff the start and end times so they can record it
+under Results → Tracking outages; otherwise Overvoid cannot know about a failure later in a day the tag already reported.
 
 The checker's events mode stores three test events, labelled robot traffic and left out of visits, and eleven
 malformed payloads in quarantine. Run it against staging first.

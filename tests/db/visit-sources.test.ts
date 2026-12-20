@@ -39,6 +39,9 @@ import type { ChoiceKey } from "../../src/core/operating-choices";
 import { familyWorld } from "../families/kit";
 import type { DiscoveryItem, OperationSpec, ProviderAdapter } from "../../src/providers/types";
 import { recordVisitOutage, siteCoverage } from "../../src/measurement/visit-sources";
+import { resolveSession, webTx, Forbidden } from "../../src/web/session";
+import * as webWrite from "../../src/web/dashboard/write";
+import * as webRead from "../../src/web/dashboard/read";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -615,6 +618,40 @@ describe("visit sources: coverage comes from evidence of each interval, never fr
     expect(await coverage("legiit.com", new Date(`${D1}T06:00:00Z`))).toBeNull();
     rs = await results();
     expect(rs.find((x) => x.actionId === organic.action)!.metrics.qualified_visits).toBe(7);
+  });
+
+  it("staff confirm a partial outage on the dashboard: only its hours read unknown until a working source covers the day; a viewer cannot record one", async () => {
+    await world(`${D1}T12:00:00Z`);
+    const organic = await post({ destination: SEO, at: new Date(`${D1}T06:00:00Z`) });
+    // The tag reports people on day 2 at 08:00 and 18:00, so day 2 has tag evidence; nothing shows it failed in between.
+    await tagVisits(organic.link!, `${D1}T15:00:00Z`, `${D2}T08:00:00Z`, `${D2}T18:00:00Z`, `${D3}T15:00:00Z`);
+    setClock(`${D4}T12:00:00Z`);
+    expect(await coverage("legiit.com", new Date(`${D1}T06:00:00Z`))).toBeNull();
+
+    const person = async (role: string) => {
+      const email = `${role}@example.test`;
+      const id = (await h!.su(`insert into ov.users (email, display_name) values ($1, $2) on conflict (email) do update set display_name = excluded.display_name returning id`, [email, role]))[0].id;
+      await h!.su(`insert into ov.user_roles (user_id, role) values ($1, $2) on conflict do nothing`, [id, role]);
+      return (await resolveSession(h!.t.db, { authUserId: role, email, aal: "aal1" }))!;
+    };
+    const form = { source: "tag", site: "https://www.legiit.com/", from: `${D2}T10:00`, to: `${D2}T16:00`, reason: "tag script failed to load after a deploy" };
+    await expect(webWrite.recordVisitSourceOutage(h!.t.db, await person("viewer"), form, h!.clock.now())).rejects.toBeInstanceOf(Forbidden);
+    const operator = await person("operator");
+    await expect(webWrite.recordVisitSourceOutage(h!.t.db, operator, { ...form, to: `${D4}T13:00` }, h!.clock.now())).rejects.toThrow(/only up to now/);
+    await expect(webWrite.recordVisitSourceOutage(h!.t.db, operator, { ...form, source: "made-up" }, h!.clock.now())).rejects.toThrow(/unknown visits source/);
+    expect(await webWrite.recordVisitSourceOutage(h!.t.db, operator, form, h!.clock.now())).toEqual({ queued: true, site: "legiit.com", from: `${D2}T10:00:00.000Z`, to: `${D2}T16:00:00.000Z` });
+    // The same confirmation again queues nothing.
+    expect((await webWrite.recordVisitSourceOutage(h!.t.db, operator, form, h!.clock.now())).queued).toBe(false);
+    await h!.tick();
+    expect(await h!.su(`select state from ov.jobs where class = 'visit_outage'`)).toEqual([{ state: "succeeded" }]);
+
+    // Exactly the confirmed hours read unknown; the tag's visits still count once; the dashboard lists the outage.
+    expect(await counted()).toBe(4);
+    expect(await coverage("legiit.com", new Date(`${D1}T06:00:00Z`))).toBe("visits on legiit.com are not measured from 2027-01-05T10:00:00.000Z to 2027-01-05T16:00:00.000Z (tag outage: tag script failed to load after a deploy)");
+    const listed = await webTx(h!.t.db, operator, (c) => webRead.visitOutages(c));
+    expect(listed.sources).toContain("tag");
+    expect(listed.recent).toEqual([{ source: "tag", site: "legiit.com", from: `${D2}T10:00:00.000Z`, to: `${D2}T16:00:00.000Z`, reason: "tag script failed to load after a deploy", at: expect.any(String) }]);
+    expect(await h!.su(`select action, subject from ov.audit_log where action = 'visit_outage.confirm'`)).toEqual([{ action: "visit_outage.confirm", subject: "tag:legiit.com" }]);
   });
 
   it("late data and a late outage confirmation reopen the decision; reprocessing everything twice changes nothing", async () => {
