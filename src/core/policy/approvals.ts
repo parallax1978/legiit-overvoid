@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import type { ActionKind, ExceptionKind, RequirementKind, ReviewControl, Role, SpendEffect } from "../types";
 import { normalizeText } from "./seller-rule";
 import { canonicalJson } from "../canonical";
+import { complianceFooter, type Requirement, type SenderIdentity } from "./contact-eligibility";
 
 export interface Recipient {
   id: string; // stable contact or handle id
@@ -51,6 +52,13 @@ export interface ActionForPolicy {
   body?: string;
   /** The subject line the provider is sent with that body, when the operation sends one (rule C reads it too). */
   subject?: string;
+  /** The sender display name the provider is sent, when the request sets one (rule C reads it too). */
+  fromName?: string;
+  /**
+   * The recorded sender identity (setting outreach.sender), read from first-party records by whoever evaluates the
+   * action, never from the draft: rule C lets the lines Overvoid writes from it stand in a message (verifiedSenderLines).
+   */
+  sender?: SenderIdentity | null;
   /** Structured financial commitment, e.g. accepting a fee, a sponsorship, a commission. */
   financial?: { commits: boolean; amountMinor?: number; currency?: string; description?: string };
   exceptions?: ExceptionKind[];
@@ -196,9 +204,10 @@ export interface ApprovalScope {
   attachments: string[]; // sorted attachment hashes
   liveTarget: { assetId: string; stateHash: string } | null;
   /**
-   * Rule C: the exact proposal (ruleCProposal): the approved pitch for a message that only adds a neutral reminder to
-   * it, otherwise the whole outgoing body (with the pitch, when the pitch is no longer in it). A list approval covers
-   * any subset of `recipients` with this proposal.
+   * Rule C: the exact proposal with its subject (ruleCProposal): the approved pitch for a message that holds nothing
+   * else but a known neutral reminder, quotation formatting and the verified sender's lines, otherwise the whole
+   * outgoing body (with the pitch, when the pitch is no longer in it unchanged). A list approval covers any subset of
+   * `recipients` with this proposal.
    */
   pitchHash?: string;
   /** Purchase: the exact amount and currency committed. */
@@ -223,75 +232,197 @@ export function quotedPitchLines(pitch: string): string[] {
   return pitch.split("\n").map((l) => `> ${l}`);
 }
 
-// An appearance, or a format of one, that a statement could offer Chris for.
-const APPEARANCE = /\b(?:podcasts?|episodes?|(?:your|the|a|our|this)\s+show|shows|guests?|interviews?|speak(?:er|ers|ing)|keynotes?|panels?|panelists?|summits?|conferences?|webinars?|fireside|livestreams?|live\s+streams?|on\s+air|on\s+stage|series|sessions?|segments?|workshops?|masterclass(?:es)?|(?:a|the|one|another)\s+talk|talks|appearances?|slots?|co-?host(?:s|ing)?|takeovers?|ama|residency|roundtables?)\b/;
-// A count or cadence of appearances names a format, whatever else the statement says.
-const COUNTED = /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|multi|several|weekly|monthly|recurring|regular|ongoing)[\s-]+(?:parts?|episodes?|sessions?|segments?|interviews?|appearances?|talks?|shows?)\b/;
-// Wording that offers, suggests or asks for something.
-const OFFER = /\b(?:would|could|can|will|might|shall|may|want|wants|love|like|happy|glad|keen|excited|delighted|thrilled|open|available|free|propos\w*|offer\w*|suggest\w*|recommend\w*|introduc\w*|invit\w*|instead|rather|alternatively|additionally|also|another|extra|how\s+about|what\s+about)\b|'d\b|'ll\b/;
+/**
+ * The known neutral reminders Overvoid writes above a quoted pitch proposing Chris (OD-13, OD-17). They are fixed text,
+ * written in code, never by a model: they remind and propose nothing, so a follow-up made of one of them, the unchanged
+ * approved pitch and the sender's verified lines stays covered by his approval and goes on its own. A reminder that names
+ * the approved format ("about the interview") counts only where the approved pitch itself names that word.
+ * Only the reminders without such a word are generated (neutralReminder); the others are read as neutral where they apply.
+ */
+export const NEUTRAL_REMINDERS: ReadonlyArray<{ text: string; namesApproved?: string }> = [
+  { text: "Just checking whether my note below reached you." },
+  { text: "Just following up on my note below." },
+  { text: "Bumping my note below in case it got buried. Thanks!" },
+  { text: "Just following up on my note below about the interview.", namesApproved: "interview" },
+];
 
-/** The statements of a text (lines, then sentences), each without a leading quote marker. */
-function statements(t: string): string[] {
-  return t
-    .split(/\n+|(?<=[.!?])\s+/)
-    .map((s) => s.replace(/^(?:\s*>)+\s?/, "").trim())
-    .filter(Boolean);
+/** The reminder a follow-up to a pitch proposing Chris carries: known text, by follow-up step (1 is the first). */
+export function neutralReminder(step: number): string {
+  const generated = NEUTRAL_REMINDERS.filter((r) => !r.namesApproved);
+  const n = Math.max(1, Math.floor(Number.isFinite(step) ? step : 1));
+  return generated[(n - 1) % generated.length]!.text;
+}
+
+/** The known neutral reminders that apply under this approved pitch, as normalized text. */
+function remindersFor(pitch: string): Set<string> {
+  const p = normalizeText(pitch);
+  return new Set(NEUTRAL_REMINDERS.filter((r) => !r.namesApproved || new RegExp(`\\b${r.namesApproved}\\b`).test(p)).map((r) => normalizeText(r.text).trim()));
 }
 
 /**
- * Code check on new text in a message that proposes Chris (OD-17): does it propose anything? Deliberately wide, as a
- * classifier may add a requirement and never remove one: the rule C wording check, a counted or recurring format
- * ("a three-episode series", "two sessions"), or a statement naming an appearance together with any offer wording
- * ("would", "happy to", "instead", "also", "how about", "propose", "invite"). A plain reminder ("did my note below
- * reach you?", "following up on my note about the interview") proposes nothing.
+ * Verified sender information (OD-17, OD-18): the lines Overvoid writes in code from the recorded sender identity
+ * (contact-eligibility complianceFooter: who sends it, the postal address, the opt-out notice). The identity is read
+ * from first-party records by whoever evaluates the action, never from the draft.
  */
-export function proposesSomething(text: string): boolean {
-  if (!text.trim()) return false;
-  if (detectProposesChris({ text })) return true;
-  return statements(text).some((s) => {
-    const n = normalizeText(s);
-    return COUNTED.test(n) || (APPEARANCE.test(n) && OFFER.test(n));
-  });
+export function verifiedSenderLines(s: SenderIdentity | null | undefined): string[] {
+  if (!s?.name) return [];
+  const out = new Set<string>();
+  const sets: Requirement[][] = [["advertisement_identification", "opt_out_notice"], ["sender_identity", "opt_out_notice"], ["sender_postal_address"]];
+  for (const reqs of sets) {
+    const f = complianceFooter(reqs, s);
+    if ("lines" in f) for (const l of f.lines) out.add(l.trim());
+  }
+  return [...out].filter(Boolean);
 }
 
 /**
- * What rule C binds Chris's approval to: the proposal the outgoing message makes, read from the body the provider is
- * sent (the whole text when there is no separate body).
- * - With no recorded pitch, the whole body.
- * - When the approved pitch is present unchanged (quoted as a follow-up quotes it, or verbatim) and every other
- *   statement either repeats that pitch or proposes nothing (a neutral reminder, the sender's required lines), the
- *   pitch: his approval of that pitch and its named recipients covers the message.
- * - When new text proposes something above an unchanged quote, the whole body; when the recorded pitch is not in the
- *   body as it stands, the pitch and the body together. Either needs his fresh approval. Being recomputed on the
- *   action as it stands, it is checked at dispatch and at every retry.
- * - A subject line that proposes something is bound as well, read without "Re:" or "Fwd:".
+ * Reply and forward prefixes mail clients put before a subject in a thread, in the languages they commonly use
+ * ("Re:", "RE:", "Fwd:", "FW:", "AW:", "WG:", "SV:", "VS:", "Antw:", "Doorst:", "RIF:", "R:", "Réf:", "TR:", "Odp:",
+ * "RES:", "ENC:", "RV:", "YNT:"), with an optional count ("Re[2]:", "Re(2):").
  */
-export function ruleCProposal(a: Pick<ActionForPolicy, "pitch" | "text" | "body" | "subject">): string {
-  const bound = bodyProposal(a);
-  // The subject line is part of the message the recipient reads. One that proposes something is bound with the body,
-  // so a new offer in it needs Chris's fresh approval. A follow-up keeps the first pitch's subject ("Re: " aside), so
-  // a neutral reminder under it stays covered; a subject that proposes nothing changes nothing.
-  const subject = threadSubject(a.subject);
-  return subject && proposesSomething(subject) ? `Subject: ${subject}\n\n${bound}` : bound;
-}
+const REPLY_PREFIX = /^\s*(?:(?:re|fwd?|aw|wg|sv|vs|antw|doorst|rif|r|ref|réf|tr|odp|res|enc|rv|ynt)\s*(?:\[\d+\]|\(\d+\))?\s*[:：]\s*)+/i;
 
 /** A subject without the reply and forward prefixes a mail client adds to it in a thread. */
 export function threadSubject(s: string | undefined | null): string {
-  return String(s ?? "").replace(/^\s*(?:(?:re|fwd?|aw|sv)\s*:\s*)+/i, "").trim();
+  return String(s ?? "").replace(REPLY_PREFIX, "").replace(/\s+/g, " ").trim();
 }
 
-function bodyProposal(a: Pick<ActionForPolicy, "pitch" | "text" | "body">): string {
+// A quotation attribution a mail client writes above a quote ("On Tue, 15 Dec 2026 at 10:02, Legiit <hi@x> wrote:"):
+// the date part may hold only date and time words, and the author must be the verified sender.
+const DATE_WORD = /^(?:\d{1,4}(?:[:/.-]\d{1,4}){0,3}(?:st|nd|rd|th)?|mon|tue|wed|thu|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december|at|am|pm|a\.m\.|p\.m\.|utc|gmt|[+-]\d{2}:?\d{2})$/i;
+
+function isAttribution(line: string, sender: SenderIdentity | null | undefined): boolean {
+  const m = /^On (.+) wrote:$/.exec(line.trim().replace(/\s+/g, " "));
+  if (!m || !sender?.name) return false;
+  const said = m[1]!.toLowerCase();
+  const name = sender.name.trim().toLowerCase().replace(/\s+/g, " ");
+  const addr = (sender.replyAddress ?? "").trim().toLowerCase();
+  const authors = [name, `"${name}"`, ...(addr ? [addr, `<${addr}>`, `${name} <${addr}>`, `"${name}" <${addr}>`] : [])];
+  return authors.some((who) => {
+    if (!said.endsWith(` ${who}`)) return false;
+    const date = said.slice(0, said.length - who.length - 1).replace(/,\s*$/, "");
+    const words = date.split(/[\s,]+/).filter(Boolean);
+    return words.length > 0 && words.every((w) => DATE_WORD.test(w));
+  });
+}
+
+/** What a message that proposes Chris says, read against the pitch he approved (ruleCReading). */
+export interface RuleCReading {
+  /** The recorded pitch is in the body unchanged: quoted line by line ("> ") or verbatim. */
+  pitchUnchanged: boolean;
+  /** The subject line without its reply prefixes. */
+  subject: string;
+  /** The known neutral reminder the message carries, if any. */
+  reminder: string | null;
+  /**
+   * Everything else the message says, line by line: each line is new to his approval and needs his fresh one. Empty
+   * when the message holds only the approved pitch, one known neutral reminder, quotation formatting, lines repeated
+   * whole from the approved pitch and the verified sender's lines.
+   */
+  added: string[];
+}
+
+/** The body's lines with the approved pitch removed, quoted (single level, "> " or ">") or verbatim. */
+function withoutPitch(lines: string[], pitch: string): string[] | null {
+  const want = pitch.replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, "").split(/\r?\n/).map((l) => l.trimEnd());
+  if (!want.join("").trim()) return null;
+  const dequote = (l: string) => (l.startsWith(">") ? l.replace(/^>[ \t]?/, "").trimEnd() : null);
+  for (const quoted of [true, false]) {
+    for (let i = 0; i + want.length <= lines.length; i++) {
+      const hit = want.every((w, j) => (quoted ? dequote(lines[i + j]!) === w : lines[i + j]!.trimEnd() === w));
+      if (hit) return [...lines.slice(0, i), ...lines.slice(i + want.length)];
+    }
+  }
+  // A one-line pitch stated inside a longer line (a reply that carries it): the rest of that line stays to be read.
+  if (want.length === 1) {
+    const at = lines.findIndex((l) => l.includes(want[0]!));
+    if (at >= 0) return [...lines.slice(0, at), ...lines[at]!.split(want[0]!), ...lines.slice(at + 1)];
+  }
+  return null;
+}
+
+/**
+ * Read a message that proposes Chris against the pitch he approved (OD-17, OD-18), by its structure rather than by
+ * wording. A message may hold only: the approved pitch unchanged (quoted as a follow-up quotes it, with an optional
+ * attribution line by the verified sender, or verbatim), lines repeated whole from that pitch, at most one known
+ * neutral reminder (NEUTRAL_REMINDERS), quotation formatting, and the verified sender's lines (verifiedSenderLines).
+ * Anything else, wherever it stands and however it is worded, is new and is listed in `added`. The subject is read
+ * without its reply prefixes; a display name the provider is sent counts as new unless it is the verified sender's.
+ */
+export function ruleCReading(a: Pick<ActionForPolicy, "pitch" | "text" | "body" | "subject" | "sender" | "fromName">): RuleCReading {
   const text = a.body ?? a.text;
-  const { pitch } = a;
-  if (!pitch?.trim()) return text;
-  const quoted = quotedPitchLines(pitch).join("\n");
-  const block = text.includes(quoted) ? quoted : text.includes(pitch) ? pitch : null;
-  if (block === null) return `${pitch}\n\n${text}`;
-  const at = text.indexOf(block);
-  const rest = `${text.slice(0, at)}\n${text.slice(at + block.length)}`;
-  const approved = normalizeText(pitch);
-  const added = statements(rest).filter((s) => !approved.includes(normalizeText(s)));
-  return proposesSomething(added.join("\n")) ? text : pitch;
+  const subject = threadSubject(a.subject);
+  const pitch = a.pitch ?? "";
+  const lines = text.split(/\r?\n/);
+  const rest = pitch.trim() ? withoutPitch(lines, pitch) : null;
+  const pitchUnchanged = rest !== null;
+  const pitchLines = new Set(pitch.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+  const senderLines = new Set(verifiedSenderLines(a.sender));
+  const reminders = pitchUnchanged ? remindersFor(pitch) : new Set<string>();
+  let reminder: string | null = null;
+  const added: string[] = [];
+  for (const raw of rest ?? lines) {
+    const l = raw.trim();
+    if (!l || /^(?:>\s*)+$/.test(l)) continue; // blank lines and quotation formatting
+    if (pitchUnchanged && (pitchLines.has(l) || senderLines.has(l) || isAttribution(l, a.sender))) continue;
+    if (!reminder && reminders.has(normalizeText(l).trim())) {
+      reminder = l;
+      continue;
+    }
+    added.push(l);
+  }
+  const from = String(a.fromName ?? "").trim();
+  if (from && from.toLowerCase() !== String(a.sender?.name ?? "").trim().toLowerCase()) added.push(`From: ${from}`);
+  return { pitchUnchanged, subject, reminder, added };
+}
+
+/**
+ * What rule C binds Chris's approval to (the approval's pitchHash), read from the message the provider is sent:
+ * - the approved pitch, when the message holds nothing beyond it but the parts ruleCReading lets stand (a known
+ *   neutral reminder, quotation formatting, the verified sender's lines): his approval of that pitch and its named
+ *   recipients covers it, on the same account with the same attachments and subject;
+ * - otherwise the whole body (and, when the recorded pitch is not in it unchanged, the pitch with it): his fresh approval.
+ * The subject line is always part of it, read without its reply prefixes: a changed subject needs his fresh approval.
+ * It is recomputed on the action as it stands, so it is checked at dispatch and at every retry. No list of words
+ * decides it: wording detectors only ever add rule C (detectProposesChris), they never release an approval.
+ */
+export function ruleCProposal(a: Pick<ActionForPolicy, "pitch" | "text" | "body" | "subject" | "sender" | "fromName">): string {
+  const text = a.body ?? a.text;
+  const r = ruleCReading(a);
+  const bound = !a.pitch?.trim() ? text : !r.pitchUnchanged ? `${a.pitch}\n\n${text}` : r.added.length ? [text, ...r.added.filter((l) => l.startsWith("From: "))].join("\n") : a.pitch;
+  return r.subject ? `Subject: ${r.subject}\n\n${bound}` : bound;
+}
+
+/** One difference between a message proposing Chris and the message he approved, as the decision shows it. */
+export interface RuleCChange {
+  part: "body" | "subject" | "pitch" | "recipients" | "account" | "attachments" | "sender name";
+  before: string | null;
+  after: string;
+}
+
+/**
+ * What a message proposing Chris changes against the message he approved (the first pitch of its sequence), so the
+ * decision shows him the actual proposed changes: new text anywhere in the body, a changed subject, a changed quoted
+ * pitch, added recipients, another account or other attachments. With no approved message to compare, every new line.
+ */
+export function ruleCChanges(approved: ActionForPolicy | null, now: ActionForPolicy): RuleCChange[] {
+  const r = ruleCReading(now);
+  const out: RuleCChange[] = [];
+  const pitch = approved?.pitch ?? now.pitch ?? null;
+  if (pitch && now.pitch !== undefined && now.pitch !== pitch) out.push({ part: "pitch", before: pitch, after: now.pitch });
+  else if (now.pitch && !r.pitchUnchanged) out.push({ part: "pitch", before: now.pitch, after: "the approved pitch is not in the message unchanged" });
+  for (const l of r.added) out.push(l.startsWith("From: ") ? { part: "sender name", before: now.sender?.name ?? null, after: l.slice("From: ".length) } : { part: "body", before: null, after: l });
+  if (approved) {
+    const was = threadSubject(approved.subject);
+    if (was !== r.subject) out.push({ part: "subject", before: was || null, after: r.subject });
+    const had = new Set(approved.recipients.map(recipientKey));
+    const extra = now.recipients.filter((x) => !had.has(recipientKey(x)));
+    if (extra.length) out.push({ part: "recipients", before: approved.recipients.map((x) => x.address).join(", ") || null, after: now.recipients.map((x) => x.address).join(", ") });
+    if (approved.accountId !== now.accountId) out.push({ part: "account", before: approved.accountId || null, after: now.accountId });
+    const atts = (x: ActionForPolicy) => x.attachments.map((y) => y.hash).sort().join(", ");
+    if (atts(approved) !== atts(now)) out.push({ part: "attachments", before: atts(approved) || null, after: atts(now) || "none" });
+  }
+  return out;
 }
 
 export function scopeFor(kind: RequirementKind, a: ActionForPolicy): ApprovalScope {
@@ -318,9 +449,10 @@ export function scopeHash(s: ApprovalScope): string {
 export function scopeCovers(approved: ApprovalScope, needed: ApprovalScope): boolean {
   if (approved.kind !== needed.kind) return false;
   if (approved.kind === "rule_c") {
-    // Chris approves the exact pitch and the named recipients together. A list approval covers any of those
-    // recipients, including follow-ups that keep the pitch unchanged under a neutral reminder, from the same account.
-    // A changed pitch, new proposal text above an unchanged quote or an added recipient is not covered.
+    // Chris approves the exact pitch, its subject and the named recipients together. A list approval covers any of
+    // those recipients, including follow-ups that keep the pitch and subject unchanged under a known neutral reminder,
+    // from the same account with the same attachments. A changed pitch or subject, any new text anywhere in the
+    // message, an added recipient, another account or other attachments is not covered.
     return (
       approved.pitchHash === needed.pitchHash &&
       approved.accountId === needed.accountId &&

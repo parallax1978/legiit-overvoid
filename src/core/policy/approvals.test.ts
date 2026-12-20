@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectRequirements, evaluateRequirements, scopeFor, canChangeReviewControl, detectCommitsChris, detectProposesChris, ruleCProposal, type ActionForPolicy, type Decision, type PolicyContext } from "./approvals";
+import { collectRequirements, evaluateRequirements, scopeFor, canChangeReviewControl, detectCommitsChris, detectProposesChris, neutralReminder, NEUTRAL_REMINDERS, ruleCChanges, ruleCProposal, type ActionForPolicy, type Decision, type PolicyContext } from "./approvals";
 import type { RequirementKind, Role } from "../types";
 
 const ctx: PolicyContext = { openConversationHandles: new Set(["@pub"]), heldReplyDraftIds: new Set(["draft-held"]) };
@@ -177,11 +177,14 @@ describe("rule C on a follow-up that quotes the approved pitch (OD-17, OD-18)", 
   // production writes it (each line prefixed with "> "), under new text and above the sender's required lines.
   const pitch = "Hi there,\n\nChris Walker would love to join The Agency Operators Podcast as a guest for a single interview on hiring SEO help.";
   const footer = "Legiit, 100 Example Avenue, Springfield, IL 62701, USA";
+  // The footer is the sender's postal address, written in code from the recorded sender identity; whoever evaluates
+  // the action reads that identity from first-party records (setting outreach.sender), never from the draft.
+  const sender = { name: "Legiit", postalAddress: footer, replyAddress: null };
   const quoted = pitch.split("\n").map((l) => `> ${l}`).join("\n");
   const host = [{ id: "bookings@show.example", address: "bookings@show.example" }];
-  const first = act({ kind: "cold_outreach", channel: "outreach", accountId: "mail-legiit", proposesChris: true, pitch, text: `${pitch}\n\n${footer}`, recipients: host });
+  const first = act({ kind: "cold_outreach", channel: "outreach", accountId: "mail-legiit", proposesChris: true, pitch, text: `${pitch}\n\n${footer}`, recipients: host, sender });
   const approved = [decide("chris", first, ["rule_c"])];
-  const followUp = (above: string, p: Partial<ActionForPolicy> = {}) => act({ id: "f1", kind: "follow_up", channel: "outreach", accountId: "mail-legiit", contentHash: "h-follow", proposesChris: true, pitch, text: `${above}\n\n${quoted}\n\n${footer}`, recipients: host, ...p });
+  const followUp = (above: string, p: Partial<ActionForPolicy> = {}) => act({ id: "f1", kind: "follow_up", channel: "outreach", accountId: "mail-legiit", contentHash: "h-follow", proposesChris: true, pitch, text: `${above}\n\n${quoted}\n\n${footer}`, recipients: host, sender, ...p });
   const state = (a: ActionForPolicy) => evaluateRequirements(a, collectRequirements(a, ctx, OFF).requirements, approved, rolesOf).find((s) => s.kind === "rule_c")?.state;
   const series = "Following up on my note below: rather than a single interview, Chris would love to do a three-episode series with you.";
 
@@ -242,11 +245,140 @@ describe("rule C on a follow-up that quotes the approved pitch (OD-17, OD-18)", 
     // The body is the unchanged quote under a neutral reminder; only the subject now offers a series.
     expect(on(followUp(neutral, { subject: "Re: Chris for a three-episode series on your show?" }))).toBe("void");
     expect(on(act({ ...titled, subject: "Chris could also join your panel at the spring summit" }))).toBe("void");
-    // A subject that proposes nothing is not part of what he approves.
+    // He approves the subject with the pitch: a different subject needs his fresh approval, whatever it says; the
+    // approved subject under the usual reply and forward prefixes stays covered.
     const plain = act({ ...first, subject: "Quick question" });
     const plainList = [decide("chris", plain, ["rule_c"])];
-    expect(evaluateRequirements(followUp(neutral, { subject: "Re: Following up" }), ["rule_c"], plainList, rolesOf)[0]!.state).toBe("satisfied");
+    const plainState = (s: string) => evaluateRequirements(followUp(neutral, { subject: s }), ["rule_c"], plainList, rolesOf)[0]!.state;
+    expect(plainState("Re: Following up")).toBe("void");
+    for (const s of ["Quick question", "Re: Quick question", "RE: Quick question", "re: Quick question", "Re: Re: Quick question", "Fwd: Quick question", "FW: Quick question", "AW: Quick question", "Antw: Quick question", "SV: Quick question", "Re[2]: Quick question", "Re:  Quick  question"]) {
+      expect(plainState(s), s).toBe("satisfied");
+    }
+    for (const s of ["Re: Quick question about a weekly Q&A", "Re: Quick questions", "Quick question - Chris for a series?", "Re: Following up: Quick question"]) expect(plainState(s), s).toBe("void");
     expect(ruleCProposal(followUp(neutral, { subject: "Re: Chris for a three-episode series on your show?" }))).toBe(`Subject: Chris for a three-episode series on your show?\n\n${pitch}`);
+  });
+  describe("the owner's examples: a new offer cannot ride on his approval of one interview", () => {
+    // Chris approved one interview about hiring SEO help for one named host, with this subject. The recipient, the
+    // subject, the quoted pitch and the footer stay unchanged; only the text above the quote or the subject changes.
+    const subject = "Chris Walker as a guest on The Agency Operators Podcast";
+    const titled = act({ ...first, subject });
+    const list = [decide("chris", titled, ["rule_c"])];
+    const offers = ["How about a weekly Q&A with Chris?", "Could Chris cover local lead generation instead of hiring SEO help?"];
+    const withControlsOn = (a: ActionForPolicy) => {
+      const req = collectRequirements(a, ctx, ON).requirements;
+      expect(req, a.text).toContain("rule_c");
+      return evaluateRequirements(a, req, list, rolesOf).find((s) => s.kind === "rule_c")?.state;
+    };
+    it("in the body, above the unchanged quote, with review controls on", () => {
+      for (const offer of offers) expect(withControlsOn(followUp(offer, { subject: `Re: ${subject}` })), offer).toBe("void");
+    });
+    it("in the subject, behind a real reply prefix, over an unchanged neutral reminder, with review controls on", () => {
+      const neutral = "Just checking whether my note below reached you.";
+      for (const offer of offers) {
+        for (const s of [`Re: ${offer}`, `RE: Re: ${offer}`, `Re: ${subject} - ${offer}`]) expect(withControlsOn(followUp(neutral, { subject: s })), s).toBe("void");
+      }
+      // The approved subject under a reply prefix, with the neutral reminder, is still covered.
+      expect(withControlsOn(followUp(neutral, { subject: `Re: ${subject}` }))).toBe("satisfied");
+    });
+  });
+  describe("the binding is structural: only parts that cannot carry a proposal ride on his approval", () => {
+    const subject = "Chris Walker as a guest on The Agency Operators Podcast";
+    const titled = act({ ...first, subject });
+    const list = [decide("chris", titled, ["rule_c"])];
+    const at = (a: ActionForPolicy) => evaluateRequirements(a, collectRequirements(a, ctx, ON).requirements, list, rolesOf).find((s) => s.kind === "rule_c")?.state;
+    const reply = (above: string, p: Partial<ActionForPolicy> = {}) => followUp(above, { subject: `Re: ${subject}`, ...p });
+
+    it("a neutral reminder Overvoid generates, with a reply prefix, the quoted pitch and the verified footer, goes on its own", () => {
+      for (const step of [1, 2, 3, 4, 7]) {
+        const reminder = neutralReminder(step);
+        expect(NEUTRAL_REMINDERS.map((r) => r.text)).toContain(reminder);
+        expect(at(reply(reminder)), reminder).toBe("satisfied");
+      }
+      expect(neutralReminder(1)).toBe("Just checking whether my note below reached you.");
+      // Every generated reminder needs no word of the approved pitch to stand.
+      for (const r of NEUTRAL_REMINDERS.filter((x) => !x.namesApproved)) expect(at(reply(r.text, { pitch: pitch.replace("interview", "talk"), text: `${r.text}\n\n${quoted.replace("interview", "talk")}\n\n${footer}` })), r.text).toBe("void");
+    });
+    it("ordinary quotation formatting and the verified sender's lines stand: '>' on empty lines, an attribution by the sender, every footer line", () => {
+      const gmail = pitch.split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n");
+      const s = { name: "Legiit", postalAddress: footer, replyAddress: "hello@legiit.example" };
+      const lines = ["This is a business solicitation from Legiit.", footer, 'If you would rather not hear from us again, reply "unsubscribe" or write to hello@legiit.example and we will not email you again.'];
+      const body = (attribution: string) => `${neutralReminder(1)}\n\n${attribution}\n${gmail}\n\n${lines.join("\n")}`;
+      for (const attribution of ["On Tue, 15 Dec 2026 at 10:02, Legiit <hello@legiit.example> wrote:", "On 2026-12-15 10:02, Legiit wrote:", "On Dec 15, 2026, at 10:02 AM, hello@legiit.example wrote:"]) {
+        expect(at(reply("", { text: body(attribution), sender: s })), attribution).toBe("satisfied");
+      }
+      // The attribution may name only the verified sender and a date; anything else in it is new text.
+      for (const attribution of ["On Tue, 15 Dec 2026, Chris for a weekly Q&A wrote:", "On a weekly basis, Legiit wrote:", "On Tue, 15 Dec 2026, Chris Walker <chris@legiit.example> wrote:"]) {
+        expect(at(reply("", { text: body(attribution), sender: s })), attribution).toBe("void");
+      }
+      // Footer lines count only as the recorded sender identity produces them: without that record, or for another
+      // sender, they are new text.
+      expect(at(reply("", { text: body("On 2026-12-15 10:02, Legiit wrote:"), sender: null }))).toBe("void");
+      expect(at(reply("", { text: body("On 2026-12-15 10:02, Legiit wrote:"), sender: { ...s, postalAddress: "1 Other Road, Elsewhere" } }))).toBe("void");
+    });
+    it("a changed offer, format, frequency, topic or commitment needs his fresh approval, however it is worded", () => {
+      for (const above of [
+        "Chris could also join your panel at the spring summit.", // offer
+        "Could Chris do it as a live panel instead?", // format
+        "How about a weekly Q&A with Chris?", // frequency
+        "Could Chris cover local lead generation instead of hiring SEO help?", // topic
+        "Chris can also share the episode with his newsletter readers.", // commitment
+        "Hope you're well!", // wording no list would flag: still not known neutral text
+        "Just checking whether my note below reached you. Also, a weekly Q&A?", // a known reminder with more on its line
+        "just checking whether my note below reached you", // close to a known reminder, not the same text
+      ]) expect(at(reply(above)), above).toBe("void");
+    });
+    it("a new proposal cannot ride anywhere in the message: below the quote, below the footer, as a quoted line, as a second reminder, or in the sender name", () => {
+      const offer = "How about a weekly Q&A with Chris?";
+      const r = neutralReminder(1);
+      for (const text of [
+        `${r}\n\n${quoted}\n\n${offer}\n\n${footer}`,
+        `${r}\n\n${quoted}\n\n${footer}\n\n${offer}`,
+        `${r}\n\n${quoted}\n> ${offer}\n\n${footer}`,
+        `${r}\n\n${offer}\n${quoted}\n\n${footer}`,
+        `${r}\n${neutralReminder(2)}\n\n${quoted}\n\n${footer}`,
+        `${r}\n\n${quoted}\n\n${footer} ${offer}`,
+      ]) expect(at(reply("", { text })), text).toBe("void");
+      expect(at(reply(r, { fromName: "Chris - weekly Q&A" }))).toBe("void");
+      expect(at(reply(r, { fromName: "Legiit" }))).toBe("satisfied");
+      // A second message that only repeats whole lines of the approved pitch adds nothing.
+      expect(at(reply(r, { text: `${r}\n\nHi there,\n\n${quoted}\n\n${footer}` }))).toBe("satisfied");
+    });
+    it("a reminder naming the approved format counts only where the approved pitch names it", () => {
+      const keynote = "Hi there,\n\nChris Walker would love to give a keynote at your summit on hiring SEO help.";
+      const kq = keynote.split("\n").map((l) => `> ${l}`).join("\n");
+      const kFirst = act({ ...first, pitch: keynote, text: `${keynote}\n\n${footer}`, subject });
+      const kList = [decide("chris", kFirst, ["rule_c"])];
+      const k = (above: string) => evaluateRequirements(followUp(above, { pitch: keynote, text: `${above}\n\n${kq}\n\n${footer}`, subject: `Re: ${subject}` }), ["rule_c"], kList, rolesOf)[0]!.state;
+      expect(k("Just following up on my note below about the interview.")).toBe("void");
+      expect(k(neutralReminder(1))).toBe("satisfied");
+      expect(at(reply("Just following up on my note below about the interview."))).toBe("satisfied");
+    });
+    it("an added recipient, another account, other attachments or a changed subject needs his fresh approval; a recipient he named stays covered", () => {
+      const r = neutralReminder(1);
+      expect(at(reply(r))).toBe("satisfied");
+      expect(at(reply(r, { recipients: [...host, { id: "producer@show.example", address: "producer@show.example" }] }))).toBe("void");
+      expect(at(reply(r, { recipients: [{ id: "bookings@show.example", address: "other@show.example" }] }))).toBe("void");
+      expect(at(reply(r, { accountId: "mail-other" }))).toBe("void");
+      expect(at(reply(r, { attachments: [{ id: "kit", hash: "k1" }] }))).toBe("void");
+      expect(at(reply(r, { subject: "Re: The Agency Operators Podcast" }))).toBe("void");
+      expect(at(reply(r, { subject: undefined }))).toBe("void");
+    });
+    it("the detectors only add rule C: a message that proposes Chris without the flag still waits, and no wording releases it", () => {
+      const unflagged = reply("How about a weekly Q&A with Chris?", { proposesChris: false });
+      expect(detectProposesChris(unflagged)).toBe(true); // the recorded pitch names Chris as a guest
+      expect(collectRequirements(unflagged, ctx, OFF).requirements).toEqual(["rule_c"]);
+      expect(at(unflagged)).toBe("void");
+    });
+    it("ruleCChanges shows the actual changes against the approved message", () => {
+      const offer = "Could Chris cover local lead generation instead of hiring SEO help?";
+      expect(ruleCChanges(titled, reply(neutralReminder(1)))).toEqual([]);
+      expect(ruleCChanges(titled, reply(offer))).toEqual([{ part: "body", before: null, after: offer }]);
+      expect(ruleCChanges(titled, reply(neutralReminder(1), { subject: "Re: How about a weekly Q&A with Chris?" }))).toEqual([{ part: "subject", before: subject, after: "How about a weekly Q&A with Chris?" }]);
+      const changed = ruleCChanges(titled, reply(neutralReminder(1), { recipients: [...host, { id: "p", address: "producer@show.example" }], accountId: "mail-other", attachments: [{ id: "kit", hash: "k1" }] }));
+      expect(changed.map((c) => c.part)).toEqual(["recipients", "account", "attachments"]);
+      const edited = quoted.replace("a single interview", "a three-episode series");
+      expect(ruleCChanges(titled, reply("", { text: `${neutralReminder(1)}\n\n${edited}\n\n${footer}` }))[0]).toEqual({ part: "pitch", before: pitch, after: "the approved pitch is not in the message unchanged" });
+    });
   });
   it("ruleCProposal names what the approval binds", () => {
     expect(ruleCProposal(followUp("Just checking whether my note below reached you."))).toBe(pitch);

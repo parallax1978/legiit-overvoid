@@ -1,5 +1,8 @@
+import type pg from "pg";
 import type { ActionForPolicy } from "../core/policy/approvals";
+import type { SenderIdentity } from "../core/policy/contact-eligibility";
 import type { ActionKind, SpendEffect } from "../core/types";
+import { one } from "../db/pool";
 
 export interface ActionRow {
   id: string;
@@ -58,7 +61,9 @@ export function toPolicyAction(a: ActionRow): ActionForPolicy {
     proposesChris: p.proposesChris ?? false,
     pitch: p.pitch ?? undefined,
     body: typeof p.request?.text === "string" ? p.request.text : typeof p.text === "string" ? p.text : undefined,
-    subject: typeof p.request?.subject === "string" ? p.request.subject : typeof p.subject === "string" ? p.subject : undefined,
+    // The subject the provider is sent: the request's subject, or its title where a provider falls back to it.
+    subject: typeof p.request?.subject === "string" && p.request.subject ? p.request.subject : typeof p.request?.title === "string" && p.request.title && p.request?.subject == null ? p.request.title : typeof p.subject === "string" ? p.subject : undefined,
+    fromName: typeof p.request?.fromName === "string" && p.request.fromName.trim() ? p.request.fromName : undefined,
     financial: p.financial ?? undefined,
     exceptions: p.exceptions ?? [],
   };
@@ -67,4 +72,26 @@ export function toPolicyAction(a: ActionRow): ActionForPolicy {
 /** Social handles named in a text ("@name"); an address such as editor@example.test is not a mention. */
 export function mentionsIn(text: string): string[] {
   return [...text.matchAll(/(?<![\w.@])@([A-Za-z0-9_](?:[A-Za-z0-9_.]{0,48}[A-Za-z0-9_])?)/g)].map((m) => m[1]!.toLowerCase());
+}
+
+/**
+ * The action as dispatch, the decision list and a decision evaluate it: as it stands, with what only first-party
+ * records can add. A message in a sequence whose first pitch proposed Chris is read as proposing him whatever its
+ * payload says (a record only ever adds rule C), and rule C reads the recorded sender identity (setting outreach.sender)
+ * so that the lines Overvoid writes from it may stand in such a message (approvals.ts verifiedSenderLines).
+ */
+export async function policyActionFor(c: pg.PoolClient, a: ActionRow): Promise<ActionForPolicy> {
+  const pa = toPolicyAction(a);
+  const seqId = typeof a.payload?.sequenceId === "string" ? a.payload.sequenceId : null;
+  const seq = seqId ? await one(c, `select meta from ov.sequences where id::text = $1`, [seqId]) : null;
+  const proposesChris = pa.proposesChris === true || seq?.meta?.proposesChris === true;
+  if (!proposesChris && !pa.pitch) return pa;
+  return { ...pa, proposesChris, sender: await recordedSender(c) };
+}
+
+/** The recorded sender identity (setting outreach.sender), or null when none is recorded. */
+export async function recordedSender(c: pg.PoolClient): Promise<SenderIdentity | null> {
+  const v = (await one(c, `select value from ov.settings where key = 'outreach.sender'`))?.value;
+  if (!v || typeof v.name !== "string" || !v.name.trim()) return null;
+  return { name: v.name, postalAddress: typeof v.postalAddress === "string" ? v.postalAddress : null, replyAddress: typeof v.replyAddress === "string" ? v.replyAddress : null };
 }

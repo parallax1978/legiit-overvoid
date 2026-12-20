@@ -4,9 +4,9 @@
  */
 import type pg from "pg";
 import { all, one } from "../db/pool";
-import { evaluateRequirements, scopeFor, scopeHash, type ActionForPolicy, type ApprovalScope, type Decision } from "../core/policy/approvals";
+import { evaluateRequirements, ruleCChanges, scopeFor, scopeHash, type ActionForPolicy, type ApprovalScope, type Decision, type RuleCChange } from "../core/policy/approvals";
 import type { RequirementKind, Role } from "../core/types";
-import { toPolicyAction, type ActionRow } from "./action-model";
+import { policyActionFor, type ActionRow } from "./action-model";
 import { sitePreview } from "../site/preview";
 import { occurrences, outgoingText, recordedItems } from "./requested-items";
 
@@ -25,7 +25,7 @@ export function itemKeyFor(a: ActionRow): string {
 /** Put an action on hold: ensure its entry (once), record each requirement with its exact scope. */
 export async function holdForReview(c: pg.PoolClient, a: ActionRow, kinds: RequirementKind[], now: Date, expiresAt: Date | null): Promise<{ itemId: string; newRequest: boolean }> {
   const key = itemKeyFor(a);
-  const pa = toPolicyAction(a);
+  const pa = await policyActionFor(c, a);
   // A change to Overvoid's own site shows the live state the approval binds to and the exact state it produces.
   const site = await sitePreview(c, a);
   // A requested item is shown whole, as recorded with this version, with how often it is in the message that will be sent.
@@ -33,7 +33,10 @@ export async function holdForReview(c: pg.PoolClient, a: ActionRow, kinds: Requi
   const sent = outgoingText(a.payload);
   const items = recordedItems(av?.inputs).map((x) => ({ ...x, inMessage: occurrences(sent, x.body) }));
   // The reviewer reads the message as it will be sent: the body and subject line the provider is given.
-  const preview = { text: pa.body ?? a.payload?.text ?? "", title: a.payload?.title ?? null, subject: pa.subject ?? null, before: a.payload?.before ?? null, after: a.payload?.after ?? null, recipients: a.recipients, attachments: a.attachments, channel: a.channel, account: a.account_id, requirements: kinds, ...(site ? { site } : {}), ...(items.length ? { items } : {}) };
+  // A pitch proposing Chris shows what it changes against the message he approved (rule C): new text anywhere in the
+  // body, a changed subject or quoted pitch, an added recipient, another account or other attachments.
+  const changes = kinds.includes("rule_c") ? await pitchChanges(c, a, pa) : [];
+  const preview = { text: pa.body ?? a.payload?.text ?? "", title: a.payload?.title ?? null, subject: pa.subject ?? null, before: a.payload?.before ?? null, after: a.payload?.after ?? null, recipients: a.recipients, attachments: a.attachments, channel: a.channel, account: a.account_id, requirements: kinds, ...(site ? { site } : {}), ...(items.length ? { items } : {}), ...(changes.length ? { ruleCChanges: changes } : {}) };
   const existing = await one(c, `select * from ov.decision_items where item_key = $1 and state = 'waiting' for update`, [key]);
   let itemId: string;
   let newRequest = false;
@@ -64,6 +67,17 @@ export async function holdForReview(c: pg.PoolClient, a: ActionRow, kinds: Requi
   }
   await c.query(`update ov.actions set state = 'pending_review', decision_item_id = $2, wake_at = null, requirement_kinds = (select array(select distinct unnest(requirement_kinds || $3::text[]))) where id = $1`, [a.id, itemId, kinds]);
   return { itemId, newRequest };
+}
+
+/**
+ * What a message proposing Chris changes against the message he approved: the first pitch of its sequence (what he
+ * approved and what was sent), read from the records. A first pitch, or a message outside a sequence, is compared with
+ * the pitch it records: every line beyond the parts rule C lets stand is listed.
+ */
+async function pitchChanges(c: pg.PoolClient, a: ActionRow, pa: ActionForPolicy): Promise<RuleCChange[]> {
+  const seqId = typeof a.payload?.sequenceId === "string" ? a.payload.sequenceId : null;
+  const firstRow = seqId ? await one<ActionRow>(c, `select x.* from ov.sequences s join ov.actions x on x.id = s.first_action_id where s.id::text = $1 and x.id <> $2`, [seqId, a.id]) : null;
+  return ruleCChanges(firstRow ? await policyActionFor(c, firstRow) : null, pa);
 }
 
 function titleFor(a: ActionRow, kinds: RequirementKind[]): string {
@@ -110,7 +124,7 @@ export async function recordDecision(c: pg.PoolClient, input: { itemId: string; 
   // Only the draft on screen can be decided: one voided meanwhile (a newer draft, a live page that changed) is being
   // replaced in this same entry, and a decision on it would release nothing.
   if (a.state !== "pending_review") throw new StaleDraft("the draft in this entry is being prepared again; decide on the current version");
-  const pa = toPolicyAction(a);
+  const pa = await policyActionFor(c, a);
   const covers = input.kinds.map((k) => scopeFor(k, pa));
   await c.query(`insert into ov.approval_decisions (decision_item_id, decider_user_id, verdict, covers, step_up, decided_at, note) values ($1, $2, $3, $4, $5, $6, $7)`, [input.itemId, input.userId, input.verdict, JSON.stringify(covers), input.stepUp, input.now, input.note ?? null]);
   await c.query(`insert into ov.audit_log (actor, action, subject, detail) values ($1, $2, $3, $4)`, [input.userId, `decision.${input.verdict}`, input.itemId, { kinds: input.kinds }]);

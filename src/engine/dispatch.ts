@@ -13,7 +13,7 @@ import { evaluateSellerRule, type GateResult, type RenderedDestination, type Sel
 import { firstPartySellerBasis, namedSellerStatus } from "./seller-status";
 import { scopeFor, type ControlState } from "../core/policy/approvals";
 import type { RequirementKind } from "../core/types";
-import { toPolicyAction, type ActionRow } from "./action-model";
+import { policyActionFor, type ActionRow } from "./action-model";
 import { holdForReview, loadDecisions, rolesLookup } from "./decisions";
 import { loadChoices, num, numOrNull } from "./choices";
 import { launchGuarantee } from "./pipeline/paid";
@@ -107,12 +107,15 @@ export const dispatchHandler: Handler = async (ctx) => {
         .filter(Boolean),
     );
     const openHandles = new Set((await all(c, `select lower(handle) as h from ov.conversations where state = 'open' and handle is not null and channel = $1`, [a.channel])).map((r) => r.h));
+    // The action as it stands now, with the recorded sender identity rule C reads (policyActionFor): rule C's binding
+    // is recomputed from the actual outgoing message at every attempt, so a change anywhere in it voids an approval.
+    const pa = await policyActionFor(c, a);
     const policy = evaluatePolicy({
-      action: toPolicyAction(a),
+      action: pa,
       ctx: { openConversationHandles: openHandles, heldReplyDraftIds: heldDrafts },
       controls,
       persistedRequirements: a.requirement_kinds as RequirementKind[],
-      decisions: await loadDecisions(c, a.decision_item_id, a.payload?.pitch || a.payload?.proposesChris ? scopeFor("rule_c", toPolicyAction(a)).pitchHash : null),
+      decisions: await loadDecisions(c, a.decision_item_id, pa.pitch || pa.proposesChris ? scopeFor("rule_c", pa).pitchHash : null),
       currentRoles: await rolesLookup(c),
       facts,
       classifier: { proposesChris: a.payload?.classifier?.proposesChris, commitsMoney: a.payload?.classifier?.commitsMoney },
