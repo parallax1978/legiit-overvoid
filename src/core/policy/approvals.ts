@@ -47,6 +47,8 @@ export interface ActionForPolicy {
   proposesChris?: boolean;
   /** The pitch block, when the item proposes Chris; its hash is the rule C scope. */
   pitch?: string;
+  /** The message body the provider is sent, when the action sends one (rule C reads the proposal in it). */
+  body?: string;
   /** Structured financial commitment, e.g. accepting a fee, a sponsorship, a commission. */
   financial?: { commits: boolean; amountMinor?: number; currency?: string; description?: string };
   exceptions?: ExceptionKind[];
@@ -191,7 +193,11 @@ export interface ApprovalScope {
   recipients: string[]; // sorted "id|address" pairs: a changed address voids an approval as a changed id does
   attachments: string[]; // sorted attachment hashes
   liveTarget: { assetId: string; stateHash: string } | null;
-  /** Rule C: the exact pitch. A list approval covers any subset of `recipients` with this pitch. */
+  /**
+   * Rule C: the exact proposal (ruleCProposal): the approved pitch for a message that only adds a neutral reminder to
+   * it, otherwise the whole outgoing body (with the pitch, when the pitch is no longer in it). A list approval covers
+   * any subset of `recipients` with this proposal.
+   */
   pitchHash?: string;
   /** Purchase: the exact amount and currency committed. */
   amount?: { amountMinor: number; currency: string } | null;
@@ -206,6 +212,71 @@ export function sha256(s: string): string {
   return createHash("sha256").update(s).digest("hex");
 }
 
+// ---------------------------------------------------------------------------------------------
+// Rule C: what Chris's approval binds to.
+// ---------------------------------------------------------------------------------------------
+
+/** How a follow-up quotes the approved pitch (produce.ts writes it in code, verbatim, one "> " line per line). */
+export function quotedPitchLines(pitch: string): string[] {
+  return pitch.split("\n").map((l) => `> ${l}`);
+}
+
+// An appearance, or a format of one, that a statement could offer Chris for.
+const APPEARANCE = /\b(?:podcasts?|episodes?|(?:your|the|a|our|this)\s+show|shows|guests?|interviews?|speak(?:er|ers|ing)|keynotes?|panels?|panelists?|summits?|conferences?|webinars?|fireside|livestreams?|live\s+streams?|on\s+air|on\s+stage|series|sessions?|segments?|workshops?|masterclass(?:es)?|(?:a|the|one|another)\s+talk|talks|appearances?|slots?|co-?host(?:s|ing)?|takeovers?|ama|residency|roundtables?)\b/;
+// A count or cadence of appearances names a format, whatever else the statement says.
+const COUNTED = /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|multi|several|weekly|monthly|recurring|regular|ongoing)[\s-]+(?:parts?|episodes?|sessions?|segments?|interviews?|appearances?|talks?|shows?)\b/;
+// Wording that offers, suggests or asks for something.
+const OFFER = /\b(?:would|could|can|will|might|shall|may|want|wants|love|like|happy|glad|keen|excited|delighted|thrilled|open|available|free|propos\w*|offer\w*|suggest\w*|recommend\w*|introduc\w*|invit\w*|instead|rather|alternatively|additionally|also|another|extra|how\s+about|what\s+about)\b|'d\b|'ll\b/;
+
+/** The statements of a text (lines, then sentences), each without a leading quote marker. */
+function statements(t: string): string[] {
+  return t
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((s) => s.replace(/^(?:\s*>)+\s?/, "").trim())
+    .filter(Boolean);
+}
+
+/**
+ * Code check on new text in a message that proposes Chris (OD-17): does it propose anything? Deliberately wide, as a
+ * classifier may add a requirement and never remove one: the rule C wording check, a counted or recurring format
+ * ("a three-episode series", "two sessions"), or a statement naming an appearance together with any offer wording
+ * ("would", "happy to", "instead", "also", "how about", "propose", "invite"). A plain reminder ("did my note below
+ * reach you?", "following up on my note about the interview") proposes nothing.
+ */
+export function proposesSomething(text: string): boolean {
+  if (!text.trim()) return false;
+  if (detectProposesChris({ text })) return true;
+  return statements(text).some((s) => {
+    const n = normalizeText(s);
+    return COUNTED.test(n) || (APPEARANCE.test(n) && OFFER.test(n));
+  });
+}
+
+/**
+ * What rule C binds Chris's approval to: the proposal the outgoing message makes, read from the body the provider is
+ * sent (the whole text when there is no separate body).
+ * - With no recorded pitch, the whole body.
+ * - When the approved pitch is present unchanged (quoted as a follow-up quotes it, or verbatim) and every other
+ *   statement either repeats that pitch or proposes nothing (a neutral reminder, the sender's required lines), the
+ *   pitch: his approval of that pitch and its named recipients covers the message.
+ * - When new text proposes something above an unchanged quote, the whole body; when the recorded pitch is not in the
+ *   body as it stands, the pitch and the body together. Either needs his fresh approval. Being recomputed on the
+ *   action as it stands, it is checked at dispatch and at every retry.
+ */
+export function ruleCProposal(a: Pick<ActionForPolicy, "pitch" | "text" | "body">): string {
+  const text = a.body ?? a.text;
+  const { pitch } = a;
+  if (!pitch?.trim()) return text;
+  const quoted = quotedPitchLines(pitch).join("\n");
+  const block = text.includes(quoted) ? quoted : text.includes(pitch) ? pitch : null;
+  if (block === null) return `${pitch}\n\n${text}`;
+  const at = text.indexOf(block);
+  const rest = `${text.slice(0, at)}\n${text.slice(at + block.length)}`;
+  const approved = normalizeText(pitch);
+  const added = statements(rest).filter((s) => !approved.includes(normalizeText(s)));
+  return proposesSomething(added.join("\n")) ? text : pitch;
+}
+
 export function scopeFor(kind: RequirementKind, a: ActionForPolicy): ApprovalScope {
   const base: ApprovalScope = {
     kind,
@@ -217,7 +288,7 @@ export function scopeFor(kind: RequirementKind, a: ActionForPolicy): ApprovalSco
     attachments: a.attachments.map((x) => x.hash).sort(),
     liveTarget: a.liveTarget ? { assetId: a.liveTarget.assetId, stateHash: a.liveTarget.stateHash } : null,
   };
-  if (kind === "rule_c") base.pitchHash = sha256(normalizeText(a.pitch ?? a.text));
+  if (kind === "rule_c") base.pitchHash = sha256(normalizeText(ruleCProposal(a)));
   if (kind === "purchase") base.amount = a.financial?.amountMinor !== undefined ? { amountMinor: a.financial.amountMinor, currency: a.financial.currency ?? "USD" } : null;
   return base;
 }
@@ -231,8 +302,8 @@ export function scopeCovers(approved: ApprovalScope, needed: ApprovalScope): boo
   if (approved.kind !== needed.kind) return false;
   if (approved.kind === "rule_c") {
     // Chris approves the exact pitch and the named recipients together. A list approval covers any of those
-    // recipients, including follow-ups that keep the pitch unchanged, from the same account. A changed pitch or an
-    // added recipient is not covered.
+    // recipients, including follow-ups that keep the pitch unchanged under a neutral reminder, from the same account.
+    // A changed pitch, new proposal text above an unchanged quote or an added recipient is not covered.
     return (
       approved.pitchHash === needed.pitchHash &&
       approved.accountId === needed.accountId &&

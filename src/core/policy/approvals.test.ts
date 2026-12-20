@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectRequirements, evaluateRequirements, scopeFor, canChangeReviewControl, detectCommitsChris, detectProposesChris, type ActionForPolicy, type Decision, type PolicyContext } from "./approvals";
+import { collectRequirements, evaluateRequirements, scopeFor, canChangeReviewControl, detectCommitsChris, detectProposesChris, ruleCProposal, type ActionForPolicy, type Decision, type PolicyContext } from "./approvals";
 import type { RequirementKind, Role } from "../types";
 
 const ctx: PolicyContext = { openConversationHandles: new Set(["@pub"]), heldReplyDraftIds: new Set(["draft-held"]) };
@@ -169,6 +169,74 @@ describe("rule C (OD-17)", () => {
     for (const text of [pitch, "Chris could walk your listeners through pricing a retainer.", "Chris will decide on appearances himself; we'll pass this on.", "Thanks for the invitation. I'll share it with Chris.", "Chris Walker founded Legiit in 2018."]) {
       expect(detectCommitsChris(text), text).toBe(false);
     }
+  });
+});
+
+describe("rule C on a follow-up that quotes the approved pitch (OD-17, OD-18)", () => {
+  // Chris approved a single guest interview for one named host. A follow-up quotes that pitch, unchanged, the way
+  // production writes it (each line prefixed with "> "), under new text and above the sender's required lines.
+  const pitch = "Hi there,\n\nChris Walker would love to join The Agency Operators Podcast as a guest for a single interview on hiring SEO help.";
+  const footer = "Legiit, 100 Example Avenue, Springfield, IL 62701, USA";
+  const quoted = pitch.split("\n").map((l) => `> ${l}`).join("\n");
+  const host = [{ id: "bookings@show.example", address: "bookings@show.example" }];
+  const first = act({ kind: "cold_outreach", channel: "outreach", accountId: "mail-legiit", proposesChris: true, pitch, text: `${pitch}\n\n${footer}`, recipients: host });
+  const approved = [decide("chris", first, ["rule_c"])];
+  const followUp = (above: string, p: Partial<ActionForPolicy> = {}) => act({ id: "f1", kind: "follow_up", channel: "outreach", accountId: "mail-legiit", contentHash: "h-follow", proposesChris: true, pitch, text: `${above}\n\n${quoted}\n\n${footer}`, recipients: host, ...p });
+  const state = (a: ActionForPolicy) => evaluateRequirements(a, collectRequirements(a, ctx, OFF).requirements, approved, rolesOf).find((s) => s.kind === "rule_c")?.state;
+  const series = "Following up on my note below: rather than a single interview, Chris would love to do a three-episode series with you.";
+
+  it("a new offer of a three-episode series above the unchanged quote needs Chris's fresh approval", () => {
+    expect(collectRequirements(followUp(series), ctx, OFF).requirements).toEqual(["rule_c"]);
+    expect(state(followUp(series))).toBe("void");
+  });
+  it("other new proposals above the unchanged quote need it too, however they are worded", () => {
+    for (const above of [
+      "Quick follow-up: Chris could also join your panel at the spring summit.",
+      "Would a recurring monthly segment with Chris work better for you?",
+      "How about a two-part interview instead?",
+      "We'd be happy to offer Chris for a keynote as well.",
+    ]) expect(state(followUp(above)), above).toBe("void");
+  });
+  it("a neutral reminder over the unchanged pitch to an approved recipient on the same account stays covered", () => {
+    for (const above of ["Just checking whether my note below reached you.", "Bumping my note below in case it got buried. Thanks!", "Just following up on my note below about the interview."]) {
+      expect(state(followUp(above)), above).toBe("satisfied");
+    }
+    // Lines repeated from the approved pitch are not new text.
+    expect(state(followUp("Chris Walker would love to join The Agency Operators Podcast as a guest for a single interview on hiring SEO help."))).toBe("satisfied");
+  });
+  it("the neutral reminder keeps every other check: recipients, account and attachments", () => {
+    const neutral = "Just checking whether my note below reached you.";
+    expect(state(followUp(neutral, { recipients: [...host, { id: "producer@show.example", address: "producer@show.example" }] }))).toBe("void");
+    expect(state(followUp(neutral, { accountId: "mail-other" }))).toBe("void");
+    expect(state(followUp(neutral, { attachments: [{ id: "kit", hash: "k1" }] }))).toBe("void");
+  });
+  it("a follow-up whose quote no longer matches the approved pitch needs fresh approval", () => {
+    const edited = followUp("Just checking whether my note below reached you.", { text: `Just checking whether my note below reached you.\n\n${quoted.replace("a single interview", "a three-episode series")}\n\n${footer}` });
+    expect(state(edited)).toBe("void");
+  });
+  it("Chris's fresh approval binds the whole message: a later change to the new text voids it at retry", () => {
+    const held = followUp(series);
+    const fresh = [decide("chris", held, ["rule_c"])];
+    expect(evaluateRequirements(held, ["rule_c"], fresh, rolesOf)[0]!.state).toBe("satisfied");
+    expect(evaluateRequirements(followUp(series.replace("three-episode", "five-episode")), ["rule_c"], fresh, rolesOf)[0]!.state).toBe("void");
+    expect(evaluateRequirements(followUp("Just checking whether my note below reached you."), ["rule_c"], fresh, rolesOf)[0]!.state).toBe("void");
+  });
+  it("reads the body the provider is sent: a subject naming Chris on the approved first pitch is not new text in its follow-ups", () => {
+    const titled = act({ ...first, text: `Chris Walker as a guest on The Agency Operators Podcast\n${pitch}\n\n${footer}`, body: `${pitch}\n\n${footer}` });
+    const list = [decide("chris", titled, ["rule_c"])];
+    const neutral = followUp("Just checking whether my note below reached you.");
+    expect(evaluateRequirements({ ...neutral, body: neutral.text }, ["rule_c"], list, rolesOf)[0]!.state).toBe("satisfied");
+    expect(evaluateRequirements({ ...followUp(series), body: followUp(series).text }, ["rule_c"], list, rolesOf)[0]!.state).toBe("void");
+  });
+  it("a recorded pitch that is no longer in the message binds the pitch and the message together", () => {
+    expect(state(followUp("Just checking whether my note below reached you.", { pitch: "A changed pitch for Chris" }))).toBe("void");
+    expect(state(act({ ...first, pitch: "A changed pitch for Chris" }))).toBe("void");
+  });
+  it("ruleCProposal names what the approval binds", () => {
+    expect(ruleCProposal(followUp("Just checking whether my note below reached you."))).toBe(pitch);
+    expect(ruleCProposal(followUp(series))).toBe(followUp(series).text);
+    expect(ruleCProposal(first)).toBe(pitch);
+    expect(ruleCProposal(act({ text: "Chris would love to speak at your summit." }))).toBe("Chris would love to speak at your summit.");
   });
 });
 

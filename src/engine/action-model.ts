@@ -33,7 +33,10 @@ export interface ActionRow {
 
 export function toPolicyAction(a: ActionRow): ActionForPolicy {
   const p = a.payload ?? {};
-  const text = [p.title, p.subject, p.text, p.html ? String(p.html).replace(/<[^>]+>/g, " ") : null, ...(p.imageText ?? []), p.captions, p.transcript].filter(Boolean).join("\n");
+  // The body the provider is actually sent counts too, where it differs from the drafted text: every check that reads
+  // the text (rule C's proposal among them) reads the whole outgoing message.
+  const sent = typeof p.request?.text === "string" && p.request.text !== p.text ? p.request.text : null;
+  const text = [p.title, p.subject, p.text, sent, p.html ? String(p.html).replace(/<[^>]+>/g, " ") : null, ...(p.imageText ?? []), p.captions, p.transcript].filter(Boolean).join("\n");
   return {
     id: a.id,
     kind: a.kind,
@@ -54,6 +57,7 @@ export function toPolicyAction(a: ActionRow): ActionForPolicy {
     derivedFrom: Array.isArray(p.derivedFrom) ? p.derivedFrom.filter(Boolean).map(String) : [],
     proposesChris: p.proposesChris ?? false,
     pitch: p.pitch ?? undefined,
+    body: typeof p.request?.text === "string" ? p.request.text : typeof p.text === "string" ? p.text : undefined,
     financial: p.financial ?? undefined,
     exceptions: p.exceptions ?? [],
   };

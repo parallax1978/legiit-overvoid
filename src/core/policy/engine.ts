@@ -41,6 +41,11 @@ export interface DispatchFacts {
   sellerGate: GateResult | null;
   claims: { unverified: ReadonlyArray<string> };
   rights: { missing: ReadonlyArray<string> };
+  /**
+   * Requested items (OD-14): why the message the provider would receive cannot deliver its items (an item missing,
+   * repeated or no longer matching its record, or a requested item without one). Empty when it can.
+   */
+  requestedItems?: { issues: ReadonlyArray<string> };
   contacts: { suppressed: ReadonlyArray<string>; ineligible: ReadonlyArray<string> };
   operatingChoices: { missing: ReadonlyArray<string> };
   destinations: { failing: ReadonlyArray<string> };
@@ -116,6 +121,9 @@ export function evaluatePolicy(i: EvaluateInput): PolicyResult {
   }
 
   if (f.planImpact.wouldUpgradePlan) refusals.push({ code: "would_upgrade_plan", detail: f.planImpact.detail ?? "would raise the provider's plan tier: plan changes are Chris's alone, outside Overvoid (OD-26)" });
+
+  // A message that does not carry its requested item exactly as recorded, once, never goes out as its delivery.
+  if (f.requestedItems?.issues.length) refusals.push({ code: "requested_item_not_in_message", detail: f.requestedItems.issues.join("; ") });
 
   const contactsOut = [...f.contacts.suppressed, ...f.contacts.ineligible];
   if (contactsOut.length) refusals.push({ code: "recipient_not_eligible", detail: `${contactsOut.length} recipient(s) suppressed or not eligible` });

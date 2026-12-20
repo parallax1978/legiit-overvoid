@@ -8,6 +8,7 @@ import { decideAction } from "../../actions";
 import { plain, when } from "../../_ui/format";
 import type { SitePreview } from "../../../site/preview";
 import { describeRedirect } from "../../../site/render";
+import { RequestedItems } from "../../_ui/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -122,6 +123,12 @@ export default async function Item({ params, searchParams }: { params: Promise<{
             <>
               {d.item.preview.title && <h2>{d.item.preview.title}</h2>}
               <blockquote className="preview full">{d.item.preview.text}</blockquote>
+            </>
+          )}
+          {d.item.preview.items.length > 0 && (
+            <>
+              <h2>Requested item, exactly as it will be sent</h2>
+              <RequestedItems items={d.item.preview.items} />
             </>
           )}
           <h2>Recipients</h2>

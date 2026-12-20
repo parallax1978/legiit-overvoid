@@ -8,6 +8,7 @@ import { evaluateRequirements, scopeFor, scopeHash, type ActionForPolicy, type A
 import type { RequirementKind, Role } from "../core/types";
 import { toPolicyAction, type ActionRow } from "./action-model";
 import { sitePreview } from "../site/preview";
+import { occurrences, outgoingText, recordedItems } from "./requested-items";
 
 /** A decision was made on a draft that has since been replaced in the same entry. */
 export class StaleDraft extends Error {
@@ -27,7 +28,11 @@ export async function holdForReview(c: pg.PoolClient, a: ActionRow, kinds: Requi
   const pa = toPolicyAction(a);
   // A change to Overvoid's own site shows the live state the approval binds to and the exact state it produces.
   const site = await sitePreview(c, a);
-  const preview = { text: a.payload?.text ?? "", title: a.payload?.title ?? null, before: a.payload?.before ?? null, after: a.payload?.after ?? null, recipients: a.recipients, attachments: a.attachments, channel: a.channel, account: a.account_id, requirements: kinds, ...(site ? { site } : {}) };
+  // A requested item is shown whole, as recorded with this version, with how often it is in the message that will be sent.
+  const av = a.asset_version_id ? await one(c, `select inputs from ov.asset_versions where id = $1`, [a.asset_version_id]) : null;
+  const sent = outgoingText(a.payload);
+  const items = recordedItems(av?.inputs).map((x) => ({ ...x, inMessage: occurrences(sent, x.body) }));
+  const preview = { text: a.payload?.text ?? "", title: a.payload?.title ?? null, before: a.payload?.before ?? null, after: a.payload?.after ?? null, recipients: a.recipients, attachments: a.attachments, channel: a.channel, account: a.account_id, requirements: kinds, ...(site ? { site } : {}), ...(items.length ? { items } : {}) };
   const existing = await one(c, `select * from ov.decision_items where item_key = $1 and state = 'waiting' for update`, [key]);
   let itemId: string;
   let newRequest = false;
