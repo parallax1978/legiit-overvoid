@@ -118,10 +118,20 @@ export type ReconcileResult =
   | { state: "failed"; evidence: Record<string, unknown> }
   | { state: "unknown"; evidence: Record<string, unknown> };
 
+/**
+ * What a successful read of a visits source proves it read completely: every session of the account in this interval
+ * is in the items (or was in an earlier reading). Reporting days for a source that dates sessions by day in its own
+ * calendar (inclusive, up to the time of the read), or instants. A read that cannot state this states nothing, and its
+ * interval stays unknown (src/measurement/visit-sources.ts).
+ */
+export type CoverageStatement = { days: [from: string, to: string]; calendar: string | null } | { from: string; to: string };
+
 export interface ReadResult<T = unknown> {
   items: T[];
   cursor: Record<string, unknown>;
   usage: { reads: number };
+  /** Visits reads only: the interval this read covered completely. */
+  covered?: CoverageStatement;
 }
 
 export interface ProviderAdapter {

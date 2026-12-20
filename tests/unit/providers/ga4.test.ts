@@ -108,6 +108,8 @@ describe("GA4 adapter: sessions read", () => {
     // Days older than the 7-day late-data window are complete: today (2027-01-04) - 8 days.
     expect(r.cursor).toEqual({ lastCompleteDate: "2026-12-27" });
     expect(r.usage.reads).toBe(1);
+    // What the read covered completely: "7daysAgo" through today, as reporting days in the property's time zone.
+    expect(r.covered).toEqual({ days: ["2026-12-28", "2027-01-04"], calendar: "America/New_York" });
   });
 
   it("re-reading a day adds only the sessions that arrived since (deterministic ids)", async () => {
@@ -127,6 +129,7 @@ describe("GA4 adapter: sessions read", () => {
     const r = await read({ lastCompleteDate: "2027-01-01" });
     expect(router.ledger[0]!.body.dateRanges[0].startDate).toBe("2027-01-02");
     expect(r.cursor).toEqual({ lastCompleteDate: "2027-01-01" });
+    expect(r.covered).toEqual({ days: ["2027-01-02", "2027-01-04"], calendar: "America/New_York" });
     const b = await read({}, { startDate: "2026-12-15" });
     expect(router.ledger[1]!.body.dateRanges[0].startDate).toBe("2026-12-15");
     expect((b.items as DiscoveryItem[]).filter((i) => i.url === "https://legiit.com/old")).toHaveLength(5);

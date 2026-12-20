@@ -19,6 +19,7 @@ import * as write from "../../src/web/dashboard/write";
 import { revokePurchase } from "../../src/web/dashboard/write";
 import * as read from "../../src/web/dashboard/read";
 import { Forbidden, type WebSession } from "../../src/web/session";
+import { reconcileVisitSources, recordCoverage, utcDay } from "../../src/measurement/visit-sources";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -124,6 +125,19 @@ async function stateAmount(proposalId: string, approver: string, amountMinor: nu
   await asWeb(approver, (c) => c.query(`update ov.paid_proposals set requested = $2, requested_by = $3 where id = $1`, [proposalId, { amountMinor }, approver]));
   await h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_version', $2, $3)`, [`paid_version:${proposalId}:${n}`, { proposalId }, h!.clock.now()]));
 }
+/**
+ * Evidence that a visits source covered `site` on every UTC day from `from` to now, recorded as the tag_visits job
+ * records the tag's days. The waste decision reads a campaign's visits only where its run is shown to be measured.
+ */
+async function tagCovered(site: string, from: Date) {
+  const now = h!.clock.now();
+  const start = new Date(`${utcDay(from)}T00:00:00Z`);
+  const end = new Date(Date.parse(`${utcDay(now)}T00:00:00Z`) + 86_400_000);
+  await h!.deps.db.tx("ov_reconciler", async (c) => {
+    await recordCoverage(c, { source: "tag", site, status: "covered", from: start, to: end, calendar: "UTC", basis: { fixture: "tag events on each day" }, recordedBy: "tag_visits", evidenceClass: "simulated", now });
+    await reconcileVisitSources(c, [{ site, day: utcDay(start) }], now, "other");
+  });
+}
 const monitorNow = (key: string) => h!.deps.db.tx("ov_app", (c) => c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'paid_monitor', '{}', $2)`, [`paid_monitor:${key}`, h!.clock.now()]));
 
 describe("paid path (OD-27)", () => {
@@ -207,6 +221,8 @@ describe("paid path (OD-27)", () => {
     expect(await h!.su(`select count(*)::int n from ov.paid_proposal_versions where proposal_id = $1`, [p.id])).toEqual([{ n: 2 }]);
 
     // Results arrive: 40 clicks, measured visits, none qualified. Evidenced waste: the monitor pauses the campaign.
+    // (The tag measured legiit.com on every day of the run: the campaign's visits are measured throughout.)
+    await tagCovered("legiit.com", new Date((await h!.su(`select verified_at from ov.actions where id = $1`, [launch2.id]))[0].verified_at));
     ads.metrics.set(mc.external_campaign_id, { spend_minor: 12_000, clicks: 40, impressions: 3000 });
     for (let i = 0; i < 25; i++) {
       await h!.su(`insert into ov.events_raw (event_id, source, payload) values ($1, 'test', '{}')`, [`ev-${i}`]);

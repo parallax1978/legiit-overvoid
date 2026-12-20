@@ -42,6 +42,7 @@ import type { ActionKind, ChannelId, EvidenceClass, SpendEffect } from "../../co
 import { createHash } from "node:crypto";
 import type { FailureInfo } from "../../core/recovery";
 import { reportedAt } from "../../measurement/reported-at";
+import { siteCoverage, siteOf, trackedPaths } from "../../measurement/visit-sources";
 
 type Choices = Awaited<ReturnType<typeof loadChoices>>;
 type Env = "production" | "other";
@@ -455,17 +456,26 @@ export interface WasteInput {
   measuredVisits: number;
   minSample: number;
   baseline: { qualified: number; clicks: number } | null;
+  /**
+   * Why some of the campaign's run is not measured on the sites it sends people to (an interval no visits source is
+   * shown to cover), or null when it is measured throughout.
+   */
+  unmeasured?: string | null;
 }
 
 /**
  * Waste, decided only from evidence: once the campaign has the learning sample of clicks and its visits are being
  * measured, its qualified-visit rate per click is compared with the account's own organic rate to the same
- * destination group. Without visit measurement the decision waits (it depends on the missing source only).
+ * destination group. Without visit measurement the decision waits (it depends on the missing source only), and so it
+ * does while part of the campaign's run is unmeasured: those visits are unknown, never zero, and the platform's
+ * click count cannot be split by interval to leave them out. The organic baseline needs no such hold: visits missing
+ * from it can only lower its rate, which makes a waste verdict harder, never easier.
  */
 export function wasteVerdict(w: WasteInput): { waste: boolean; waits?: string; detail: string } {
   if (w.clicks === null) return { waste: false, waits: "clicks not reported", detail: "clicks unknown" };
   if (w.clicks < w.minSample) return { waste: false, waits: "sample", detail: `${w.clicks} of ${w.minSample} clicks` };
   if (w.measuredVisits === 0) return { waste: false, waits: "visit measurement", detail: "no measured visits for this campaign: the waste decision waits for visit data" };
+  if (w.unmeasured) return { waste: false, waits: "visit coverage", detail: `${w.unmeasured}: the waste decision waits until the campaign's run is measured` };
   const paid = wilson(w.qualified, w.clicks);
   if (w.baseline && w.baseline.clicks >= w.minSample) {
     const base = wilson(w.baseline.qualified, w.baseline.clicks);
@@ -689,10 +699,27 @@ async function checkCampaign(c: pg.PoolClient, deps: Deps, m: any, items: Array<
   if (minSample === null) return { waits: "no learning.min_sample choice" };
   const v = await one(c, `select count(*) filter (where qualified and filter_reason is null)::int as q, count(*) filter (where filter_reason is null and measurable)::int as n from ov.visits where action_id = $1 and counted`, [m.launch_action_id]);
   const base = await organicBaseline(c, m, now);
-  const verdict = wasteVerdict({ clicks, qualified: Number(v?.q ?? 0), measuredVisits: Number(v?.n ?? 0), minSample, baseline: base });
+  const unmeasured = await unmeasuredRun(c, m);
+  const verdict = wasteVerdict({ clicks, qualified: Number(v?.q ?? 0), measuredVisits: Number(v?.n ?? 0), minSample, baseline: base, unmeasured });
   await c.query(`update ov.managed_campaigns set last_check = last_check || $2 where id = $1`, [m.id, { waste: verdict }]);
   if (verdict.waste) return { paused: await pauseCampaign(c, deps, m, `waste: ${verdict.detail}`, now) };
   return { waits: verdict.waits };
+}
+
+/**
+ * Why the campaign's visits are not measured throughout its run so far, or null: the sites its launched ads send people
+ * to (their tracked links) and the sites its visits landed on must each be covered from the launch on, as for its cost
+ * per qualified visit. A source healthy on another site, or on other days, does not make the missing visits zero.
+ */
+async function unmeasuredRun(c: pg.PoolClient, m: any): Promise<string | null> {
+  if (!m.launch_action_id) return null;
+  const launch = await one(c, `select work_order_id, payload - 'members' - 'audience' as content, coalesce(verified_at, submitted_at, created_at) as launched_at from ov.actions where id = $1`, [m.launch_action_id]);
+  if (!launch) return null;
+  const landed = (await all(c, `select distinct site from ov.visits where action_id = $1 and counted and site is not null`, [m.launch_action_id])).map((r) => r.site as string);
+  const linked = (launch.work_order_id ? trackedPaths(launch.content, launch.work_order_id) : []).map(siteOf).filter((x): x is string => !!x);
+  const sites = [...new Set([...linked, ...landed])];
+  const uncovered = [...(await siteCoverage(c, sites, new Date(launch.launched_at))).entries()].filter(([, why]) => why !== null);
+  return uncovered.length ? `visits not measured on ${uncovered.map(([s, why]) => `${s} (${why})`).join("; ")}` : null;
 }
 
 /** The account's own organic qualified visits per click to the same destination group over the run so far. */

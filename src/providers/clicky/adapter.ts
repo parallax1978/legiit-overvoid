@@ -181,7 +181,13 @@ export const clickyAdapter: ProviderAdapter = {
       // number past the end being answered with the last page again).
       if (!visitors.length || reachedSeen || fresh === 0) break;
     }
-    return { items, cursor: Number.isFinite(newest) ? { lastTime: newest } : cursor, usage: { reads: calls } };
+    // What this read covered: from the last session already read (every later session was listed, newest first,
+    // until that one) to now, no further back than the range surely reaches: the site's time zone is not reported,
+    // and a range of N days that ends today reaches at least N - 1 whole days back from now in any zone. A first read
+    // without a cursor ("today" in that unknown zone) proves no interval.
+    const reach = nowSec - (days - 1) * 86_400;
+    const covered = lastTime === null ? undefined : { from: new Date(Math.max(lastTime, reach) * 1000).toISOString(), to: new Date(nowSec * 1000).toISOString() };
+    return { items, cursor: Number.isFinite(newest) ? { lastTime: newest } : cursor, usage: { reads: calls }, ...(covered && covered.from < covered.to ? { covered } : {}) };
   },
 
   async probe(ctx, input) {

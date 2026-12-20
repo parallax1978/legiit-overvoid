@@ -217,7 +217,11 @@ export const ga4Adapter: ProviderAdapter = {
     const today = dateIn(timeZone ?? "UTC", ctx.now());
     const completeThrough = addDays(today, -(LATE_DATA_DAYS + 1));
     const prior = isYmd(cursor.lastCompleteDate) ? cursor.lastCompleteDate : null;
-    return { items, cursor: { lastCompleteDate: prior && prior > completeThrough ? prior : completeThrough }, usage: { reads: calls } };
+    // What this read covered: every reporting day from its start date through today (so far), in the property's
+    // reporting time zone. "NdaysAgo" is resolved the way the API resolves it, from today in that zone. Rows that
+    // arrive later for these days (late data) are added by the next reading.
+    const from = isYmd(startDate) ? startDate : addDays(today, -Number(/^(\d+)daysAgo$/.exec(startDate)?.[1] ?? 0));
+    return { items, cursor: { lastCompleteDate: prior && prior > completeThrough ? prior : completeThrough }, usage: { reads: calls }, covered: { days: [from <= today ? from : today, today], calendar: timeZone } };
   },
 
   async probe(ctx, input) {

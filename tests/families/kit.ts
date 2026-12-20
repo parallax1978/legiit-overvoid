@@ -200,6 +200,13 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
       if (byId.get(input.operation)?.readKind === "contacts") return { items: members.get(input.operation) ?? [], cursor: { done: true }, usage: { reads: 1 } };
       const items = inbound.get(input.operation) ?? [];
       inbound.set(input.operation, []);
+      if (byId.get(input.operation)?.readKind === "visits") {
+        // A visits read states what it read completely, as the real adapters do: since the previous reading, or on the
+        // first one the late-data window GA4's first read covers (7 days).
+        const to = now().toISOString();
+        const from = typeof input.cursor?.coveredTo === "string" ? input.cursor.coveredTo : new Date(now().getTime() - 7 * 86_400_000).toISOString();
+        return { items, cursor: { ...input.cursor, n: Number(input.cursor?.n ?? 0) + items.length, coveredTo: to }, usage: { reads: 1 }, covered: { from, to } };
+      }
       return { items, cursor: { ...input.cursor, n: Number(input.cursor?.n ?? 0) + items.length }, usage: { reads: 1 } };
     },
   };

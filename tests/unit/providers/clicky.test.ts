@@ -74,6 +74,8 @@ describe("Clicky adapter: visitors read", () => {
     expect(s1.meta).toEqual({ eventId: `clicky:${SITE_ID}:s1`, landingUrl: "https://legiit.com/categories/seo?ov_c=wo-9", engagementSeconds: 45, pageViews: 3, consent: "unknown", source: "clicky" });
     expect("analyticsFlag" in s1.meta!).toBe(false);
     expect(r.cursor).toEqual({ lastTime: sec("2027-01-04T11:00:00Z") });
+    // "today" in a site time zone Clicky does not report proves no interval.
+    expect(r.covered).toBeUndefined();
   });
 
   it("from the cursor reads every day since the last session and stops at sessions already read", async () => {
@@ -86,11 +88,15 @@ describe("Clicky adapter: visitors read", () => {
     // s2 sits exactly on the cursor time and comes back again; the visit ledger dedupes on eventId.
     expect((next.items as DiscoveryItem[]).map((i) => i.externalId)).toEqual([`clicky:${SITE_ID}:s3`, `clicky:${SITE_ID}:s2`]);
     expect(next.cursor).toEqual({ lastTime: sec("2027-01-04T11:30:00Z") });
+    // Every session since the last one already read was listed: that interval, up to the read, is covered.
+    expect(next.covered).toEqual({ from: "2027-01-04T11:00:00.000Z", to: "2027-01-04T12:00:00.000Z" });
   });
 
   it("caps the relative range at the documented 31 days", async () => {
-    await read({ lastTime: sec("2026-10-01T00:00:00Z") });
+    const r = await read({ lastTime: sec("2026-10-01T00:00:00Z") });
     expect(router.ledger[0]!.body.date).toBe("last-31-days");
+    // Coverage reaches no further back than the range surely does (30 whole days before now in any zone).
+    expect(r.covered).toEqual({ from: "2026-12-05T12:00:00.000Z", to: "2027-01-04T12:00:00.000Z" });
   });
 
   it("a landing page that is not an absolute URL stays unknown", async () => {
