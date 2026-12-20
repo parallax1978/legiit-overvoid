@@ -60,6 +60,9 @@ const CC = "https://legiit.com/command-center";
 const SIGNUP = "https://legiit.com/become-a-seller";
 const TO_SIGNUP = { finalUrl: SIGNUP, redirectChain: [SIGNUP], title: "Start selling on Legiit", mainOffer: "Become a seller on Legiit and create your first gig" };
 
+/** Three phrasings that passed intake, work_order, audience and send at 3b47db4 with the model's verdict wrong. */
+const PASSED_AT_REVIEW = ["Join Legiit as a freelancer.", "Join Legiit as a seller.", "Get your first client on Legiit."];
+
 /** Every lesson statement the strategist was shown, per call. */
 const strategistSaw: string[][] = [];
 
@@ -83,6 +86,8 @@ const model = {
       const o = RESPONDERS.copywriter!(input) as { text: string };
       const angle = String(input.brief.angle);
       if (angle.includes("MODEL-DRIFT")) return { ...o, text: `${o.text} Start selling your SEO services too.` };
+      const phrase = /PHRASE-DRIFT-(\d)/.exec(angle);
+      if (phrase) return { ...o, text: `${o.text} ${PASSED_AT_REVIEW[Number(phrase[1])]}` };
       if (angle.includes("EXPERIMENT-ARM") && input.brief.hook === "question") return { ...o, text: `Why not start selling your SEO services? ${o.text}` };
       return o;
     },
@@ -271,6 +276,55 @@ describe("owner decision: no seller acquisition, by every route", () => {
     expect(launch.state).toBe("retired");
     expect(launch.state_reason).toMatch(/^seller_rule: .*recruitment_(redirect|destination)/);
   }, 600_000);
+});
+
+describe("owner decision: no seller acquisition, for the phrasings that passed every gate at 3b47db4", () => {
+  it("with the model clearing them, each is retired at intake when found and at the audience gate when the model writes it; a retry stops on the page as rendered then; the buyer look-alike goes out", async () => {
+    const w = await xWorld();
+    const ingested = await w.ingest("02-research-listening", [
+      ...PASSED_AT_REVIEW.map((p, i) => listening(`PHRASE-FOUND-${i} ${p}`, ["marketplace"], 0.98)),
+      ...PASSED_AT_REVIEW.map((_, i) => listening(`PHRASE-DRIFT-${i} agency owners hiring an SEO freelancer for link building`, ["marketplace"])),
+      listening("PHRASE-LOOKALIKE Hire an SEO freelancer on Legiit.", ["marketplace"]),
+    ]);
+    expect(ingested.retired).toBe(3);
+    await runUntil(w, 24, async () => sentWith(w, "PHRASE-LOOKALIKE").length >= 1 && !(await pendingOn(w, "x")).length);
+
+    for (const [i, p] of PASSED_AT_REVIEW.entries()) {
+      // Found: retired at intake, never scored.
+      expect((await w.q(`select state, score_value from ov.opportunities where angle like $1`, [`%PHRASE-FOUND-${i}%`]))[0]).toEqual({ state: "retired", score_value: null });
+      expect(await gates(w, `PHRASE-FOUND-${i}`)).toEqual([{ gate: "intake", passed: false, codes: expect.arrayContaining(["recruitment_wording"]) }]);
+      // Written by the model into buyer work and cleared by its classifier and reviewer: retired at the audience gate,
+      // before any outbox entry exists.
+      expect((await assetsFor(w, `PHRASE-DRIFT-${i}`))[0]!.text).toContain(p);
+      const g = await gates(w, `PHRASE-DRIFT-${i}`);
+      expect(g.map((x) => [x.gate, x.passed])).toEqual([["intake", true], ["work_order", true], ["audience", false]]);
+      expect(g[2]!.codes).toContain("recruitment_wording");
+      expect(await actionsFor(w, `PHRASE-DRIFT-${i}`)).toEqual([]);
+      expect(sentWith(w, `PHRASE-DRIFT-${i}`)).toEqual([]);
+    }
+    // Buyer work that hires freelancers on Legiit is delivered beside them.
+    expect(sentWith(w, "PHRASE-LOOKALIKE")).toHaveLength(1);
+
+    // A retry: the page's main offer turns into one of the phrasings (its URL unchanged) after the first attempt fails.
+    w.inject({ op: "x.posts.create", kind: "transient", times: 1, retryAfterSeconds: 3600 });
+    await w.ingest("01-virtual-cmo", [followOn("PHRASE-RETRY agencies hiring an SEO auditor for client sites", AUDITS)]);
+    await runUntil(w, 24, () => w.calls.some((c) => c.op === "x.posts.create" && c.answer === "transient"));
+    const first = await actionsFor(w, "PHRASE-RETRY");
+    expect(first).toHaveLength(1);
+    expect(first[0]!.attempts).toBe(1);
+    const key = (await w.q(`select action_key from ov.actions where id = $1`, [first[0]!.id]))[0].action_key;
+    w.rerender(AUDITS, { mainOffer: "Get your first client on Legiit." });
+    await runUntil(w, 12, async () => (await actionsFor(w, "PHRASE-RETRY"))[0]!.state === "retired");
+    const retried = (await actionsFor(w, "PHRASE-RETRY"))[0]!;
+    expect(retried.state).toBe("retired");
+    expect(retried.state_reason).toMatch(/^seller_rule: .*recruitment_destination/);
+    expect(retried.attempts).toBe(1);
+    expect(w.calls.filter((c) => c.key === key).map((c) => c.answer)).toEqual(["transient"]);
+    expect(sentWith(w, "PHRASE-RETRY")).toEqual([]);
+
+    // No provider write carries any of the phrasings.
+    for (const x of w.writes) for (const p of PASSED_AT_REVIEW) expect(JSON.stringify(x.payload)).not.toContain(p);
+  }, 900_000);
 });
 
 describe("owner decision: no seller acquisition, in ad copy beside clean text", () => {

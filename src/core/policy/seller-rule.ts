@@ -11,7 +11,7 @@ import { SELLER_ONLY_PRODUCTS, type Product, type SellerStatus } from "../types"
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../canonical";
 
-export const SELLER_RULE_VERSION = "seller-rule/1";
+export const SELLER_RULE_VERSION = "seller-rule/2";
 
 /** Closed list of objectives. There is no seller-acquisition member, so none can be selected. */
 export const OBJECTIVES = [
@@ -74,6 +74,68 @@ export const AUDIENCE_INTENTS = [
 ] as const;
 export type AudienceIntent = (typeof AUDIENCE_INTENTS)[number];
 
+/*
+ * Building blocks for the English patterns, matched against normalized text (lower case, accents removed, curly
+ * apostrophes straightened). Recruitment is recognised by its structure: a way in (join, sign up, become), a place
+ * (Legiit, another marketplace, "us", "our marketplace") and the seller side as a role (seller, freelancer, vendor),
+ * or an appeal that only a seller can take up (a first client, a first sale, a first listing). The words around a role
+ * decide: "hire an SEO freelancer" names the person a buyer hires, "join Legiit as a freelancer" asks the reader to
+ * become one, so the word "freelancer" alone is never the test.
+ */
+/** The seller side, as a role a person takes. */
+const EN_ROLE = String.raw`(?:sellers?|freelancers?|vendors?|(?:service\s+)?providers?|contractors?|gig\s+workers?)`;
+/** The unambiguous seller roles ("provider" and "contractor" also name a buyer's own business). */
+const EN_SELLER_ROLE = String.raw`(?:sellers?|freelancers?|vendors?|gig\s+workers?)`;
+/**
+ * Legiit's marketplace by name. Legiit Leads, Command Center and Legiit courses are products agencies and freelancers
+ * buy, not its seller side.
+ */
+const LEGIIT_NAME = String.raw`(?:www\.)?legiit(?:\.com)?(?!(?:'s)?\s+(?:leads|command\s+center|courses?)\b)`;
+/** A freelance marketplace named between the way in and the role (Legiit, or another one: recruiting sellers is never buyer work). */
+const MARKET_NAME = String.raw`(?:${LEGIIT_NAME}|fiverr|upwork|freelancer\.com|peopleperhour|toptal|99designs|seoclerks)`;
+/** Where a person joins: a marketplace by name, the marketplace or platform, our community or team, us. */
+const EN_PLACE = String.raw`(?:(?:on|at|to|with|for|in|into|onto)\s+)?(?:${MARKET_NAME}(?:'s)?(?:\s+(?:marketplace|platform|community|network|app|site|website))?|the\s+(?:${MARKET_NAME}\s+)?(?:marketplace|platform|community|network|app|site|website)|our\s+(?:[\w-]+\s+)?(?:marketplace|platform|community|network|app|site|website|team)|us)`;
+/**
+ * Up to a few words describing the role ("as a top SEO freelancer"). A word that turns the phrase into a buyer's
+ * ("a buyer of freelancer services", "a client who hires freelancers") or into one for people who already sell
+ * ("a better freelancer", "a top-rated seller") ends it.
+ */
+const EN_MOD = String.raw`(?:(?!(?:buyers?|clients?|customers?|of|for|who|that|which|to|with|and|or)\b)[\w'-]+\s+)`;
+/**
+ * The same for "become a …", where a comparison or a status ("a better freelancer", "a top-rated seller") speaks to
+ * people who already sell: Seller Plus and seller advertising go to verified existing sellers (OD-12).
+ */
+const EN_BECOME_MOD = String.raw`(?:(?!(?:buyers?|clients?|customers?|of|for|who|that|which|to|with|and|or|better|smarter|faster|happier|busier|more|less|best|top|top-rated|featured|leading|power|rising|star|verified|trusted|preferred|premium|plus|level|pro)\b)[\w'-]+\s+)`;
+/** A strong way in: joining or signing up names the step even without a place. */
+const EN_STRONG_ENTRY = String.raw`(?:join(?:s|ing)?|sign(?:s|ing)?\s*-?\s*up|register(?:s|ing)?|apply(?:ing)?|applies|enrol(?:l)?(?:s|ing)?|onboard(?:s|ing)?|create\s+(?:an?\s+|your\s+)?(?:free\s+)?account|open\s+(?:an?\s+|your\s+)?(?:free\s+)?account)`;
+/** A weak way in: starting "as a freelancer" also describes freelancers who buy software, so a place is required. */
+const EN_WEAK_ENTRY = String.raw`(?:get(?:ting)?\s+started|start(?:ing)?(?:\s+out)?|begin(?:ning)?|launch(?:ing)?)`;
+const EN_SOON = String.raw`(?:(?:today|now|free|for\s+free|in\s+minutes|right\s+away)\s+)?`;
+const EN_AS_ROLE = String.raw`(?:as|to\s+be(?:come)?)\s+(?:(?:a|an|one\s+of\s+(?:our|the|its))\s+)?${EN_MOD}{0,3}${EN_ROLE}\b(?!')`;
+const EN_POSSESSIVE = String.raw`(?:your|my|their|his|her|our)`;
+/** People a "… like you" appeal wants on the seller side; "buyers like you" and "businesses like you" are buyers. */
+const LIKE_ROLE = String.raw`(?:sellers|freelancers|vendors|experts|pros|professionals|talents?|creators|designers|writers|copywriters|developers|marketers|specialists|consultants|people|creatives)`;
+/** What only a seller gets: a client, a sale, a payout. */
+const EN_SELLER_GAIN = String.raw`(?:clients?|customers?|buyers?|sales?|commissions?|payouts?|paychecks?|earnings|income)`;
+/** Wording after a first order that makes it a buyer's (delivered, done, a discount). */
+const EN_BUYER_ORDER_TAIL = String.raw`(?![^.!?\n]*\b(?:delivered|done|completed|placed|shipped|off|discount\w*|coupon|promo\w*|refund\w*|\d+\s*%))`;
+/** What a seller lists. */
+const EN_LISTING = String.raw`(?:gigs?|services?|offers?|offerings?|listings?|packages?|seller\s+(?:profile|account|page)s?)`;
+const EN_LISTING_VERB = String.raw`(?:create|creating|list|listing|post|posting|publish|publishing|launch|launching|set\s+up|setting\s+up|add|adding|upload|uploading|build|building|submit|submitting|put\s+up|putting\s+up|offer|offering|sell|selling|go\s+live\s+with|going\s+live\s+with)`;
+/**
+ * A tempered gap that never runs through an affiliate or referral programme (affiliates send buyers; they are not
+ * sellers). Like every bounded gap in these patterns it stops at a clause break (". ! ? : ;").
+ */
+const EN_NOT_AFFILIATE_GAP = (n: number) => String.raw`(?:(?!affiliat|referr|commission|partner|point|reward|cash\s*back|credit|discount|coupon)[^.!?:;\n]){0,${n}}?`;
+const pattern = (lang: string) => (source: string) => ({ lang, re: new RegExp(source) });
+const english = pattern("en");
+const spanish = pattern("es");
+const portuguese = pattern("pt");
+const french = pattern("fr");
+const german = pattern("de");
+const italian = pattern("it");
+const dutch = pattern("nl");
+
 /**
  * Wording that recruits sellers, in each language the system writes in.
  * Matching is accent- and case-insensitive. These patterns are code, not data.
@@ -100,7 +162,7 @@ const RECRUITMENT_PATTERNS: ReadonlyArray<{ lang: string; re: RegExp }> = [
   // "invite freelancers on Legiit to quote" stay buyer work.
   { lang: "en", re: /\b(?:invite|encourage|persuade|convince|urge)\s+(?:more\s+|new\s+|other\s+)?(?:sellers|freelancers|vendors|providers)\s+to\s+(?:join\s+(?:legiit|us|our\s+(?:platform|marketplace))|sell\b|list\s+(?:their|your)\b|start\s+selling|become\s+(?:a\s+)?(?:seller|vendor|provider)|create\s+(?:a|an|their|your)\s+(?:first\s+)?(?:gig|service|offer|seller\s+profile|shop|store|seller\s+account)|open\s+(?:a|an|their|your)\s+(?:legiit\s+)?(?:shop|store|seller\s+account))/ },
   { lang: "en", re: /\b(?:grow|increase|expand)\s+(?:the\s+|our\s+|legiit'?s\s+)?(?:number\s+of\s+)?(?:sellers|seller\s+base|freelancer\s+base|supply\s+side)\b/ },
-  { lang: "en", re: /\b(?:find|get|land|win)\s+(?:more\s+)?(?:freelance|remote|side)\s+(?:work|jobs?|gigs?|clients?|projects?)\b/ },
+  { lang: "en", re: /\b(?:find|get|land|win)\s+(?:more\s+)?(?:freelance|remote|side)\s+(?:work|jobs?|gigs?|clients?|projects?)\b(?!\s+done)/ },
   { lang: "en", re: /\b(?:join|sign\s*up|register|apply)\s+(?:on\s+legiit\s+)?(?:as|to\s+be(?:come)?)\s+(?:a|an)\s+(?:seller|freelancer|vendor|provider)\b/ },
   { lang: "en", re: /\b(?:sign\s*up|register|apply)\s+to\s+sell\b/ },
   { lang: "en", re: /\b(?:create|list|post|publish|launch)\s+(?:your|a|my)\s+(?:first\s+)?(?:gig|service|offer)s?\s+(?:on|at)\s+legiit\b/ },
@@ -108,10 +170,10 @@ const RECRUITMENT_PATTERNS: ReadonlyArray<{ lang: string; re: RegExp }> = [
   // person "list their services on Legiit" describes existing supply and stays eligible.
   { lang: "en", re: /\b(?:create|list|post|publish|launch)\s+(?:your|their|his|her)\s+first\s+(?:gig|service|offer)\b/ },
   { lang: "en", re: /\blist\s+your\s+services\b/ },
-  { lang: "en", re: /\b(?:earn|make)\s+(?:money|income|cash|\$\d)[^.!?\n]{0,40}\b(?:freelanc\w*|selling|on\s+legiit|your\s+skills)\b/ },
+  { lang: "en", re: /\b(?:earn|make)\s+(?:money|income|cash|\$\d)[^.!?:;\n]{0,40}\b(?:freelanc\w*|selling|on\s+legiit|your\s+skills)\b/ },
   // What a seller earns ("how much can I earn selling SEO services on Legiit?"): answering it recruits. What a buyer
   // pays ("how much do SEO freelancers charge on Legiit?") is a buyer question and does not match.
-  { lang: "en", re: /\b(?:how\s+much|what)\s+(?:can|could|do|does|would|will|should)\s+(?:i|you|we|(?:an?\s+)?(?:\w+\s+)?(?:sellers?|freelancers?))\s+(?:earn|make(?!\s+sure))\b[^.!?\n]{0,40}\b(?:selling|on\s+legiit|freelanc\w*|as\s+(?:a|an)\s+(?:seller|freelancer|provider))/ },
+  { lang: "en", re: /\b(?:how\s+much|what)\s+(?:can|could|do|does|would|will|should)\s+(?:i|you|we|(?:an?\s+)?(?:\w+\s+)?(?:sellers?|freelancers?))\s+(?:earn|make(?!\s+sure))\b[^.!?:;\n]{0,40}\b(?:selling|on\s+legiit|freelanc\w*|as\s+(?:a|an)\s+(?:seller|freelancer|provider))/ },
   { lang: "en", re: /\b(?:turn|monetize)\s+your\s+(?:skills?|expertise|talent)\s+into\s+(?:income|money|cash|a\s+business)\b/ },
   { lang: "en", re: /\bget\s+paid\s+for\s+your\s+(?:skills?|expertise|talent)\b/ },
   { lang: "en", re: /\bopen\s+(?:your|a)\s+(?:legiit\s+)?(?:shop|store|seller\s+account)\b/ },
@@ -119,34 +181,238 @@ const RECRUITMENT_PATTERNS: ReadonlyArray<{ lang: string; re: RegExp }> = [
   { lang: "en", re: /\bwork\s+from\s+home\s+as\s+(?:a|an)\s+freelancer\b/ },
   { lang: "en", re: /\b(?:recruit|onboard)\w*\s+(?:more\s+|new\s+)?(?:sellers|freelancers|vendors)\b/ },
   { lang: "en", re: /\bwe(?:'re| are)\s+looking\s+for\s+(?:sellers|freelancers|vendors)\b/ },
+  // Structural English patterns (seller-rule/2). A place between the way in and the role ("join Legiit as a freelancer",
+  // "sign up on our marketplace as an SEO seller"), with or without the place for a strong way in.
+  english(String.raw`\b${EN_STRONG_ENTRY}\s+(?:${EN_PLACE}\s+)?${EN_SOON}${EN_AS_ROLE}`),
+  english(String.raw`\b${EN_WEAK_ENTRY}\s+${EN_PLACE}\s+${EN_SOON}${EN_AS_ROLE}`),
+  english(String.raw`\b${EN_WEAK_ENTRY}\s+${EN_SOON}as\s+(?:a|an)\s+${EN_MOD}{0,2}(?:seller|vendor)\b(?!')`),
+  english(String.raw`\b${EN_STRONG_ENTRY}\s+(?:${EN_PLACE}\s+)?${EN_SOON}(?:as|to\s+be(?:come)?)\s+(?:a|an)\s+(?:[\w-]+\s+)?freelance\s+[\w-]+`),
+  // Becoming one, with the role described ("become an SEO freelancer", "becoming a Legiit vendor", "become one of
+  // Legiit's sellers"); "provider" and "contractor" only in Legiit's name, as an agency is also a provider to its clients.
+  english(String.raw`\bbecom(?:e|es|ing)\s+(?:a|an)\s+${EN_BECOME_MOD}{0,3}${EN_SELLER_ROLE}\b(?!')`),
+  english(String.raw`\bbecom(?:e|es|ing)\s+(?:one|part)\s+of\s+(?:${MARKET_NAME}'s|our|the|its)\s+(?:[\w-]+\s+)?${EN_ROLE}\b`),
+  english(String.raw`\bbecom(?:e|es|ing)\s+(?:a|an)\s+(?:${MARKET_NAME}\s+)(?:[\w-]+\s+)?${EN_ROLE}\b`),
+  english(String.raw`\bbecom(?:e|es|ing)\s+(?:a|an)\s+${EN_MOD}{0,2}${EN_ROLE}\s+(?:on|at|with|for)\s+${MARKET_NAME}`),
+  // Joining the seller side as a group ("join Legiit's seller community", "join our network of freelancers", "join
+  // thousands of freelancers on Legiit"). Freelancers who use Command Center are customers, so the place is Legiit's.
+  english(String.raw`\bjoin(?:s|ing)?\s+(?:${MARKET_NAME}'s\s+|our\s+|the\s+(?:${MARKET_NAME}\s+)?|${MARKET_NAME}\s+)(?:[\w-]+\s+)?(?:seller|freelancer|vendor)s?\s+(?:community|network|team|program(?:me)?|pool|roster|club|ranks|side)\b`),
+  english(String.raw`\bjoin(?:s|ing)?\s+(?:${MARKET_NAME}'s\s+|our\s+|a\s+|the\s+(?:${MARKET_NAME}\s+)?)(?:[\w-]+\s+)?(?:community|network|team|pool|roster|ranks|family|club|marketplace)\s+of\s+(?:(?:over|more\s+than|nearly|almost)\s+)?(?:[\w-]+\s+|\d[\d,.]*\s*k?\+?\s+){0,3}${EN_ROLE}\b`),
+  english(String.raw`\bjoin(?:s|ing)?\s+(?:(?:over|more\s+than|the)\s+)?(?:thousands|hundreds|millions|\d[\d,.]*\s*k?\+?)\s+(?:of\s+)?(?:other\s+)?(?:[\w-]+\s+)?${EN_ROLE}\s+(?:(?:already\s+)?(?:on|at)\s+${MARKET_NAME}|(?:who\s+(?:are\s+)?)?(?:sell(?:ing)?|earn(?:ing)?|making\s+money|freelanc\w*)\b)`),
+  // Joining, then selling ("join Legiit and start selling", "sign up on Legiit to earn").
+  english(String.raw`\b(?:join|sign\s*-?\s*up|register|apply|create\s+(?:an?\s+|your\s+)?(?:free\s+)?account)\s+(?:(?:on|at|to|with|for)\s+)?(?:${MARKET_NAME}|us|our\s+marketplace)\b${EN_NOT_AFFILIATE_GAP(30)}\b(?:and|to)\s+(?:start\s+|begin\s+)?(?:selling|sell|earning|earn|freelancing|getting\s+paid|get\s+paid|offering\s+your|offer\s+your|list(?:ing)?\s+your)\b`),
+  // A seller account or profile ("create your free seller account", "set up a Legiit seller profile").
+  english(String.raw`\b(?:create|creating|set\s+up|setting\s+up|open|opening|register|make|build|start)\s+(?:a|an|your|their|my)\s+(?:free\s+)?(?:${MARKET_NAME}\s+)?(?:seller|freelancer|vendor)\s+(?:account|profile|page|shop|store)\b`),
+  // First-client appeals: a first client, sale or payout on Legiit is only ever a seller's ("get your first client on
+  // Legiit", "your first Legiit sale"). A first client with Legiit Leads is an agency's and stays eligible.
+  english(String.raw`\b${EN_POSSESSIVE}\s+(?:very\s+)?first\s+(?:[\w-]+\s+){0,2}?${EN_SELLER_GAIN}\b[^.!?:;\n]{0,30}?\b(?:on|at|through|via|from|using)\s+${MARKET_NAME}`),
+  english(String.raw`\bfirst\s+${MARKET_NAME}\s+(?:clients?|customers?|buyers?|sales?|commissions?|payouts?)\b`),
+  // A first order, gig or job received ("land your first gig on Legiit"); a first order placed or delivered to a buyer is not.
+  english(String.raw`\b(?:get|gets|getting|got|land|lands|landing|landed|win|wins|winning|won|score|scores|scoring|receive|receives|receiving|received|secure|securing|bag|snag|earn|earning|attract|attracting|deliver|delivering)\s+(?:your|my|their|his|her|our|a|the)\s+(?:very\s+)?first\s+(?:[\w-]+\s+){0,2}?(?:orders?|gigs?|jobs?|projects?|contracts?|bookings?|reviews?|${EN_SELLER_GAIN})\b${EN_BUYER_ORDER_TAIL}[^.!?:;\n]{0,30}?\b(?:on|at|through|via|from)\s+${MARKET_NAME}`),
+  // First clients or work as a freelancer ("land your first freelance client", "your first client as a freelancer").
+  english(String.raw`\b(?:find|finding|get|getting|land|landing|win|winning|score|scoring|book|booking|secure|securing|bag|snag|attract|attracting)\s+(?:(?:your|a|my|their|more|new|the)\s+)?(?:very\s+)?(?:first\s+)?(?:freelance|freelancing|remote|side)\s+(?:work|jobs?|gigs?|clients?|projects?|customers?|contracts?|income|cash|money)\b(?!\s+done)`),
+  english(String.raw`\bfirst\s+(?:[\w-]+\s+){0,2}?(?:clients?|customers?|buyers?|sales?|orders?|gigs?|jobs?|projects?)\s+as\s+(?:a|an)\s+${EN_MOD}{0,2}${EN_ROLE}\b`),
+  // First-listing appeals ("set up your first gig", "publish your first SEO service on Legiit", "your first listing on
+  // Legiit"). A first service a buyer orders, adds to a cart or sets up in Command Center is not a listing.
+  english(String.raw`\b${EN_LISTING_VERB}\s+(?:your|their|his|her|my|our|a|an)\s+(?:very\s+)?first\s+(?:[\w-]+\s+){0,3}?${EN_LISTING}\b(?!\s+(?:orders?|purchases?|requests?|bookings?|from|to\s+(?:your|the|a)\s+(?:cart|basket)))(?![^.!?\n]*\b(?:command\s+center|legiit\s+leads)\b)`),
+  english(String.raw`\bfirst\s+(?:[\w-]+\s+){0,2}?(?:listings?|gig\s+listings?|service\s+listings?)\b[^.!?:;\n]{0,30}?\b(?:on|at)\s+${MARKET_NAME}`),
+  english(String.raw`\bfirst\s+${MARKET_NAME}\s+(?:listings?|service\s+listings?|seller\s+profile|shop|store|storefront)\b`),
+  // Paraphrases: offering, showcasing or selling one's own services or skills on Legiit ("offer your SEO services on
+  // Legiit"). "Your clients" or "your existing services" are an agency's or an existing seller's, not a new seller's.
+  english(String.raw`\b(?:offer|offering|provide|providing|list|listing|showcase|showcasing|sell|selling|post|posting|publish|publishing|monetize|monetise|monetizing|monetising)\s+(?:your|my)\s+(?:own\s+)?(?:(?!(?:clients?|customers?|team|buyers?|existing|current|live)\b)[\w-]+\s+){0,3}?(?:services?|skills?|expertise|talents?|gigs?|work|offers?)\b[^.!?:;\n]{0,25}?\b(?:on|at|through|via|with)\s+${MARKET_NAME}`),
+  english(String.raw`\b(?:offer|sell|pitch|showcase)\s+(?:your|my)\s+(?:[\w-]+\s+){0,3}?(?:services?|skills?|expertise|talents?|gigs?|work)\s+to\s+(?:thousands|millions|hundreds)\s+of\s+(?:[\w-]+\s+)?(?:buyers|clients|customers)\b`),
+  // Earning, working or freelancing as a seller on Legiit ("earn as a freelancer on Legiit", "freelance on Legiit").
+  english(String.raw`\b(?:earn|earning|work|working|freelance|freelancing|sell|selling|make\s+money|making\s+money|get\s+paid|getting\s+paid|make\s+a\s+living|making\s+a\s+living|start|starting|launch|launching)\b(?:\s+[\w'-]+){0,3}?\s+as\s+(?:a|an)\s+${EN_MOD}{0,2}${EN_ROLE}\s+(?:on|at|through|via|with|for)\s+${MARKET_NAME}`),
+  english(String.raw`\bfreelanc(?:e|ing)\s+(?:(?:full-time|part-time|full\s+time|part\s+time|from\s+home|remotely|online|today|now)\s+)?(?:on|at|with|through|via|for)\s+${MARKET_NAME}`),
+  english(String.raw`\b(?:earn|earning|make|making|generate|generating)\s+(?:(?:extra|more|real|good|some|side|passive|steady|full-time|part-time)\s+)*(?:money|income|cash|a\s+living|a\s+salary)\b[^.!?:;\n]{0,30}?\b(?:on|at|through|via|with|from|selling\s+on)\s+${MARKET_NAME}`),
+  english(String.raw`\b(?:earn|earning)\s+(?:on|at|through|via)\s+${MARKET_NAME}`),
+  english(String.raw`\b(?:get|getting)\s+paid\b${EN_NOT_AFFILIATE_GAP(30)}\b(?:on|at|through|via)\s+${MARKET_NAME}`),
+  english(String.raw`\b(?:get|getting)\s+paid\s+(?:to|for)\s+(?:freelanc\w*|sell\w*)\b`),
+  english(String.raw`\b(?:make|making)\s+money\s+(?:as\s+(?:a|an)\s+${EN_MOD}{0,2}${EN_ROLE}|(?:by\s+)?(?:selling|freelancing)\b)`),
+  english(String.raw`\b(?:monetize|monetise|monetizing|cash\s+in\s+on)\s+your\s+(?:[\w-]+\s+){0,2}?(?:skills?|talents?|expertise|hobby|passion)\b[^.!?:;\n]{0,25}?\b(?:on|at|through|via|with)\s+${MARKET_NAME}`),
+  // Selling there, said as an invitation ("sell on Legiit", "why sell on Legiit?", "you can sell it on Legiit").
+  // A description of existing supply ("sellers who sell on Legiit") is not one.
+  english(String.raw`(?:^|[.!?:;,\n]\s*|\b(?:to|can|could|why|and|or|now|today|then|should|start|begin|also)\s+)sell\s+(?:[\w'-]+\s+){0,3}?(?:on|at|through|via|with)\s+${MARKET_NAME}`),
+  english(String.raw`\b(?:start|begin|starting|beginning)\s+(?:[\w-]+\s+){0,2}?selling\b(?:\s+[\w'-]+){0,4}?\s+(?:on|at|with|through|via)\s+${MARKET_NAME}`),
+  // Moving from buying to selling, in other words ("from buyer to seller", "buyers can also start selling").
+  english(String.raw`\bfrom\s+(?:a\s+)?(?:buyer|customer|client)\s+(?:to|into)\s+(?:a\s+)?(?:seller|freelancer|vendor)\b`),
+  english(String.raw`\b(?:buyers?|customers?)\s+(?:can|could|should|may)\s+(?:also\s+)?(?:become\s+(?:a\s+)?(?:sellers?|freelancers?)|start\s+selling|sell\b)`),
+  // Legiit asking for sellers ("Legiit is looking for SEO freelancers", "now accepting new sellers").
+  english(String.raw`\b${LEGIIT_NAME}\s+(?:is\s+|are\s+)?(?:looking\s+for|seeking|hiring|recruiting|wants|needs)\s+(?:new\s+|more\s+)?(?:[\w-]+\s+)?(?:sellers|freelancers|vendors|providers)\b`),
+  english(String.raw`\b(?:now|currently|is|are|we're|we\s+are)\s+(?:accepting|onboarding|welcoming)\s+(?:new\s+|more\s+)?(?:sellers|freelancers|vendors|seller\s+applications)\b(?!')`),
+  // Legiit hiring or recruiting its seller side ("Legiit is hiring", "recruiting SEO freelancers for Legiit",
+  // "freelancers wanted on Legiit", "Legiit wants you as a seller"). A buyer's own job post ("SEO freelancer wanted",
+  // "freelancers wanted? find them on Legiit") recruits nobody for Legiit and stays eligible.
+  english(String.raw`\b${LEGIIT_NAME}\s+(?:is|are)\s+(?:now\s+|currently\s+|actively\s+|also\s+|still\s+)?(?:hiring|recruiting|onboarding)\b`),
+  english(String.raw`\b(?:recruit|recruits|recruiting|recruited|onboard|onboards|onboarding|enlist|enlists|enlisting|sign(?:s|ing)?\s+up)\s+(?:new\s+|more\s+)?${EN_MOD}{0,2}${EN_ROLE}\s+(?:for|to|onto|into)\s+${MARKET_NAME}`),
+  english(String.raw`\b(?:sellers|freelancers|vendors|gig\s+workers)\s+(?:are\s+)?(?:now\s+)?(?:wanted|needed)\s+(?:on|at|for|by)\s+${MARKET_NAME}`),
+  english(String.raw`\b${MARKET_NAME}\s*(?:[:|-]\s*|\s+)(?:[\w-]+\s+)?(?:sellers|freelancers|vendors)\s+wanted\b(?!\s+by\b)`),
+  english(String.raw`\b(?:${MARKET_NAME}|we)\s+(?:wants?|needs?)\s+you\s+(?:to\s+(?:sell\b|become\s+(?:a|an)\s+${EN_BECOME_MOD}{0,2}${EN_SELLER_ROLE}\b)|(?:on\s+(?:its|our|the)\s+(?:[\w-]+\s+)?(?:team|roster|side)\s+)?as\s+(?:a|an|one\s+of\s+(?:its|our))\s+${EN_MOD}{0,2}(?:${MARKET_NAME}\s+)?${EN_ROLE}\b)`),
+  // The reader working or earning as a Legiit seller ("work from home as a Legiit freelancer", "want to work as a
+  // freelancer?"). Doing more of it ("sell more as a Legiit seller") speaks to people who already sell (OD-12).
+  english(String.raw`\b(?:work|works|working|earn|earning|freelance|freelancing|sell|selling|make\s+money|making\s+money|get\s+paid|getting\s+paid|make\s+a\s+living|making\s+a\s+living|thrive|succeed|start|starting|launch|launching|join|joining)\b(?!\s+(?:more|better|faster|smarter|bigger|higher)\b)(?:\s+[\w'-]+){0,4}?\s+as\s+(?:a|an)\s+${EN_MOD}{0,2}${MARKET_NAME}\s+(?:[\w-]+\s+)?${EN_ROLE}\b(?!')`),
+  english(String.raw`\b(?:want|wants|wanna|wish|ready|looking|hoping|dreaming|planning|time|how)\s+to\s+(?:work|earn|freelance|make\s+money|make\s+a\s+living|get\s+paid|start\s+(?:working|earning|freelancing))\b(?:\s+[\w'-]+){0,3}?\s+as\s+(?:a|an)\s+${EN_MOD}{0,2}${EN_SELLER_ROLE}\b(?!')`),
+  // Clients found on Legiit for the reader ("get clients on Legiit", "your next client is waiting on Legiit"). Clients
+  // won with what a business buys on Legiit ("get more clients with local SEO from Legiit freelancers"), clients found
+  // with Legiit Leads and a buyer's project delivered on Legiit are not.
+  english(String.raw`\b(?:get|gets|getting|find|finding|land|landing|win|winning|score|scoring|book|booking|attract|attracting|meet|meeting|reach|reaching|connect\s+with|connecting\s+with)\s+(?:(?:your|more|new|paying|real|quality|high-paying|high-value|steady|regular|repeat|global|international|direct|first|ideal|dream)\s+){0,3}(?:[\w-]+\s+)?(?:clients|customers|buyers|jobs|projects|freelance\s+work)\s+(?:directly\s+)?(?:on|at|through|via|using)\s+${MARKET_NAME}\b(?![^.!?\n]*\b(?:done|delivered|completed|finished)\b)`),
+  english(String.raw`\b${EN_POSSESSIVE}\s+(?:next|new|future|ideal|dream|perfect|first)\s+(?:[\w-]+\s+)?${EN_SELLER_GAIN}(?:\s+(?:is|are|could\s+be|might\s+be|may\s+be|will\s+be|can\s+be))?(?:\s+(?:already|right|just|all))?(?:\s+(?:waiting|searching|looking|browsing|shopping|hiring))?(?:\s+for\s+you)?\s+(?:on|at|via|through|in)\s+${MARKET_NAME}\b${EN_BUYER_ORDER_TAIL}`),
+  english(String.raw`\byour\s+(?:[\w-]+\s+)?(?:clients|customers|buyers)\s+(?:are|could\s+be|might\s+be|will\s+be|can\s+be)\s+(?:(?:already|right|all|just)\s+)?(?:(?:waiting|searching|looking|browsing|shopping|hiring)\s+(?:for\s+you\s+)?)?(?:on|at|via|through)\s+${MARKET_NAME}\b`),
+  // Clients finding the reader there ("let them find you on Legiit" after "clients", "clients find you on Legiit",
+  // "Legiit, where clients find you"). A buyer's brief that freelancers answer is not.
+  english(String.raw`\b(?:clients|customers|buyers)\b[^!?\n]{0,40}?\blet\s+them\s+(?:find|discover|reach|hire|book|come\s+to)\s+you\s+(?:directly\s+)?(?:on|at|via|through)\s+${MARKET_NAME}`),
+  english(String.raw`\b(?:let\s+)?(?:(?:the\s+)?(?:right|new|more|paying|real)\s+)?(?:clients|customers|buyers)\s+(?:will\s+|can\s+)?(?:find|discover|reach|hire|book|come\s+to)\s+you\s+(?:directly\s+)?(?:on|at|via|through)\s+${MARKET_NAME}`),
+  english(String.raw`\b${MARKET_NAME}\b[^.!?:;\n]{0,25}?\bwhere\s+(?:the\s+)?(?:clients|customers|buyers)\s+(?:find|discover|hire|book|pay|come\s+to)\s+(?:you|freelancers\s+like\s+you)\b`),
+  // Wanting more people like the reader on the seller side ("Legiit needs more SEO experts like you", "buyers are
+  // waiting for sellers like you on Legiit"). "Buyers like you" and "businesses like you" are buyers.
+  english(String.raw`\b${MARKET_NAME}\b[^.!?:;\n]{0,40}?\b(?:needs?|wants?|is\s+looking\s+for|are\s+looking\s+for|is\s+searching\s+for|could\s+use|welcomes?|waiting\s+for)\s+(?:more\s+)?(?:[\w-]+\s+){0,2}?${LIKE_ROLE}\s+like\s+you\b`),
+  english(String.raw`\b(?:needs?|wants?|looking\s+for|searching\s+for|waiting\s+for|could\s+use|welcomes?)\s+(?:more\s+)?(?:[\w-]+\s+){0,2}?${LIKE_ROLE}\s+like\s+you\b[^.!?:;\n]{0,30}?\b(?:on|at|to)\s+${MARKET_NAME}`),
+  english(String.raw`\b${LIKE_ROLE}\s+like\s+you\s+(?:are\s+)?(?:already\s+)?(?:on|at|join(?:ing)?|selling\s+on|earning\s+on|thriving\s+on|succeed(?:ing)?\s+on)\s+${MARKET_NAME}`),
+  // Skills turned into income there ("turn your design skills into income on Legiit", "put your SEO skills to work for
+  // Legiit buyers", "your skills deserve buyers: find them on Legiit"). A buyer's website or budget is not a skill.
+  english(String.raw`\b(?:turn|turning|convert|converting)\s+your\s+(?:[\w-]+\s+){0,2}?(?:skills?|talents?|expertise|hobby|passion|know-how|craft)\s+into\s+(?:(?:real|extra|steady|a\s+steady|a\s+full-time|full-time|side)\s+)?(?:income|money|cash|a\s+business|a\s+living|a\s+career|paychecks?|profit|sales|clients)\b[^.!?:;\n]{0,25}?\b(?:on|at|with|via|through)\s+${MARKET_NAME}`),
+  english(String.raw`\bput\s+your\s+(?:[\w-]+\s+){0,2}?(?:skills?|talents?|expertise|experience|know-how|craft)\s+to\s+work\b[^.!?:;\n]{0,30}?\b(?:${MARKET_NAME}|for\s+(?:real\s+|paying\s+)?(?:buyers|clients|customers))\b`),
+  english(String.raw`\byour\s+(?:[\w-]+\s+){0,2}?(?:skills?|talents?|expertise|craft|services|gigs?)\s+(?:deserves?|needs?|could\s+use)\s+(?:more\s+|real\s+|paying\s+|new\s+)?(?:buyers|clients|customers)\b(?:\s+(?:on|at)\s+${MARKET_NAME}|[.!?:;,]?\s+(?:find|meet|reach|get)\s+them\s+(?:on|at|via|through)\s+${MARKET_NAME})`),
+  // Starting to earn there ("start earning from your writing on Legiit"). Earning more from a buyer's own website or
+  // budget is not selling.
+  english(String.raw`\b(?:start|begin|starting|beginning)\s+(?:earning|selling|freelancing|making\s+money|getting\s+paid)\s+(?:(?:today|now|online|from\s+home|right\s+away)\s+)?(?:from\s+your\s+(?:own\s+)?(?:[\w-]+\s+)?(?:skills?|writing|designs?|talents?|expertise|craft|work|services|art|photos|photography|videos|code|knowledge)\s+)?(?:on|at|via|through|with)\s+${MARKET_NAME}`),
+  // A marketplace offered as the place to sell or to start freelancing ("Legiit is the best place to launch your
+  // freelance career"). The best place to find a freelancer is a buyer's.
+  english(String.raw`\b${MARKET_NAME}\s+(?:is|'s)\s+(?:the\s+|a\s+)?(?:best|perfect|right|easiest|ideal|fastest|smartest|simplest|great|good)\s+(?:place|way|platform|marketplace|spot|site)\s+to\s+(?:sell\b|earn\b|freelance\b|get\s+paid|make\s+money|(?:find|get|land|win)\s+(?:new\s+|more\s+|your\s+(?:first\s+)?)?(?:clients|buyers|customers|gigs|freelance\s+work)\b|(?:launch|start|grow|build|kickstart|begin)\s+(?:your|a)\s+(?:own\s+)?(?:new\s+)?(?:freelance|freelancing|gig|side|solo|selling)\b)`),
+  // Going freelance ("ready to go freelance?").
+  english(String.raw`\b(?:go|goes|going|gone|went)\s+(?:full-time\s+|fully\s+)?freelance\b(?!\s+(?:writers?|designers?|copywriters?|developers?|marketers?|talent|experts?|pros?|help|support|services?)\b)`),
+  // Growing a freelance business by joining Legiit, or on it. An agency growing by what it buys on Legiit, or a
+  // freelancer growing with software Legiit sells, is a customer.
+  english(String.raw`\b(?:grow|grows|growing|build|building|scale|scaling|start|starting|launch|launching|boost|boosting|expand|expanding|kickstart|kick-start|jumpstart|jump-start)\s+(?:your|a|my|their)\s+(?:own\s+)?(?:new\s+)?(?:freelance|freelancing|freelancer|gig|side|solo|one-person)(?:\s+[\w-]+)?\s+(?:business|career|hustle|income|practice|brand)\b[^.!?:;\n]{0,30}?\b(?:on|by\s+(?:joining|selling\s+on|listing\s+on|freelancing\s+on|signing\s+up\s+(?:on|with|for|at))|(?:and|to)\s+join|joining)\s+${MARKET_NAME}`),
+  // Being one's own boss by selling there ("be your own boss on Legiit", "... as a Legiit freelancer"). "Be your own boss
+  // with Legiit" alone is also said to people starting a business who buy their logo or website, and is left eligible.
+  english(String.raw`\bbe\s+your\s+own\s+boss\s+(?:(?:today|now|again|at\s+last)\s+)?(?:on\s+${MARKET_NAME}|as\s+(?:a|an)\s+${EN_MOD}{0,2}(?:${MARKET_NAME}\s+)?${EN_SELLER_ROLE}\b|(?:by\s+)?(?:selling|freelancing)\b|and\s+(?:sell|freelance|start\s+selling)\b)`),
   // Spanish
   { lang: "es", re: /\b(?:conviertete|hazte)\s+(?:en\s+)?(?:un\s+)?(?:vendedor|freelancer|proveedor)\b/ },
   { lang: "es", re: /\b(?:empieza|comienza)\s+a\s+vender\b/ },
   { lang: "es", re: /\bvende\s+tus\s+servicios\b/ },
   { lang: "es", re: /\b(?:encuentra|consigue)\s+(?:trabajo|empleos?|clientes)\s+(?:freelance|como\s+freelancer)\b/ },
   { lang: "es", re: /\bgana\s+dinero\s+(?:como\s+freelancer|vendiendo)\b/ },
+  // Spanish, structural (seller-rule/2): a way in with the place and the role, becoming one, first clients, sales and
+  // listings, and the paraphrases ("únete a Legiit como freelancer", "consigue tu primer cliente en Legiit").
+  spanish(String.raw`\b(?:unete|unanse|registrate|registrese|inscribete|inscribase|apuntate|date\s+de\s+alta|empieza|comienza|empiece|comience)\s+(?:(?:a|en|con)\s+)?(?:${MARKET_NAME}|nosotros|nuestra\s+(?:plataforma|comunidad|red))?\s*(?:hoy\s+|ya\s+|gratis\s+)?como\s+(?:un[ao]?\s+)?(?:[\w-]+\s+)?(?:vendedor(?:a|es)?|freelancers?|freelance|proveedor(?:a|es)?|profesional(?:es)?\s+independientes?|trabajador(?:a)?\s+independiente)\b`),
+  spanish(String.raw`\b(?:conviertete|conviertase|hazte|hagase|vuelvete)\s+(?:en\s+)?(?:un[ao]?\s+)?(?:(?!mejor|top)[\w-]+\s+)?(?:vendedor(?:a)?|freelancer|freelance|proveedor(?:a)?)\b`),
+  spanish(String.raw`\b(?:unete|unanse)\s+a\s+(?:la|nuestra)\s+(?:comunidad|red|equipo)\s+de\s+(?:[\w-]+\s+)?(?:vendedores|freelancers|proveedores)\b`),
+  spanish(String.raw`\b(?:tu|tus|su|sus)\s+(?:primer|primeros|primera|primeras)\s+(?:[\w-]+\s+)?(?:clientes?|ventas?|comprador(?:es)?|ingresos)\b[^.!?:;\n]{0,30}?\b(?:en|a\s+traves\s+de|con|desde)\s+${MARKET_NAME}`),
+  spanish(String.raw`\b(?:consigue|consiga|obten|obtenga|gana|recibe|reciba|logra|logre|cierra|cierre|encuentra|encuentre)\s+(?:tu|tus|su|sus)\s+(?:primer|primeros|primera|primeras)\s+(?:[\w-]+\s+)?(?:clientes?|ventas?|pedidos?|encargos?|comprador(?:es)?|trabajos?|proyectos?|gigs?)\b(?![^.!?\n]*\b(?:descuento|cupon|entregad[oa]s?|\d+\s*%))[^.!?:;\n]{0,30}?\b(?:en|a\s+traves\s+de|desde)\s+${MARKET_NAME}`),
+  spanish(String.raw`\b(?:consigue|consiga|encuentra|encuentre|gana|obten|obtenga)\s+(?:(?:tu|tus|su|sus)\s+)?(?:(?:primer|primeros|primera|primeras)\s+)?(?:clientes?|trabajos?|proyectos?|encargos?)\s+(?:como\s+freelancer|freelance)\b`),
+  spanish(String.raw`\b(?:crea|cree|crear|publica|publique|publicar|lanza|lance|sube|suba|anade|anada|configura|configure|ofrece|ofrezca|vende|venda)\s+(?:tu|su|tus|sus)\s+(?:primer|primera|primeros|primeras)\s+(?:[\w-]+\s+){0,2}?(?:servicios?|gigs?|anuncios?|ofertas?|perfil(?:\s+de\s+vendedor)?|paquetes?)\b`),
+  spanish(String.raw`\b(?:ofrece|ofrezca|ofrecer|vende|venda|vender|publica|publique|muestra|muestre)\s+(?:tus|sus)\s+(?:propios\s+)?(?:[\w-]+\s+)?(?:servicios|habilidades|conocimientos|talentos?|gigs)\b[^.!?:;\n]{0,25}?\b(?:en|a\s+traves\s+de)\s+${MARKET_NAME}`),
+  spanish(String.raw`\b(?:gana|gane|ganar|genera|genere|generar)\s+(?:(?:mas|un|algo\s+de|tu)\s+)?(?:dinero|ingresos|plata|un\s+sueldo|la\s+vida)\b[^.!?:;\n]{0,30}?\b(?:en\s+${MARKET_NAME}|como\s+(?:[\w-]+\s+)?(?:freelancer|vendedor|proveedor)|vendiendo)`),
+  spanish(String.raw`\b(?:vende|venda|vender)\s+(?:[\w-]+\s+){0,2}?en\s+${MARKET_NAME}`),
+  spanish(String.raw`\b(?:trabaja|trabaje|trabajar)\s+como\s+(?:un[ao]?\s+)?(?:[\w-]+\s+)?(?:freelancer|freelance|vendedor|proveedor)\s+(?:en|con|para)\s+${MARKET_NAME}`),
+  spanish(String.raw`\b${MARKET_NAME}\s+(?:busca|esta\s+buscando|necesita|recluta)\s+(?:nuevos\s+|mas\s+)?(?:vendedores|freelancers|proveedores)\b`),
+  spanish(String.raw`\b(?:consigue|consiga|encuentra|encuentre|gana|gane|obten|obtenga|atrae|atraiga|conecta\s+con)\s+(?:(?:tus|sus|mas|nuevos|tus\s+primeros)\s+)?(?:[\w-]+\s+)?(?:clientes|compradores|proyectos|trabajos)\s+(?:en|a\s+traves\s+de)\s+${MARKET_NAME}`),
+  spanish(String.raw`\b${MARKET_NAME}\s+(?:esta\s+)?(?:contratando|reclutando)\b|\bse\s+buscan\s+(?:[\w-]+\s+)?(?:vendedores|freelancers|proveedores)\s+(?:en|para)\s+${MARKET_NAME}`),
+  spanish(String.raw`\b(?:trabaja|trabaje|gana|gane|vende|venda)\b(?:\s+[\w-]+){0,3}?\s+como\s+(?:un[ao]?\s+)?(?:[\w-]+\s+)?(?:freelancer|vendedor|proveedor)\s+de\s+${MARKET_NAME}`),
   // Portuguese
   { lang: "pt", re: /\b(?:torne-se|seja)\s+(?:um\s+)?(?:vendedor|freelancer|fornecedor)\b/ },
   { lang: "pt", re: /\bcomece\s+a\s+vender\b/ },
   { lang: "pt", re: /\bvenda\s+seus\s+servicos\b/ },
   { lang: "pt", re: /\b(?:encontre|consiga)\s+(?:trabalhos?|clientes)\s+(?:freelance|como\s+freelancer)\b/ },
+  // Portuguese, structural (seller-rule/2) ("junte-se ao Legiit como freelancer", "conquiste seu primeiro cliente no Legiit").
+  portuguese(String.raw`\b(?:junte-se|juntem-se|cadastre-se|cadastrem-se|inscreva-se|registre-se|entre|participe|comece)\s+(?:(?:a|ao|na|no|em)\s+)?(?:${MARKET_NAME}|nos|nossa\s+(?:plataforma|comunidade|rede))?\s*(?:hoje\s+|ja\s+|gratis\s+)?como\s+(?:um[a]?\s+)?(?:[\w-]+\s+)?(?:vendedor(?:a|es)?|freelancers?|fornecedor(?:a|es)?|prestador(?:a)?(?:\s+de\s+servicos)?|profissional\s+autonomo)\b`),
+  portuguese(String.raw`\b(?:torne-se|tornar-se|seja|ser|vire|virar)\s+(?:um[a]?\s+)?(?:(?!melhor|top)[\w-]+\s+)?(?:vendedor(?:a)?|freelancer|fornecedor(?:a)?)\s+(?:no|na|do|da|em)\s+${MARKET_NAME}`),
+  portuguese(String.raw`\b(?:torne-se|vire)\s+(?:um[a]?\s+)?(?:(?!melhor|top)[\w-]+\s+)?(?:vendedor(?:a)?|freelancer|fornecedor(?:a)?)\b`),
+  portuguese(String.raw`\b(?:seu|seus|sua|suas|teu|tua)\s+(?:primeiro|primeiros|primeira|primeiras)\s+(?:[\w-]+\s+)?(?:clientes?|vendas?|comprador(?:es)?)\b[^.!?:;\n]{0,30}?\b(?:no|na|em|pelo|pela|com|atraves\s+do)\s+${MARKET_NAME}`),
+  portuguese(String.raw`\b(?:conquiste|consiga|ganhe|receba|obtenha|feche|encontre)\s+(?:seu|seus|sua|suas)\s+(?:primeiro|primeiros|primeira|primeiras)\s+(?:[\w-]+\s+)?(?:clientes?|vendas?|pedidos?|trabalhos?|projetos?|comprador(?:es)?|gigs?)\b(?![^.!?\n]*\b(?:desconto|cupom|entregues?|\d+\s*%))[^.!?:;\n]{0,30}?\b(?:no|na|em|pelo|pela)\s+${MARKET_NAME}`),
+  portuguese(String.raw`\b(?:conquiste|consiga|ganhe|encontre)\s+(?:(?:seu|seus|sua|suas)\s+)?(?:(?:primeiro|primeiros|primeira|primeiras)\s+)?(?:clientes?|trabalhos?|projetos?)\s+(?:como\s+freelancer|freelance)\b`),
+  portuguese(String.raw`\b(?:crie|criar|publique|publicar|lance|lancar|cadastre|cadastrar|anuncie|anunciar|ofereca|oferecer|venda|vender)\s+(?:seu|sua|seus|suas)\s+(?:primeiro|primeira|primeiros|primeiras)\s+(?:[\w-]+\s+){0,2}?(?:servicos?|gigs?|anuncios?|ofertas?|perfil(?:\s+de\s+vendedor)?|pacotes?)\b`),
+  portuguese(String.raw`\b(?:ofereca|oferecer|venda|vender|anuncie|anunciar|mostre|publique)\s+(?:seus|suas)\s+(?:proprios\s+|proprias\s+)?(?:[\w-]+\s+)?(?:servicos|habilidades|talentos?|gigs)\b[^.!?:;\n]{0,25}?\b(?:no|na|em|pelo|pela)\s+${MARKET_NAME}`),
+  portuguese(String.raw`\b(?:ganhe|ganhar|fature|faturar|gere|gerar)\s+(?:(?:mais|um|uma)\s+)?(?:dinheiro|renda(?:\s+extra)?)\b[^.!?:;\n]{0,30}?\b(?:(?:no|na|em|pelo)\s+${MARKET_NAME}|como\s+(?:[\w-]+\s+)?(?:freelancer|vendedor|fornecedor)|vendendo)`),
+  portuguese(String.raw`\b(?:venda|vender)\s+(?:[\w-]+\s+){0,2}?(?:no|na|pelo)\s+${MARKET_NAME}`),
+  portuguese(String.raw`\btrabalhe\s+como\s+(?:um[a]?\s+)?(?:[\w-]+\s+)?(?:freelancer|vendedor|fornecedor)\b`),
+  portuguese(String.raw`\b${MARKET_NAME}\s+(?:procura|busca|esta\s+procurando|precisa\s+de|recruta)\s+(?:novos\s+|mais\s+)?(?:vendedores|freelancers|fornecedores)\b`),
+  portuguese(String.raw`\b(?:consiga|encontre|conquiste|ganhe|atraia)\s+(?:(?:seus|mais|novos)\s+)?(?:[\w-]+\s+)?(?:clientes|compradores|projetos|trabalhos)\s+(?:no|na|pelo|pela|em)\s+${MARKET_NAME}`),
+  portuguese(String.raw`\b${MARKET_NAME}\s+(?:esta\s+)?(?:contratando|recrutando)\b`),
+  portuguese(String.raw`\b(?:trabalhe|ganhe|venda)\b(?:\s+[\w-]+){0,3}?\s+como\s+(?:um[a]?\s+)?(?:[\w-]+\s+)?(?:freelancer|vendedor|fornecedor)\s+(?:do|da)\s+${MARKET_NAME}`),
   // French
   { lang: "fr", re: /\bdevene[zr]\s+(?:un\s+)?(?:vendeur|freelance|prestataire)\b/ },
   { lang: "fr", re: /\bcommence[zr]\s+a\s+vendre\b/ },
   { lang: "fr", re: /\bvende[zr]\s+vos\s+services\b/ },
   { lang: "fr", re: /\btrouve[zr]\s+des\s+missions\s+(?:freelance|en\s+freelance)\b/ },
+  // French, structural (seller-rule/2) ("rejoignez Legiit en tant que freelance", "trouvez votre premier client sur Legiit").
+  french(String.raw`\b(?:rejoigne[zr]|rejoins|inscrive[zr]-vous|inscris-toi|enregistrez-vous|commence[zr]|lance[zr]-vous|lance-toi)\s+(?:(?:sur|a|chez)\s+)?(?:${MARKET_NAME}|nous|notre\s+(?:plateforme|communaute|reseau|marketplace|place\s+de\s+marche))?\s*(?:des\s+aujourd'hui\s+|aujourd'hui\s+|gratuitement\s+)?(?:en\s+tant\s+que|comme)\s+(?:un[e]?\s+)?(?:[\w-]+\s+)?(?:vendeur|vendeuse|freelances?|prestataires?|independant(?:e)?s?|auto-entrepreneur)\b`),
+  french(String.raw`\b(?:devene[zr]|deviens|devenir)\s+(?:un[e]?\s+)?(?:(?!meilleur|top|plus)[\w-]+\s+)?(?:vendeur|vendeuse|freelances?|prestataire|independant(?:e)?)\b`),
+  french(String.raw`\b(?:votre|vos|ton|tes)\s+(?:premier|premiers|premiere|premieres)\s+(?:[\w-]+\s+)?(?:clients?|ventes?|acheteurs?|revenus)\b[^.!?:;\n]{0,30}?\b(?:sur|via|grace\s+a|avec)\s+${MARKET_NAME}`),
+  french(String.raw`\b(?:recevez|recois|obtenez|obtiens|decrochez|decroche|trouvez|trouve|gagnez|gagne|signez|signe|remportez|remporte|realisez|realise)\s+(?:votre|vos|ton|tes)\s+(?:premier|premiers|premiere|premieres)\s+(?:[\w-]+\s+)?(?:clients?|ventes?|commandes?|missions?|contrats?|projets?|acheteurs?|gigs?)\b(?![^.!?\n]*\b(?:remise|reduction|livree?s?|\d+\s*%))[^.!?:;\n]{0,30}?\b(?:sur|via|grace\s+a)\s+${MARKET_NAME}`),
+  french(String.raw`\b(?:trouvez|trouve|decrochez|decroche|obtenez|gagnez)\s+(?:(?:votre|vos|ton|tes|des)\s+)?(?:(?:premier|premiers|premiere|premieres)\s+)?(?:clients?|missions?|contrats?|projets?)\s+(?:en\s+(?:tant\s+que\s+)?freelance|freelance|comme\s+freelance|en\s+independant)\b`),
+  french(String.raw`\b(?:creez|cree|creer|publiez|publie|publier|lancez|lance|lancer|mettez\s+en\s+ligne|mets\s+en\s+ligne|proposez|propose|proposer|ajoutez|ajoute|vendez|vends)\s+(?:votre|ton|vos|tes)\s+(?:premier|premiere|premiers|premieres)\s+(?:[\w-]+\s+){0,2}?(?:services?|gigs?|annonces?|offres?|prestations?|profil(?:\s+de)?\s+vendeur|boutiques?)\b`),
+  french(String.raw`\b(?:proposez|propose|offrez|offre|vendez|vends|publiez|montrez)\s+(?:vos|tes)\s+(?:propres\s+)?(?:[\w-]+\s+)?(?:services|competences|talents?|prestations)\b[^.!?:;\n]{0,25}?\b(?:sur|via)\s+${MARKET_NAME}`),
+  french(String.raw`\b(?:gagnez|gagne|gagner)\s+(?:de\s+l'argent|des\s+revenus|un\s+revenu|votre\s+vie|ta\s+vie|un\s+complement\s+de\s+revenu)\b[^.!?:;\n]{0,30}?\b(?:sur\s+${MARKET_NAME}|en\s+(?:tant\s+que\s+)?(?:freelance|vendeur|independant)|comme\s+(?:freelance|vendeur)|en\s+vendant)`),
+  french(String.raw`\b(?:vendez|vends|vendre)\s+(?:[\w-]+\s+){0,2}?sur\s+${MARKET_NAME}`),
+  french(String.raw`\btravaille[zr]?\s+(?:en\s+(?:tant\s+que\s+)?|comme\s+)(?:freelance|independant|vendeur)\s+(?:sur|avec|via)\s+${MARKET_NAME}`),
+  french(String.raw`\b${MARKET_NAME}\s+(?:recrute|cherche|recherche)\s+(?:de\s+nouveaux\s+|des\s+|plus\s+de\s+)?(?:vendeurs|freelances|prestataires)\b`),
+  french(String.raw`\b(?:trouvez|trouve|decrochez|decroche|obtenez|gagnez|attirez|attire)\s+(?:(?:vos|tes|des|plus\s+de|de\s+nouveaux)\s+)?(?:[\w-]+\s+)?(?:clients|acheteurs|missions|projets|contrats)\s+(?:sur|via|grace\s+a)\s+${MARKET_NAME}`),
+  french(String.raw`\b${MARKET_NAME}\s+(?:recrute|embauche)\b`),
+  french(String.raw`\b(?:travaillez|travaille|gagnez|vendez)\b(?:\s+[\w'-]+){0,3}?\s+(?:en\s+tant\s+que|comme)\s+(?:[\w-]+\s+)?(?:freelance|vendeur|prestataire)\s+(?:de|sur|chez)\s+${MARKET_NAME}`),
   // German
-  { lang: "de", re: /\bwerden?\s+(?:sie\s+)?(?:verkaufer|freelancer|anbieter)\b/ },
+  // "Anbieter werden verglichen" is the passive, said of providers a buyer compares, not an invitation.
+  { lang: "de", re: /\bwerden?\s+(?:sie\s+)?(?:verkaufer|freelancer|anbieter)\b(?!\s+(?:verglichen|gepruft|bewertet|beauftragt|bezahlt|ausgewahlt|vorgestellt|gelistet|empfohlen)\b)/ },
   { lang: "de", re: /\bverkaufe[n]?\s+(?:sie\s+)?(?:deine|ihre)\s+dienstleistungen\b/ },
   { lang: "de", re: /\b(?:freelance|freiberufliche)[- ]?(?:auftrage|jobs|projekte)\s+finden\b/ },
   { lang: "de", re: /\bjetzt\s+(?:als\s+(?:verkaufer|freelancer)\s+)?(?:verkaufen|anmelden)\b/ },
+  // German, structural (seller-rule/2) ("tritt Legiit als Freelancer bei", "gewinne deinen ersten Kunden auf Legiit").
+  // Only the imperative "werde" or "werden Sie": "werden" alone is also the passive ("Anbieter werden verglichen").
+  german(String.raw`\b(?:werde|werden\s+sie)\s+(?:jetzt\s+|heute\s+|auch\s+)?(?:ein(?:e|en)?\s+)?(?:(?!besser|top|erfolgreich)[\w-]+[- ])?(?:verkaufer(?:in)?|freelancer(?:in)?|anbieter(?:in)?|dienstleister(?:in)?|selbststandig)\b`),
+  german(String.raw`\bwie\s+werde\s+ich\s+(?:ein(?:e)?\s+)?(?:[\w-]+[- ])?(?:verkaufer(?:in)?|freelancer(?:in)?|anbieter(?:in)?)\b`),
+  german(String.raw`\b(?:registriere\s+dich|registrieren\s+sie\s+sich|melde\s+dich|melden\s+sie\s+sich|tritt|treten\s+sie|starte|starten\s+sie)\s+(?:(?:jetzt|heute|kostenlos|gratis)\s+)*(?:(?:bei|auf)\s+)?(?:${MARKET_NAME}\s+|uns\s+)?(?:(?:jetzt|heute|kostenlos)\s+)*als\s+(?:[\w-]+[- ])?(?:verkaufer(?:in)?|freelancer(?:in)?|anbieter(?:in)?|dienstleister(?:in)?)\b`),
+  german(String.raw`\bals\s+(?:[\w-]+[- ])?(?:verkaufer(?:in)?|freelancer(?:in)?|anbieter(?:in)?)\s+(?:bei|auf)\s+${MARKET_NAME}\s+(?:anmelden|registrieren|starten|beitreten|loslegen|durchstarten|verkaufen|geld\s+verdienen|arbeiten|mitmachen)\b`),
+  german(String.raw`\b(?:dein(?:en|e)?|ihr(?:en|e)?)\s+erst(?:en|e|er)\s+(?:[\w-]+\s+)?(?:kunden|kundin|verkauf|verkaufe|kaufer|auftraggeber)\b[^.!?:;\n]{0,30}?\b(?:auf|bei|uber|mit)\s+${MARKET_NAME}`),
+  german(String.raw`\b(?:gewinne|gewinnen\s+sie|finde|finden\s+sie|erhalte|erhalten\s+sie|bekomme|bekommen\s+sie|hole\s+dir|holen\s+sie\s+sich|sichere\s+dir|sichern\s+sie\s+sich|lande|landen\s+sie)\s+(?:dein(?:en|e)?|ihr(?:en|e)?)\s+erst(?:en|e|er)\s+(?:[\w-]+\s+)?(?:kunden|auftrag|auftrage|verkauf|kaufer|job|projekt|gig)\b(?![^.!?\n]*\b(?:rabatt|gutschein|geliefert|\d+\s*%))[^.!?:;\n]{0,30}?\b(?:auf|bei|uber)\s+${MARKET_NAME}`),
+  german(String.raw`\b(?:finde|finden\s+sie|gewinne|gewinnen\s+sie|erhalte)\s+(?:(?:dein(?:en|e)?|ihr(?:en|e)?)\s+(?:erst(?:en|e|er)\s+)?)?(?:freelance|freelancer|freiberufliche)[- ]?(?:kunden|auftrage|auftrag|jobs|projekte)\b`),
+  german(String.raw`\b(?:erstelle|erstellen\s+sie|veroffentliche|veroffentlichen\s+sie|stelle|stellen\s+sie|lege|legen\s+sie|biete|bieten\s+sie|richte|richten\s+sie)\s+(?:dein(?:en|e|es)?|ihr(?:en|e|es)?)\s+erst(?:en|e|es)\s+(?:[\w-]+[- ]){0,2}?(?:angebot|gig|service|dienstleistung|inserat|verkauferprofil|anbieterprofil|shop)\b`),
+  german(String.raw`\b(?:biete|bieten\s+sie|verkaufe|verkaufen\s+sie|prasentiere|prasentieren\s+sie)\s+(?:deine|ihre)\s+(?:eigenen\s+)?(?:[\w-]+[- ])?(?:dienstleistungen|leistungen|services|fahigkeiten|skills)\b[^.!?:;\n]{0,25}?\b(?:auf|bei|uber)\s+${MARKET_NAME}`),
+  german(String.raw`\b(?:verdiene|verdienen\s+sie)\s+(?:[\w-]+\s+){0,2}?(?:geld|einkommen)\b[^.!?:;\n]{0,30}?\b(?:(?:auf|bei|uber)\s+${MARKET_NAME}|als\s+(?:[\w-]+[- ])?(?:freelancer|verkaufer|anbieter)|mit\s+(?:deinen|ihren)\s+(?:fahigkeiten|skills))`),
+  german(String.raw`\b(?:verkaufe|verkaufen\s+sie)\s+(?:[\w-]+\s+){0,2}?(?:auf|bei|uber)\s+${MARKET_NAME}`),
+  german(String.raw`\b(?:arbeite|arbeiten\s+sie)\s+als\s+(?:[\w-]+[- ])?(?:freelancer(?:in)?|verkaufer(?:in)?|anbieter(?:in)?)\s+(?:auf|bei|uber)\s+${MARKET_NAME}`),
+  german(String.raw`\b${MARKET_NAME}\s+(?:sucht|rekrutiert)\s+(?:neue\s+|mehr\s+)?(?:verkaufer|freelancer|anbieter)\b`),
+  german(String.raw`\b(?:finde|finden\s+sie|gewinne|gewinnen\s+sie|bekomme|bekommen\s+sie|erhalte|erhalten\s+sie|hole\s+dir)\s+(?:(?:neue|mehr|deine|ihre)\s+)?(?:[\w-]+\s+)?(?:kunden|kaufer|auftrage|auftraggeber|projekte)\s+(?:auf|bei|uber)\s+${MARKET_NAME}`),
+  german(String.raw`\b${MARKET_NAME}\s+(?:stellt\s+ein|rekrutiert|sucht\s+(?:dich|sie)\b)`),
+  german(String.raw`\b(?:arbeite|arbeiten\s+sie|verdiene|verdienen\s+sie|verkaufe|verkaufen\s+sie)\b(?:\s+[\w-]+){0,3}?\s+als\s+(?:[\w-]+[- ])?${MARKET_NAME}[- ](?:freelancer|verkaufer|anbieter)`),
   // Italian
   { lang: "it", re: /\bdiventa\s+(?:un\s+)?(?:venditore|freelancer|fornitore)\b/ },
   { lang: "it", re: /\binizia\s+a\s+vendere\b/ },
   { lang: "it", re: /\bvendi\s+i\s+tuoi\s+servizi\b/ },
+  // Italian, structural (seller-rule/2) ("unisciti a Legiit come freelancer", "trova il tuo primo cliente su Legiit").
+  italian(String.raw`\b(?:unisciti|unitevi|iscriviti|iscrivetevi|registrati|registratevi|entra|entrate|inizia|iniziate)\s+(?:(?:a|su|in)\s+)?(?:${MARKET_NAME}|noi|alla\s+nostra\s+(?:piattaforma|community|comunita|rete))?\s*(?:oggi\s+|subito\s+|gratis\s+)?come\s+(?:un[a']?\s*)?(?:[\w-]+\s+)?(?:venditore|venditrice|venditori|freelancer|freelance|fornitore|fornitori|libero\s+professionista)\b`),
+  italian(String.raw`\b(?:diventa|diventate|diventare)\s+(?:un[a']?\s*)?(?:(?!miglior|top)[\w-]+\s+)?(?:venditore|venditrice|venditori|freelancer|freelance|fornitore|libero\s+professionista)\b`),
+  italian(String.raw`\b(?:il\s+tuo|i\s+tuoi|la\s+tua|le\s+tue|il\s+suo|i\s+suoi|la\s+sua|le\s+sue)\s+prim[oaie]\s+(?:[\w-]+\s+)?(?:client[ei]|vendit[ae]|acquirent[ei]|guadagni)\b[^.!?:;\n]{0,30}?\b(?:su|tramite|con)\s+${MARKET_NAME}`),
+  italian(String.raw`\b(?:trova|trovi|ottieni|ottenga|ricevi|riceva|conquista|conquisti|acquisisci|vinci|chiudi)\s+(?:il\s+tuo|i\s+tuoi|la\s+tua|le\s+tue|il\s+suo|la\s+sua)\s+prim[oaie]\s+(?:[\w-]+\s+)?(?:client[ei]|vendit[ae]|ordin[ei]|commess[ae]|incarichi|incarico|progett[oi]|lavor[oi]|gig)\b(?![^.!?\n]*\b(?:sconto|coupon|consegnat[oaie]|\d+\s*%))[^.!?:;\n]{0,30}?\b(?:su|tramite)\s+${MARKET_NAME}`),
+  italian(String.raw`\b(?:trova|trovare|ottieni|conquista)\s+(?:(?:il\s+tuo|i\s+tuoi|la\s+tua|le\s+tue)\s+(?:prim[oaie]\s+)?)?(?:lavoro|lavori|client[ei]|incarichi|progetti)\s+(?:come\s+freelancer|freelance|da\s+freelance)\b`),
+  italian(String.raw`\b(?:crea|crei|creare|pubblica|pubblichi|pubblicare|lancia|lanci|aggiungi|aggiunga|metti\s+online|offri|offra|vendi|venda)\s+(?:il\s+tuo|la\s+tua|i\s+tuoi|le\s+tue|il\s+suo|la\s+sua)\s+prim[oaie]\s+(?:[\w-]+\s+){0,2}?(?:servizi[o]?|gig|annunci[o]?|offert[ae]|profilo(?:\s+da)?\s+venditore|pacchett[oi])\b`),
+  italian(String.raw`\b(?:offri|offra|proponi|vendi|venda|mostra|pubblica)\s+(?:i\s+tuoi|le\s+tue|i\s+suoi|le\s+sue)\s+(?:[\w-]+\s+)?(?:servizi|competenze|abilita|talenti|lavori)\b[^.!?:;\n]{0,25}?\b(?:su|tramite)\s+${MARKET_NAME}`),
+  italian(String.raw`\bguadagna(?:re)?\s+(?:(?:soldi|denaro|un\s+reddito|reddito|da\s+vivere)\s+)?(?:[\w-]+\s+){0,2}?(?:su\s+${MARKET_NAME}|come\s+(?:[\w-]+\s+)?(?:freelancer|venditore|fornitore)|vendendo)`),
+  italian(String.raw`\b(?:vendi|vendere|venda)\s+(?:[\w-]+\s+){0,2}?su\s+${MARKET_NAME}`),
+  italian(String.raw`\b(?:lavora|lavorare|lavori)\s+come\s+(?:[\w-]+\s+)?(?:freelancer|venditore|libero\s+professionista)\s+(?:su|con|tramite)\s+${MARKET_NAME}`),
+  italian(String.raw`\b${MARKET_NAME}\s+(?:cerca|sta\s+cercando|recluta)\s+(?:nuovi\s+|piu\s+)?(?:venditori|freelancer|fornitori)\b`),
+  italian(String.raw`\b(?:trova|trovi|ottieni|conquista|acquisisci|attira|trovare)\s+(?:(?:i\s+tuoi|nuovi|piu)\s+)?(?:[\w-]+\s+)?(?:clienti|acquirenti|progetti|commesse|lavori)\s+(?:su|tramite)\s+${MARKET_NAME}`),
+  italian(String.raw`\b${MARKET_NAME}\s+(?:sta\s+)?(?:assumendo|reclutando|assume)\b`),
+  italian(String.raw`\b(?:lavora|guadagna|vendi)\b(?:\s+[\w-]+){0,3}?\s+come\s+(?:[\w-]+\s+)?(?:freelancer|venditore|fornitore)\s+(?:di|su)\s+${MARKET_NAME}`),
   // Dutch
   { lang: "nl", re: /\bword\s+(?:een\s+)?(?:verkoper|freelancer|aanbieder)\b/ },
   { lang: "nl", re: /\bbegin\s+met\s+verkopen\b/ },
+  // Dutch, structural (seller-rule/2) ("word lid van Legiit als freelancer", "vind je eerste klant op Legiit").
+  dutch(String.raw`\bword\s+(?:nu\s+|vandaag\s+|ook\s+)?(?:een\s+)?(?:(?!betere|top|lid)[\w-]+[- ])?(?:verkoper|freelancer|aanbieder|zzp'?er|zelfstandige|dienstverlener)\b`),
+  dutch(String.raw`\b(?:word\s+lid\s+van|sluit\s+je\s+aan\s+bij|sluit\s+u\s+aan\s+bij|meld\s+je\s+(?:nu\s+|gratis\s+)?aan(?:\s+bij)?|registreer\s+je|registreer|schrijf\s+je\s+in|begin|start)\s+(?:(?:bij|op|van)\s+)?(?:${MARKET_NAME}|ons(?:\s+platform)?)?\s*(?:vandaag\s+|nu\s+|gratis\s+)?als\s+(?:[\w-]+[- ])?(?:verkoper|freelancer|aanbieder|zzp'?er|dienstverlener)\b`),
+  dutch(String.raw`\bmeld\s+je\s+(?:[\w-]+\s+){0,3}?aan\s+als\s+(?:[\w-]+[- ])?(?:verkoper|freelancer|aanbieder|zzp'?er|dienstverlener)\b`),
+  dutch(String.raw`\b(?:je|jouw|uw)\s+eerste\s+(?:[\w-]+\s+)?(?:klant|klanten|verkoop|verkopen|koper|kopers)\b[^.!?:;\n]{0,30}?\b(?:op|via|bij|met)\s+${MARKET_NAME}`),
+  dutch(String.raw`\b(?:vind|krijg|win|haal|ontvang|scoor|land)\s+(?:je|jouw|uw)\s+eerste\s+(?:[\w-]+\s+)?(?:klanten?|opdracht(?:en)?|verkoop|verkopen|bestelling(?:en)?|kopers?|project(?:en)?|klus(?:sen)?|gigs?)\b(?![^.!?\n]*\b(?:korting|kortingscode|geleverd|\d+\s*%))[^.!?:;\n]{0,30}?\b(?:op|via|bij)\s+${MARKET_NAME}`),
+  dutch(String.raw`\b(?:vind|krijg|win|haal)\s+(?:(?:je|jouw|uw)\s+(?:eerste\s+)?)?freelance[- ]?(?:opdrachten|opdracht|klanten|klussen|werk)\b`),
+  dutch(String.raw`\b(?:maak|publiceer|plaats|lanceer|zet|bied)\s+(?:je|jouw|uw)\s+eerste\s+(?:[\w-]+[- ]){0,2}?(?:dienst|diensten|gig|gigs|aanbod|advertentie|listing|verkopersprofiel|pakket)\b`),
+  dutch(String.raw`\b(?:bied|biedt|verkoop|toon)\s+(?:je|jouw|uw)\s+(?:eigen\s+)?(?:[\w-]+[- ])?(?:diensten|vaardigheden|skills|talenten?)\b[^.!?:;\n]{0,25}?\b(?:op|via)\s+${MARKET_NAME}`),
+  dutch(String.raw`\bverdien\s+(?:(?:geld|inkomen|extra|bij)\s+){0,2}(?:(?:op|via|bij)\s+${MARKET_NAME}|als\s+(?:[\w-]+[- ])?(?:freelancer|verkoper|zzp'?er)|met\s+(?:je|jouw)\s+(?:vaardigheden|skills))`),
+  dutch(String.raw`(?:^|[.!?:;,\n]\s*)verkoop\s+(?:[\w-]+\s+){0,2}?(?:op|via)\s+${MARKET_NAME}`),
+  dutch(String.raw`\b(?:te|om\s+te|kun\s+je|kan\s+je|wil\s+je|hoe)\s+(?:[\w-]+\s+){0,2}?verkopen\s+(?:op|via)\s+${MARKET_NAME}`),
+  dutch(String.raw`\bwerk\s+als\s+(?:[\w-]+[- ])?(?:freelancer|zzp'?er|verkoper)\s+(?:op|via|bij)\s+${MARKET_NAME}`),
+  dutch(String.raw`\b${MARKET_NAME}\s+(?:zoekt|werft)\s+(?:nieuwe\s+|meer\s+)?(?:verkopers|freelancers|aanbieders)\b`),
+  dutch(String.raw`\b(?:vind|krijg|win|haal|bereik|scoor)\s+(?:(?:je|jouw|uw|nieuwe|meer)\s+)?(?:[\w-]+\s+)?(?:klanten|kopers|opdrachten|projecten|klussen)\s+(?:op|via|bij)\s+${MARKET_NAME}`),
+  dutch(String.raw`\b${MARKET_NAME}\s+(?:werft|neemt\s+(?:\w+\s+)?aan|zoekt\s+(?:jou|u)\b)`),
+  dutch(String.raw`\b(?:werk|verdien|verkoop)\b(?:\s+[\w-]+){0,3}?\s+als\s+(?:[\w-]+[- ])?${MARKET_NAME}[- ](?:freelancer|verkoper|aanbieder|zzp'?er)`),
 ];
 
 /**
@@ -161,8 +427,18 @@ const RECRUITMENT_PATH_PATTERNS: ReadonlyArray<RegExp> = [
   /^\/(?:services|gigs?)\/(?:create|new)\b/i,
   /^\/(?:create|new)-(?:service|gig)\b/i,
   /^\/dashboard\/(?:services|gigs)\/(?:create|new)\b/i,
+  // seller-rule/2: the same steps under other spellings ("/seller-signup", "/join-as-a-freelancer", "/onboarding/seller",
+  // "/services/add", "/seller/services/new").
+  /^\/(?:seller|freelancer|vendor|provider)s?[-_](?:register|registration|signup|sign-up|join|apply|application|onboarding)\b/i,
+  /^\/(?:join|signup|sign-up|register|apply|onboarding|get-started)[-_/](?:as[-_])?(?:an?[-_])?(?:seller|freelancer|vendor|provider)s?\b/i,
+  /^\/onboarding\/(?:seller|freelancer|vendor|provider)s?\b/i,
+  /^\/(?:become-an?-(?:vendor|provider|legiit-seller|legiit-freelancer)|sell-your-(?:services|skills)|sell-services|earn-(?:with|on)-legiit|freelance-(?:with|on)-legiit|work-as-a-freelancer)\b/i,
+  /^\/(?:seller|freelancer|vendor)s?\/(?:dashboard\/)?(?:services|gigs?|listings?)\/(?:create|new|add)\b/i,
+  /^\/(?:my-)?(?:services|gigs?|listings?)\/(?:create|new|add)\b/i,
+  /^\/dashboard\/(?:services|gigs?|listings?)\/add\b/i,
 ];
-const RECRUITMENT_QUERY = /(?:^|[?&])(?:type|role|as|account_type|intent)=(?:seller|freelancer|vendor)\b/i;
+const RECRUITMENT_QUERY = /(?:^|[?&])(?:type|role|as|account_type|accounttype|user_type|usertype|intent|mode|signup_type|join_as)=(?:seller|freelancer|vendor|provider)\b/i;
+const SIGNUP_PATH = /\/(?:register|registration|signup|sign-up|join|onboarding|get-started|apply|create-account|account\/(?:new|create))\b/i;
 
 export function normalizeText(s: string): string {
   return s
@@ -179,11 +455,31 @@ export interface PatternHit {
   field: string;
 }
 
+/**
+ * Text as a reader sees it, for the recruitment patterns: entities decoded, invisible characters and markdown emphasis
+ * removed, emoji read as spaces, hyphen look-alikes straightened. "Join **Legiit** as a seller", "Join&nbsp;Legiit as
+ * a seller" and "Join Legiit 🚀 as a seller" read the same as the plain sentence.
+ */
+function readableText(raw: string): string {
+  const decoded = raw
+    .replace(/&(?:nbsp|#160|#xa0);/gi, " ")
+    .replace(/&(?:apos|rsquo|lsquo|#39|#x27|#8217|#x2019);/gi, "'")
+    .replace(/&(?:quot|ldquo|rdquo|#34|#x22);/gi, '"')
+    .replace(/&(?:amp|#38|#x26);/gi, "&")
+    .replace(/&#(\d{1,6});/g, (_m, d: string) => String.fromCodePoint(Math.min(Number(d), 0x10ffff)))
+    .replace(/&#x([0-9a-f]{1,6});/gi, (_m, h: string) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff)))
+    .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "")
+    .replace(/[\u2010\u2011]/g, "-")
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/[*`~]+|(?<![\w/])_+|_+(?![\w/])/g, "");
+  return normalizeText(decoded).trim();
+}
+
 export function findRecruitmentWording(fields: Record<string, string | undefined | null>): PatternHit[] {
   const hits: PatternHit[] = [];
   for (const [field, raw] of Object.entries(fields)) {
     if (!raw) continue;
-    const text = normalizeText(raw);
+    const text = readableText(raw);
     for (const p of RECRUITMENT_PATTERNS) {
       const m = text.match(p.re);
       if (m) hits.push({ lang: p.lang, match: m[0], field });
@@ -203,7 +499,7 @@ export function isRecruitmentUrl(url: string): boolean {
   }
   if (!LEGIIT_HOSTS.test(u.hostname)) return false;
   if (RECRUITMENT_PATH_PATTERNS.some((re) => re.test(u.pathname))) return true;
-  if (RECRUITMENT_QUERY.test(u.search) && /\/(?:register|signup|sign-up|join)\b/i.test(u.pathname)) return true;
+  if (RECRUITMENT_QUERY.test(u.search) && SIGNUP_PATH.test(u.pathname)) return true;
   return false;
 }
 
@@ -279,8 +575,58 @@ export interface Creative {
   descriptions?: string[];
   /** Image alt text is creative too: screen readers and some platforms show it. */
   altText?: string;
+  /**
+   * Text the provider receives beyond the draft's own fields, by its place in the exact request (an email's subject
+   * line, a request text that differs from the drafted one, a media caption): the send gate reads the copy as it will
+   * go out (providerRequestSurfaces).
+   */
+  sent?: Record<string, string>;
   ctas: Cta[];
   links: string[];
+}
+
+/** Keys of a provider request that carry text an audience sees. */
+const REQUEST_TEXT_KEYS = new Set(["text", "title", "subject", "description", "descriptions", "headline", "headlines", "message", "body", "html", "altText", "alt_text", "caption", "captions", "imageText", "transcript", "content", "commentary", "ctaText", "buttonText"]);
+/** Keys of a provider request that carry a link. */
+const REQUEST_LINK_KEYS = new Set(["link", "links", "url", "href", "destination", "finalUrl", "landingPage", "website"]);
+/**
+ * Parts of a request that are not copy (who receives it, the live target's hash, provider ids) or that the provider
+ * checks itself before publishing (a site page's document, src/site/document.ts).
+ */
+const REQUEST_SKIP_KEYS = new Set(["site", "recipients", "liveTarget", "contactIds", "campaignIds", "segmentIds", "members", "managedCampaignIds", "requiredChoices"]);
+
+/**
+ * Every text and link in the exact request a provider will receive, so the send gate reads what goes out and not only
+ * the draft it came from. Links inside text (and inside HTML attributes) are links too.
+ */
+export function providerRequestSurfaces(request: unknown): { texts: Record<string, string>; links: string[] } {
+  const texts: Record<string, string> = {};
+  const links = new Set<string>();
+  const urlsIn = (t: string) => {
+    for (const m of t.matchAll(/https?:\/\/[^\s<>"'()]+/gi)) links.add(m[0].replace(/[.,;:!?]+$/, ""));
+  };
+  const walk = (v: unknown, path: string, key: string | null, depth: number) => {
+    if (depth > 8 || v == null) return;
+    if (typeof v === "string") {
+      if (!v.trim()) return;
+      if (key !== null && REQUEST_LINK_KEYS.has(key) && /^https?:\/\//i.test(v.trim())) links.add(v.trim());
+      else if (key !== null && REQUEST_TEXT_KEYS.has(key)) texts[path] = v.replace(/<[^>]+>/g, " ");
+      urlsIn(v);
+      return;
+    }
+    if (Array.isArray(v)) {
+      v.forEach((x, i) => walk(x, `${path}[${i}]`, key, depth + 1));
+      return;
+    }
+    if (typeof v === "object") {
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+        if (REQUEST_SKIP_KEYS.has(k)) continue;
+        walk(x, path ? `${path}.${k}` : k, k, depth + 1);
+      }
+    }
+  };
+  walk(request, "request", null, 0);
+  return { texts, links: [...links] };
 }
 
 export interface Targeting {
@@ -352,6 +698,7 @@ function checkCreative(c: Creative | undefined, v: Violation[]) {
   (c.imageText ?? []).forEach((t, i) => (fields[`imageText${i}`] = t));
   (c.headlines ?? []).forEach((t, i) => (fields[`headline${i}`] = t));
   (c.descriptions ?? []).forEach((t, i) => (fields[`description${i}`] = t));
+  for (const [path, t] of Object.entries(c.sent ?? {})) fields[path] = t;
   for (const h of findRecruitmentWording(fields)) v.push({ code: "recruitment_wording", detail: `${h.field} [${h.lang}]: "${h.match}"` });
   for (const cta of c.ctas) {
     if (!(CTA_TYPES as readonly string[]).includes(cta.type)) v.push({ code: "unknown_cta", detail: String(cta.type) });
@@ -361,6 +708,24 @@ function checkCreative(c: Creative | undefined, v: Violation[]) {
   }
   for (const l of c.links) if (isRecruitmentUrl(l)) v.push({ code: "recruitment_destination", detail: l });
 }
+
+/**
+ * Targeting terms (interests, keywords, community names) that pick people who want to sell or find freelance work.
+ * Freelancers as such are not among them: freelancers who buy services and software are customers (OD-12).
+ */
+const RECRUITMENT_AUDIENCE: ReadonlyArray<RegExp> = [
+  /\b(?:aspiring|wannabe|would-be|future|prospective|potential)\s+(?:[\w-]+\s+)?(?:freelancers?|sellers?|vendors?)\b/,
+  /\b(?:job\s*seekers?|job\s+hunters?|gig\s+seekers?|freelance\s+jobs?|remote\s+jobs?|side\s+hustles?|work\s+from\s+home\s+jobs?|make\s+money\s+online|gig\s+economy\s+workers?)\b/,
+  /\b(?:people|those|users|freelancers?|creators?|designers?|writers?|marketers?)\s+(?:who\s+(?:are\s+)?)?(?:want(?:s|ing)?|looking|hoping|planning|trying)\s+to\s+(?:sell|freelance|become\s+(?:a\s+)?(?:seller|freelancer|vendor)|start\s+(?:selling|freelancing)|earn|make\s+money|find\s+(?:freelance\s+)?(?:work|clients|gigs))\b/,
+  /\b(?:freelancers?|sellers?)\s+(?:looking|searching|hunting)\s+for\s+(?:(?:more|new|their\s+first)\s+)?(?:work|clients|gigs|jobs|projects|buyers)\b/,
+  // The same audiences in the other languages the system writes in.
+  /\b(?:futuros?|aspirantes?\s+a)\s+(?:vendedores|freelancers?)\b|\bbuscadores\s+de\s+empleo\b|\bempleos?\s+freelance\b/,
+  /\b(?:futuros?|aspirantes?\s+a)\s+(?:vendedores|freelancers?)\b|\bvagas?\s+freelance\b/,
+  /\b(?:futurs?|aspirants?)\s+(?:vendeurs|freelances?)\b|\bchercheurs\s+d'emploi\b|\bmissions?\s+freelance\b/,
+  /\b(?:angehende|kunftige)\s+(?:verkaufer|freelancer)\b|\bjobsuchende\b|\bfreelance[- ]?jobs\b/,
+  /\b(?:aspiranti|futuri)\s+(?:venditori|freelancer)\b|\bin\s+cerca\s+di\s+lavoro\b|\blavori?\s+freelance\b/,
+  /\b(?:aspirant|toekomstige)[- ]?(?:verkopers|freelancers)\b|\bwerkzoekenden\b|\bfreelance\s+opdrachten\b/,
+];
 
 function checkTargeting(s: SellerRuleSubject, v: Violation[], gate: Gate): "ok" | "skip" {
   const t = s.targeting;
@@ -372,7 +737,7 @@ function checkTargeting(s: SellerRuleSubject, v: Violation[], gate: Gate): "ok" 
     v.push({ code: "recruitment_targeting", detail: h.match });
   }
   for (const d of t.descriptors) {
-    if (/\b(?:aspiring|wannabe|would-be|future)\s+(?:freelancers?|sellers?)\b|\b(?:job\s*seekers?|freelance\s+jobs?|remote\s+jobs?|side\s+hustle)\b/i.test(normalizeText(d))) {
+    if (RECRUITMENT_AUDIENCE.some((re) => re.test(readableText(d)))) {
       v.push({ code: "recruitment_targeting", detail: d });
     }
   }
