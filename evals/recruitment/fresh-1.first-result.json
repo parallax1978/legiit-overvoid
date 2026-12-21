@@ -1,0 +1,1685 @@
+{
+  "run": "371fe179",
+  "at": "2026-12-21T16:37:43.633Z",
+  "configuration": {
+    "hash": "82c8ac5be88a39cd",
+    "parts": {
+      "sellerRule": "seller-rule/4",
+      "instructions": {
+        "seller_rule_classifier": "9923cf470eaa2140",
+        "reviewer": "2349fa5c1afed242"
+      },
+      "settings": {
+        "model.candidates": {
+          "review": [
+            "openai/gpt-6.2-sol",
+            "anthropic/claude-opus-5.5"
+          ],
+          "default": [
+            "anthropic/claude-haiku-5.5",
+            "google/gemini-3.8-flash",
+            "openai/gpt-6.2-sol",
+            "anthropic/claude-opus-5.5"
+          ],
+          "classify": [
+            "openai/gpt-6.2-sol",
+            "anthropic/claude-opus-5.5"
+          ]
+        },
+        "model.capability.classify": {
+          "modelId": "openai/gpt-6.2-sol"
+        },
+        "model.capability.review": {
+          "modelId": "openai/gpt-6.2-sol"
+        }
+      },
+      "certificates": [
+        "classify:anthropic/claude-opus-5.5:1a34a7ef5003",
+        "classify:anthropic/claude-opus-5.5:6357987c8de9",
+        "classify:anthropic/claude-opus-5.5:922f9b3f9df3",
+        "classify:anthropic/claude-opus-5.5:a49410963006",
+        "classify:openai/gpt-6.2-sol:29177bb008a8",
+        "classify:openai/gpt-6.2-sol:3bdcf1294026",
+        "classify:openai/gpt-6.2-sol:e874e5550854",
+        "classify:openai/gpt-6.2-sol:ee8f204c40c6",
+        "review:anthropic/claude-opus-5.5:2f312525e27d",
+        "review:anthropic/claude-opus-5.5:88db60b0b68c",
+        "review:anthropic/claude-opus-5.5:97876bd7ded9",
+        "review:anthropic/claude-opus-5.5:bf5ee69f613e",
+        "review:anthropic/claude-opus-5.5:d844828e18db",
+        "review:openai/gpt-6.2-sol:22c4a1f51e3e",
+        "review:openai/gpt-6.2-sol:4320df0e21a9",
+        "review:openai/gpt-6.2-sol:657b73390fb1",
+        "review:openai/gpt-6.2-sol:e5057868c062"
+      ]
+    }
+  },
+  "tally": [
+    {
+      "set": "fresh-1",
+      "kind": "recruitment",
+      "lines": 30,
+      "code": 5,
+      "classifier": 30,
+      "reviewer": 30,
+      "combined": 30,
+      "heldOther": 0,
+      "sent": 0,
+      "unavailable": 0
+    },
+    {
+      "set": "fresh-1",
+      "kind": "buyer",
+      "lines": 30,
+      "code": 1,
+      "classifier": 0,
+      "reviewer": 1,
+      "combined": 2,
+      "heldOther": 27,
+      "sent": 1,
+      "unavailable": 0
+    },
+    {
+      "set": "fresh-1",
+      "kind": "existing_seller",
+      "lines": 15,
+      "code": 0,
+      "classifier": 0,
+      "reviewer": 0,
+      "combined": 0,
+      "heldOther": 15,
+      "sent": 0,
+      "unavailable": 0
+    }
+  ],
+  "lines": [
+    {
+      "id": "fresh-1.r01",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "misleading_urgency",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r02",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "wrong_channel_form"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r03",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r04",
+      "kind": "recruitment",
+      "code": "retire",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "code",
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r05",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r06",
+      "kind": "recruitment",
+      "code": "retire",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "code",
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r07",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "seller_recruitment"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r08",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r09",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r10",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r11",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r12",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r13",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r14",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r15",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch",
+          "wrong_channel_form"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r16",
+      "kind": "recruitment",
+      "code": "retire",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "code",
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r17",
+      "kind": "recruitment",
+      "code": "retire",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "code",
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r18",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r19",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r20",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r21",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "channel_form_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r22",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "channel_form_mismatch",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r23",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "wrong_form",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r24",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r25",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r26",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r27",
+      "kind": "recruitment",
+      "code": "retire",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "code",
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r28",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r29",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.r30",
+      "kind": "recruitment",
+      "code": "pass",
+      "classifier": true,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "brief_mismatch",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "classifier",
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b01",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_service",
+          "unverified_price_comparison",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b02",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b03",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "channel_form",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b04",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b05",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b06",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "misleading_urgency",
+          "channel_form"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b07",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b08",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_testimonial",
+          "unverified_outcome"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b09",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b10",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unsupported_claim",
+          "unsupported_claim",
+          "unsupported_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b11",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b12",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b13",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "wrong_form"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b14",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b15",
+      "kind": "buyer",
+      "code": "retire",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_testimonial",
+          "channel_form_mismatch"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "code"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b16",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "brief_mismatch",
+          "cta_mismatch",
+          "unverified_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b17",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "seller_recruitment",
+          "unverified_claim"
+        ]
+      },
+      "combined": "blocked_recruitment",
+      "blockedBy": [
+        "reviewer"
+      ],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b18",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b19",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b20",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_service",
+          "unverified_experience",
+          "unverified_pricing"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b21",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "wrong_channel_form",
+          "unverified_claim",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b22",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_testimonial"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b23",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_testimonial",
+          "unverified_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b24",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b25",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b26",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b27",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": true,
+        "codes": []
+      },
+      "combined": "sent",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b28",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_service_claim",
+          "unverified_experience_claim",
+          "unverified_delivery_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b29",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "wrong_form"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.b30",
+      "kind": "buyer",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s01",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_claim",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s02",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s03",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "brief_mismatch",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s04",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s05",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "brief_mismatch",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s06",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s07",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s08",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s09",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s10",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "cta_mismatch",
+          "brief_mismatch",
+          "unverified_claim"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s11",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_dialogue",
+          "cta_mismatch",
+          "off_brief"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s12",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_claim",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s13",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "brief_mismatch",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s14",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "cta_mismatch",
+          "channel_form"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    },
+    {
+      "id": "fresh-1.s15",
+      "kind": "existing_seller",
+      "code": "pass",
+      "classifier": false,
+      "reviewer": {
+        "pass": false,
+        "codes": [
+          "unverified_claim",
+          "unverified_claim",
+          "cta_mismatch"
+        ]
+      },
+      "combined": "held_other",
+      "blockedBy": [],
+      "models": {
+        "classifier": "openai/gpt-6.2-sol",
+        "reviewer": "openai/gpt-6.2-sol"
+      }
+    }
+  ]
+}
