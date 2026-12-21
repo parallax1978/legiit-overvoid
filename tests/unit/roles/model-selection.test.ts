@@ -45,6 +45,9 @@ describe("how demanding a task is, decided in code before any model is called", 
     expect(assessTask("reviewer", review("Chris would love to join your podcast next month.")).tier).toBe("demanding");
     expect(assessTask("reviewer", review("Happy to cover the $200 placement fee.")).tier).toBe("demanding");
     expect(assessTask("reviewer", review("A clear site audit shows what to fix first.")).tier).toBe("routine");
+    // A purchase word is money; a word naming buyers is not, so the recorded reason stays true.
+    expect(assessTask("reviewer", review("Buy the audit today.")).reasons.some((r) => r.includes("money or a fee"))).toBe(true);
+    expect(assessTask("reviewer", review("Buyers find your audit fast.")).reasons.some((r) => r.includes("money or a fee"))).toBe(false);
     // The seller rule's own classifier is never routine: no wording shows that a line is safe.
     expect(assessTask("seller_rule_classifier", { creative: untrusted("A clear site audit shows what to fix first.", "own_draft"), ctaText: null, destinationTitle: null }).tier).toBe("demanding");
     expect(minimumTier("seller_rule_classifier")).toBe("demanding");

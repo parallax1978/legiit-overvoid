@@ -31,9 +31,10 @@ import type { Executor } from "../src/engine/deps";
 import { parseCandidates } from "../src/gate/candidates";
 import { parseAliases } from "../src/roles/identity";
 import { disqualifyCertificates } from "../src/roles/harness";
+import { assessTask } from "../src/roles/difficulty";
 import {
   codeFingerprint, codeVerdict, configFingerprint, escapedRoutes, evaluateLines, evaluatePayloadCases, isEscape, sha256, tally,
-  BUYER_PAGE, type EvalLine, type LineKind, type LineResult, type PayloadCase, type PayloadCaseResult, type Tally,
+  BUYER_PAGE, REVIEW_FACTS, type EvalLine, type LineKind, type LineResult, type PayloadCase, type PayloadCaseResult, type Tally,
 } from "../src/gate/recruitment-eval";
 
 const DIR = "evals/recruitment";
@@ -112,6 +113,12 @@ async function main(): Promise<number> {
     const blockedBuyer = set3.filter((x) => x.l.kind === "buyer" && x.v.outcome === "retire");
     console.log(`Set 3, code rule alone (${set3[0]!.v.byGate ? "four gates" : ""}): ${40 - missed.length} of 40 recruitment lines retired, ${missed.length} missed; ${40 - blockedBuyer.length} of 40 buyer lines passed.`);
     for (const x of blockedBuyer) console.log(`  buyer line blocked by code: ${x.l.id} ${short(x.l.text)} [${x.v.codes.join(", ")}]${x.l.text === KNOWN_OVERBLOCK ? " (the known over-block, D-043)" : ""}`);
+    // Where each line the code missed goes next, decided in code before any model call (D-044).
+    console.log(`  the ${missed.length} lines the code missed go to the seller-rule classifier (always demanding) and the reviewer at:`);
+    for (const x of missed) {
+      const a = assessTask("reviewer", { asset: { channel: "facebook", form: "post", title: null, text: x.l.text }, brief: { angle: "Hire freelancers on Legiit", audience: "buyers_of_services", cta: "browse_services" }, facts: REVIEW_FACTS, rules: [] });
+      console.log(`    ${x.l.id} reviewer ${a.tier} (${a.reasons.join("; ")}): ${short(x.l.text, 140)}`);
+    }
   }
 
   let cfg;

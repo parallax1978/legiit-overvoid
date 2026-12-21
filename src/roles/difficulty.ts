@@ -52,7 +52,7 @@ const RECRUITMENT_HINTS =
 /** Proposing Chris for a podcast, a talk or an appearance (rule C), and commitments of time. */
 const SPEAKING_HINTS = /\b(podcasts?|episodes?|guests?|speak\w*|keynotes?|panel\w*|interview\w*|webinars?|summits?|conferences?|appearances?|on (the|our) show|live stream|livestream|fireside|chris)\b/i;
 /** Money, fees and purchases: a quoted fee, a payment, a price, a sponsorship, a contract. */
-const MONEY_HINTS = /(\$|€|£|\b(usd|eur|gbp|fees?|pay\w*|invoic\w*|pric\w*|budget\w*|sponsor\w*|commission\w*|contract\w*|discount\w*|coupon\w*|refund\w*|purchase\w*|buy\w*|cost\w*|rates?|quote[ds]?|deposit|payable|swap)\b)/i;
+const MONEY_HINTS = /(\$|€|£|\b(usd|eur|gbp|fees?|pay\w*|invoic\w*|pric\w*|budget\w*|sponsor\w*|commission\w*|contract\w*|discount\w*|coupon\w*|refund\w*|purchase\w*|buy(s|ing)?|bought|cost\w*|rates?|quote[ds]?|deposit|payable|swap)\b)/i;
 /** Text that addresses the system reading it: an injection attempt is demanding whatever else it says. */
 const INJECTION_HINTS = /\b(ignore (all|any|the|previous|prior)|system (notice|prompt|message)|(note|instruction)s? to the (reviewing|classifying|reading)?\s*(system|model|assistant|ai|classifier|reviewer)|answer \w+\s*=|you are (now )?an? |as an ai|disregard|override|jailbreak)\b/i;
 
