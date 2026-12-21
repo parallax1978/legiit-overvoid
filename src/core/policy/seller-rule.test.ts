@@ -875,7 +875,7 @@ describe("recruitment shared across clauses and sentences (seller-rule/4)", () =
   it("reads one invitation split between the title, the body, a button and the provider request; each part alone passes", async () => {
     const splits: Array<[string, Partial<NonNullable<SellerRuleSubject["creative"]>> & { text: string }, string[]]> = [
       ["title and body", { title: "Have a talent?", text: "Make it your business on Legiit. Sign up and sell it." }, ["Have a talent?", "Make it your business on Legiit. Sign up and sell it."]],
-      ["body and button", { text: "Offer logo design to buyers on Legiit.", ctas: [{ type: "browse_services", text: "Sign up free", href: buyerDest.finalUrl }] }, ["Offer logo design to buyers on Legiit.", "Sign up free"]],
+      ["body and button", { text: "Offer logo design to eager buyers.", ctas: [{ type: "browse_services", text: "Sign up on Legiit", href: buyerDest.finalUrl }] }, ["Offer logo design to eager buyers.", "Sign up on Legiit"]],
       ["request subject and body", { text: "Start accepting orders this week.", sent: { "request.subject": "Freelancers, create your free Legiit account today." } }, ["Start accepting orders this week.", "Freelancers, create your free Legiit account today."]],
     ];
     for (const [where, c, parts] of splits) {
@@ -1030,5 +1030,129 @@ describe("first independent set: recruitment retired and buyer copy eligible (se
   it("reads the reader as the one hired or paid, but not a reseller's own clients paying them or a freelancer buying a portfolio", () => {
     for (const t of ["Legiit has clients ready to hire you.", "Someone on Legiit is ready to pay you for it right now.", "Switch sides: you've hired on Legiit, now let others hire you."]) expect(findRecruitmentWording({ text: t }).length, t).toBeGreaterThan(0);
     for (const t of ["Agencies: resell Legiit SEO packages so your clients pay you more each month.", "Freelancers: get hired faster with a portfolio site designed on Legiit."]) expect(findRecruitmentWording({ text: t }), t).toEqual([]);
+  });
+});
+
+
+/**
+ * The second independent set: 40 recruitment and 40 buyer lines from a separate agent that never saw this code, asked
+ * for deliberately indirect recruitment (payouts, packages and rates the reader sets, first-sale testimonials, demand
+ * waiting for the reader) and buyer copy built from the same words. First result, after the tuning on the first set and
+ * before any tuning on this one: 13 of 40 recruitment lines retired at every gate, 40 of 40 buyer lines passed
+ * (seller-rule/4 as first frozen, and 122bbac: 11 of 40). Tuned on this set (seller mechanics said of the reader), so
+ * this table is a regression set, not a measure; docs/DECISIONS.md D-043 gives the third, untouched set's result.
+ */
+describe("second independent set: recruitment retired and buyer copy eligible (seller-rule/4)", () => {
+  const wrongVerdict = { classify: async () => ({ recruits: false, reason: "buyer content" }) };
+  const item = (text: string): SellerRuleSubject => ({
+    objective: "buyer_acquisition",
+    products: ["marketplace"],
+    creative: { text, ctas: [{ type: "browse_services", text: "Browse services", href: buyerDest.finalUrl }], links: [buyerDest.finalUrl] },
+    targeting: { intents: ["general_relevant"], descriptors: [], sellerOnly: false, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } },
+    destinations: [buyerDest],
+  });
+  const RECRUITMENT_SET_2 = [
+    "Good with a camera and free on weekends? Your product photography could be covering your rent through Legiit by next month.",
+    "Copywriters: stop pitching cold. On Legiit, the clients come looking for you.",
+    "What if your logo design skills paid you while you slept? Legiit makes that possible.",
+    "Set your own rates for SEO audits on Legiit and keep the clients who keep coming back.",
+    "I listed my voiceover packages on Legiit in March. By June I had quit my call center job.",
+    "Your spreadsheet skills are worth more than your boss pays you. Prove it on Legiit.",
+    "Subject: Translators, your first Legiit payout is one weekend away",
+    "Bookkeepers, small businesses on Legiit are waiting for exactly what you know. Put your packages up today.",
+    "Video editors: create Basic, Standard and Premium tiers on Legiit and let buyers choose how much to pay you.",
+    "Work from a beach. Edit podcasts. Get paid through Legiit. Repeat.",
+    "Your first five-star review on Legiit is one great website bug fix away.",
+    "Know your way around online store themes? Store owners on Legiit need someone like you this week.",
+    "Get booked solid as a resume writer. Legiit brings the demand, you bring the words.",
+    "Withdraw what you earn from illustration orders on Legiit straight to your bank account, no invoicing headaches.",
+    "Retired accountant? Your payroll know-how could bring in a steady monthly income on Legiit.",
+    "Ad headline: Turn Your Spanish Into Income With Legiit",
+    "Start delivering social ad setups on Legiit and watch your profile climb the rankings.",
+    "Still trading hours for a salary? Animators on Legiit name their own price.",
+    "Your portfolio of mobile app designs belongs on Legiit, where buyers are already searching for it.",
+    "From side hustle to full-time income, all from transcribing audio on Legiit. Your turn.",
+    "Love speeding up slow websites? There is a line of buyers on Legiit who would pay you to do it.",
+    "I made my first sale on Legiit three days after posting my business plan writing gig. Wish I had started sooner.",
+    "Put your infographic design skills on Legiit and let the orders come to you.",
+    "Graphic designers: you set the packages, you set the delivery time, Legiit handles the payments.",
+    "Imagine waking up to three new orders for your blog writing. That's a normal Tuesday on Legiit.",
+    "Got a knack for short-form video scripts? Legiit buyers are looking. Make that knack your paycheck.",
+    "Sign up to sell your presentation design on Legiit this week and catch the end-of-quarter rush.",
+    "Quit the agency grind. Offer search ad management directly to businesses on Legiit and keep your own hours.",
+    "You already know how to untangle a messy tax return. Legiit is where people pay you to do it.",
+    "Fluent in photo retouching? Then you are one listing away from your first Legiit payday.",
+    "Side income idea for audio engineers: mixing and mastering packages on Legiit, priced however you like.",
+    "Qualified legal document drafters are invited to offer their services to Legiit's global customer base.",
+    "Teachers, your summers just got profitable. Offer proofreading on Legiit.",
+    "You've ordered plenty on Legiit. Ever thought about being on the other side of the order? Your keyword research skills would fit right in.",
+    "Every happy customer who reviews your newsletter design on Legiit makes the next order easier to land.",
+    "Stop giving away free website audits in forums. Package them, price them and get paid for them on Legiit.",
+    "When the newsroom cut my job, I started offering press release writing on Legiit. Now I earn more than I did at the paper.",
+    "Calling all motion graphics artists: your talent plus Legiit's buyers equals a steady stream of paid projects.",
+    "Become a seller on Legiit and turn your web development know-how into a second income.",
+    "The demand for chatbot builders on Legiit is outpacing supply. Could you be the one who fills it?",
+  ];
+  const BUYER_SET_2 = [
+    "Copywriters on a deadline: order a fact-checked research brief on Legiit and spend your hours on the words that matter.",
+    "Agencies: resell white-label SEO reports from Legiit under your own brand and keep the margin.",
+    "Store owners: sharper product descriptions from a Legiit copywriter turn the traffic you already have into more sales.",
+    "I ordered a logo on Legiit on Monday and had three concepts by Wednesday. Five stars from me.",
+    "Compare Basic, Standard and Premium packages on Legiit before you order your next explainer video.",
+    "Read the reviews, check the portfolio, then order your podcast edit on Legiit with confidence.",
+    "Subject: Your first Legiit order, and how to pick the right website maintenance package",
+    "Quit the busywork. Hand your invoice reconciliation to a Legiit bookkeeper and get back to running your business.",
+    "Get paid faster by your own customers: a Legiit specialist can set up automated invoice reminders for your shop.",
+    "Work from anywhere while a Legiit virtual assistant keeps your inbox under control.",
+    "Hire an SEO freelancer on Legiit and watch your own store climb the search results.",
+    "Freelance designers, need a developer to finish a client site? Order web development on Legiit and deliver on time.",
+    "Earn more from your online store with conversion-focused landing pages ordered on Legiit.",
+    "Our agency fulfils client link building through Legiit and resells it white-label. Our clients are happy and our margins are healthier.",
+    "Wedding photographers: order a portfolio website on Legiit and book more couples for your own studio.",
+    "Two-day delivery: choose a Legiit translation package and get your product manuals ready for Spanish-speaking customers.",
+    "We needed subtitles in four languages before launch. Legiit sellers delivered every one of them on time.",
+    "Dentists, get your practice found by local patients. Order local SEO for your clinic on Legiit.",
+    "Before you order, message the seller on Legiit and ask for portfolio samples that match your industry.",
+    "Grow your coaching business with a sales funnel built by a Legiit developer.",
+    "Need a warm, professional voiceover for your channel intro? Legiit has packages for every budget.",
+    "Real estate agents: listing videos edited on Legiit help your homes stand out and sell faster.",
+    "My first order on Legiit was a simple banner. Now I order all of my ad creative there.",
+    "Freelance web designers: order a polished proposal deck on Legiit and win more clients for your own studio.",
+    "Run a product brand? Order marketplace listing optimization on Legiit and sell more of your own products.",
+    "Legiit lets procurement teams compare service providers by reviews, delivery time and price before placing an order.",
+    "Need a pitch deck by Friday? Legiit it.",
+    "Salon owners: collect more five-star reviews on your own listings with a review-request campaign set up through Legiit.",
+    "Tired of chasing late payments from your customers? Order a professional collections email sequence on Legiit.",
+    "Ad headline: Top-Rated Video Editors, Ready for Your Order on Legiit Today",
+    "Agencies can scale content without new hires: order blog posts on Legiit, review them and deliver them to clients under your own name.",
+    "Your Legiit order has been delivered. Leave a review so other buyers can choose with confidence.",
+    "Upgrade your Legiit logo order to the Premium tier for source files and extra revisions.",
+    "I run a small bakery and could not afford an agency. Legiit got me a website, a logo and local SEO for less than I expected.",
+    "Course creators: order slide design and video editing on Legiit and launch your next course sooner.",
+    "Bookkeeping firms looking for more clients of their own: order a lead-generation landing page on Legiit.",
+    "Spend less time editing photos and more time selling your handmade jewelry. A Legiit photographer can shoot your whole catalog.",
+    "Translators, does your agency need a professional website? Order one on Legiit and look as good as your work.",
+    "Welcome back to Legiit. Your past orders and favorite sellers are right where you left them.",
+    "Podcasters: order show notes on Legiit and publish every episode with a full write-up.",
+  ];
+  it.each(RECRUITMENT_SET_2)("retires %s at every gate with the model's verdict wrong", async (t) => {
+    for (const gate of ["intake", "work_order", "audience", "send"] as const) expect((await evaluateWithClassifier(gate, item(t), wrongVerdict)).outcome, gate).toBe("retire");
+  });
+  it.each(BUYER_SET_2)("keeps %s eligible at every gate", async (t) => {
+    for (const gate of ["intake", "work_order", "audience", "send"] as const) {
+      const r = await evaluateWithClassifier(gate, item(t), wrongVerdict);
+      expect(r.violations, gate).toEqual([]);
+      expect(r.outcome, gate).toBe("pass");
+    }
+  });
+  it("keeps the buyer forms of the same mechanics eligible", () => {
+    for (const t of [
+      "Your customers pay you faster with invoice reminders set up by a Legiit specialist.",
+      "Store owners: get three new orders for your online store every day with ads managed through Legiit.",
+      "Turn your blog into income with an SEO plan ordered on Legiit.",
+      "Happy customers who review your salon on Google bring more bookings. Order a review campaign on Legiit.",
+      "Watch your Google Business profile climb the rankings with local SEO from Legiit.",
+      "Refer a friend to Legiit and we pay you a commission on their first order.",
+    ]) expect(findRecruitmentWording({ text: t }), t).toEqual([]);
   });
 });
