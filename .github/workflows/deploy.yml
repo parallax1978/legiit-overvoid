@@ -36,6 +36,7 @@ jobs:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       OV_OWNER_EMAIL: ${{ secrets.OV_OWNER_EMAIL }}
       OV_MODEL_CANDIDATES: ${{ secrets.OV_MODEL_CANDIDATES }}
+      OV_MODEL_ALIASES: ${{ secrets.OV_MODEL_ALIASES }}
       # Runtime settings the command installs on the host
       OV_DATABASE_URL: ${{ secrets.OV_DATABASE_URL }}
       OV_PUBLIC_URL: ${{ secrets.OV_PUBLIC_URL }}

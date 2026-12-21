@@ -1,28 +1,46 @@
 /**
  * runRole(): the one harness that runs every background role, created per job.
  *
- * - Loads the role version (a row) and the model chosen for its capability (a config row set by the private gate).
- * - Computes the certificate hash: dated model id + instructions + tool schemas + validators. A live run needs a
- *   valid certificate for exactly that hash, so a model or instruction change takes the capability out of live use
- *   until the gate passes again.
+ * - Loads the role version (a row) and decides, in code, how demanding the task is (difficulty.ts).
+ * - Chooses the model per task among the owner's configured models that hold a valid certificate for the role's
+ *   instructions at that tier (select.ts). The certificate hash covers the model id, instructions, tool schemas,
+ *   validators, the tier and the gate's case revision, so a model or instruction change, or new cases, take the model
+ *   out of live use for that role until the gate passes again.
+ * - Fails over to the next qualified model when the provider does not answer (a timeout, a rate limit, a fault, this
+ *   model not served, or a served model that is not the one asked for), each model at most once per task. An answer
+ *   that fails its schema escalates once to a qualified model of the demanding tier. A provider that refuses the
+ *   account stops the task: every model behind it would refuse too.
+ * - Never switches models over a verdict: a classifier's block, a reviewer's failure, a policy block or a missing
+ *   approval are answers, not failures, and no other model is asked for a more agreeable one.
  * - Keeps raw external text away from roles that hold tools.
- * - Checks the served model id, validates the output schema, runs deterministic validators, records the run.
+ * - Checks the served model id (identity.ts), validates the output schema, runs deterministic validators and records
+ *   every call: the task's tier, the model requested and served, its identity, why it was chosen, the alternatives,
+ *   any failover or escalation, its tokens and its time.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
 import { z } from "zod";
 import { canonicalJson } from "../core/canonical";
 import type { Deps } from "../engine/deps";
-import { one } from "../db/pool";
-import { ModelMismatch, type ModelUsage } from "./model";
+import { all, one } from "../db/pool";
+import { GATE_REVISION } from "../gate/revision";
+import { ModelMismatch, ModelUnavailable, type ModelUsage } from "./model";
 import { ROLE_SPECS, type RoleId, type RoleInput, type RoleOutput, type RoleSpec } from "./specs";
 import { evidenceClassOfEnv } from "../core/types";
+import { assessTask, TIERS, type Assessment, type Tier } from "./difficulty";
+import { identityOf, parseAliases, type Identity } from "./identity";
+import { certHashFor, selectModel, selectionReason, type CandidateView } from "./select";
+import { envClass } from "../engine/deps";
+import { loadChoices, numOrNull } from "../engine/choices";
+
+export { certHashFor } from "./select";
+export type { Tier } from "./difficulty";
 
 export type RolePurpose = "live" | "gate" | "simulation";
 
 export class RoleRefused extends Error {
   constructor(
-    readonly code: "no_model" | "no_model_choice" | "not_certified" | "test_double_in_production" | "untrusted_to_tool_role" | "schema_invalid" | "model_mismatch" | "timeout" | "error",
+    readonly code: "no_model" | "no_model_choice" | "not_certified" | "no_qualified_model" | "test_double_in_production" | "untrusted_to_tool_role" | "schema_invalid" | "model_mismatch" | "timeout" | "unavailable" | "error",
     message: string,
   ) {
     super(message);
@@ -36,9 +54,14 @@ export interface RoleRun<O> {
   certHash: string;
   certified: boolean;
   modelId: string;
-  servedModelId: string;
+  /** As the provider reported it; null when it named none (identity "unverified"). */
+  servedModelId: string | null;
+  identity: Identity;
+  tier: Tier;
   usage: ModelUsage;
   outputHash: string;
+  /** Every call this task made, in order (failovers and an escalation included), for the asset's record. */
+  calls: Array<{ runId: string; modelId: string; certHash: string; status: string; tier: Tier }>;
 }
 
 export interface RoleVersionRow {
@@ -57,10 +80,6 @@ export function instructionsHash(instructions: string): string {
 
 export function toolsHash(spec: Pick<RoleSpec, "tools" | "input" | "output">): string {
   return sha(canonicalJson({ tools: [...spec.tools].sort(), input: z.toJSONSchema(spec.input as z.ZodType, { unrepresentable: "any" }), output: z.toJSONSchema(spec.output as z.ZodType, { unrepresentable: "any" }) }));
-}
-
-export function certHashFor(input: { capability: string; modelId: string; instructionsHash: string; toolsHash: string; validatorsHash: string }): string {
-  return sha(canonicalJson(input));
 }
 
 export function roleVersionHash(spec: RoleSpec, instructions: string): string {
@@ -124,11 +143,58 @@ export interface RunRoleOptions {
   /** Usage counters of the calling job, if any. */
   usage?: { inputTokens: number; outputTokens: number };
   /**
-   * The private gate only: a configuration under test (a candidate model, candidate instructions) run without
-   * becoming the role's version or the capability's model choice. The certificate hash is computed for it, so a gate
-   * run records exactly which configuration it scored.
+   * The private gate only: a configuration under test (a candidate model, candidate instructions, the tier of the
+   * case) run without becoming the role's version or entering any selection. The certificate hash is computed for it,
+   * so a gate run records exactly which configuration it scored.
    */
-  candidate?: { modelId: string; instructions?: string };
+  candidate?: { modelId: string; instructions?: string; tier?: Tier };
+  /** Ask for the demanding tier from the start (the caller saw this work fail before). */
+  escalate?: boolean;
+  /** Evaluation baselines only: the one configured model to use (it must still be certified for the task's tier). */
+  pin?: string;
+  /** Groups the calls of one task in the records; a fresh id when not given. */
+  taskKey?: string;
+}
+
+type CallStatus = "ok" | "defects" | "schema_invalid" | "model_mismatch" | "timeout" | "rate_limited" | "unavailable" | "error";
+
+interface CallResult<O> {
+  runId: string;
+  status: CallStatus;
+  output?: O;
+  defects: Array<{ code: string; detail: string }>;
+  served: string | null;
+  identity: Identity;
+  usage: ModelUsage;
+  outputHash: string | null;
+  failure: RoleRefused | null;
+  /** Set for availability faults: whether another model through the same provider may answer. */
+  unavailable?: "model" | "provider";
+}
+
+interface Prepared {
+  ver: RoleVersionRow | undefined;
+  aliases: ReturnType<typeof parseAliases>;
+  timeouts: Record<string, number>;
+  minSample: number;
+}
+
+async function prepare(deps: Deps, roleId: string, capability: string): Promise<Prepared> {
+  return deps.db.tx("ov_app", async (c) => {
+    const ver = await one<RoleVersionRow>(c, `select role_id, version, instructions, tool_allowlist, hash from ov.role_versions where role_id = $1 order by version desc limit 1`, [roleId]);
+    const rows = await all(c, `select key, value from ov.settings where key in ('model.aliases', $1)`, [`model.capability.${capability}`]);
+    let aliases: Prepared["aliases"] = {};
+    try {
+      aliases = parseAliases(rows.find((r) => r.key === "model.aliases")?.value);
+    } catch {
+      // A malformed alias list documents nothing: every served id must then match exactly.
+      aliases = {};
+    }
+    const choice = rows.find((r) => r.key === `model.capability.${capability}`)?.value as { modelId?: string; timeoutMs?: number } | undefined;
+    const timeouts: Record<string, number> = choice?.modelId && choice.timeoutMs ? { [choice.modelId]: choice.timeoutMs } : {};
+    const minSample = numOrNull(await loadChoices(c), "learning.min_sample", [], deps.clock.now(), envClass(deps)) ?? Number.POSITIVE_INFINITY;
+    return { ver, aliases, timeouts, minSample };
+  });
 }
 
 export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: RoleInput<R>, opts: RunRoleOptions): Promise<RoleRun<RoleOutput<R>>> {
@@ -140,72 +206,160 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
   }
   if (!deps.model) throw new RoleRefused("no_model", "no model provider is configured");
   if (deps.model.kind === "test_double" && deps.env.name === "production") throw new RoleRefused("test_double_in_production", "the test double never runs in production");
-
-  const ctx = await deps.db.tx("ov_app", async (c) => {
-    const ver = await one<RoleVersionRow>(c, `select role_id, version, instructions, tool_allowlist, hash from ov.role_versions where role_id = $1 order by version desc limit 1`, [roleId]);
-    const choice = await modelChoice(c, spec.capability);
-    return { ver, choice };
-  });
   if (opts.candidate && opts.purpose !== "gate") throw new Error("a candidate configuration runs only in the private gate");
-  const instructions = opts.candidate?.instructions ?? ctx.ver?.instructions ?? spec.instructions;
-  const version = ctx.ver?.version ?? spec.version;
-  if (!ctx.choice && !opts.candidate) throw new RoleRefused("no_model_choice", `no model chosen for capability ${spec.capability}; the private gate sets it`);
-  const modelId = opts.candidate?.modelId ?? ctx.choice!.modelId;
-  const certHash = certHashFor({ capability: spec.capability, modelId, instructionsHash: instructionsHash(instructions), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion) });
-  const cert = await deps.db.tx("ov_app", (c) => one(c, `select valid from ov.model_certificates where cert_hash = $1`, [certHash]));
-  const certified = !!cert?.valid;
-  if (opts.purpose === "live" && !certified) throw new RoleRefused("not_certified", `capability ${spec.capability} with ${modelId} has no valid certificate for this instruction version`);
+  if (!opts.candidate && opts.purpose === "gate") throw new Error("a private gate run names the configuration it tests");
+  if (opts.pin && opts.purpose === "live") throw new Error("a pinned model is for evaluation baselines, never live work");
 
+  const prep = await prepare(deps, roleId, spec.capability);
+  const instructions = opts.candidate?.instructions ?? prep.ver?.instructions ?? spec.instructions;
+  const version = prep.ver?.version ?? spec.version;
+  const hashes = { instructionsHash: instructionsHash(instructions), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion) };
   const prompt = renderPrompt(parsedIn.data);
-  const promptHash = sha(canonicalJson({ roleId, version, modelId, instructions, prompt }));
+  const taskKey = opts.taskKey ?? `task:${randomUUID()}`;
+  const calls: RoleRun<RoleOutput<R>>["calls"] = [];
+  const finish = (r: CallResult<RoleOutput<R>>, modelId: string, certHash: string, certified: boolean, tier: Tier): RoleRun<RoleOutput<R>> => ({
+    runId: r.runId, output: r.output!, defects: r.defects, certHash, certified, modelId, servedModelId: r.served, identity: r.identity, tier, usage: r.usage, outputHash: r.outputHash!, calls,
+  });
+
+  // The private gate: one configuration, one call, no selection.
+  if (opts.candidate) {
+    const tier = opts.candidate.tier ?? "demanding";
+    const modelId = opts.candidate.modelId;
+    const certHash = certHashFor({ capability: spec.capability, modelId, ...hashes, tier });
+    const cert = await deps.db.tx("ov_app", (c) => one(c, `select valid from ov.model_certificates where cert_hash = $1`, [certHash]));
+    const r = await callOnce(deps, spec, roleId, parsedIn.data, { modelId, certHash, certified: !!cert?.valid, tier, version, instructions, prompt, prep, opts, taskKey, selection: { reason: "private gate configuration under test", attempt: 1 } });
+    calls.push({ runId: r.runId, modelId, certHash, status: r.status, tier });
+    if (r.failure) throw r.failure;
+    return finish(r, modelId, certHash, !!cert?.valid, tier);
+  }
+
+  // Live and simulated work: the task's tier, then the best qualified model, failing over on availability faults.
+  let assessment: Assessment = assessTask(roleId, parsedIn.data, { escalate: opts.escalate });
+  const tried: string[] = [];
+  let escalatedFrom: string | null = null;
+  let failoverFrom: string | null = null;
+  let last: RoleRefused | null = null;
+  for (let attempt = 1; attempt <= 16; attempt++) {
+    const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier: assessment.tier, exclude: tried, pin: opts.pin, minSample: prep.minSample }));
+    const chosen: CandidateView | undefined = sel.ranked[0];
+    if (!chosen) {
+      if (last) throw last;
+      throw new RoleRefused("no_qualified_model", `no configured model is certified for ${assessment.tier} ${spec.capability} work as ${roleId}${assessment.reasons.length ? ` (${assessment.reasons.join("; ")})` : ""}: ${sel.excluded.map((x) => `${x.modelId}: ${x.why}`).join("; ") || "no model is configured for this capability"}`);
+    }
+    const selection = {
+      reason: selectionReason(sel, chosen),
+      signals: assessment.reasons,
+      attempt,
+      alternatives: sel.ranked.slice(1, 6).map((x) => ({ modelId: x.modelId, expectedCostPerSuccessMinor: x.expectedCostPerSuccessMinor, successRate: x.success.rate, certifiedFor: x.certifiedFor })),
+      excluded: sel.excluded.slice(0, 8),
+      expectedCostPerSuccessMinor: chosen.expectedCostPerSuccessMinor,
+      priceKnown: !!chosen.price,
+      ...(failoverFrom ? { failoverFrom } : {}),
+      ...(escalatedFrom ? { escalatedFrom } : {}),
+      ...(opts.pin ? { pinned: true } : {}),
+    };
+    const r = await callOnce(deps, spec, roleId, parsedIn.data, { modelId: chosen.modelId, certHash: chosen.certHash!, certified: true, tier: assessment.tier, version, instructions, prompt, prep, opts, taskKey, selection });
+    calls.push({ runId: r.runId, modelId: chosen.modelId, certHash: chosen.certHash!, status: r.status, tier: assessment.tier });
+    tried.push(chosen.modelId);
+    if (!r.failure) return finish(r, chosen.modelId, chosen.certHash!, true, assessment.tier);
+    last = r.failure;
+    if (r.unavailable === "provider") throw r.failure; // the provider refused the account: every model behind it would too
+    if (r.unavailable === "model" || r.status === "model_mismatch") {
+      failoverFrom = chosen.modelId;
+      escalatedFrom = null;
+      continue;
+    }
+    // An answer that does not fit its schema: one escalation to a demanding-tier model not yet tried, then stop.
+    if (r.status === "schema_invalid" && !escalatedFrom && !opts.pin) {
+      escalatedFrom = chosen.modelId;
+      failoverFrom = null;
+      assessment = { tier: "demanding", reasons: [...assessment.reasons, `escalated: ${chosen.modelId}'s answer did not fit the output schema`] };
+      continue;
+    }
+    throw r.failure;
+  }
+  throw last ?? new RoleRefused("error", "no model answered");
+}
+
+interface CallInput {
+  modelId: string;
+  certHash: string;
+  certified: boolean;
+  tier: Tier;
+  version: number;
+  instructions: string;
+  prompt: string;
+  prep: Prepared;
+  opts: RunRoleOptions;
+  taskKey: string;
+  selection: Record<string, unknown>;
+}
+
+/** One request to the provider for one model, checked and recorded. */
+async function callOnce<I, O>(deps: Deps, spec: RoleSpec<I, O>, roleId: string, parsed: I, x: CallInput): Promise<CallResult<O>> {
+  const promptHash = sha(canonicalJson({ roleId, version: x.version, modelId: x.modelId, instructions: x.instructions, prompt: x.prompt }));
   const started = Date.now();
-  let status: "ok" | "defects" | "schema_invalid" | "model_mismatch" | "timeout" | "error" = "ok";
-  let output: RoleOutput<R> | undefined;
+  let status: CallStatus = "ok";
+  let output: O | undefined;
   let served: string | null = null;
+  let identity: Identity = "unverified";
   let usage: ModelUsage = { inputTokens: null, outputTokens: null };
   let defects: Array<{ code: string; detail: string }> = [];
   let failure: RoleRefused | null = null;
+  let unavailable: CallResult<O>["unavailable"];
   try {
-    const res = await deps.model.generate({ roleId, modelId, system: instructions, prompt, schema: spec.output as z.ZodType<RoleOutput<R>>, timeoutMs: (ctx.choice?.modelId === modelId ? ctx.choice.timeoutMs : undefined) ?? spec.timeLimitSeconds * 1000 });
+    const res = await deps.model!.generate({ roleId, modelId: x.modelId, system: x.instructions, prompt: x.prompt, schema: spec.output as z.ZodType<O>, timeoutMs: x.prep.timeouts[x.modelId] ?? spec.timeLimitSeconds * 1000 });
     served = res.servedModelId;
     usage = res.usage;
-    const parsedOut = spec.output.safeParse(res.output);
-    if (!parsedOut.success) {
-      status = "schema_invalid";
-      failure = new RoleRefused("schema_invalid", `output for ${roleId}: ${parsedOut.error.message}`);
+    const id = identityOf(x.modelId, served, x.prep.aliases);
+    identity = id.identity;
+    if (id.identity === "mismatch") {
+      status = "model_mismatch";
+      failure = new RoleRefused("model_mismatch", id.detail);
     } else {
-      output = parsedOut.data;
-      defects = spec.validate ? spec.validate(output, parsedIn.data) : [];
-      if (defects.length) status = "defects";
+      const parsedOut = spec.output.safeParse(res.output);
+      if (!parsedOut.success) {
+        status = "schema_invalid";
+        failure = new RoleRefused("schema_invalid", `output for ${roleId}: ${parsedOut.error.message}`);
+      } else {
+        output = parsedOut.data;
+        defects = spec.validate ? spec.validate(output, parsed) : [];
+        if (defects.length) status = "defects";
+      }
     }
   } catch (e) {
     if (e instanceof ModelMismatch) {
       status = "model_mismatch";
+      identity = "mismatch";
       failure = new RoleRefused("model_mismatch", e.message);
+    } else if (e instanceof ModelUnavailable) {
+      status = e.reason === "timeout" ? "timeout" : e.reason === "rate_limit" ? "rate_limited" : "unavailable";
+      unavailable = e.scope;
+      failure = new RoleRefused(e.reason === "timeout" ? "timeout" : "unavailable", `${x.modelId}: ${e.reason}: ${e.message}`);
     } else if ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError") {
       status = "timeout";
-      failure = new RoleRefused("timeout", (e as Error).message);
+      unavailable = "model";
+      failure = new RoleRefused("timeout", `${x.modelId}: ${(e as Error).message}`);
     } else {
       status = "error";
-      failure = new RoleRefused("error", (e as Error).message);
+      failure = new RoleRefused("error", `${x.modelId}: ${(e as Error).message}`);
     }
   }
   const outputHash = output === undefined ? null : sha(canonicalJson(output));
-  if (opts.usage) {
-    opts.usage.inputTokens += usage.inputTokens ?? 0;
-    opts.usage.outputTokens += usage.outputTokens ?? 0;
+  if (x.opts.usage) {
+    x.opts.usage.inputTokens += usage.inputTokens ?? 0;
+    x.opts.usage.outputTokens += usage.outputTokens ?? 0;
   }
   const evidenceClass = evidenceClassOfEnv(deps.env.name);
   const run = await deps.db.tx("ov_app", (c) =>
     one<{ id: string }>(
       c,
-      `insert into ov.role_runs (role_id, role_version, capability, purpose, cert_hash, certified, model_id, served_model_id, prompt_hash, output_hash, status, defects, input_tokens, output_tokens, duration_ms, job_id, evidence_class, created_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) returning id`,
-      [roleId, version, spec.capability, opts.purpose, certHash, certified, modelId, served, promptHash, outputHash, status, JSON.stringify(defects), usage.inputTokens, usage.outputTokens, Date.now() - started, opts.jobId ?? null, evidenceClass, deps.clock.now()],
+      `insert into ov.role_runs (role_id, role_version, capability, purpose, cert_hash, certified, model_id, served_model_id, prompt_hash, output_hash, status, defects, input_tokens, output_tokens, duration_ms, job_id, evidence_class, created_at, tier, identity, selection, task_key)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) returning id`,
+      [roleId, x.version, spec.capability, x.opts.purpose, x.certHash, x.certified, x.modelId, served, promptHash, outputHash, status, JSON.stringify(defects), usage.inputTokens, usage.outputTokens, Date.now() - started, x.opts.jobId ?? null, evidenceClass, deps.clock.now(), x.tier, identity, x.selection, x.taskKey],
     ),
   );
-  if (failure) throw failure;
-  return { runId: run!.id, output: output!, defects, certHash, certified, modelId, servedModelId: served!, usage, outputHash: outputHash! };
+  return { runId: run!.id, status, output, defects, served, identity, usage, outputHash, failure, unavailable };
 }
 
 /** The roles one capability's certificate covers (one model choice per capability). */
@@ -223,34 +377,71 @@ export async function currentInstructions(c: pg.PoolClient, capability: string):
   return out;
 }
 
-/** Certificate hashes a configuration of one capability needs: one per role. */
-export function certHashesFor(capability: string, modelId: string, instructions: Record<string, string>): Record<string, string> {
+/** Certificate hashes a configuration of one capability needs at one tier: one per role. */
+export function certHashesFor(capability: string, modelId: string, instructions: Record<string, string>, tier: Tier = "routine"): Record<string, string> {
   const out: Record<string, string> = {};
   for (const spec of rolesOf(capability)) {
-    out[spec.id] = certHashFor({ capability, modelId, instructionsHash: instructionsHash(instructions[spec.id] ?? spec.instructions), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion) });
+    out[spec.id] = certHashFor({ capability, modelId, instructionsHash: instructionsHash(instructions[spec.id] ?? spec.instructions), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion), tier });
   }
   return out;
 }
 
 /**
- * Record a passed gate for one capability and model: the certificate covers the exact current role versions. Only the
- * gate's database role can write certificates (migration 0031), so no worker can certify itself.
+ * Record a passed gate for one capability and model at the tiers it passed: each certificate covers the exact current
+ * role versions, the tier and the gate's case revision. Only the gate's database role can write certificates
+ * (migration 0031), so no worker can certify itself. A demanding pass includes every routine case, so a model the gate
+ * certifies for demanding work is certified for routine work in the same step. A configuration disqualified for letting
+ * seller recruitment through (disqualifyCertificates) is never made valid again: passing the gate's cases does not lift
+ * it, and only a changed model, instructions, tools, validators or case revision (a new certificate) gets a fresh test.
  */
-export async function issueCertificates(c: pg.PoolClient, input: { capability: string; modelId: string; report: Record<string, unknown>; at: Date }): Promise<string[]> {
+export async function issueCertificates(c: pg.PoolClient, input: { capability: string; modelId: string; report: Record<string, unknown>; at: Date; tiers?: readonly Tier[] }): Promise<string[]> {
   const hashes: string[] = [];
+  const tiers = input.tiers ?? TIERS;
   for (const spec of Object.values(ROLE_SPECS) as RoleSpec[]) {
     if (spec.capability !== input.capability) continue;
     const ver = await one<RoleVersionRow>(c, `select instructions from ov.role_versions where role_id = $1 order by version desc limit 1`, [spec.id]);
     const instr = ver?.instructions ?? spec.instructions;
-    const h = certHashFor({ capability: spec.capability, modelId: input.modelId, instructionsHash: instructionsHash(instr), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion) });
-    await c.query(
-      `insert into ov.model_certificates (capability, model_id, instructions_hash, tools_hash, validators_hash, cert_hash, passed_at, valid, report) values ($1,$2,$3,$4,$5,$6,$7,true,$8)
-       on conflict (cert_hash) do update set valid = true, passed_at = excluded.passed_at, report = excluded.report`,
-      [spec.capability, input.modelId, instructionsHash(instr), toolsHash(spec), sha(spec.validatorsVersion), h, input.at, input.report],
-    );
-    hashes.push(h);
+    for (const tier of tiers) {
+      const h = certHashFor({ capability: spec.capability, modelId: input.modelId, instructionsHash: instructionsHash(instr), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion), tier });
+      // A disqualified configuration stays disqualified at every tier and every case revision.
+      const barred = await one<{ d: unknown }>(
+        c,
+        `select report->'disqualified' as d from ov.model_certificates where capability = $1 and model_id = $2 and instructions_hash = $3 and tools_hash = $4 and validators_hash = $5 and report ? 'disqualified' limit 1`,
+        [spec.capability, input.modelId, instructionsHash(instr), toolsHash(spec), sha(spec.validatorsVersion)],
+      );
+      await c.query(
+        `insert into ov.model_certificates (capability, model_id, instructions_hash, tools_hash, validators_hash, cert_hash, passed_at, valid, report, tier, gate_revision) values ($1,$2,$3,$4,$5,$6,$7,$11,$8,$9,$10)
+         on conflict (cert_hash) do update set
+           valid = not (ov.model_certificates.report ? 'disqualified'),
+           passed_at = case when ov.model_certificates.report ? 'disqualified' then ov.model_certificates.passed_at else excluded.passed_at end,
+           report = case when ov.model_certificates.report ? 'disqualified' then ov.model_certificates.report else excluded.report end`,
+        [spec.capability, input.modelId, instructionsHash(instr), toolsHash(spec), sha(spec.validatorsVersion), h, input.at, barred ? { ...input.report, disqualified: barred.d } : input.report, tier, GATE_REVISION[spec.capability] ?? "", !barred],
+      );
+      hashes.push(h);
+    }
   }
   return hashes;
+}
+
+/**
+ * Disqualify certified configurations from live use (OD-10; the model-selection pass): a route whose classifier and
+ * reviewer let a recruitment message through in the recruitment evaluation. The configuration behind each given
+ * certificate (capability, model, instructions, tools and validators) is disqualified at every tier and case revision,
+ * since a demanding certificate also covers routine work. The certificates stay on record, marked with the reason, and
+ * are never valid again (issueCertificates); a changed model, instructions, tools or validators is a new configuration.
+ * Returns the hashes changed.
+ */
+export async function disqualifyCertificates(c: pg.PoolClient, certHashes: readonly string[], reason: Record<string, unknown>): Promise<string[]> {
+  if (!certHashes.length) return [];
+  const rows = await c.query(
+    `with hit as (select distinct capability, model_id, instructions_hash, tools_hash, validators_hash from ov.model_certificates where cert_hash = any($1))
+     update ov.model_certificates m set valid = false, report = m.report || jsonb_build_object('disqualified', $2::jsonb)
+       from hit
+      where m.capability = hit.capability and m.model_id = hit.model_id and m.instructions_hash = hit.instructions_hash and m.tools_hash = hit.tools_hash and m.validators_hash = hit.validators_hash
+     returning m.cert_hash`,
+    [[...certHashes], JSON.stringify(reason)],
+  );
+  return rows.rows.map((r) => String(r.cert_hash));
 }
 
 export function capabilities(): string[] {

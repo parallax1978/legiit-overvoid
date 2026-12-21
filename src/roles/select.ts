@@ -1,0 +1,178 @@
+/**
+ * Which configured model takes one task (the user's model-selection pass, items 1 to 4).
+ *
+ * Chris chooses the providers and models Overvoid may use (OD-25): the model.candidates setting from the deploy
+ * configuration, and any model the gate recorded as a capability's choice. Overvoid chooses among them per task:
+ *
+ *   1. Eligible: configured for the role's capability, and holding a valid certificate for the role's current
+ *      instructions, tools and validators at the task's tier or above (a demanding certificate covers routine work;
+ *      a routine one never covers demanding work). A model outside the configuration is never used, certified or not.
+ *   2. Ranked by expected cost per successful result: the cost of one call (the role's measured tokens per run at the
+ *      model's recorded rate) divided by its measured rate of usable first answers for that tier. A model that needs
+ *      repairs or repeats pays for them in this figure, so a stronger model that answers right once can rank first.
+ *      The rate comes from live runs under the same certificate once they reach the learning rules' minimum sample, and
+ *      from the private gate's runs before that. A model whose price is not recorded has no cost figure: it is never
+ *      treated as free, and ranks after every priced model (in the owner's configured order).
+ *      A priced model that has not yet run this role is costed on the role's measured tokens per run on the other
+ *      models (the same prompt), labelled as such, so it is not ranked last merely for never having been asked.
+ *   3. Ties, and models without a figure, keep the owner's configured order.
+ *
+ * Nothing here is written: each task reads the same records and decides for itself, so two jobs running at once can
+ * use different models for the same capability, and nothing a task decides overwrites a shared setting.
+ */
+import { createHash } from "node:crypto";
+import type pg from "pg";
+import { canonicalJson } from "../core/canonical";
+import type { CostRates } from "../core/cost-rates";
+import { all, one } from "../db/pool";
+import { GATE_REVISION } from "../gate/revision";
+import { TIERS, tierCovers, type Tier } from "./difficulty";
+import type { RoleSpec } from "./specs";
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+export interface CandidateView {
+  modelId: string;
+  /** Position in the owner's configured list (0 first). */
+  configuredRank: number;
+  /** The highest tier this model holds a valid certificate for, for this role now; null when none. */
+  certifiedFor: Tier | null;
+  /** The certificate this task runs under: the lowest certified tier that covers it. */
+  certHash: string | null;
+  price: { inPerMTokMinor: number; outPerMTokMinor: number; source: string } | null;
+  /**
+   * Tokens per run of this role: measured on this model, or, before its first run of the role, the role's measured
+   * average across the configured models (the prompt is the same; labelled "role"). Null when the role has never run.
+   */
+  tokens: { input: number; output: number; runs: number; basis: "model" | "role" } | null;
+  /** Usable first answers for this tier: live once the minimum sample is reached, the private gate before that. */
+  success: { rate: number; runs: number; source: "live" | "gate" | "none" };
+  /** Expected minor units per usable answer; null when the price or the token measurement is unknown. */
+  expectedCostPerSuccessMinor: number | null;
+}
+
+export interface Selection {
+  tier: Tier;
+  ranked: CandidateView[];
+  /** Configured models that cannot take this task, and why (shown in the run record and the dashboard). */
+  excluded: Array<{ modelId: string; why: string }>;
+}
+
+export function certHashFor(input: { capability: string; modelId: string; instructionsHash: string; toolsHash: string; validatorsHash: string; tier: Tier }): string {
+  return sha(canonicalJson({ ...input, gateRevision: GATE_REVISION[input.capability] ?? "" }));
+}
+
+/**
+ * The models the owner's configuration lets a capability use, in the configured order: the model.candidates list
+ * (one list for every capability, or a map by capability with a default). When a list names models, it is the whole
+ * authorization: a model removed from it is not used, whatever choice was recorded for it before. An installation
+ * configured before the list existed, with only a recorded model choice for the capability, keeps using that model.
+ */
+export function configuredFrom(settings: ReadonlyMap<string, unknown>, capability: string): string[] {
+  const configured = settings.get("model.candidates") as string[] | Record<string, string[]> | undefined;
+  const raw = Array.isArray(configured) ? configured : (configured?.[capability] ?? configured?.default ?? []);
+  const listed = (Array.isArray(raw) ? raw : []).filter((m): m is string => typeof m === "string" && m.trim().length > 0);
+  const choice = settings.get(`model.capability.${capability}`) as { modelId?: string } | undefined;
+  return [...new Set(listed.length ? listed : choice?.modelId ? [choice.modelId] : [])];
+}
+
+export async function configuredModels(c: pg.PoolClient, capability: string): Promise<string[]> {
+  const rows = await all(c, `select key, value from ov.settings where key = 'model.candidates' or key = $1`, [`model.capability.${capability}`]);
+  return configuredFrom(new Map(rows.map((r) => [String(r.key), r.value])), capability);
+}
+
+export interface SelectInput {
+  spec: RoleSpec;
+  instructionsHash: string;
+  toolsHash: string;
+  validatorsHash: string;
+  tier: Tier;
+  /** Models already tried for this task (a failover never calls the same model twice). */
+  exclude?: readonly string[];
+  /** Evaluation baselines only: consider this one configured model and no other. */
+  pin?: string;
+  /** learning.min_sample: live runs needed before they replace the gate's measurement. */
+  minSample: number;
+}
+
+export async function selectModel(c: pg.PoolClient, s: SelectInput): Promise<Selection> {
+  const cap = s.spec.capability;
+  const configured = await configuredModels(c, cap);
+  const excluded: Selection["excluded"] = [];
+  if (s.pin && !configured.includes(s.pin)) excluded.push({ modelId: s.pin, why: "not in the configured models for this capability" });
+  const models = s.pin ? configured.filter((m) => m === s.pin) : configured;
+  const hashes = new Map<string, Record<Tier, string>>();
+  for (const m of models) hashes.set(m, Object.fromEntries(TIERS.map((t) => [t, certHashFor({ capability: cap, modelId: m, instructionsHash: s.instructionsHash, toolsHash: s.toolsHash, validatorsHash: s.validatorsHash, tier: t })])) as Record<Tier, string>);
+  const allHashes = [...hashes.values()].flatMap((h) => Object.values(h));
+  const valid = new Set(allHashes.length ? (await all(c, `select cert_hash from ov.model_certificates where valid and cert_hash = any($1)`, [allHashes])).map((r) => String(r.cert_hash)) : []);
+  const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
+  const eligible: Array<{ modelId: string; rank: number; held: Tier; certHash: string }> = [];
+  models.forEach((m, rank) => {
+    const h = hashes.get(m)!;
+    const held = valid.has(h.demanding) ? "demanding" : valid.has(h.routine) ? "routine" : null;
+    if (s.exclude?.includes(m)) return void excluded.push({ modelId: m, why: "already tried for this task" });
+    if (!held) return void excluded.push({ modelId: m, why: "no valid certificate for this role's current instructions" });
+    if (!tierCovers(held, s.tier)) return void excluded.push({ modelId: m, why: `certified for routine work only; this task is ${s.tier}` });
+    // The task runs under the lowest certificate that covers it, so its record names the evidence that qualified it.
+    const certHash = s.tier === "routine" && valid.has(h.routine) ? h.routine : h.demanding;
+    eligible.push({ modelId: m, rank, held, certHash });
+  });
+  if (!eligible.length) return { tier: s.tier, ranked: [], excluded };
+
+  const ids = eligible.map((e) => e.modelId);
+  // Tokens per run of this role, from its most recent runs on each model (gate or live).
+  const tokens = new Map(
+    (await all(
+      c,
+      `select model_id, avg(input_tokens)::float8 as inp, avg(output_tokens)::float8 as outp, count(*)::int as n from (
+         select model_id, input_tokens, output_tokens, row_number() over (partition by model_id order by created_at desc) as k
+           from ov.role_runs where role_id = $1 and model_id = any($2) and input_tokens is not null and output_tokens is not null) r
+        where k <= 200 group by model_id`,
+      [s.spec.id, ids],
+    )).map((r) => [String(r.model_id), { input: Number(r.inp), output: Number(r.outp), runs: Number(r.n), basis: "model" as const }]),
+  );
+  // Before a model's first run of this role its cost per call is estimated from the role's own runs on the other
+  // models, so a priced model is not ranked last merely for never having been asked (its success rate still counts).
+  const measured = [...tokens.values()];
+  const roleAverage = measured.length
+    ? { input: measured.reduce((a, t) => a + t.input * t.runs, 0) / measured.reduce((a, t) => a + t.runs, 0), output: measured.reduce((a, t) => a + t.output * t.runs, 0) / measured.reduce((a, t) => a + t.runs, 0), runs: measured.reduce((a, t) => a + t.runs, 0), basis: "role" as const }
+    : null;
+  // Usable answers under the exact certificate: live runs at this tier, and the gate's runs of this configuration.
+  // Availability faults (timeouts, rate limits, provider errors) are not the model's answers and are left out.
+  const outcomes = await all(
+    c,
+    `select cert_hash, purpose, count(*) filter (where status = 'ok')::int as ok, count(*)::int as n from ov.role_runs
+      where role_id = $1 and cert_hash = any($2) and status in ('ok', 'defects', 'schema_invalid', 'model_mismatch') and (purpose = 'gate' or tier = $3)
+      group by cert_hash, purpose`,
+    [s.spec.id, [...new Set(eligible.flatMap((e) => Object.values(hashes.get(e.modelId)!)))], s.tier],
+  );
+  const ranked: CandidateView[] = eligible.map((e) => {
+    const h = hashes.get(e.modelId)!;
+    const live = outcomes.find((o) => o.purpose === "live" && o.cert_hash === e.certHash);
+    // The gate's runs for the tiers that cover this task (a demanding task reads only the demanding configuration).
+    const gateRows = outcomes.filter((o) => o.purpose === "gate" && (o.cert_hash === h.demanding || (s.tier === "routine" && o.cert_hash === h.routine)));
+    const gate = gateRows.reduce((a, o) => ({ ok: a.ok + Number(o.ok), n: a.n + Number(o.n) }), { ok: 0, n: 0 });
+    const success: CandidateView["success"] =
+      live && Number(live.n) >= s.minSample ? { rate: (Number(live.ok) + 1) / (Number(live.n) + 2), runs: Number(live.n), source: "live" } : gate.n ? { rate: (gate.ok + 1) / (gate.n + 2), runs: gate.n, source: "gate" } : { rate: 0.5, runs: 0, source: "none" };
+    const r = rates.models?.[e.modelId];
+    const price = r ? { inPerMTokMinor: r.inPerMTokMinor, outPerMTokMinor: r.outPerMTokMinor, source: r.source } : null;
+    const tk = tokens.get(e.modelId) ?? roleAverage;
+    const perCall = price && tk ? (tk.input / 1e6) * price.inPerMTokMinor + (tk.output / 1e6) * price.outPerMTokMinor : null;
+    return { modelId: e.modelId, configuredRank: e.rank, certifiedFor: e.held, certHash: e.certHash, price, tokens: tk, success, expectedCostPerSuccessMinor: perCall === null ? null : perCall / success.rate };
+  });
+  ranked.sort((a, b) => {
+    const ka = a.expectedCostPerSuccessMinor;
+    const kb = b.expectedCostPerSuccessMinor;
+    if (ka !== null && kb !== null && ka !== kb) return ka - kb;
+    if ((ka === null) !== (kb === null)) return ka === null ? 1 : -1;
+    return a.configuredRank - b.configuredRank;
+  });
+  return { tier: s.tier, ranked, excluded };
+}
+
+/** One line for the run record and the dashboard: why this model, and what else was considered. */
+export function selectionReason(sel: Selection, chosen: CandidateView): string {
+  const cost = chosen.expectedCostPerSuccessMinor === null ? (chosen.price ? "cost per usable answer not yet measured" : "price not recorded: cost unknown") : `${(chosen.expectedCostPerSuccessMinor / 100).toFixed(4)} USD expected per usable answer${chosen.tokens?.basis === "role" ? " (tokens estimated from this role's runs on other models)" : ""}`;
+  const others = sel.ranked.filter((x) => x.modelId !== chosen.modelId).length;
+  return `${sel.tier} task; ${chosen.modelId} certified for ${chosen.certifiedFor}; ${cost} (success ${Math.round(chosen.success.rate * 100)}% from ${chosen.success.source}, n=${chosen.success.runs})${others ? `; ${others} other qualified model(s) ranked after it` : "; the only qualified model"}`;
+}

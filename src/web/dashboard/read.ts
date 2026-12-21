@@ -227,6 +227,98 @@ export async function costs(c: pg.PoolClient, now: Date) {
   };
 }
 
+/**
+ * What each configured model did in live work over the last 30 days (the model-selection pass, item 4): calls by tier
+ * and outcome, the model the provider reported serving and whether that identity was verified, tokens and cost (an
+ * estimate at the recorded rate, or unknown when no rate is recorded: never zero), cost per usable answer, where it
+ * answered for a model that was unavailable or answered wrongly, answered work escalated to it, why demanding
+ * work went to it, and tasks where switching did not help. Private gate runs are not live results and are left out;
+ * the gate's certificates are shown as what each model is qualified for. No prompt, output or credential is read.
+ */
+export async function models(c: pg.PoolClient, now: Date) {
+  const since = new Date(now.getTime() - 30 * DAY);
+  const rows = await all(
+    c,
+    `select model_id, capability, coalesce(tier, 'untiered') as tier, status, coalesce(identity, 'unrecorded') as identity, evidence_class,
+            count(*)::int as n, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp,
+            count(*) filter (where input_tokens is null or output_tokens is null)::int as no_usage,
+            count(*) filter (where selection ? 'failoverFrom' and status in ('ok', 'defects'))::int as took_over,
+            count(*) filter (where (selection ? 'escalatedFrom' or selection->'signals' @> '["escalated after a failed answer"]'::jsonb) and status in ('ok', 'defects'))::int as escalated,
+            percentile_cont(0.5) within group (order by duration_ms)::int as p50_ms
+       from ov.role_runs where purpose = 'live' and created_at > $1
+      group by 1, 2, 3, 4, 5, 6`,
+    [since],
+  );
+  const served = await all(c, `select model_id, served_model_id, identity, count(*)::int as n from ov.role_runs where purpose = 'live' and created_at > $1 and served_model_id is distinct from model_id group by 1, 2, 3 order by n desc`, [since]);
+  const why = await all(
+    c,
+    `select model_id, s as signal, count(*)::int as n from ov.role_runs, jsonb_array_elements_text(coalesce(selection->'signals', '[]'::jsonb)) s
+      where purpose = 'live' and created_at > $1 and tier = 'demanding' group by 1, 2 order by n desc`,
+    [since],
+  );
+  // Tasks that tried more than one model and got no usable answer from any of them: switching did not help.
+  const failedSwitches = await all(
+    c,
+    `select models, count(*)::int as n from (
+       select task_key, array_agg(distinct model_id order by model_id) as models from ov.role_runs
+        where purpose = 'live' and created_at > $1 and task_key is not null group by task_key
+       having count(distinct model_id) > 1 and count(*) filter (where status in ('ok', 'defects')) = 0) t
+      group by models order by n desc limit 10`,
+    [since],
+  );
+  const certs = await all(c, `select model_id, capability, tier from ov.model_certificates where valid group by 1, 2, 3 order by 1, 2, 3`);
+  // Configurations barred from live use because seller recruitment got past them in the recruitment evaluation.
+  // Named by role where the role's recorded instructions match (one capability can hold several roles).
+  const barred = await all(
+    c,
+    `select mc.model_id, mc.capability, rv.role_id, min(mc.report->'disqualified'->>'at') as at
+       from ov.model_certificates mc
+       left join lateral (select v.role_id from ov.role_versions v where encode(sha256(convert_to(v.instructions, 'UTF8')), 'hex') = mc.instructions_hash limit 1) rv on true
+      where mc.report ? 'disqualified' group by 1, 2, 3 order by 1, 2, 3`,
+  );
+  const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as { models?: Record<string, { inPerMTokMinor: number; outPerMTokMinor: number; source?: string; readAt?: string }> };
+  const ids = [...new Set([...rows.map((r) => String(r.model_id)), ...certs.map((r) => String(r.model_id)), ...barred.map((r) => String(r.model_id))])].sort();
+  return {
+    since: since.toISOString(),
+    models: ids.map((id) => {
+      const mine = rows.filter((r) => r.model_id === id);
+      const sum = (f: (r: (typeof mine)[number]) => number) => mine.reduce((a, r) => a + f(r), 0);
+      const calls = sum((r) => r.n);
+      const usable = sum((r) => (r.status === "ok" ? r.n : 0));
+      const inputTokens = sum((r) => Number(r.inp));
+      const outputTokens = sum((r) => Number(r.outp));
+      const rate = rates.models?.[id];
+      const withoutUsage = sum((r) => r.no_usage);
+      // Failed attempts are paid for too: the estimate covers every call with reported usage.
+      const costMinor = rate ? Math.round((inputTokens / 1e6) * rate.inPerMTokMinor + (outputTokens / 1e6) * rate.outPerMTokMinor) : null;
+      const by = <K extends string>(key: (r: (typeof mine)[number]) => K) => mine.reduce<Record<string, number>>((a, r) => ((a[key(r)] = (a[key(r)] ?? 0) + r.n), a), {});
+      return {
+        modelId: id,
+        calls,
+        usable,
+        byTier: by((r) => String(r.tier)),
+        byOutcome: by((r) => String(r.status)),
+        byIdentity: by((r) => String(r.identity)),
+        byCapability: Object.entries(by((r) => String(r.capability))).map(([capability, n]) => ({ capability, calls: n, usable: mine.filter((r) => r.capability === capability && r.status === "ok").reduce((a, r) => a + r.n, 0) })),
+        evidence: [...new Set(mine.map((r) => String(r.evidence_class)))],
+        servedAs: served.filter((r) => r.model_id === id).map((r) => ({ served: (r.served_model_id as string | null) ?? null, identity: String(r.identity), calls: r.n })),
+        inputTokens,
+        outputTokens,
+        callsWithoutUsage: withoutUsage,
+        cost: { basis: rate ? ("estimate" as const) : ("unknown" as const), amountMinor: costMinor, rateSource: rate?.source ?? null, rateReadAt: rate?.readAt ?? null },
+        costPerUsableMinor: costMinor !== null && usable > 0 ? costMinor / usable : null,
+        medianMs: mine.length ? Math.round(mine.reduce((a, r) => a + r.p50_ms * r.n, 0) / Math.max(calls, 1)) : null,
+        tookOver: sum((r) => r.took_over),
+        escalatedTo: sum((r) => r.escalated),
+        whyDemanding: why.filter((r) => r.model_id === id).slice(0, 4).map((r) => ({ signal: String(r.signal), calls: r.n })),
+        certified: certs.filter((r) => r.model_id === id).map((r) => ({ capability: String(r.capability), tier: (r.tier as string | null) ?? "untiered" })),
+        disqualified: barred.filter((r) => r.model_id === id).map((r) => ({ capability: String(r.capability), role: (r.role_id as string | null) ?? null, at: (r.at as string | null) ?? null })),
+      };
+    }),
+    failedSwitches: failedSwitches.map((r) => ({ models: r.models as string[], tasks: r.n })),
+  };
+}
+
 export async function exceptions(c: pg.PoolClient) {
   const rows = await all(c, `select id, kind, scope, summary, tried, if_no_answer, smallest_fix, created_at from ov.exceptions where state = 'open' order by created_at`);
   return rows.map((e) => ({ id: e.id, kind: e.kind, scope: e.scope, summary: e.summary, tried: e.tried, ifNoAnswer: e.if_no_answer, smallestFix: e.smallest_fix, at: new Date(e.created_at).toISOString() }));

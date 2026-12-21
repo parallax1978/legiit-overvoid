@@ -5,7 +5,7 @@ import { webTx } from "../web/session";
 import * as read from "../web/dashboard/read";
 import { connectOptions } from "../web/dashboard/connect-options";
 import { CmoChat } from "./_ui/chat";
-import { Activity, Connections, Controls, Costs, Decisions, Developers, Exceptions, Facts, Instructions, Learning, People, Results, Status } from "./_ui/sections";
+import { Activity, Connections, Controls, Costs, Decisions, Developers, Exceptions, Facts, Instructions, Learning, Models, People, Results, Status } from "./_ui/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +36,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     outages: await read.visitOutages(c),
     learning: await read.learning(c),
     costs: await read.costs(c, now),
+    models: await read.models(c, now),
     touches: await read.touches(c, now),
     connections: await read.connections(c),
     setup: await read.setupSettings(c),
@@ -57,7 +58,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <button type="submit" className="secondary">Sign out</button>
         </form>
         <nav aria-label="Sections">
-          <a href="#decisions">Decisions ({d.decisions.length})</a> <a href="#activity">Activity</a> <a href="#results">Results</a> <a href="#learning">Learning</a> <a href="#costs">Costs</a>{" "}
+          <a href="#decisions">Decisions ({d.decisions.length})</a> <a href="#activity">Activity</a> <a href="#results">Results</a> <a href="#learning">Learning</a> <a href="#costs">Costs</a> <a href="#models">Models</a>{" "}
           <a href="#connections">Accounts</a> <a href="#controls">Controls</a> <a href="#instructions">Direction</a> <a href="#facts">Facts</a> <a href="#chat">Ask</a>
         </nav>
       </header>
@@ -71,6 +72,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Results r={d.results} outages={d.outages} s={s} now={now} />
         <Learning l={d.learning} a={d.activity} now={now} s={s} />
         <Costs c={d.costs} t={d.touches} p={d.purchases} l={d.launches} s={s} now={now} />
+        <Models m={d.models} />
         <Connections c={d.connections} s={s} now={now} connect={connect} setup={d.setup} />
         <Developers list={d.tickets} now={now} />
         <Controls st={d.status} p={d.priorities} running={d.running} s={s} />

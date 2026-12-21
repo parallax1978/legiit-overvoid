@@ -56,7 +56,9 @@ Other commands:
 | `pnpm sim:30d --seed <n>` | Reproduces the unattended month against the simulated world with every review left unanswered; prints the independent judge's verdict and writes `docs/autonomy/sim-<n>.{json,md}` |
 | `pnpm test:unit`, `pnpm test:db`, `pnpm test:scenarios` | One test project (database and scenario projects need the local Postgres) |
 | `OV_CHROMIUM_PATH=/opt/pw-browsers/chromium pnpm test:browser` | Browser tests on phone and desktop sizes (after `pnpm build`) |
-| `pnpm eval:gate` | The private real-model gate on the configured model provider; reports "not run" without one |
+| `pnpm eval:gate` | The private real-model gate on the configured model provider; reports "not run" without one (`--fresh` reruns every candidate even where a certificate exists) |
+| `pnpm eval:models` | The same workload through the automatic model selector and fixed-model baselines: quality, failures, escalations, latency and cost per successful result, with one selection trace per behaviour |
+| `pnpm eval:recruitment` | The recruitment test sets and payload cases through the code rule, the seller-rule classifier, the independent reviewer and the combined workflow; disqualifies any route that lets recruitment through (`--freeze <set>` freezes a fresh set before its first run) |
 | `pnpm eval:cmo` | The CMO chat's conversation tests; "not run" without `OV_CMO_MODEL` |
 | `pnpm coverage:manifest` | Regenerates `coverage/manifest.json`, its schema, `docs/COVERAGE.md` and `docs/OWNER-CONNECTIONS.md` (`--check` in CI) |
 | `pnpm contracts:build`, `pnpm contract:bundle` | Regenerate the machine-readable Legiit-side contracts (OpenAPI, the tag event schema, fixtures) and the standalone checker `docs/contracts/tools/overvoid-contract-check.mjs` (`--check` in CI) |
@@ -66,6 +68,42 @@ Other commands:
 | `pnpm tag:build` | Rebuilds the tracking tag release file (`--check` in CI) |
 | `pnpm handoff:zip` | Builds the developer handoff zip from the final code (see the handoff document) |
 | `pnpm overvoid:deploy --env staging\|production` | Installs, updates and proves activation on the authorized target |
+
+### Evaluations on isolated local Postgres
+
+The three evaluations call the model provider and models Chris configured, with synthetic test data, against a local database installed exactly as an installation would install it. Every publishing, email and marketing provider stays an emulator, the calls are recorded as simulation, and nothing is sent. Without a provider each one reports "not run" and exits 0.
+
+```bash
+scripts/local-pg.sh start
+```
+
+```bash
+createdb -h 127.0.0.1 -p 54329 -U postgres overvoid_eval
+```
+
+```bash
+DATABASE_URL=postgres://postgres@127.0.0.1:54329/overvoid_eval pnpm db:migrate --install test --project-ref local-eval
+```
+
+Then, with the provider's key in the environment from the secret store (never typed into chat or a file in the repository) and the model ids Chris chose:
+
+```bash
+export OV_DATABASE_URL=postgres://postgres@127.0.0.1:54329/overvoid_eval OV_ENV=test OV_PROJECT_REF=local-eval OV_MODEL_PROVIDER=gateway OV_MODEL_CANDIDATES='{"default":["<model a>","<model b>"]}'
+```
+
+```bash
+pnpm eval:gate --fresh
+```
+
+```bash
+pnpm eval:recruitment
+```
+
+```bash
+pnpm eval:models
+```
+
+Run the gate first: only certified models take the other two. `--install` takes only `test` or `simulation` and only a database on this machine; staging and production are installed by `pnpm overvoid:deploy`.
 
 ## Environments
 

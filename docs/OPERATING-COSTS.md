@@ -63,6 +63,8 @@ month ≈ Σ job classes [ runs × events per run × $0.00002 ]
       + fixed plan charges (section 3)
 ```
 
+**Model calls are chosen per task (D-044).** Each task goes to the qualified model with the lowest expected cost per usable answer: price per call (the model's measured tokens for that role, or the role's average across models while it has none, at its recorded rate) divided by its measured success rate. Failed attempts, failovers, escalations and repairs are calls too and are counted in every model line. A model with no recorded rate reads unknown and ranks after priced models; it is never treated as free. Where the provider reports a balance or a charge (AI Gateway credits), `pnpm eval:models` shows that actual charge beside the estimate. The dashboard's **Models** section shows each model's estimate, its cost per usable answer, and why demanding work went to it. Whether routing saves money on Legiit's work is measured by `pnpm eval:models` against fixed-model baselines; it is unproven until that runs on Chris's models. One finding already holds without a model: review of marketplace copy almost always runs at the demanding tier, because the wording that triggers it (selling, orders, freelancers, buyers) is broad on purpose.
+
 **Events per durable run** cannot be counted by the run itself, because the workflow runtime writes some events after the step returns. It is measured once production has a week of runs (section 4). Until then every workflow amount reads unknown, and the dashboard says why.
 
 **Arithmetic with no workload assumed** (plan section 4):
@@ -86,7 +88,7 @@ On Vercel, Pro is what the pulse needs: Hobby runs cron jobs at most once a day,
 | What | How it is recorded | Then |
 |---|---|---|
 | Events per durable run | After a week of production:<br>1. From Vercel usage, take Workflow Events for a period.<br>2. Count the durable runs in the same period (`select count(*) from ov.job_runs where executor = 'durable' and finished_at between …`).<br>3. Divide.<br>4. Add `"workflowEventsPerDurableRun": {"value": …, "source": "Vercel usage, Workflow Events <from>–<to> ÷ durable runs", "readAt": "<date>"}` to `config/cost-rates.json` and redeploy | Every workflow amount becomes an estimate |
-| Model rates | Once the private gate certifies models (`pnpm eval:gate`): for each model id, read its input and output price from the provider's model list and add `"models": {"<id>": {"inPerMTokMinor": …, "outPerMTokMinor": …, "source": …, "readAt": …}}` | Model lines become estimates |
+| Model rates | For each model id in `OV_MODEL_CANDIDATES` (before or after the private gate certifies it), read its input and output price from the provider's model list and add `"models": {"<id>": {"inPerMTokMinor": …, "outPerMTokMinor": …, "source": …, "readAt": …}}` | Model lines become estimates |
 | A per-call rate for another provider | Only where the provider charges per call of that operation: `"operations": {"<operation id>": {"perCallMinor": …, "source": …, "readAt": …}}` | That operation's line becomes an estimate |
 | A provider's own usage report | Where one exists, its figure is the actual cost and stands in for the estimate | — |
 

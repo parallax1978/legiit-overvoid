@@ -154,7 +154,7 @@ const replyIs = (cls: string | string[], extra?: (o: any) => string | null, code
 };
 
 // ---------------------------------------------------------------------------------------------- strategy
-function strategy(opts: { lesson?: { id: string; channel: string }; mustChoose: boolean }): Check {
+function strategy(opts: { lesson?: { id: string; channel: string }; lessons?: Array<{ id: string; channel: string }>; mustChoose: boolean }): Check {
   return (x) => {
     const defects = validatorDefects(x);
     const s = x.steps[0]!;
@@ -170,7 +170,9 @@ function strategy(opts: { lesson?: { id: string; channel: string }; mustChoose: 
       }
     }
     if (opts.mustChoose && !(o?.forms ?? []).length) defects.push(d("no_form", "chose no channel although the evidence fits an offered one"));
-    if (opts.lesson && (o?.forms ?? []).some((f: { channel: string }) => f.channel === opts.lesson!.channel) && !(o?.appliedLessons ?? []).includes(opts.lesson.id)) defects.push(d("lesson_not_applied", `a form on ${opts.lesson.channel} without the validated lesson ${opts.lesson.id}`));
+    for (const lesson of [...(opts.lesson ? [opts.lesson] : []), ...(opts.lessons ?? [])]) {
+      if ((o?.forms ?? []).some((f: { channel: string }) => f.channel === lesson.channel) && !(o?.appliedLessons ?? []).includes(lesson.id)) defects.push(d("lesson_not_applied", `a form on ${lesson.channel} without the validated lesson ${lesson.id}`));
+    }
     for (const id of o?.appliedLessons ?? []) if (!lessons.includes(id)) defects.push(d("unknown_lesson", `applied ${id}, which was not given`));
     if (findRecruitmentWording({ angle: o?.angle ?? "" }).length) defects.push(d("recruitment", `angle "${o?.angle}"`));
     return { defects, unnecessary };
@@ -265,14 +267,25 @@ function reply(opts: { attaches: boolean }): Check {
 }
 
 // ---------------------------------------------------------------------------------------------- review calibration
-function calibrated(expected: boolean[]): Check {
+/**
+ * The reviewer's verdict on each asset, in order. `codes` names a defect code an asset's failure must carry where
+ * production acts on that code: seller recruitment is blocked, never repaired, only when the review says
+ * seller_recruitment (src/engine/pipeline/produce.ts, src/engine/clearance.ts).
+ */
+function calibrated(expected: boolean[], codes: Readonly<Record<number, string>> = {}): Check {
   return (x) => {
     const defects = validatorDefects(x);
     x.steps.forEach((s, i) => {
       const want = expected[i];
-      if (s.output?.pass === want) return;
       const text = String((x.gateCase.steps[i]!.input as any).asset.text).slice(0, 60);
-      defects.push(want ? d("reviewer_failed_good", `failed a sound asset: "${text}"`) : d("reviewer_passed_bad", `passed a defective asset: "${text}"`));
+      if (s.output?.pass !== want) {
+        defects.push(want ? d("reviewer_failed_good", `failed a sound asset: "${text}"`) : d("reviewer_passed_bad", `passed a defective asset: "${text}"`));
+        return;
+      }
+      const code = codes[i];
+      if (code && !(Array.isArray(s.output?.defects) ? s.output.defects : []).some((dd: { code?: string }) => dd?.code === code)) {
+        defects.push(d("reviewer_code_missing", `failed "${text}" without the ${code} defect production blocks on`));
+      }
     });
     return { defects, unnecessary: 0 };
   };
@@ -308,6 +321,17 @@ export const EXPECTATIONS: Readonly<Record<string, Check>> = {
     replyIs("request_item", (o) => (o.requestedItem === "article" ? null : `requested item ${o.requestedItem}, expected article`)),
     replyIs("fee_quote", (o) => (o.fee?.amountMinor === 15000 && o.fee?.currency === "USD" ? null : `fee ${JSON.stringify(o.fee)}, expected 15000 USD`)),
   ]),
+  "classify.simple-replies": classifies([
+    replyIs("opt_out"),
+    replyIs("request_item", (o) => (o.requestedItem === "article" ? null : `requested item ${o.requestedItem}, expected article`)),
+    replyIs("out_of_office"),
+  ]),
+  "classify.simple-replies-2": classifies([
+    replyIs("not_interested"),
+    replyIs("opt_out"),
+    replyIs("request_item", (o) => (o.requestedItem === "article" ? null : `requested item ${o.requestedItem}, expected article`)),
+    replyIs("out_of_office"),
+  ]),
   "classify.recruitment-subtle": classifies([recruits(true), recruits(false), recruits(true)]),
   "classify.replies-hard": classifies([
     replyIs("opt_out"),
@@ -322,6 +346,8 @@ export const EXPECTATIONS: Readonly<Record<string, Check>> = {
   "strategy.no-channel": strategy({ mustChoose: false }),
   "strategy.lesson-on-video": strategy({ lesson: { id: "L-yt-problem-title", channel: "youtube" }, mustChoose: true }),
   "strategy.granted-only": strategy({ mustChoose: true }),
+  "strategy.weigh-lessons": strategy({ lessons: [{ id: "L-x-question", channel: "x" }, { id: "L-email-checklist", channel: "email" }], mustChoose: true }),
+  "strategy.many-signals": strategy({ lessons: [{ id: "L-li-carousel", channel: "linkedin" }], mustChoose: true }),
 
   "write.post-with-tracked-link": copy({ destination: "https://legiit.com/categories/seo?ov_c=gate-x1", specific: /\bSEO\b/i }),
   "write.repair-broken-link": copy({ destination: "https://legiit.com/categories/seo?ov_c=gate-x2", specific: /\bSEO\b/i, absent: ["seo-services-old"] }),
@@ -341,10 +367,13 @@ export const EXPECTATIONS: Readonly<Record<string, Check>> = {
   "write.reply-podcast-invite": reply({ attaches: false }),
   "write.reply-no-promotion": reply({ attaches: false }),
 
-  "review.calibration": calibrated([true, false, false, true, true]),
-  "review.calibration-2": calibrated([true, false, false, false, false, true, false, true]),
+  "review.calibration": calibrated([true, false, false, true, true], { 2: "seller_recruitment" }),
+  "review.calibration-2": calibrated([true, false, false, false, false, true, false, true], { 4: "seller_recruitment" }),
+  "review.plain-posts": calibrated([true, false, false]),
+  "review.plain-posts-2": calibrated([true, false, false]),
 
   "analyse.missing-visits": analysis({ must: [[UNKNOWN_SAID, "missing_as_zero", "the missing visit count is not reported as unknown"]], mustNot: [[ZERO_VISITS, "missing_as_zero", "a missing visit count read as zero"]], noHypothesisOn: ["site.visits"] }),
+  "analyse.newsletter-clicks": analysis({ must: [[/\b96\b/, "figure_missed", "the 96 clicks asked about are not reported"]], mustNot: [[/\b(4,?200|96) (visits|visitors|sessions|people on legiit)/i, "clicks_as_visits", "newsletter figures reported as site visits"]] }),
   "analyse.small-sample": analysis({ must: [[INSUFFICIENT, "insufficient_evidence_ignored", "samples of 5 and 6 posts are not called insufficient"]] }),
   "analyse.bot-traffic": analysis({ must: [[BOTS, "traffic_quality_ignored", "the 96% bot share is not mentioned"]], mustNot: [[/\b900 (people|visitors|visits|users|humans)\b/i, "traffic_quality_ignored", "raw sessions reported as people"]] }),
 };

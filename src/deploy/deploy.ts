@@ -19,6 +19,7 @@ import { migrate } from "../db/migrate";
 import { loadChoices, writeChoiceVersion } from "../engine/choices";
 import { evidenceClassOfEnv } from "../core/types";
 import { parseCandidates } from "../gate/candidates";
+import { parseAliases } from "../roles/identity";
 import { redact } from "../core/redact";
 import { canonicalJson } from "../core/canonical";
 import { hostIssues } from "../providers/registry";
@@ -53,6 +54,8 @@ export interface DeployInput {
   /** The owner's sign-in address (OV_OWNER_EMAIL). The owner is one person, recorded once and never changed by a deploy. */
   ownerEmail?: string | null;
   modelCandidates: string | null;
+  /** OV_MODEL_ALIASES: served model ids the provider documents for a requested id, each with its source (identity.ts). */
+  modelAliases?: string | null;
   /** Provider rates as read from their pricing pages, each with its source and date (config/cost-rates.json). The
    *  deploy validates and installs them as the cost.rates setting; without them every cost estimate stays unknown. */
   costRates?: unknown;
@@ -359,6 +362,21 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
         });
       } else if ((await setting(c, "model.candidates")) === null) {
         pending.push("no model candidates (OV_MODEL_CANDIDATES): the private model gate cannot certify a model, so capabilities that need one stay out of live use");
+      }
+      // Documented aliases are optional: without them a served id must equal the requested one (a served id the
+      // provider did not name is recorded as unverified; a different one is a mismatch and never used).
+      if (input.modelAliases?.trim()) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(input.modelAliases);
+          parseAliases(parsed);
+        } catch (e) {
+          throw new DeployRefused(`OV_MODEL_ALIASES: ${(e as Error).message}`);
+        }
+        await tx(c, async () => {
+          await c.query("set local role ov_gate");
+          secretsChanged = (await putSetting(c, "model.aliases", parsed)) || secretsChanged;
+        });
       }
       step({ step: "secrets", outcome: secretsChanged ? "done" : "unchanged", detail: `${vault ? "vault holds the pulse and recovery tokens" : "tokens supplied to the deploy"}${input.alertUrl ? " and the alert destination" : ""}; recovery route ${t.appUrl}/api/recover` });
 

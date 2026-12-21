@@ -52,10 +52,13 @@ On these providers, the writes for work that runs without review (original posts
 
 **Unlocks:** every capability that writes or judges: each acts live only after the private model gate certifies a model for it (plan section 9, item 13). One configured provider is enough.
 
-**Settings:** `OV_MODEL_PROVIDER`, `AI_GATEWAY_API_KEY`, `OV_MODEL_CANDIDATES`, `OV_CMO_MODEL`.
+**Settings:** `OV_MODEL_PROVIDER`, `AI_GATEWAY_API_KEY`, `OV_MODEL_CANDIDATES`, `OV_MODEL_ALIASES`, `OV_CMO_MODEL`.
 
 - Set the provider and its key as environment secrets and rerun **Deploy and activate**. On Vercel the AI Gateway can authenticate with the deployment's own token, so the key may be left empty there.
-- OV_MODEL_CANDIDATES lists the model ids the gate may certify; OV_CMO_MODEL is only for the optional chat.
+- OV_MODEL_CANDIDATES lists the model ids Overvoid may use, all through the one configured provider: a list for every capability, or a list per capability (extract, classify, strategy, write, review, analyse) with a default. The gate tests every listed model; for each task Overvoid picks the least expensive certified model whose tier covers the work, and fails over among the listed models when one is unavailable. A model that is not listed is never used.
+- OV_MODEL_ALIASES is optional: for a requested model id whose provider documents that it answers under another id, the served ids and the page that documents them. Without it, an answer reported under a different id is not used.
+- Add each listed model's rates to config/cost-rates.json under `models` (`inPerMTokMinor` and `outPerMTokMinor`, cents per million tokens, with `source`, `readAt` and `applicability`). Without them its cost reads unknown, never zero, and it ranks after the priced models.
+- OV_CMO_MODEL is only for the optional chat.
 
 - **Check:** The gate runs by itself after the deploy. **Status → Stages → Activated** names the capabilities with a certified model, or says it is waiting for one; a capability that failed stays out of live use while the others proceed.
 - **Check:** Without OV_MODEL_CANDIDATES the deploy report lists it as pending and **Needs attention** names each waiting capability with that deploy setting as the fix; the next deploy with it set lets the gate certify them.

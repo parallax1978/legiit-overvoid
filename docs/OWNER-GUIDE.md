@@ -35,7 +35,7 @@ When one action needs several of these, it waits for each. A staff approval neve
 Follow **docs/OWNER-CONNECTIONS.md → Minimum launch set**. In short:
 
 1. Deploy to the one target Chris authorized and sign in as the owner (`OV_OWNER_EMAIL`).
-2. Configure one model provider, with the models the check may certify in `OV_MODEL_CANDIDATES`. The private model check runs by itself; a capability is used live only once a model has passed it.
+2. Configure one model provider, with the models the check may certify in `OV_MODEL_CANDIDATES`. The private model check runs by itself; a capability is used live only once a model has passed it. To see what your models do before going live, run the three evaluations on isolated local Postgres (README, "Evaluations on isolated local Postgres").
 3. Set one alert destination, so an outage is reported even when the dashboard is closed.
 4. Connect one account that can publish, bind it and grant it.
 
@@ -80,6 +80,7 @@ Only the owner switches reviews A and B, decides rule C, edits priorities and op
 | **Activity, last 7 days** | Delivered and verified, pending checks, not delivered, missed opportunities, upcoming, being considered, declined with reasons |
 | **Results** | Last 24 hours and last 7 days: visits by destination (Legiit.com, Legiit Leads, other), new, returning and unknown visitors, qualified visits with measurement coverage, link-free awareness apart from visits |
 | **What it learned and what it will do next** | Lessons, playbook versions, trials, next actions, and every operating choice with its basis |
+| **Models, last 30 days** | Per model: what it is certified for (routine or demanding work) and any disqualification, calls and usable answers by capability, the model the provider says it served, cost (an estimate at the recorded rate, or unknown) and cost per usable answer with failed calls counted, how often it took over from another model or received escalated work, why demanding work went to it, and tasks where switching did not help |
 | **Usage and costs, last 30 days** | Cost by provider (provider report or labelled estimate), ad spend apart, approved purchases and managed campaigns, and how much the month needed people |
 | **Accounts, permissions and connections** | Setup settings (outreach sender identity, answer-panel models), connections, accounts found and not yet bound, grants, and the status of every granted operation with its fix |
 | **For Legiit's developers** | Tickets for Legiit-side work (page fixes, SEO defects), URL by URL |
@@ -156,6 +157,20 @@ Controls → **Reviews** → **Turn off** or **Turn on**, each on its own.
 | One job class isolated for unusual usage | It isolates itself and sends one exception; Status → **Release** when it is understood | Other classes keep running |
 
 A pause never undoes something already published, and recovery never lifts a deliberate pause. **A pause does not stop ads already running.** An approved campaign that has not been revoked keeps spending inside its approved total and end date while Overvoid is paused. The **Pause everything** control and **Status** both say so and list the running campaigns; to stop one, use **Revoke approval and stop** under Costs.
+
+## Models: what you choose and what Overvoid decides
+
+You choose the provider and the models; Overvoid decides, task by task, which of them to use. Nothing here needs an approval or a budget.
+
+- **Your list is the limit.** `OV_MODEL_CANDIDATES` names the models Overvoid may use, as one list or one list per capability (`{"default": [...], "write": [...]}`). A model not on it is never called. One provider is enough. Adding a model means adding it to the list and letting the private check run; nothing is rewritten. Its price goes in `config/cost-rates.json` (`models`); without a price its cost reads unknown and it ranks after priced models, never as free.
+- **Each task is sized in code before any call.** Routine work (a short post on verified facts, plain extraction, an analysis on clean data) and demanding work (a sales letter or newsletter, anything near seller recruitment, money, fees or a guest or speaking proposal, a long or non-English input, an analysis with conflicting or thin data) are told apart from the task itself, without asking a model. When it is unclear and a mistake matters, the task is demanding.
+- **A model works only within what it passed.** The private check has routine and demanding cases for each capability. Passing the routine cases never qualifies a model for demanding work. New cases, a new model or changed instructions need a new pass.
+- **The cheapest model that does the job.** Among the models qualified for a task, Overvoid picks the one with the lowest expected cost per usable answer, from its recorded price, its measured tokens and its measured success on real work (the private check until there is enough real work). A cheaper model that often needs a second attempt can lose to a stronger one that gets it right once.
+- **Switching is automatic.** If a model times out, is rate-limited, is not served or is answered by a different model, the task moves to another qualified model, each tried once. An answer in the wrong shape goes once to a stronger qualified model. If the provider itself refuses or cannot be reached, model work waits and retries under the usual rules while everything else continues; surviving an outage of the provider itself would need a second provider of your choosing, which is not required.
+- **A verdict is never shopped around.** A recruitment block, a failed review, a policy block or a missing approval stays as it is: no other model is asked for a different answer. When no qualified model can take a task, that item waits with its reason under **Needs attention**, nothing is downgraded, and other work continues.
+- **Checks follow the exact message.** The seller-rule check and the review are tied to the exact text the provider will receive (subject, captions, buttons, the provider's request) and to the models that ran them. If the text changes, or a model's qualification is withdrawn, both checks run again before anything is sent.
+- **Recruitment escapes disqualify.** `pnpm eval:recruitment` runs Legiit's recruitment test sets through the classifier and reviewer you configured. If a recruitment message gets through, that classifier and reviewer setup is disqualified for good and the dashboard says so; a changed model or instructions get a fresh test.
+- **Private checks prove eligibility only.** They decide which model may do which work; they are not evidence of traffic or business results.
 
 ## Monitor usage and costs
 

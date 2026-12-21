@@ -8,8 +8,10 @@
  * reported as "not run" with the reason and its exact command, never as passed. Every step runs even after a failure,
  * so one run lists everything; the exit code is 1 when any step failed or could not run.
  *
- * Not part of verify, because they need a configured provider: `pnpm eval:gate` (the private real-model gate) and
- * `pnpm eval:cmo` (the chat's conversation tests). Both report "not run" without one.
+ * Not part of verify, because they need a configured provider: `pnpm eval:gate` (the private real-model gate),
+ * `pnpm eval:recruitment` (the recruitment sets through the real classifier and reviewer), `pnpm eval:models` (automatic
+ * selection against fixed-model baselines) and `pnpm eval:cmo` (the chat's conversation tests). Each reports "not run"
+ * or "pending" without one.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";

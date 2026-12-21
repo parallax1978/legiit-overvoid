@@ -178,6 +178,8 @@ const ReviewIn = z.object({
     requiredLines: z.array(z.string()).optional(),
     /** A search ad's headlines and descriptions and the image's alt text: shown to people, so reviewed like the text. */
     headlines: z.array(z.string()).optional(), descriptions: z.array(z.string()).optional(), altText: z.string().optional(),
+    /** Other text the provider shows with this asset: a subject line unlike the title, a button label, text on an image, a caption field. */
+    otherSurfaces: z.array(z.string()).optional(),
   }),
   /** For a reply: what the person wrote and what we pitched them. Figures they stated are theirs to restate. */
   conversation: z.object({ theirMessage: z.string().max(2000), ourPitch: z.string().max(600) }).optional(), brief: z.object({ angle: z.string(), audience: z.string(), cta: z.string() }), facts: z.array(Fact), rules: z.array(z.string()) });
@@ -338,7 +340,9 @@ export const ROLE_SPECS = {
     instructions: [
       "You review one asset in fresh context against its brief, the verified facts and the channel rules.",
       "Fail it for: any claim not in the facts, any seller or freelancer recruitment, misleading urgency, impersonation, wrong language or locale, a call to action that does not match the brief, or text that ignores the channel's form.",
+      "Report seller or freelancer recruitment with the defect code seller_recruitment, whatever else is wrong with the asset.",
       "Lines listed in asset.requiredLines are written in code to meet the recipient's rules or an approved pitch (sender identity, postal address, opt-out notice); they are not claims. Review the rest of the text as usual.",
+      "asset.otherSurfaces holds the other text the provider shows with the asset (a subject line, a button label, text on an image, a caption field): review it as part of the asset.",
       "For a reply, conversation holds what the person wrote and what we pitched them: restating their own figures, dates or fees is not a claim.",
       "Return machine-readable defects so the writer can repair exactly those.",
     ].join("\n"),

@@ -6,7 +6,7 @@
  */
 
 /** Used by the deploy command itself and never installed on the host as given (the command installs what it needs). */
-export const DEPLOY_ONLY = new Set(["OV_AUTHORIZED_TARGET", "OV_DEPLOY_DATABASE_URL", "OV_MODEL_CANDIDATES", "OV_DATABASE_URL", "CRON_SECRET", "OV_RECOVERY_TOKEN", "OV_ALERT_URL", "OV_OWNER_EMAIL"]);
+export const DEPLOY_ONLY = new Set(["OV_AUTHORIZED_TARGET", "OV_DEPLOY_DATABASE_URL", "OV_MODEL_CANDIDATES", "OV_MODEL_ALIASES", "OV_DATABASE_URL", "CRON_SECRET", "OV_RECOVERY_TOKEN", "OV_ALERT_URL", "OV_OWNER_EMAIL"]);
 
 /** Settings without the OV_ prefix that the app reads (model provider key, media store). */
 export const FORWARDED = new Set(["AI_GATEWAY_API_KEY", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_SECRET_KEY"]);

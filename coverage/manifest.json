@@ -6247,11 +6247,13 @@
       "tests": [
         "tests/db/attribution-window.test.ts",
         "tests/db/catch-up.test.ts",
+        "tests/db/clearance.test.ts",
         "tests/db/daily-limits.test.ts",
         "tests/db/dashboard.test.ts",
         "tests/db/frequency-steps.test.ts",
         "tests/db/grant-operations.test.ts",
         "tests/db/learning-trials.test.ts",
+        "tests/db/model-escalation.test.ts",
         "tests/db/operating-stages.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/repeat-topic.test.ts",

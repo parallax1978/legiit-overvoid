@@ -35,6 +35,8 @@ import { BULK_EMAIL_KINDS, chooseRecipients, type RecipientChoice } from "./cont
 import { SELLER_ONLY_PRODUCTS } from "../../core/types";
 import { namedSellerStatus } from "../seller-status";
 import { attachQrToWorkOrder } from "../../measurement/links";
+import { classifierText, otherSurfaces, outgoingSurface, surfaceHash } from "../../core/clearance";
+import { recordClearance } from "../clearance";
 
 /** The disclosure a creator pitch asks for, written in code (never left to the model). */
 export const CREATOR_DISCLOSURE_REQUEST = "If you mention Legiit, please say in the video and its description that it is a collaboration with Legiit.";
@@ -78,9 +80,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
   const loaded = await ctx.tx("ov_app", async (c) => {
     const opp = wo.opportunity_id ? await one(c, `select * from ov.opportunities where id = $1`, [wo.opportunity_id]) : null;
     const findings = opp?.finding_ids?.length ? await all(c, `select kind, quote, url from ov.findings where id = any($1)`, [opp.finding_ids]) : [];
-    const factRows = (await all(c, `select key, value from ov.facts where status = 'verified' order by key`)).filter((f) => materialFact(f.key, wo.meta?.event));
-    // A coupon whose offer has expired is never given to a writer; one stated anyway is removed by repair (offerDefects).
-    const facts = factRows.filter((f) => !offerExpired(f.value, now)).map((f) => ({ id: f.key as string, statement: factStatement(f.key, f.value), source: f.value?.source ?? undefined }));
+    const { factRows, facts } = await verifiedFactsFor(c, wo, now);
     const factValues = new Map<string, unknown>(factRows.map((f) => [f.key as string, f.value]));
     // Event work states its record as it stands now: a copy written again after the record changed says the new thing.
     const eventNow = wo.meta?.event && wo.meta?.milestone ? factRows.find((f) => f.key === wo.meta.event) : null;
@@ -210,9 +210,17 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     // A reply is reviewed with what the person wrote and what we pitched, as the responder's own check is: figures they
     // stated (a quoted fee, a date) are theirs to restate.
     let conversation: { theirMessage: string; ourPitch: string } | null = null;
-    const reviewOf = (cnt: AssetDraftContent, angle: string, cta: string) =>
-      runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(cnt.headlines?.length ? { headlines: cnt.headlines } : {}), ...(cnt.descriptions?.length ? { descriptions: cnt.descriptions } : {}), ...(cnt.altText ? { altText: cnt.altText } : {}), ...(codeLines.length ? { requiredLines: codeLines } : {}) }, ...(conversation ? { conversation } : {}), brief: { angle, audience: (wo.audience?.intents ?? []).join(","), cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
-    let reviewed: { title: string | null; text: string; run: Awaited<ReturnType<typeof reviewOf>> } | null = null;
+    // The reviewer also reads every other text the provider will show with the asset (a subject line, a button label,
+    // text on an image): the same outgoing surface the classifier reads and the clearance is bound to (D-044).
+    const emailReq = issue ? emailRequest(issue, account?.meta) : null;
+    const shownBesides = (cnt: AssetDraftContent, cta: string) => otherSurfaces(outgoingSurface(outgoingOf(wo, cnt, draft, { destination, ctaType: cta }, emailReq)), { ...cnt, exclude: [cta] });
+    const reviewOf = (cnt: AssetDraftContent, angle: string, cta: string) => {
+      const other = shownBesides(cnt, cta);
+      return runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(cnt.headlines?.length ? { headlines: cnt.headlines } : {}), ...(cnt.descriptions?.length ? { descriptions: cnt.descriptions } : {}), ...(cnt.altText ? { altText: cnt.altText } : {}), ...(codeLines.length ? { requiredLines: codeLines } : {}), ...(other.length ? { otherSurfaces: other } : {}) }, ...(conversation ? { conversation } : {}), brief: { angle, audience: reviewAudience(wo), cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+    };
+    let reviewed: { title: string | null; text: string; other: string[]; run: Awaited<ReturnType<typeof reviewOf>> } | null = null;
+    // Every other model run whose output is in the version (a requested item, a localisation), for its record.
+    const otherRuns: Array<{ role: string; run: RoleRun<any> }> = [];
     // A follow-up to a first pitch that proposed Chris (its sequence recorded the approved pitch) is built in code.
     const ruleCFollowUp = wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch.trim().length > 0;
 
@@ -231,22 +239,31 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
           return [...own, ...claimDefects(fields, factValues), ...offerDefects(fields, factValues, now)];
         };
         idef = itemDefects(itemRun.output, itemRun.defects);
+        let itemEscalated = false;
         for (let n = 0; idef.length && n < maxRepairs; n++) {
           const before = idef.length;
           for (const d of idef) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: `item: ${d.detail}` });
-          itemRun = await runRole(deps, "copywriter", { brief: itemBrief, repair: idef }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+          const next = await runRole(deps, "copywriter", { brief: itemBrief, repair: idef }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: itemEscalated }).catch(unlessNoDemanding(itemEscalated));
+          if (!next) break;
+          itemRun = next;
           idef = itemDefects(itemRun.output, itemRun.defects);
-          if (idef.length >= before) break;
+          if (idef.length >= before) {
+            if (!itemEscalated && itemRun.tier === "routine") {
+              itemEscalated = true;
+              continue;
+            }
+            break;
+          }
         }
         item = { kind: String(wo.meta.requestedItem), title: itemRun.output.title ?? String(wo.meta.requestedTopic ?? wo.meta.requestedItem), body: itemRun.output.text };
+        otherRuns.push({ role: "copywriter", run: itemRun });
         // The item's text is kept with the version, so a later read can recognise it where the recipient publishes it.
         attachments = [{ id: `item:${wo.id}`, hash: contentHashOf({ title: item.title, body: item.body }), kind: item.kind, title: item.title, body: item.body }];
       }
       // A reply links a buyer destination only when its work order planned one (a community that bans promotion has none).
       destination = wo.variant?.link === false ? null : wo.destination_url ? trackedUrl(wo.destination_url, wo) : null;
       const respIn = { classification: cls, conversation: { channel: wo.channel, counterpartName: wo.meta?.counterpartName ?? null, ourPitchSummary: String(wo.meta?.ourPitchSummary ?? "").slice(0, 600) }, facts, item, destinationUrl: destination };
-      const feeText = cls.fee ? `Quoted fee: ${cls.fee.amountMinor / 100} ${cls.fee.currency}.` : "";
-      conversation = { theirMessage: [String(cls.summary ?? ""), feeText].filter(Boolean).join(" ").slice(0, 2000), ourPitch: respIn.conversation.ourPitchSummary };
+      conversation = conversationForReview(wo);
       let resp = await runRole(deps, "responder", respIn, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
       // The requested item goes out inside the reply, exactly as written and checked, once: a draft that only says it is
       // attached or included (or repeats it) gets that defect to repair, and what remains blocks the reply. A requested
@@ -258,11 +275,20 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       resp = withItem(resp);
       // Targeted repair of the reply's own defects (an invented number, for example) while repairs make progress.
       // A drafted fee acceptance is not repaired away: it stays a defect and the reply is blocked.
+      let respEscalated = false;
       for (let n = 0; resp.defects.length && n < maxRepairs && !resp.output.acceptsFee; n++) {
         const before = resp.defects.length;
         for (const d of resp.defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        resp = withItem(await runRole(deps, "responder", { ...respIn, repair: resp.defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage }));
-        if (resp.defects.length >= before) break;
+        const next = await runRole(deps, "responder", { ...respIn, repair: resp.defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: respEscalated }).catch(unlessNoDemanding(respEscalated));
+        if (!next) break;
+        resp = withItem(next);
+        if (resp.defects.length >= before) {
+          if (!respEscalated && resp.tier === "routine") {
+            respEscalated = true;
+            continue;
+          }
+          break;
+        }
       }
       if (item && idef.length) resp = { ...resp, defects: [...resp.defects, ...idef.map((d) => ({ code: d.code, detail: `item: ${d.detail}` }))] };
       copy = resp;
@@ -325,14 +351,24 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // Validated against the variant actually chosen (a link-free arm carries no destination by design).
       const chosenDraft: WorkOrderDraft = { ...draft, variant: variant as WorkOrderDraft["variant"] };
       defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
+      let escalated = false;
       while (defects.length && repairs < maxRepairs) {
         const before = defects.length;
         for (const d of defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        copy = await runRole(deps, "copywriter", { brief, repair: defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        const next = await runRole(deps, "copywriter", { brief, repair: defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
+        if (!next) break;
+        copy = next;
         content = toContent(wo, copy.output, destination);
         defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
         repairs++;
-        if (defects.length >= before) break; // no progress: stop repairing
+        if (defects.length >= before) {
+          // No progress: once on a demanding-tier model when the routine one could not fix it, then stop repairing.
+          if (!escalated && copy.tier === "routine") {
+            escalated = true;
+            continue;
+          }
+          break;
+        }
       }
       // The review's machine-readable defects are repaired the same way, inside the same repair limit and only while
       // repairs make progress. Seller recruitment is never repaired into eligibility: it blocks the item.
@@ -341,22 +377,32 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         const before = defects.length + rv.output.defects.length;
         const asked = [...defects, ...rv.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` }))];
         for (const d of asked) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        copy = await runRole(deps, "copywriter", { brief, repair: asked }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        const next = await runRole(deps, "copywriter", { brief, repair: asked }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
+        if (!next) break;
+        copy = next;
         content = toContent(wo, copy.output, destination);
         defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
         repairs++;
         rv = await reviewOf(content, s1.output.angle, s1.output.cta);
-        if (defects.length + rv.output.defects.length >= before) break; // no progress: stop repairing
+        if (defects.length + rv.output.defects.length >= before) {
+          if (!escalated && copy.tier === "routine") {
+            escalated = true;
+            continue;
+          }
+          break; // no progress: stop repairing
+        }
       }
-      reviewed = { title: content.title, text: content.text, run: rv };
+      reviewed = { title: content.title, text: content.text, other: shownBesides(content, s1.output.cta), run: rv };
       // Locale adaptation (for example British spelling for a UK audience), with URL preservation checked.
       // The adaptation is confirmed in code: words still in American spelling get one more pass with their British
       // forms named; any left after it make a content defect, so the copy is never sent with American spelling.
       if (wo.meta?.locale && BRITISH_LOCALES.test(wo.meta.locale)) {
         let loc = await runRole(deps, "localiser", { text: content.text, locale: wo.meta.locale, glossary: [] }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        otherRuns.push({ role: "localiser", run: loc });
         const left = americanSpellings(loc.output?.text ?? content.text);
         if (left.length && !loc.defects.some((d) => d.code === "urls_changed")) {
           loc = await runRole(deps, "localiser", { text: loc.output?.text ?? content.text, locale: wo.meta.locale, glossary: left.map((w) => ({ from: w, to: britishForm(w) })) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+          otherRuns.push({ role: "localiser", run: loc });
         }
         if (!loc.defects.length) content = { ...content, text: loc.output.text };
         else defects = [...defects, ...loc.defects.map((d) => ({ ...d, code: d.code === "american_spelling" ? "locale_spelling" : `localiser_${d.code}` }))];
@@ -397,19 +443,38 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     // Each requested item is in the text that will be sent exactly as recorded, once (requested-items.ts).
     const inMessage = attachments.flatMap((a) => (typeof a.body === "string" ? itemInMessageDefects(content.text, { kind: a.kind, title: a.title, body: a.body }) : []));
     for (const d of inMessage) if (!defects.some((x) => x.code === d.code && x.detail === d.detail)) defects.push(d);
-    const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted([content.title ?? "", content.text, ...(content.imageText ?? []), content.captions ?? "", ...[...(content.headlines ?? []), ...(content.descriptions ?? []), content.altText ?? ""].filter(Boolean)].join("\n"), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
-    // The final asset is reviewed; a review of exactly this title and text inside the repair loop stands for it.
-    const review = reviewed && reviewed.title === content.title && reviewed.text === content.text ? reviewed.run : await reviewOf(content, strat.output.angle, strat.output.cta);
+    // The classifier reads every text the provider will receive, in the exact request as well as the draft (a subject
+    // line, a button label, a caption field), so wording split across them is read together; its verdict and the
+    // review's are recorded against the hash of that surface, which dispatch checks at the send and every retry (D-044).
+    const surface = outgoingSurface(outgoingOf(wo, content, draft, { destination, ctaType: strat.output.cta }, emailReq));
+    const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted(classifierText(surface), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+    // The final asset is reviewed; a review of exactly this title, text and other shown text inside the repair loop
+    // stands for it.
+    const review = reviewed && reviewed.title === content.title && reviewed.text === content.text && JSON.stringify(reviewed.other) === JSON.stringify(shownBesides(content, strat.output.cta)) ? reviewed.run : await reviewOf(content, strat.output.angle, strat.output.cta);
     const qualityPassed = defects.length === 0 && review.output.pass && !classifier.output.recruits;
 
     return await ctx.tx("ov_app", async (c) => {
       const asset = await one(c, `insert into ov.assets (work_order_id, kind, channel, derived_from) values ($1, $2, $3, $4) returning id`, [wo.id, wo.form, wo.channel, wo.meta?.derivedFrom ?? []]);
       const certs = [strat, copy, classifier, review].map((r) => r.certHash).filter(Boolean);
+      // Every model run whose output is in this version or cleared it, with the certificate it ran under: dispatch
+      // rechecks each at the send and every retry (a writer no longer qualified means the work is written again).
+      const designer = media.designerRuns.length ? await all(c, `select id, role_id, cert_hash, tier from ov.role_runs where id = any($1)`, [media.designerRuns]) : [];
+      const modelRuns = [
+        ...(strat.runId ? [{ role: "strategist", runId: strat.runId, certHash: strat.certHash }] : []),
+        ...(copy.runId ? [{ role: wo.role === "responder" ? "responder" : "copywriter", runId: copy.runId, certHash: copy.certHash, tier: copy.tier }] : []),
+        ...otherRuns.map((r) => ({ role: r.role, runId: r.run.runId, certHash: r.run.certHash, tier: r.run.tier })),
+        ...designer.map((r) => ({ role: String(r.role_id), runId: String(r.id), certHash: r.cert_hash ?? null, tier: r.tier ?? null })),
+        { role: "seller_rule_classifier", runId: classifier.runId, certHash: classifier.certHash, tier: classifier.tier },
+        { role: "reviewer", runId: review.runId, certHash: review.certHash, tier: review.tier },
+      ];
+      // What the reviewer was given besides the asset, so a review made again at dispatch has the same brief.
+      const reviewContext = { angle: strat.output.angle, audience: reviewAudience(wo), cta: strat.output.cta, requiredLines: codeLines };
       const av = await one(
         c,
         `insert into ov.asset_versions (asset_id, version, content, content_hash, inputs, quality, quality_passed, model_cert_hash, claims, rights) values ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), facts: copy.output.factIds ?? [], certs, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
+        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
       );
+      await recordClearance(c, { assetVersionId: av!.id, surfaceHash: surfaceHash(surface), classifier, review, source: "produce", actionId: null });
       for (const l of applied) {
         await c.query(`insert into ov.lesson_applications (lesson_id, work_order_id, applied_at) values ($1, $2, $3) on conflict do nothing`, [l.id, wo.id, now]);
       }
@@ -457,16 +522,10 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       }
       // A first cold pitch opens its sequence; follow-ups to non-responders come from it (sequences.ts).
       const seq = actionKind === "cold_outreach" ? await openSequence(c, { wo, recipients: draft.recipients ?? [], sendAt, choices, now, env, pitch: pitch ?? null, subject: content.title }) : null;
+      // The draft's fields and the provider request, exactly as the classifier and reviewer read them above.
+      const outgoing = outgoingOf(wo, content, draft, { destination, ctaType: strat.output.cta }, emailReq);
       const payload = {
-        text: content.text,
-        title: content.title,
-        links: content.links,
-        imageText: content.imageText ?? [],
-        ...(content.captions ? { captions: content.captions } : {}),
-        media: content.media ?? [],
-        ...(content.headlines ? { ad: { headlines: content.headlines, descriptions: content.descriptions ?? [] } } : {}),
-        ctas: [{ type: strat.output.cta, text: strat.output.cta, href: destination ?? undefined }],
-        destinations: wo.destination_url && destination ? [wo.destination_url] : [],
+        ...outgoing,
         family: wo.family,
         campaignId: wo.id,
         variant,
@@ -476,7 +535,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         requiredChoices: requiredChoicesFor(wo),
         // The chosen contacts, kept so send time can drop an address suppressed since (dispatch).
         ...(issue ? { audience: { id: audienceRow?.id ?? null, lists: issue.lists, chosen: issue.recipients.length, excluded: issue.excluded, membershipReadAt: issue.syncedAt }, members: issue.recipients.map((r) => ({ contactId: r.contactId, address: r.address })) } : {}),
-        request: { ...providerRequest(wo, content, draft, { destination, ctaType: strat.output.cta }), ...(issue ? emailRequest(issue, account?.meta) : {}), ...(pushAudience ? pushRequest(wo.operation, pushAudience, { sellerOnly, endsAt: deadline }) : {}) },
+        request: { ...outgoing.request, ...(pushAudience ? pushRequest(wo.operation, pushAudience, { sellerOnly, endsAt: deadline }) : {}) },
         before: wo.meta?.before ?? null,
         after: wo.action_kind === "modify_published" ? content : null,
         proposesChris,
@@ -526,10 +585,16 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       return { kind: "done" as const, result: { action: res.id, sendAt: sendAt.toISOString(), applied: applied.length } };
     });
   } catch (e) {
-    if (e instanceof RoleRefused && ["no_model", "no_model_choice", "not_certified", "test_double_in_production"].includes(e.code)) {
+    if (e instanceof RoleRefused && ["no_model", "no_model_choice", "not_certified", "no_qualified_model", "test_double_in_production"].includes(e.code)) {
+      // No configured model may take this task at its tier: only this work order waits (never on a weaker model), and
+      // it resumes by itself once the gate certifies one. Everything that needs no model, or a model it has, continues.
       await ctx.tx("ov_app", async (c) => {
         await c.query(`update ov.work_orders set state = 'queued', updated_at = $2 where id = $1`, [wo.id, now]);
-        await openException(c, { kind: "capability", scope: `capability:${e.code}`, summary: `Production waits: ${e.message}`, tried: [wo.id], ifNoAnswer: "Work orders wait; discovery, measurement and everything that needs no model continue.", smallestFix: "Configure a model provider; the private model check runs automatically." });
+        await openException(c, {
+          kind: "capability", scope: `capability:${e.code}`, summary: `Production waits: ${e.message}`, tried: [wo.id],
+          ifNoAnswer: "This work waits for a qualified model; discovery, measurement and work other models can take continue.",
+          smallestFix: e.code === "no_qualified_model" ? "Add a stronger model to the configured candidates (OV_MODEL_CANDIDATES) so the private gate can certify it for this tier of work." : "Configure a model provider; the private model check runs automatically.",
+        });
       });
       const wait = num(await ctx.tx("ov_app", (c) => loadChoices(c)), "scheduler.pulse_interval_seconds", [], now, env);
       return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "capability", reason: e.message };
@@ -539,6 +604,57 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
 }
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up"]);
+
+/** The verified facts a work order's writers and reviewer are given (an expired coupon offer is never among them). */
+/**
+ * A repair that made no progress at routine tier is tried on a model certified for demanding work of the same role:
+ * the remaining defects say the routine model could not fix them. With no such model configured the escalated call is
+ * refused, the defects stay, and they block the item as before: nothing is downgraded or sent with them.
+ */
+const unlessNoDemanding = (escalated: boolean) => (e: unknown): null => {
+  if (escalated && e instanceof RoleRefused && e.code === "no_qualified_model") return null;
+  throw e;
+};
+
+export async function verifiedFactsFor(c: pg.PoolClient, wo: { meta?: Record<string, any> | null }, now: Date) {
+  const factRows = (await all(c, `select key, value from ov.facts where status = 'verified' order by key`)).filter((f) => materialFact(f.key, wo.meta?.event));
+  // A coupon whose offer has expired is never given to a writer; one stated anyway is removed by repair (offerDefects).
+  const facts = factRows.filter((f) => !offerExpired(f.value, now)).map((f) => ({ id: f.key as string, statement: factStatement(f.key, f.value), source: f.value?.source ?? undefined }));
+  return { factRows, facts };
+}
+
+/** The audience a review's brief names. */
+export function reviewAudience(wo: { audience?: { intents?: string[] } | null }): string {
+  return (wo.audience?.intents ?? []).join(",");
+}
+
+/** For a reply: what the person wrote (its classified summary and any quoted fee) and what we pitched them. */
+export function conversationForReview(wo: { role?: string; meta?: Record<string, any> | null }): { theirMessage: string; ourPitch: string } | null {
+  if (wo.role !== "responder") return null;
+  const cls = wo.meta?.classification ?? {};
+  const feeText = cls.fee ? `Quoted fee: ${cls.fee.amountMinor / 100} ${cls.fee.currency}.` : "";
+  return { theirMessage: [String(cls.summary ?? ""), feeText].filter(Boolean).join(" ").slice(0, 2000), ourPitch: String(wo.meta?.ourPitchSummary ?? "").slice(0, 600) };
+}
+
+/**
+ * What an action carries to the provider, apart from its routing: the draft's text fields and the provider request.
+ * Produce computes the outgoing surface the classifier and reviewer read from this, and builds the action's payload
+ * from it, so the two are the same surface (src/core/clearance.ts).
+ */
+function outgoingOf(wo: any, content: AssetDraftContent, draft: WorkOrderDraft, chosen: { destination: string | null; ctaType: string }, email: Record<string, unknown> | null) {
+  return {
+    text: content.text,
+    title: content.title,
+    links: content.links,
+    imageText: content.imageText ?? [],
+    ...(content.captions ? { captions: content.captions } : {}),
+    media: content.media ?? [],
+    ...(content.headlines ? { ad: { headlines: content.headlines, descriptions: content.descriptions ?? [] } } : {}),
+    ctas: [{ type: chosen.ctaType, text: chosen.ctaType, href: chosen.destination ?? undefined }],
+    destinations: wo.destination_url && chosen.destination ? [wo.destination_url] : [],
+    request: { ...providerRequest(wo, content, draft, chosen), ...email },
+  };
+}
 
 function toContent(wo: any, out: { title: string | null; text: string; altText: string | null; headlines?: string[]; descriptions?: string[] }, destination: string | null): AssetDraftContent {
   const links = (out.text.match(/\bhttps?:\/\/[^\s)]+/g) ?? []).filter((u: string, i: number, a: string[]) => a.indexOf(u) === i);
@@ -556,7 +672,7 @@ function channelValidators(c: AssetDraftContent, maxChars: number | null, ad: Pa
   return d;
 }
 
-function channelRules(channel: string): string[] {
+export function channelRules(channel: string): string[] {
   const common = ["Claims only from verified facts", "No seller or freelancer recruitment", "No false urgency, fake testimonials or impersonation"];
   if (channel === "instagram") return [...common, "Captions carry no clickable link"];
   if (channel === "x") return [...common, "Automated account label is set on the account; no unsolicited mentions"];

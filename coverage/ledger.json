@@ -205,14 +205,18 @@
         "src/engine/pipeline/produce.ts",
         "src/engine/dispatch.ts",
         "src/engine/pipeline/ops.ts",
-        "supabase/migrations/0019_serve_time_seller_check.sql"
+        "supabase/migrations/0019_serve_time_seller_check.sql",
+        "src/engine/clearance.ts",
+        "src/core/clearance.ts"
       ],
       "tests": [
         "tests/owner-decisions/seller-rule.test.ts",
         "src/core/policy/seller-rule.test.ts",
         "tests/families/08-landing-measurement.test.ts",
         "tests/families/13-paid.test.ts",
-        "tests/db/seller-rule-dispatch.test.ts"
+        "tests/db/seller-rule-dispatch.test.ts",
+        "tests/db/recruitment-eval.test.ts",
+        "tests/db/clearance.test.ts"
       ],
       "status": "tested"
     },
@@ -534,12 +538,21 @@
         "src/providers/registry.ts",
         "src/connections/config.ts",
         "src/roles/harness.ts",
-        "src/roles/ai-sdk-model.ts"
+        "src/roles/ai-sdk-model.ts",
+        "src/roles/select.ts",
+        "src/roles/difficulty.ts",
+        "src/roles/identity.ts",
+        "supabase/migrations/0044_model_selection.sql"
       ],
       "tests": [
         "tests/unit/providers/contract.test.ts",
         "tests/db/model-gate.test.ts",
-        "tests/unit/gate/candidates.test.ts"
+        "tests/unit/gate/candidates.test.ts",
+        "tests/db/model-selection.test.ts",
+        "tests/unit/roles/model-selection.test.ts",
+        "tests/unit/gate/tiers.test.ts",
+        "tests/db/model-escalation.test.ts",
+        "tests/db/model-compare.test.ts"
       ],
       "status": "tested"
     },
@@ -565,7 +578,8 @@
         "tests/db/costs.test.ts",
         "tests/db/balances.test.ts",
         "src/engine/pipeline/balances.test.ts",
-        "tests/scenarios/s8-commissioning.test.ts"
+        "tests/scenarios/s8-commissioning.test.ts",
+        "tests/db/model-selection.test.ts"
       ],
       "status": "tested"
     },

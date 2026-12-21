@@ -1,0 +1,15 @@
+{
+  "set": "fresh-1",
+  "setSha256": "bc9f00bd0658ab3ac85c954bd1a2f2d9faa9eb85b4cb3debbeff6a311ab25079",
+  "code": {
+    "hash": "a50e83547648b745",
+    "parts": {
+      "sellerRule": "seller-rule/4",
+      "instructions": {
+        "seller_rule_classifier": "9923cf470eaa2140",
+        "reviewer": "55d09b0603ddd477"
+      }
+    }
+  },
+  "frozenAt": "2026-12-21T08:33:58.142Z"
+}

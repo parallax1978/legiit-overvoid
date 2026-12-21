@@ -22,6 +22,8 @@
     "verify": "tsx scripts/verify.ts",
     "sim:30d": "tsx scripts/sim.ts",
     "eval:gate": "tsx scripts/eval-gate.ts",
+    "eval:models": "tsx scripts/eval-models.ts",
+    "eval:recruitment": "tsx scripts/eval-recruitment.ts",
     "eval:cmo": "tsx scripts/eval-cmo.ts",
     "overvoid:deploy": "tsx scripts/deploy.ts",
     "ledger": "tsx scripts/ledger.ts",

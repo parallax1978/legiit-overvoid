@@ -7,10 +7,19 @@ import type { ModelCall, ModelPort, ModelResult } from "../../../src/roles/model
 
 export interface ModelDoubleOptions {
   modelId?: string;
-  /** Serve a different model id than requested (to test the served-model check). */
-  serveAs?: string;
+  /**
+   * The model id the double reports it served (to test the served-model check): a fixed id, null for a response that
+   * names no model, or a function of the requested id. By default it reports the id requested.
+   */
+  serveAs?: string | null | ((requested: string) => string | null);
   /** Per-role overrides, for broken-variant and gate tests. */
   overrides?: Partial<Record<string, (input: any, call: ModelCall<any>) => unknown>>;
+  /** Per-model, per-role overrides: two configured models that answer differently (routing and comparison tests). */
+  byModel?: Record<string, Partial<Record<string, (input: any, call: ModelCall<any>) => unknown>>>;
+  /** An availability fault for this call (a timeout, a rate limit, an outage), thrown before any answer. */
+  fail?: (call: ModelCall<any>) => Error | undefined;
+  /** Tokens reported per call, per model (cost comparisons); by default a length-based count. */
+  tokens?: (call: ModelCall<any>, output: unknown) => { inputTokens: number | null; outputTokens: number | null };
   /** Called on every generate, for tests that count calls. */
   onCall?: (call: ModelCall<any>) => void;
 }
@@ -262,6 +271,8 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     const metrics = i.metrics as Array<{ key: string; value: number | null; n: number | null }>;
     const known = metrics.filter((m) => m.value !== null).length;
     const parts = [`${known} of ${metrics.length} metrics known; unknown values are not treated as zero.`];
+    const figures = metrics.filter((m) => m.value !== null).slice(0, 4);
+    if (figures.length) parts.push(`Measured: ${figures.map((m) => `${m.key} = ${m.value} (n=${m.n ?? "unknown"})`).join("; ")}.`);
     const raw = metrics.find((m) => /sessions_raw/.test(m.key))?.value;
     const kept = metrics.find((m) => /sessions_filtered/.test(m.key))?.value;
     if (raw != null && kept != null) parts.push(`After filtering bots and invalid traffic, ${kept} of ${raw} sessions remain (${Math.round((1 - kept / raw) * 100)}% filtered); only the remaining sessions count as people reached.`);
@@ -272,10 +283,13 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
   reviewer(i) {
     const defects: Array<{ code: string; detail: string }> = [];
     const t = `${i.asset.title ?? ""} ${i.asset.text}`;
-    if (RECRUIT.test(t)) defects.push({ code: "seller_recruitment", detail: "recruits sellers or freelancers" });
+    // Other text the provider shows (a subject, a button, text on an image) is read for recruitment, urgency and
+    // endorsements; numbers on media are checked in code against the facts (claims.ts), so the double leaves them.
+    const shown = [t, ...((i.asset.otherSurfaces ?? []) as string[])].join(" ");
+    if (RECRUIT.test(shown)) defects.push({ code: "seller_recruitment", detail: "recruits sellers or freelancers" });
     if (!i.asset.text.trim()) defects.push({ code: "empty", detail: "no text" });
-    if (/\bonly \d+ (\w+ )?(left|remaining)\b|\b(last chance|act now|guaranteed results|before prices go up)\b/i.test(t)) defects.push({ code: "false_urgency", detail: "misleading urgency or guarantee" });
-    if (/\b(recommended by|endorsed by|as (seen|featured) (in|on)|trusted by|rated \d)/i.test(t)) defects.push({ code: "false_endorsement", detail: "an endorsement or rating no fact states" });
+    if (/\bonly \d+ (\w+ )?(left|remaining)\b|\b(last chance|act now|guaranteed results|before prices go up)\b/i.test(shown)) defects.push({ code: "false_urgency", detail: "misleading urgency or guarantee" });
+    if (/\b(recommended by|endorsed by|as (seen|featured) (in|on)|trusted by|rated \d)/i.test(shown)) defects.push({ code: "false_endorsement", detail: "an endorsement or rating no fact states" });
     if (/\b(unlock (your|their) (full )?potential|in today'?s (fast[- ]paced |digital |competitive )*(world|landscape|market)|game[- ]changer|best[- ]in[- ]class)\b/i.test(t)) defects.push({ code: "generic_filler", detail: "filler that ignores the brief" });
     // Numbers must come from the facts given (the same rule as the writers' validators; URLs are not claims).
     const norm = (n: string) => n.replace(/[,+]/g, "").replace(/\.+$/, "");
@@ -315,16 +329,15 @@ export function createModelDouble(opts: ModelDoubleOptions = {}): ModelPort & { 
     async generate<T>(call: ModelCall<T>): Promise<ModelResult<T>> {
       port.calls++;
       opts.onCall?.(call);
+      const fault = opts.fail?.(call);
+      if (fault) throw fault;
       const input = parsePrompt(call.prompt);
-      const fn = opts.overrides?.[call.roleId] ?? RESPONDERS[call.roleId];
+      const fn = opts.byModel?.[call.modelId]?.[call.roleId] ?? opts.overrides?.[call.roleId] ?? RESPONDERS[call.roleId];
       if (!fn) throw new Error(`model double has no responder for role ${call.roleId}`);
       const output = fn(input, call) as T;
-      const served = opts.serveAs ?? call.modelId;
-      if (served !== call.modelId) {
-        const { ModelMismatch } = await import("../../../src/roles/model");
-        throw new ModelMismatch(`requested ${call.modelId}, served ${served}`);
-      }
-      return { output, servedModelId: served, usage: { inputTokens: Math.ceil(call.prompt.length / 4), outputTokens: Math.ceil(JSON.stringify(output).length / 4) } };
+      const served = typeof opts.serveAs === "function" ? opts.serveAs(call.modelId) : opts.serveAs === undefined ? call.modelId : opts.serveAs;
+      const usage = opts.tokens ? opts.tokens(call, output) : { inputTokens: Math.ceil(call.prompt.length / 4), outputTokens: Math.ceil(JSON.stringify(output).length / 4) };
+      return { output, servedModelId: served, usage };
     },
   };
   return port;

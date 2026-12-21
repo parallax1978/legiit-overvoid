@@ -41,9 +41,9 @@ describe("role harness (plan section 9, items 11, 13, 14)", () => {
 
   it("refuses live use without a certificate for the exact instruction version; a new version needs a new gate", async () => {
     h = await harness({ adapters: [], handlers: {}, model: createModelDouble(), certify: false });
-    await expect(runRole(h.deps, "copywriter", brief(), { purpose: "live" })).rejects.toMatchObject({ code: "not_certified" });
-    // The gate itself may run uncertified.
-    const g = await runRole(h.deps, "copywriter", brief(), { purpose: "gate" });
+    await expect(runRole(h.deps, "copywriter", brief(), { purpose: "live" })).rejects.toMatchObject({ code: "no_qualified_model" });
+    // The gate itself may run an uncertified configuration, which it names.
+    const g = await runRole(h.deps, "copywriter", brief(), { purpose: "gate", candidate: { modelId: MODEL_DOUBLE_ID } });
     expect(g.certified).toBe(false);
     // A worker cannot certify itself: certificates and role versions belong to the gate's database role.
     await expect(h.deps.db.tx("ov_app", (c) => issueCertificates(c, { capability: "write", modelId: MODEL_DOUBLE_ID, report: {}, at: h!.clock.now() }))).rejects.toThrow(/permission denied/);
@@ -54,7 +54,7 @@ describe("role harness (plan section 9, items 11, 13, 14)", () => {
     expect((await runRole(h.deps, "copywriter", brief(), { purpose: "live" })).certified).toBe(true);
     // A changed instruction version is a different certificate hash: out of live use again.
     await h.su(`insert into ov.role_versions (role_id, version, instructions, model_config, input_schema, output_schema, time_limit_seconds, hash) values ('copywriter', 2, 'changed instructions', '{}', '{}', '{}', 60, 'x')`);
-    await expect(runRole(h.deps, "copywriter", brief(), { purpose: "live" })).rejects.toMatchObject({ code: "not_certified" });
+    await expect(runRole(h.deps, "copywriter", brief(), { purpose: "live" })).rejects.toMatchObject({ code: "no_qualified_model" });
   });
 
   it("keeps raw external text away from roles that could act", async () => {

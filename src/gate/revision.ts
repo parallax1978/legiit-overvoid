@@ -1,0 +1,21 @@
+/**
+ * The revision of each capability's gate cases and their expectations. A certificate names it, so a certificate earned
+ * on one set of cases never covers a changed set: changing a capability's cases or what counts as their pass needs a
+ * new revision here, and the gate then retests every configured candidate. A unit test (tests/unit/gate/tiers.test.ts)
+ * fails when the cases change and the revision does not, and prints the value to set.
+ */
+/**
+ * What counts as a pass is code (src/gate/expectations.ts), so it cannot be hashed with the cases: a change to a
+ * capability's expectations bumps its number here, which changes its revision. Version 1 is the cases alone.
+ * review 2: a recruitment asset's failure must carry the seller_recruitment defect production blocks on.
+ */
+export const EXPECTATIONS_VERSION: Readonly<Record<string, number>> = { extract: 1, classify: 1, strategy: 1, write: 1, review: 2, analyse: 1 };
+
+export const GATE_REVISION: Readonly<Record<string, string>> = {
+  extract: "c41a45ab5a2d58dd",
+  classify: "73c412fbff32dd91",
+  strategy: "7bb12bff9cea39a2",
+  write: "75dedcb0074c82ba",
+  review: "357f49e048c0bfd5",
+  analyse: "2d5da239d0862273",
+};

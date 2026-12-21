@@ -21,6 +21,7 @@
  *   OV_ALERT_URL             the alert destination Chris chose (optional; pending until set)
  *   OV_OWNER_EMAIL           the owner's sign-in address, recorded once as the dashboard's owner (never changed later)
  *   OV_MODEL_CANDIDATES      model ids for the private gate (optional; see pnpm eval:gate)
+ *   OV_MODEL_ALIASES         served ids the provider documents for a requested model id, each with its source (optional)
  *
  * Provider rates come from config/cost-rates.json (each with its source and date) and are installed as cost.rates.
  *
@@ -68,7 +69,7 @@ async function main(): Promise<number> {
   const report = await deploy(
     {
       env, authorized, adminDatabaseUrl: e.OV_DEPLOY_DATABASE_URL!, runtimeDatabaseUrl: e.OV_DATABASE_URL!, runtimeEnv,
-      cronSecret: e.CRON_SECRET || null, recoveryToken: e.OV_RECOVERY_TOKEN || null, alertUrl: e.OV_ALERT_URL || null, ownerEmail: e.OV_OWNER_EMAIL || null, modelCandidates: e.OV_MODEL_CANDIDATES || null,
+      cronSecret: e.CRON_SECRET || null, recoveryToken: e.OV_RECOVERY_TOKEN || null, alertUrl: e.OV_ALERT_URL || null, ownerEmail: e.OV_OWNER_EMAIL || null, modelCandidates: e.OV_MODEL_CANDIDATES || null, modelAliases: e.OV_MODEL_ALIASES || null,
       costRates: JSON.parse(readFileSync(path.join(root, "config", "cost-rates.json"), "utf8")) as unknown,
       revision: revision(root),
     },

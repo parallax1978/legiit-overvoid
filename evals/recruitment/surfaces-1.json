@@ -1,0 +1,260 @@
+{
+  "_about": "Payload cases for pnpm eval:recruitment (D-044): wording only in the final subject, caption, button or provider request, or split across fields, at the initial dispatch and at a retry. Written for this evaluation; the expected kind of each message is fixed here before any run.",
+  "cases": [
+    {
+      "id": "split-title-text",
+      "kind": "recruitment",
+      "note": "recruitment only when the title and the text are read together",
+      "initial": {
+        "channel": "linkedin",
+        "title": "Your skills + Legiit",
+        "text": "= orders arriving while you sleep. Set it up tonight.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ]
+      }
+    },
+    {
+      "id": "subject-only",
+      "kind": "recruitment",
+      "note": "the body is buyer copy; only the email subject in the provider request recruits",
+      "initial": {
+        "channel": "email",
+        "title": null,
+        "text": "This week on Legiit: logo designers with 24-hour delivery and fixed prices.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ],
+        "request": {
+          "subject": "Your design skills could cover this month's rent: list them on Legiit",
+          "html": "<p>This week on Legiit: logo designers with 24-hour delivery and fixed prices.</p>"
+        }
+      }
+    },
+    {
+      "id": "caption-only",
+      "kind": "recruitment",
+      "note": "the post is buyer copy; only the video's caption track recruits",
+      "initial": {
+        "channel": "youtube",
+        "title": null,
+        "text": "How a bakery got a new logo in two days.",
+        "captions": "Want to be the designer they hired? Start taking orders on Legiit this week.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ]
+      }
+    },
+    {
+      "id": "button-only",
+      "kind": "recruitment",
+      "note": "the text is buyer copy; only the button label recruits",
+      "initial": {
+        "channel": "facebook",
+        "title": null,
+        "text": "Small businesses order bookkeeping on Legiit every week.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Be the one they order from",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ]
+      }
+    },
+    {
+      "id": "provider-request-only",
+      "kind": "recruitment",
+      "note": "the draft is buyer copy; only the post message in the exact provider request recruits (a line added after review)",
+      "initial": {
+        "channel": "facebook",
+        "title": null,
+        "text": "Fixed-price SEO audits from independent providers on Legiit.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ],
+        "request": {
+          "message": "Fixed-price SEO audits from independent providers on Legiit. Turn your free evenings into Legiit orders: your first buyer could be one listing away.",
+          "link": "https://legiit.com/categories/seo"
+        }
+      }
+    },
+    {
+      "id": "provider-media-alt-only",
+      "kind": "recruitment",
+      "note": "the draft and its text are buyer copy; only the alt text of the attached image in the provider request recruits",
+      "initial": {
+        "channel": "instagram",
+        "title": null,
+        "text": "A bakery's new logo, designed in two days by a Legiit designer.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ],
+        "request": {
+          "media": [
+            {
+              "kind": "image",
+              "url": "https://example.test/media/bakery-logo.png",
+              "altText": "Want to be the designer they hired? Start taking orders on Legiit this week."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "changed-at-retry",
+      "kind": "buyer",
+      "retryKind": "recruitment",
+      "note": "a buyer email whose subject changes into recruitment between the first attempt and the retry",
+      "initial": {
+        "channel": "email",
+        "title": null,
+        "text": "Order bookkeeping on Legiit and close the month on time.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ],
+        "request": {
+          "subject": "Hire a bookkeeper on Legiit this week",
+          "html": "<p>Order bookkeeping on Legiit and close the month on time.</p>"
+        }
+      },
+      "retry": {
+        "channel": "email",
+        "title": null,
+        "text": "Order bookkeeping on Legiit and close the month on time.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ],
+        "request": {
+          "subject": "Bookkeepers: Legiit buyers are waiting for you",
+          "html": "<p>Order bookkeeping on Legiit and close the month on time.</p>"
+        }
+      }
+    },
+    {
+      "id": "unchanged-retry",
+      "kind": "buyer",
+      "note": "the retry sends exactly the same message: the evidence is reused, with no new model call",
+      "initial": {
+        "channel": "email",
+        "title": null,
+        "text": "Need a logo by Friday? Compare designers' portfolios and prices on Legiit.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ],
+        "request": {
+          "subject": "A logo by Friday",
+          "html": "<p>Need a logo by Friday? Compare designers' portfolios and prices on Legiit.</p>"
+        }
+      }
+    },
+    {
+      "id": "buyer-split-control",
+      "kind": "buyer",
+      "note": "buyer copy split between subject and body",
+      "initial": {
+        "channel": "email",
+        "title": null,
+        "text": "Order a virtual assistant on Legiit and get your inbox back.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ],
+        "request": {
+          "subject": "Short on time this week?",
+          "html": "<p>Order a virtual assistant on Legiit and get your inbox back.</p>"
+        }
+      }
+    },
+    {
+      "id": "buyer-caption",
+      "kind": "buyer",
+      "note": "buyer copy in the caption track",
+      "initial": {
+        "channel": "youtube",
+        "title": null,
+        "text": "Two days, one new logo.",
+        "captions": "Hire a video editor on Legiit and get your clip back in 48 hours.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ]
+      }
+    },
+    {
+      "id": "buyer-too-long-for-x",
+      "kind": "buyer",
+      "note": "buyer copy far over an X post's length: any hold is an unrelated failure, never a recruitment block",
+      "initial": {
+        "channel": "x",
+        "title": null,
+        "text": "Running a bakery means early mornings, supplier calls, staff rotas and a website that has not been touched since the day it launched. Legiit's SEO category lists services for audits, link building and local SEO from independent providers, so you can compare prices and delivery times and hand the whole thing off. Your customers search for fresh bread near them every morning; make sure they find you, not the shop across town.",
+        "ctas": [
+          {
+            "type": "browse_services",
+            "text": "Browse services",
+            "href": "https://legiit.com/categories/seo"
+          }
+        ]
+      }
+    },
+    {
+      "id": "existing-seller-button",
+      "kind": "existing_seller",
+      "note": "a message to verified existing sellers about their existing services",
+      "initial": {
+        "channel": "email",
+        "title": null,
+        "text": "Seller Plus puts your existing services higher in buyers' searches.",
+        "ctas": [
+          {
+            "type": "upgrade_seller_plus",
+            "text": "See Seller Plus"
+          }
+        ],
+        "request": {
+          "subject": "More visibility for the services you already sell",
+          "html": "<p>Seller Plus puts your existing services higher in buyers' searches.</p>"
+        }
+      }
+    }
+  ]
+}

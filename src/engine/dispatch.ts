@@ -27,6 +27,7 @@ import { BULK_EMAIL_KINDS } from "./pipeline/contacts-sync";
 import { offerDefects } from "../families/claims";
 import { RENDER_OPERATION, renderDestinations } from "./pipeline/ops";
 import { outgoingText, recordedItems, requestedItemIssues } from "./requested-items";
+import { clearAtDispatch, clearanceState, isNoModel, type ClearanceState } from "./clearance";
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up", "newsletter", "return_campaign"]);
 /** Kinds of new work an opportunity's window applies to at send time (follow-ups are timed by their sequence). */
@@ -55,6 +56,42 @@ export const dispatchHandler: Handler = async (ctx) => {
       return destinationsToCheck(c, a);
     });
     if (stale.length) await renderDestinations(ctx, stale);
+  }
+
+  // Preflight: the seller-rule classifier's and the reviewer's clearance of the message exactly as it now goes out
+  // (D-044). A clearance of the current surface under still-valid certificates is reused with no model call; a message
+  // changed after review, or a revoked classifier or reviewer qualification, gets both checks again on exactly what is
+  // sent, at the first attempt and at every retry. A version that a recruitment verdict blocked, or whose writer is no
+  // longer qualified, needs no new clearance: phase 1 retires it or writes it again. With no qualified model only this
+  // action waits; an outage fails this attempt, which the job's recorded retry choices retry; nothing is sent meanwhile.
+  const pending = await ctx.tx("ov_app", async (c) => {
+    const a = await one<ActionRow>(c, `select * from ov.actions where id = $1`, [actionId]);
+    if (!a || !["eligible", "scheduled", "deferred"].includes(a.state)) return null;
+    if (ctx.job.payload.seq !== undefined && Number(ctx.job.payload.seq) !== a.dispatch_seq) return null;
+    if (a.wake_at && new Date(a.wake_at).getTime() > now.getTime()) return null;
+    const st = await clearanceState(c, a);
+    if (!st || st.cleared || st.recruits || st.reviewFailed || st.revokedWriters.length) return null;
+    return { a, st };
+  });
+  if (pending) {
+    try {
+      await clearAtDispatch(ctx, pending.a, pending.st);
+    } catch (e) {
+      if (!isNoModel(e)) throw e;
+      const waited = await ctx.tx("ov_app", async (c) => {
+        const wake = await nextCheck(c, now, env);
+        const r = await c.query(`update ov.actions set state = 'deferred', dispatch_seq = dispatch_seq + 1, wake_at = $2, state_reason = $3 where id = $1 and state in ('eligible', 'scheduled', 'deferred') and dispatch_seq = $4`, [pending.a.id, wake, `model_clearance: ${e.message}`.slice(0, 1000), pending.a.dispatch_seq]);
+        if ((r.rowCount ?? 0) > 0) {
+          await openException(c, {
+            kind: "capability", scope: `capability:${e.code}`, summary: `A send waits for its model checks: ${e.message}`, tried: [pending.a.id],
+            ifNoAnswer: "Only sends whose message needs checking again wait; everything else continues.",
+            smallestFix: "Add a model the private gate can certify for this check to the configured candidates (OV_MODEL_CANDIDATES).",
+          });
+        }
+        return (r.rowCount ?? 0) > 0;
+      });
+      return { kind: "done", result: { stop: waited ? "waits for a qualified model" : "stale dispatch job" } };
+    }
   }
 
   // Phase 1: evaluate and claim, fenced on this run's lease.
@@ -96,9 +133,16 @@ export const dispatchHandler: Handler = async (ctx) => {
     // The pages were rendered by the preflight above, after this attempt fell due; one not rendered since (another
     // run's render, a concurrent change of the link) stops this attempt, and the next one renders it first.
     if (renderer && (await destinationsToCheck(c, a)).length) return { stop: "destination not rendered for this attempt" as const };
+    // The model checks on the message as it goes out now (D-044). A recruitment verdict on any surface of the version
+    // retires it through the send gate below and is never lifted. Otherwise: a strategist, writer, localiser or
+    // designer whose certificate was revoked means the copy is written again by a qualified model; a review that fails
+    // the message as it now goes out means it is written again, and production blocks it if the failure remains.
+    const clearance = await clearanceState(c, a);
+    if (clearance && !clearance.recruits && clearance.revokedWriters.length) return rewrite(c, a, `model_certificate: the copy was written under a certificate no longer valid (${clearance.revokedWriters.join(", ")}); it is written again by a qualified model`, now);
+    if (clearance && !clearance.recruits && clearance.reviewFailed) return rewrite(c, a, `review: the message as it now goes out failed independent review (${clearance.reviewFailed.defects.map((d) => `${d.code}: ${d.detail}`).join("; ") || "no defect given"}); it is written again`, now);
     const choices = await loadChoices(c);
     const controls = await loadControls(c);
-    const { facts, gate } = await gatherFacts(c, ctx, a, choices);
+    const { facts, gate } = await gatherFacts(c, ctx, a, choices, clearance);
     // A held reply is known by its action, its asset and its asset version: whichever an item records it was made
     // from, it cannot leave as a post or on another channel.
     const heldDrafts = new Set(
@@ -518,7 +562,7 @@ async function rewrite(c: pg.PoolClient, a: ActionRow, reason: string, now: Date
   return { stop: "rewrite" };
 }
 
-async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices: Awaited<ReturnType<typeof loadChoices>>): Promise<{ facts: DispatchFacts; gate: (GateResult & { id: string }) | null }> {
+async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices: Awaited<ReturnType<typeof loadChoices>>, clearance: ClearanceState | null): Promise<{ facts: DispatchFacts; gate: (GateResult & { id: string }) | null }> {
   const { deps, now } = ctx;
   const env = envClass(deps);
   const p = a.payload ?? {};
@@ -535,6 +579,9 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
     const cert = await one(c, `select valid from ov.model_certificates where cert_hash = $1`, [av.model_cert_hash]);
     certificate = { required: true, valid: !!cert?.valid, reason: cert ? (cert.valid ? undefined : "certificate revoked") : "no certificate" };
   }
+  // A version models made goes only with a clearance of the message exactly as it now goes out, under certificates
+  // still valid (the preflight made one where it was missing; one made since by another run counts too).
+  if (clearance && !clearance.recruits && !clearance.cleared && certificate.valid) certificate = { required: true, valid: false, reason: "no model clearance of the message as it now goes out" };
   // Every fact the copy rests on must be verified now, the work's own event record included (a withdrawn or no longer
   // confirmed event sends nothing).
   const claims: string[] = (await citedFacts(c, a)).keys;
@@ -584,12 +631,13 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
       recipients: named ? named.recipients : p.seller?.recipients,
       // Every surface the provider will show: a search ad's headlines and descriptions (from the copy, the exact
       // request and the proposal) and the image's alt text are creative as much as the text (OD-10).
-      creative: { text: p.text, title: p.title, html: p.html, imageText: p.imageText, captions: p.captions, transcript: p.transcript, headlines: strs(p.ad?.headlines, p.request?.headlines, p.request?.campaign?.creative?.headlines, p.proposal?.spec?.creative?.headlines, p.request?.campaign?.creative?.headline, p.proposal?.spec?.creative?.headline), descriptions: strs(p.ad?.descriptions, p.request?.descriptions, p.request?.campaign?.creative?.descriptions, p.proposal?.spec?.creative?.descriptions, p.request?.campaign?.creative?.text, p.proposal?.spec?.creative?.text), altText: typeof (p.altText ?? p.request?.altText) === "string" ? (p.altText ?? p.request?.altText) : undefined, sent: sent.texts, ctas: p.ctas ?? [], links: [...new Set([...(p.links ?? destUrls), ...sent.links])] },
+      creative: sendCreative(p, sent),
       destinations: dests.map((d): RenderedDestination => ({ requestedUrl: d.url, redirectChain: d.redirect_chain ?? [], finalUrl: d.final_url ?? d.url, title: d.title ?? "", mainOffer: d.main_offer ?? "", primaryCtas: d.primary_ctas ?? [], navLinks: [], directoryClass: d.destination_class })),
     };
     const g = evaluateSellerRule("send", subject);
-    const classifierBlock = av.quality?.sellerClassifier?.recruits === true;
-    const final: GateResult = classifierBlock ? { ...g, passed: false, outcome: "retire", violations: [...g.violations, { code: "classifier_block", detail: av.quality.sellerClassifier.reason ?? "" }] } : g;
+    // The classifier's block, from production's record or from any clearance of this version, is never lifted.
+    const classifierBlock = av.quality?.sellerClassifier?.recruits === true || !!clearance?.recruits;
+    const final: GateResult = classifierBlock ? { ...g, passed: false, outcome: "retire", violations: [...g.violations, { code: "classifier_block", detail: (av.quality?.sellerClassifier?.recruits === true ? av.quality.sellerClassifier.reason : clearance?.recruits?.reason) ?? "" }] } : g;
     const row = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('send', 'asset_version', $1, $2, $3, $4, $5, $6) returning id`, [av.id, final.subjectHash, final.ruleVersion, final.passed, final.outcome, JSON.stringify(final.violations)]);
     gate = { ...final, id: row.id };
   }
@@ -661,6 +709,15 @@ export function bindToScope(request: Record<string, any>, a: { recipients?: Arra
 }
 
 /** Strings from fields that may each be a string, a list of strings or absent, without repeats. */
+/**
+ * The creative the send gate checks: every field of the draft and every text and link of the exact request the
+ * provider receives (`sent`, from providerRequestSurfaces of the request bound to the action's scope).
+ */
+export function sendCreative(p: Record<string, any>, sent: { texts: Record<string, string>; links: string[] }): NonNullable<SellerRuleSubject["creative"]> {
+  const destUrls: string[] = p.destinations ?? [];
+  return { text: p.text, title: p.title, html: p.html, imageText: p.imageText, captions: p.captions, transcript: p.transcript, headlines: strs(p.ad?.headlines, p.request?.headlines, p.request?.campaign?.creative?.headlines, p.proposal?.spec?.creative?.headlines, p.request?.campaign?.creative?.headline, p.proposal?.spec?.creative?.headline), descriptions: strs(p.ad?.descriptions, p.request?.descriptions, p.request?.campaign?.creative?.descriptions, p.proposal?.spec?.creative?.descriptions, p.request?.campaign?.creative?.text, p.proposal?.spec?.creative?.text), altText: typeof (p.altText ?? p.request?.altText) === "string" ? (p.altText ?? p.request?.altText) : undefined, sent: sent.texts, ctas: p.ctas ?? [], links: [...new Set([...(p.links ?? destUrls), ...sent.links])] };
+}
+
 function strs(...xs: unknown[]): string[] {
   const out = xs.flatMap((x) => (Array.isArray(x) ? x : x == null ? [] : [x])).filter((x): x is string => typeof x === "string" && x.trim().length > 0);
   return [...new Set(out)];

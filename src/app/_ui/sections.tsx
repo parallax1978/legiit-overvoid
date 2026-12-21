@@ -788,6 +788,74 @@ export function Learning({ l, a, now, s }: { l: R<typeof read.learning>; a: R<ty
   );
 }
 
+/** What each configured model did in live work: why it was chosen, what it cost and where switching helped or failed. */
+export function Models({ m }: { m: R<typeof read.models> }) {
+  const count = (o: Record<string, number>) => Object.entries(o).map(([k, n]) => `${k} ${n}`).join(" · ") || "none";
+  return (
+    <section id="models" aria-labelledby="h-models" className="card">
+      <h2 id="h-models">Models, last 30 days</h2>
+      <p className="muted">
+        Each task goes to the least expensive model certified for its tier of work, ranked by expected cost per usable answer; a model the gate has not certified, or that is not in the configured list, is never used. Cost is an estimate at the recorded rate, or unknown when no rate is recorded; failed calls are counted in it. Private gate results are not shown as live results.
+      </p>
+      {m.models.length === 0 ? (
+        <p className="muted">No model has been certified or used yet.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Model</th>
+              <th scope="col">Certified for</th>
+              <th scope="col">Calls (usable)</th>
+              <th scope="col">Tiers and outcomes</th>
+              <th scope="col">Served as</th>
+              <th scope="col">Cost</th>
+              <th scope="col">Switching</th>
+              <th scope="col">Why demanding work went here</th>
+            </tr>
+          </thead>
+          <tbody>
+            {m.models.map((x) => (
+              <tr key={x.modelId}>
+                <th scope="row">{x.modelId}</th>
+                <td>
+                  {x.certified.length ? x.certified.map((cc) => `${cc.capability} ${cc.tier}`).join(", ") : "not certified"}
+                  {x.disqualified.length ? <div className="muted">disqualified as {x.disqualified.map((d) => (d.role ?? d.capability).replace(/_/g, " ")).join(", ")}: seller recruitment got past it in the recruitment evaluation</div> : null}
+                </td>
+                <td>
+                  {x.calls} ({x.usable}){x.medianMs !== null ? ` · median ${(x.medianMs / 1000).toFixed(1)} s` : ""}
+                  {x.byCapability.length ? <div className="muted">{x.byCapability.map((b) => `${b.capability} ${b.usable}/${b.calls}`).join(" · ")}</div> : null}
+                </td>
+                <td>
+                  {count(x.byTier)}
+                  <div className="muted">{count(x.byOutcome)}</div>
+                </td>
+                <td>
+                  {count(x.byIdentity)}
+                  {x.servedAs.length ? <div className="muted">{x.servedAs.map((sv) => `${sv.served ?? "not reported"} (${sv.identity}, ${sv.calls})`).join(" · ")}</div> : null}
+                </td>
+                <td>
+                  {x.cost.basis === "unknown" ? "unknown (no rate recorded)" : `${money(x.cost.amountMinor)} estimate`}
+                  {x.costPerUsableMinor !== null ? <div className="muted">${(x.costPerUsableMinor / 100).toFixed(4)} per usable answer</div> : null}
+                  {x.callsWithoutUsage ? <div className="muted">{x.callsWithoutUsage} call(s) with no usage reported</div> : null}
+                </td>
+                <td>
+                  took over {x.tookOver} · escalated to {x.escalatedTo}
+                </td>
+                <td>{x.whyDemanding.length ? x.whyDemanding.map((w) => `${w.signal} (${w.calls})`).join("; ") : "none"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {m.failedSwitches.length > 0 && (
+        <p>
+          Switching did not help: {m.failedSwitches.map((f) => `${f.tasks} task(s) tried ${f.models.join(" and ")} with no usable answer`).join("; ")}.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function Costs({ c, t, p, l, s, now }: { c: R<typeof read.costs>; t: R<typeof read.touches>; p: R<typeof read.purchases>; l: R<typeof read.approvedLaunches>; s: WebSession; now: Date }) {
   const canRevoke = s.isOwner || s.roles.includes("purchase_approver");
   const ops = c.lines.filter((x) => x.category !== "ad_spend");

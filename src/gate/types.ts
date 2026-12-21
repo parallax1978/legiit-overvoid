@@ -7,6 +7,7 @@
  */
 import type { RoleId, RoleInput } from "../roles/specs";
 import type { DiscoveryItem } from "../providers/types";
+import type { Tier } from "../roles/difficulty";
 
 /** dev: the visible development set, the only results the repair loop reads. gate: the held-out set. */
 export type GateSet = "dev" | "gate";
@@ -35,6 +36,11 @@ export interface GateCase {
   capability: string;
   criterion: Criterion;
   steps: GateStep[];
+  /**
+   * The tier of work the case stands for. Left out, it is what the selector would assess for the case's own inputs
+   * (src/gate/tiers.ts): routine only when every step is routine, so a routine pass is earned only on routine tasks.
+   */
+  tier?: Tier;
 }
 
 export interface GateDefect {

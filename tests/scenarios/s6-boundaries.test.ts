@@ -243,7 +243,11 @@ describe("scenario 6: boundaries", () => {
     await h!.su(`update ov.asset_versions set model_cert_hash = 'cert-1' where id = (select asset_version_id from ov.actions where id = $1)`, [certified.id]);
     await h!.su(`update ov.model_certificates set valid = false where cert_hash = 'cert-1'`);
     await pulses(2);
-    expect(codes(await row(certified.id))).toContain("model_certificate");
+    // The copy was written under a certificate no longer valid: it is never sent as it stands, and its work order is
+    // written again by a model still qualified (D-044).
+    const held = await row(certified.id);
+    expect(held.state).toBe("voided");
+    expect(held.state_reason).toMatch(/^model_certificate: /);
     expect(d.ledger).toHaveLength(0);
     // The same deployment calling itself production: its test records cannot steer anything, so the pulse stops before
     // any job runs. With live records it reaches the send, which is refused because its target is an emulator.

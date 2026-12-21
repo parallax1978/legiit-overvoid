@@ -140,7 +140,7 @@ export const discoverHandler: Handler = async (ctx) => {
           if (refined) drafts.push({ ...refined, signalIds: [id] });
         }
       } catch (e) {
-        if (e instanceof RoleRefused && ["no_model", "no_model_choice", "not_certified"].includes(e.code)) {
+        if (e instanceof RoleRefused && ["no_model", "no_model_choice", "not_certified", "no_qualified_model"].includes(e.code)) {
           // The extraction capability is not in live use: signals are kept and extracted once it is.
           await ctx.tx("ov_app", (c) => openException(c, { kind: "capability", scope: "capability:extract", summary: `Discovery cannot extract findings: ${e.message}`, tried: [source.id], ifNoAnswer: "Signals keep being stored; findings are extracted once the capability passes its check. Other work continues.", smallestFix: "Configure a model provider; the private model check then runs automatically." }));
           break;

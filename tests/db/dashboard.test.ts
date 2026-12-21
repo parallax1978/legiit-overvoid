@@ -263,6 +263,7 @@ describe("every section reads on a fresh install, with unknown kept unknown", ()
         results: await read.results(c, NOW),
         learning: await read.learning(c),
         costs: await read.costs(c, NOW),
+        models: await read.models(c, NOW),
         exceptions: await read.exceptions(c),
         people: await read.people(c),
         touches: await read.touches(c, NOW),
@@ -280,5 +281,6 @@ describe("every section reads on a fresh install, with unknown kept unknown", ()
     expect(out.touches.costPerVerifiedOutcome.amountMinor).toBeNull();
     expect(out.learning.operatingChoices.length).toBeGreaterThan(0);
     expect(out.people.find((p) => p.isOwner)!.roles).toEqual(["owner"]);
+    expect(out.models.failedSwitches).toEqual([]);
   });
 });

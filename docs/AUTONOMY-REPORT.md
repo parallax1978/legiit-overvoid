@@ -148,7 +148,9 @@ Counts from the last full runs are in BUILD_STATUS.md. Test layout:
 
 | Check | Why | Reproduce |
 |---|---|---|
-| The private real-model gate (scenario 5 with a real model) | No model provider configured | `pnpm eval:gate` once `OV_MODEL_PROVIDER` and its key are set. Until then capabilities that need a model stay out of live use |
+| The private real-model gate (scenario 5 with a real model) | No model provider or model choice configured | `pnpm eval:gate --fresh` once `OV_MODEL_PROVIDER`, its key and `OV_MODEL_CANDIDATES` are set. Until then capabilities that need a model stay out of live use |
+| Recruitment sets through the real classifier and reviewer | Same | `pnpm eval:recruitment` on isolated local Postgres (README, "Evaluations on isolated local Postgres"); code-rule results without models are in D-044 |
+| Automatic model selection against fixed-model baselines | Same | `pnpm eval:models`; savings are unproven until it runs (D-044) |
 | Deploy to staging and production | No authorized target | `pnpm overvoid:deploy --env staging`, then `--env production`, with the settings in README.md |
 | Live verification of each operation | No connected accounts, and no live side effects while building | The Connections screen probes each operation read-only after a connection. See docs/OWNER-CONNECTIONS.md |
 | The operating proof (plan section 19) | Needs the deployment and activation above | Section 6 |
@@ -159,7 +161,7 @@ Each step is described in docs/OWNER-GUIDE.md, "Shortest first activation":
 
 1. **Authorize the target.** Choose the isolated Vercel project and Supabase database. Set `OV_AUTHORIZED_TARGET`, the database URLs, `VERCEL_TOKEN`, `OV_OWNER_EMAIL` and, optionally, `OV_ALERT_URL` and `OV_MODEL_CANDIDATES` in the deploy's secret store (never in chat or Git).
 2. **Deploy.** Run `pnpm overvoid:deploy --env production`, or the manual **Deploy and activate** GitHub Action. The report lists what is pending.
-3. **Model.** Configure the model provider. The private gate then runs by itself and certifies what passes.
+3. **Model.** Configure the model provider and the models Overvoid may use. The private gate then runs by itself and certifies what passes, per tier of work; Overvoid then chooses among the certified models task by task (docs/OWNER-GUIDE.md, "Models"). To check them first, run the three evaluations on isolated local Postgres.
 4. **Connect and grant.** Sign in as owner, connect accounts (docs/OWNER-CONNECTIONS.md lists what each needs), and record the grant for each. Eligible work starts by itself after each operation's checks pass. Replies, edits to published content and speaking pitches wait for their decisions. Purchases wait for approval.
 5. **Close the session and leave.** The operating proof then accumulates on its own:
    - two scheduled cycles with stored results;
