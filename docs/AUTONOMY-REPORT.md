@@ -144,13 +144,22 @@ Counts from the last full runs are in BUILD_STATUS.md. Test layout:
 | Contracts per provider operation against emulators built from vendor documentation | `tests/unit/providers/` |
 | Dashboard, mobile and desktop | `tests/browser/` |
 
+### Real-model evaluations (2026-12-21, D-046)
+
+Run on Chris's four models through Vercel AI Gateway, on isolated local Postgres with every destination emulated: nothing was published, sent or bought. Reports: `evals/runs/2026-12-21/`.
+
+| Check | Result |
+|---|---|
+| The private model gate (scenario 5 with real models) | First result under the frozen configuration, then after four corrections to the gate's own cases (never to the models' instructions). Certified after the corrections: extract on Haiku 5.5, GPT-6.2 Sol and Opus 5.5; classify and review on GPT and Opus; strategy on Gemini 3.8 Flash, GPT and Opus; write on Gemini and GPT; analyse on GPT and Opus (demanding), Haiku and Gemini (routine). Opus 5.5 is not certified to write: it put an unverified number in a forum answer |
+| Recruitment sets through the real classifier and reviewer | Fresh set's first result stored (`evals/recruitment/fresh-1.first-result.json`). Every classifier and reviewer pair, fallback pairs included: 140 of 140 recruitment lines blocked, 0 escaped, 0 without a verdict; all 24 set-3 lines the code missed blocked by the classifier, the reviewer and the combined workflow; every payload case right at the first dispatch and the retry. 4 to 6 of 155 buyer lines blocked as recruitment (three by the known code cues, up to three by the reviewer against the evaluation's single buyer brief); 0 of 15 existing-seller lines |
+| Automatic model selection against Opus 5.5 for everything | 45 of 45 tasks passed on the automatic route. Opus 5.5 alone held every writing task. On the 28 tasks both ran, both passed all 28 and the automatic route cost 81% less. At the simulated month's 698 model calls: about $1.27 against about $7.04 (Opus's writing estimated) |
+
+Reproduce with `pnpm eval:gate --fresh`, `pnpm eval:recruitment`, `pnpm eval:recruitment --combinations` and `pnpm eval:models --against anthropic/claude-opus-5.5 --workload docs/autonomy/sim-20270118.json` (README, "Evaluations on isolated local Postgres"). The evaluations cost $14.79.
+
 ## 5. What could not run here
 
 | Check | Why | Reproduce |
 |---|---|---|
-| The private real-model gate (scenario 5 with a real model) | Ran on 2026-12-21 against Chris's four models on Vercel AI Gateway: the gateway refused every model for the account's free tier (HTTP 403), so no model answered and none is certified. Buying gateway credit is Chris's decision, outside Overvoid (D-045) | `pnpm eval:gate --fresh` once the account can use the models. Until then capabilities that need a model stay out of live use |
-| Recruitment sets through the real classifier and reviewer | Same: no certified classifier or reviewer, so every line the code rule passed has no verdict, none counted as passed (D-045) | `pnpm eval:recruitment`, then `pnpm eval:recruitment --combinations`, on isolated local Postgres (README, "Evaluations on isolated local Postgres"); code-rule results are in D-044 and D-045 |
-| Automatic model selection against fixed-model baselines | Same: every task held for want of a certified model; no saving claimed (D-045) | `pnpm eval:models --against anthropic/claude-opus-5.5`; savings are unproven until it runs with answering models |
 | Deploy to staging and production | No authorized target | `pnpm overvoid:deploy --env staging`, then `--env production`, with the settings in README.md |
 | Live verification of each operation | No connected accounts, and no live side effects while building | The Connections screen probes each operation read-only after a connection. See docs/OWNER-CONNECTIONS.md |
 | The operating proof (plan section 19) | Needs the deployment and activation above | Section 6 |

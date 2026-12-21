@@ -31,7 +31,7 @@ All amounts are in USD. The reference stack is the one in plan section 9. Chris 
 | Other function usage (Active CPU outside rendering, provisioned memory, invocations) | Region-dependent; no Pro allowance, offset by Pro's monthly usage credit | Same page, read 2026-12-20 | The pulse, the routes and every job | No: read from Vercel usage. The pulse alone is one invocation a minute, about 43,200 a month |
 | Hosting plan | Vercel Pro: $20 a month platform fee with one deploying seat and $20 of usage credit; each further Owner or Member seat $20 a month; Viewer seats free | vercel.com/docs/plans/pro, read 2026-12-20 | Needed on Vercel for a pulse more often than daily (section 3) | Fixed charge (section 3) |
 | Database plan | Supabase Pro, $25 a month; a second project for staging adds compute, about $10 | Plan section 4, read 2026-12-19 | If Pro is needed at all | Fixed charge (section 3) |
-| Model calls | Per million tokens in and out: about $0.10 and $0.50 for a low-cost model, $2 and $10 for a mid-tier model | Plan section 4, read 2026-12-19 | Depends on the models the private gate certifies | Not yet: no model is chosen. Add each model's rate by id (section 4) |
+| Model calls | Per million tokens in and out: Haiku 5.5 $0.10 and $0.50, Gemini 3.8 Flash $0.75 and $3.75, GPT-6.2 Sol $2 and $10, Opus 5.5 $4 and $20 (table below) | Vercel AI Gateway's model catalog, verified 2026-12-21 (D-045) | The model the automatic route picks for each task among those the gate certified (D-046) | Yes, by model id |
 | X API | $0.015 per post created; $0.20 per post with a link; $0.005 per post read; $0.001 per owned read | docs.x.com/x-api/getting-started/pricing, read 2026-12-19 | Pay-per-use | No: see section 5 |
 | Email, outreach sending, other APIs | Whatever Chris's existing plans charge | Not read: depends on his providers | — | No |
 | Image, video and speech generation | Not read | Used only if Chris configures it | — | No |
@@ -63,7 +63,7 @@ month ≈ Σ job classes [ runs × events per run × $0.00002 ]
       + fixed plan charges (section 3)
 ```
 
-**Model calls are chosen per task (D-044).** Each task goes to the qualified model with the lowest expected cost per usable answer: price per call (the model's measured tokens for that role, or the role's average across models while it has none, at its recorded rate) divided by its measured success rate. Failed attempts, failovers, escalations and repairs are calls too and are counted in every model line. A model with no recorded rate reads unknown and ranks after priced models; it is never treated as free. Where the provider reports a balance or a charge (AI Gateway credits), `pnpm eval:models` shows that actual charge beside the estimate. The dashboard's **Models** section shows each model's estimate, its cost per usable answer, and why demanding work went to it. Whether routing saves money on Legiit's work is measured by `pnpm eval:models` against fixed-model baselines; it is unproven until that runs on Chris's models. One finding already holds without a model: review of marketplace copy almost always runs at the demanding tier, because the wording that triggers it (selling, orders, freelancers, buyers) is broad on purpose.
+**Model calls are chosen per task (D-044).** Each task goes to the qualified model with the lowest expected cost per usable answer: price per call (the model's measured tokens for that role, or the role's average across models while it has none, at its recorded rate) divided by its measured success rate. Failed attempts, failovers, escalations and repairs are calls too and are counted in every model line. A model with no recorded rate reads unknown and ranks after priced models; it is never treated as free. Where the provider reports a balance or a charge (AI Gateway credits), `pnpm eval:models` shows that actual charge beside the estimate. The dashboard's **Models** section shows each model's estimate, its cost per usable answer, and why demanding work went to it. Whether routing saves money on Legiit's work is measured by `pnpm eval:models` against fixed-model baselines. On Chris's four models (D-046) it did: on the 28 tasks both routes could run, the automatic route cost 81% less than Opus 5.5 with the same results, and Opus 5.5 alone could not run the writing tasks at all because it is not certified to write. One finding already holds without a model: review of marketplace copy almost always runs at the demanding tier, because the wording that triggers it (selling, orders, freelancers, buyers) is broad on purpose.
 
 **Model rates recorded (verified 2026-12-21, D-045).** Chris's four candidates on Vercel AI Gateway, from the gateway's own catalog, in US cents per million input and output tokens:
 
@@ -76,7 +76,19 @@ month ≈ Σ job classes [ runs × events per run × $0.00002 ]
 
 A call whose input reaches a tier is priced entirely at that tier: the catalog does not say whether the tier applies to the whole request or only to the tokens past the threshold, and pricing the whole call cannot understate. Regional, fast, priority and flex prices are listed in the catalog but not used: Overvoid pins no region and requests no service tier. The local evaluation install now loads these rates into the database as an installation does (`pnpm db:migrate --install`).
 
-**Model cost at the simulated workload: a bound, not a measurement (D-045).** No model has answered yet: the gateway refused all four for the account's free tier, and buying credit is Chris's decision outside Overvoid. The simulated month made 698 model calls. Priced with each role's instructions, output schema and the simulation's inputs at about four characters per token, and the simulation's short answers, the month costs about $2.29 with Opus 5.5 for everything and $0.29 on the cheapest route Chris's restrictions allow (classification and review on GPT-6.2 Sol, the rest on Haiku 5.5). With inputs doubled and outputs tripled: $5.33 against $0.63. With inputs four times and outputs ten times: $13.69 against $1.42. Reasoning tokens are not included. Real volume depends on how much work qualifies, and the automatic route reaches the lower figure only where the cheaper models pass; `pnpm eval:models` replaces these figures with measured cost per successful task once the models answer.
+**Model cost at the simulated workload, measured (D-046).** The simulated month (`docs/autonomy/sim-20270118.json`) made 698 model calls. Each role's runs are priced at what each route actually spent per task of that role in `pnpm eval:models`, retries and failed calls included. The gate's cases stand in for live inputs and the simulated volume is a fixture, not a forecast, so these are estimates.
+
+| Role | Runs a month | Automatic route | Opus 5.5 for everything |
+|---|---|---|---|
+| Strategist | 121 | $0.49 | $1.94 |
+| Copywriter | 123 | $0.34 | not certified; about $1.91 from its gate calls |
+| Reviewer | 130 | $0.28 | $1.13 |
+| Seller-rule classifier | 123 | $0.11 | $0.54 |
+| Extractor | 193 | $0.04 | $1.48 |
+| Reply classifier, localiser, responder, designer | 8 | $0.01 | about $0.05 |
+| **Month** | **698** | **$1.27** | **$5.10 on the five roles it ran; about $7.04 with writing estimated** |
+
+The saving is about $4.18 a month on the roles both routes ran (82%), about $5.77 with writing estimated. Per 1,000 model calls at this mix: about $1.82 on the automatic route, about $10.08 with Opus for everything. Real volume depends on how much work qualifies. The evaluation itself cost $14.79 (3,655 calls); a full gate on four models costs about $2.40 and reruns only when a candidate, a role's instructions or the gate's cases change.
 
 **Events per durable run** cannot be counted by the run itself, because the workflow runtime writes some events after the step returns. It is measured once production has a week of runs (section 4). Until then every workflow amount reads unknown, and the dashboard says why.
 
@@ -109,7 +121,7 @@ On Vercel, Pro is what the pulse needs: Hobby runs cron jobs at most once a day,
 
 - **X.** One operation, `x.posts.create`, has two prices ($0.015 without a link, $0.20 with one). A search call returns many posts, and X bills per post read. A per-call rate would therefore be wrong either way, so the X line reads unknown. X spend is measured instead from X's own credit balance (section 6), and X's Developer Console shows it.
 - **Workflow data written and retained, and function usage beyond rendering.** Overvoid has no counter for these. Read them from Vercel usage.
-- **Models** until the gate chooses them (section 4).
+- **Models in live work** until production has run: the monthly figure in section 2 is measured on the gate's cases at the simulated volume. The dashboard's **Models** section and the AI Gateway balance show the real figure from the first week.
 - **Email, outreach and other providers** until Chris's plans are known. Most bill a flat plan.
 - **Image, video and speech generation** unless Chris configures one.
 
@@ -136,6 +148,7 @@ From that run:
   - How many events a run really takes is what section 4 measures.
 - **X posts.** 105 X posts were created from 113 requests; the other 8 could not be confirmed and were never counted or retried. At the posting rate that is $1.58 for the 105 posts (105 × $0.015), or $1.70 if X billed all 113 requests; $21.00 if every created post carried a link. Runs differ (99 to 108 posts in nine runs of this code across seeds), so these figures move with them.
 - **Rendering.** 2.6 seconds of rendering, a negligible amount at $0.128 per CPU-hour.
+- **Model calls.** 698 live model calls. Priced from the real-model evaluation (section 2): about $1.27 on the automatic route.
 
 ## 8. Where to watch usage
 
@@ -157,5 +170,5 @@ These are the services the reference build depends on, and what each is used for
 |---|---|---|
 | Vercel (Pro) | Hosting, the pulse, durable jobs (Workflows), functions | Verified in documentation, 2026-12-20. Deploy target not yet authorized |
 | Supabase (Pro if needed) | Postgres, Auth, Storage, Vault, the database timer | Verified in documentation, 2026-12-19. Not yet authorized |
-| A model provider (AI Gateway is the reference) | Background roles and the CMO chat | No provider configured yet. The gate stays "not run" |
+| A model provider: Vercel AI Gateway, Chris's choice | Background roles and the CMO chat | Configured with four models; certified on the isolated evaluation database, 2026-12-21 (D-046). A deployed environment runs its own gate |
 | Each marketing provider Chris connects | Discovery, publishing, measurement | Per operation: docs/OWNER-CONNECTIONS.md |

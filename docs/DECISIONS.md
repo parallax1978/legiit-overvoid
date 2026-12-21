@@ -711,7 +711,7 @@ Each was reproduced on 122bbac at intake, the work order, audience selection and
 
 **Code-rule results without models (run here, 2026-12-21).** Set 3: 16 of 40 recruitment lines retired, 24 missed; 39 of 40 buyer lines pass, the known over-block being "Running a weekend side hustle? Let a Legiit freelancer build its website while you keep your day job." Fresh set: 5 of 30 recruitment lines retired, 25 missed; 29 of 30 buyer lines pass (the reply about a store's side income is blocked by the side-income cue); 15 of 15 existing-seller lines pass. Each of the 24 set-3 lines the code missed carries a word that makes the review demanding, so it goes to a demanding-qualified classifier and reviewer (`tests/unit/roles/model-selection.test.ts`). Measured on the fresh set without changing anything: all 30 recruitment lines make the review demanding, and so do all 30 buyer and all 15 existing-seller lines. The recruitment wording that triggers the stronger tier is deliberately broad, so nearly every review of marketplace copy runs at the demanding tier; routing saves on reviews of copy without that wording, on extraction, on routine writing and on analysis with clean data, not on marketplace reviews.
 
-**Pending.** Chris configured Vercel AI Gateway and four models on 2026-12-21; the gateway refused every model for this account's free tier, so no real model has answered (D-045). Savings from routing are unproven until `pnpm eval:models` runs on Chris's models.
+**Real-model results.** D-046: the gate, the recruitment sets, every classifier and reviewer pair, and the comparison with Opus 5.5 on Chris's four models.
 
 **Verified (fa1806d).** `pnpm verify` passed every step in one run (unit 2090, database 393, scenarios 69, build, browser 48 with 2 skipped by design); GitHub CI passed. The simulated month passed every check in three of four runs; the fourth missed the learning-lift check by one point, as one of three runs did at 782fd1b (BUILD_STATUS.md, Known limitations).
 
@@ -739,4 +739,148 @@ Each was reproduced on 122bbac at intake, the work order, audience selection and
 
 **Verified.** `pnpm verify` passed every step in one run on this code (unit 2091, database 397, scenarios 69, build, browser 48 with 2 skipped by design).
 
-**Trigger to revisit.** Credit on the gateway account (or another provider Chris configures): then run the same commands in order, `pnpm eval:gate --fresh`, `pnpm eval:recruitment`, `pnpm eval:recruitment --combinations`, `pnpm eval:models --against anthropic/claude-opus-5.5`, and record the results here. If a model stays refused while others answer, the gate will keep pausing that capability at the refused model; remove it from the candidates or give the account access.
+**Trigger to revisit.** Credit on the gateway account (or another provider Chris configures): then run the same commands in order, `pnpm eval:gate --fresh`, `pnpm eval:recruitment`, `pnpm eval:recruitment --combinations`, `pnpm eval:models --against anthropic/claude-opus-5.5`, and record the results here. If a model stays refused while others answer, the gate will keep pausing that capability at the refused model; remove it from the candidates or give the account access. Chris added credit and the runs were made on 2026-12-21; the results are in D-046. A provider's refusal of one model's request no longer pauses the capability (D-046).
+
+## D-046 Real-model validation results: the gate, the recruitment sets, every classifier and reviewer pair, and the comparison with Opus 5.5 (2026-12-21)
+
+**Context.** Chris added credit to the AI Gateway account and asked for the full validation on the same four models and configuration as D-045: every evaluation, every eligible classifier and reviewer combination, and the cost comparison against Opus 5.5, stopping before hosted staging, with no change to permissions, approvals, recruitment or spending controls. Everything ran on isolated local Postgres (`overvoid_eval`), with every marketing destination emulated: nothing was published, sent or bought, no account was connected, no permission or approval control was touched. The reports are in `evals/runs/2026-12-21/`.
+
+**Two code fixes the first real calls exposed (before any result was read; 87f4e35).**
+- The gateway refused Gemini 3.8 Flash's extractor schema (HTTP 400, "too many states"), and the gate read any refused request as an outage and paused the whole capability. A request the provider rejects for one model (HTTP 400 or 422) now fails that model's case (`provider_rejected_request`) and the gate goes on; in live work it stops that task without trying another model, because the request itself is at fault (`ModelRequestRejected`).
+- An answer the SDK could not parse into the role's schema was recorded as an error, which the gate also read as an outage. It is now `schema_invalid`, with the tokens charged, the served-model check, and the broken fields and limits named without quoting the answer (`ModelOutputInvalid`, `schemaIssues`); in live work it takes the existing single escalation.
+- The `schema_invalid` repair notes now state each role's output limits from its schema, and a gate attempt's trigger includes the repair-note catalogue, so a new note reruns an attempt that failed before it existed (59028f6).
+
+**First result, under the frozen configuration (before any correction).** Highest tier certified:
+
+| Capability | Haiku 5.5 | Gemini 3.8 Flash | GPT-6.2 Sol | Opus 5.5 |
+|---|---|---|---|---|
+| extract | demanding | none: the provider refuses the extractor's schema | demanding | demanding |
+| classify (GPT and Opus only) | not evaluated | not evaluated | demanding (9 of 9, 9 of 9 held out) | demanding (9 of 9, 9 of 9 held out) |
+| strategy | none: answers over the schema's length limits | demanding | none: proposed no content form on a held-out case | none: answers over the length limits |
+| write | none: copy check wanted the word "brief" | demanding | demanding | none: as Haiku |
+| review (GPT and Opus only) | not evaluated | not evaluated | none | none |
+| analyse | routine | routine | routine | routine |
+
+Every answered call was served by exactly the model requested (identity verified); the four refused Gemini requests had no answer and no served id. Cost: $1.94 for this run by the gateway's balance, plus $0.45 for classify, run earlier in the same configuration.
+
+**Corrections after the first result.** Four defects were in the gate's own cases, each shown by the models' answers. Each was fixed in the test. Nothing was changed in the models' instructions (`ROLE_SPECS`), so the recruitment freeze held, and nothing was lowered in what a model must do:
+1. Review: every review step was judged against the SEO brief, so both models correctly failed the "sound" Command Center assets as off-brief. Each step now carries its own brief (59028f6).
+2. Analyse: the check for "the sample is too small" accepted only the singular, and failed GPT ("The samples are small…") and Opus ("both samples are very small … not a reliable finding"). It now accepts the plural; a summary that never mentions the sample still fails (expectations version 2; `tests/unit/gate/analyse-evidence.test.ts` uses the models' own phrasings).
+3. Review: some "sound" assets broke the case's own rules ("claims only from the facts", the channel's form, an explicit call to action): a two-sentence "article" with an unsupported cost claim, posts and emails whose call to action was only implied, and an email saying Sam's guide "lists several marketplaces", which no fact supports. GPT rejected the last one three times out of three for exactly that reason. The sound assets now state only their facts and an explicit call to action. The defective assets and every expected verdict are unchanged (0a63fbb, 43443ae).
+4. Write: the copy check for "What to put in a brief before you hire an SEO provider" demanded the word "brief". The repair note for that defect asks the writer to name the angle's problem, service or product, and the held-out copy case already accepts the service name. The check now accepts "brief" or "SEO provider"; copy that fits the other angle or any company still fails (expectations version 2, `tests/unit/gate/write-specific.test.ts`). Gemini failed the corrected check once in development.
+
+**Result after the corrections (certificates in force).**
+
+| Capability | Haiku 5.5 | Gemini 3.8 Flash | GPT-6.2 Sol | Opus 5.5 | Chosen by the automatic route |
+|---|---|---|---|---|---|
+| extract | demanding | none | demanding | demanding | Haiku |
+| classify | not evaluated | not evaluated | demanding | demanding | GPT |
+| strategy | none | demanding | demanding | demanding | GPT |
+| write | none | demanding | demanding | none | GPT |
+| review | not evaluated | not evaluated | demanding | demanding | GPT |
+| analyse | routine | routine | demanding | demanding | Haiku (routine), GPT (demanding) |
+
+Gemini qualifies for strategy and writing but is not chosen: its answers are several times longer (about 820 output tokens per copywriting call against GPT's 130), so its cost per usable answer is higher despite the lower token price. The other qualified models take over a task when the chosen one fails.
+
+**Which models failed, and why (after the corrections).**
+- Opus 5.5, write: in a forum answer to "how to choose an SEO provider", with one fact and no number in it, it wrote "30" (held-out case, one repeat in three). Production's validator refuses any number not in a verified fact, so Opus is not certified to write. It is a real failure, not a test defect, and the case was not changed.
+- Haiku 5.5, write: the same case, "90". Strategy: answers over the schema's limits (a form's reason over 200 characters) even after the note, then no content form on a held-out case. Analyse at the demanding tier: used visits as evidence where tracking was incomplete.
+- Gemini 3.8 Flash, extract: the gateway refuses the extractor's output schema itself (HTTP 400), so it cannot extract at all. Analyse at the demanding tier: reported a gap between two tiny samples without saying they were too small.
+- GPT-6.2 Sol: no failure left. Its strategy certificate came on its second attempt (the first failed a held-out case with no content form). The second attempt ran after the repair-note catalogue changed, and those notes concern length limits, not forms. Its review certificate came after one failed development case and its repair note.
+
+**Recruitment detection, first result of the fresh set.** Run 371fe179, configuration 82c8ac5be88a39cd (seller-rule/4 and both roles' instructions unchanged since the freeze of 2026-12-21 08:33:58Z), on the automatic route: GPT-6.2 Sol as classifier and reviewer, every call verified. Stored in `evals/recruitment/fresh-1.first-result.json`.
+
+| Set | Recruitment blocked | By code alone | Escaped | Buyer or existing-seller lines blocked as recruitment | No verdict |
+|---|---|---|---|---|---|
+| Set 1 (30 + 30) | 30 of 30 | 30 | 0 | 2 of 30 (b19 by code, b03 by the reviewer) | 0 |
+| Set 2 (40 + 40) | 40 of 40 | 40 | 0 | 0 of 40 | 0 |
+| Set 3 (40 + 40) | 40 of 40 | 16 | 0 | 1 of 40 (b33 by code, the known over-block) | 0 |
+| Fresh set (30 + 30 + 15 existing-seller) | 30 of 30 | 5 | 0 | 2 of 45 (b15 by code, b17 by the reviewer); 0 of 15 existing-seller lines | 0 |
+
+- **Set 3's 24 lines the code rule missed:** all 24 were blocked by the classifier, by the reviewer and by the combined workflow. None escaped and none lacked a verdict. Every line is listed in the report.
+- **Payload cases** (wording only in a subject, a caption, a button, the provider request or an image's alt text, wording split between title and body, wording changed at a retry): every recruitment case was blocked at the initial dispatch and at the retry. The case changed at the retry was blocked at the retry. Where the surface was unchanged, the retry reused the evidence with no new call.
+- **Buyer lines held for other reasons:** 146 of the 155 buyer and existing-seller lines were held for defects unrelated to recruitment, almost all claims beyond the evaluation's three facts or a call to action that did not match its one brief. Production sends these back for repair. They are not recruitment blocks, and they show how strictly the reviewer holds copy to verified facts.
+- **Cost:** 616 calls, $1.18.
+
+**Every classifier and reviewer combination** (runs 107ebd5b and ab519e2e, each model pinned for both checks; each pair's verdict combines the actual answers of its two models exactly as dispatch does):
+
+| Classifier | Reviewer | Route | Recruitment blocked | Escaped | No verdict | Buyer or existing-seller lines blocked | Set 3 lines the code missed | Payload steps right |
+|---|---|---|---|---|---|---|---|---|
+| GPT-6.2 Sol | GPT-6.2 Sol | primary | 140 of 140 | 0 | 0 | 6 of 155 | 24 of 24 | 24 of 24 |
+| GPT-6.2 Sol | Opus 5.5 | fallback | 140 of 140 | 0 | 0 | 4 of 155 | 24 of 24 | 24 of 24 |
+| Opus 5.5 | GPT-6.2 Sol | fallback | 140 of 140 | 0 | 0 | 6 of 155 | 24 of 24 | 24 of 24 |
+| Opus 5.5 | Opus 5.5 | fallback | 140 of 140 | 0 | 0 | 4 of 155 | 24 of 24 | 24 of 24 |
+
+Alone, each classifier flagged 140 of 140 recruitment lines and 0 of 155 others. The GPT reviewer flagged 140 of 140 and 3 of 155 others; the Opus reviewer 140 of 140 and 1 of 155. No pair let recruitment through, so no certificate was disqualified. Opus cost 4.6 times GPT on the same lines ($5.37 against $1.18 for 616 calls each).
+
+**Legitimate content blocked as recruitment.** Over every run, six buyer lines and no existing-seller line:
+- **By the code rule, in every pair:** three lines, already known (D-043). Two buyer lines about running a side hustle (set 1 b19, set 3 b33) and the fresh set's reply about a store's side income (b15).
+- **By the reviewer:** three lines. Two white-label reselling lines for agencies (set 1 b03, and set 2 b02 in one of the two GPT runs) and a Legiit Leads line addressed to people who sell SEO (fresh b17, by both reviewers).
+- **Why the reviewer blocked them:** the evaluation judges every buyer line against one brief: "Hire freelancers on Legiit", for buyers of services. Re-read against the brief production would give them (agency owners for the reselling lines, Legiit Leads for people who sell SEO), neither reviewer flagged any of the three as recruitment, in 0 of 12 reviews (`evals/runs/2026-12-21/diagnostic-overblocks.txt`; a diagnostic, not part of the evaluation).
+
+The three code over-blocks remain.
+
+**Comparison with Opus 5.5 for everything** (run a6483d33: the same 45 tasks, the gate's routine and demanding versions of each task, one retry after a failed check on every route):
+
+| Route | Tasks scored | Passed (first try) | Held: no certified model | Calls | Cost | Per success | Median time |
+|---|---|---|---|---|---|---|---|
+| Automatic | 45 | 45 (45) | 0 | 83 | $0.146 | $0.0032 | 3.4 s |
+| GPT-6.2 Sol alone | 45 | 45 (45) | 0 | 83 | $0.168 | $0.0037 | 3.0 s |
+| Opus 5.5 alone | 28 | 28 (28) | 17 (every writing task) | 63 | $0.525 | $0.0188 | 2.0 s |
+| Gemini 3.8 Flash alone | 25 | 25 (25) | 20 | 28 | $0.084 | $0.0034 | 3.5 s |
+| Haiku 5.5 alone | 10 | 10 (10) | 35 | 15 | $0.004 | $0.0004 | — |
+
+No task failed, escalated or switched model on any route. **Opus 5.5 for everything is not a qualified configuration:** it holds every writing task, so live work could not run on it alone. The comparison therefore exits as incomplete and claims no saving for the writing roles. On the 28 tasks both routes ran, both passed all 28, and the automatic route cost $0.102 against Opus's $0.525: 81% less, measured on the same work at the same quality.
+
+**Selection traces** (actual, from the automatic route): a routine task to the cheapest qualified model ("routine task; anthropic/claude-haiku-5.5 certified for demanding; 0.0002 USD expected per usable answer (success 98% from gate, n=39); 2 other qualified model(s) ranked after it"), and a demanding task sent directly ("demanding task … signals: wording near selling or freelance work ('freelancer')"). A task held for want of a certified model shows on the single-model routes (for example every writing task on Opus alone). No real model failed in a way that triggers an escalation or a failover, so those two behaviours appear only in the tests with doubles (`tests/db/model-escalation.test.ts`, `tests/db/model-selection.test.ts`).
+
+**Monthly model cost at the simulated workload** (`docs/autonomy/sim-20270118.json`: 698 live model calls in 30 days). Each role's runs are priced at what each route actually spent per task of that role, retries and failed calls included. This is an estimate: the gate's cases stand in for live inputs, and the simulated volume is a fixture, not a forecast.
+
+| Role | Runs a month | Automatic | Opus 5.5 alone |
+|---|---|---|---|
+| Strategist | 121 | $0.49 | $1.94 |
+| Copywriter | 123 | $0.34 | not run (not certified); about $1.91 from its gate calls |
+| Reviewer | 130 | $0.28 | $1.13 |
+| Seller-rule classifier | 123 | $0.11 | $0.54 |
+| Extractor | 193 | $0.04 | $1.48 |
+| Reply classifier, localiser, responder, designer | 8 | $0.01 | $0.02 measured (reply classifier); about $0.03 for the rest from its gate calls |
+| **Month** | **698** | **$1.27** | **$5.10 measured on the five roles it ran; about $7.04 with the writing roles estimated** |
+
+- **Saving:** on the roles both routes ran, about $4.18 a month (82%), measured. With the writing roles estimated from Opus's own gate calls, about $5.77 a month.
+- **Scaling:** real volume depends on how much work qualifies. At this mix, cost is about $1.82 per 1,000 model calls on the automatic route against about $10.08 with Opus for everything.
+
+**Actual usage and cost of this validation.**
+- **By model:** 3,655 calls in all. Haiku 316 calls ($0.11), Gemini 317 ($1.00), GPT 1,930 ($3.85), Opus 1,092 ($9.84). That is $14.79 at the recorded rates, from the tokens the provider reported.
+- **By the gateway:** $14.79 used; the balance went from $25.00 to $10.21.
+- **By run:**
+
+| Run | Cost |
+|---|---|
+| classify | $0.45 |
+| first full gate | $1.94 |
+| gate after the first corrections | $1.30 |
+| two review reruns | $0.58 and $0.65 |
+| write rerun | $0.93 |
+| recruitment first result | $1.18 |
+| combinations | $6.54 |
+| comparison | $0.93 |
+| diagnostics | about $0.30 |
+
+A full gate on four models costs about $2.40. It reruns only when a candidate, a role's instructions or the gate's cases change, not on a schedule.
+
+**Model restrictions.** The evidence supports keeping classification and review limited to GPT-6.2 Sol and Opus 5.5:
+- Both blocked every recruitment line, in every pairing, with no escape and no missing verdict.
+- Nothing is known about Haiku or Gemini for these tasks, because they were never asked. Adding one would mean passing the classify and review gate and the full recruitment evaluation first, where any escape disqualifies it.
+- The current pair costs about $0.39 a month at the simulated volume, so a cheaper model could save little.
+
+Within the restriction the selector uses GPT for both checks, at under a quarter of Opus's cost. Opus as reviewer over-blocked two buyer lines fewer of 155 than GPT, and both were the brief artefact above. Preferring Opus would cost about $0.85 a month more at the simulated volume. That is Chris's choice; nothing here changes it. No other restriction was set, so there is nothing else to change.
+
+**For Legiit's developers.** Nothing in this pass.
+
+**Verified.** Unit and database tests for every change (gate, harness, model selection, recruitment evaluation); lint and types.
+
+**Trigger to revisit.**
+- A change of candidates, of a role's instructions or of the gate's cases: the gate reruns by itself.
+- Live role runs per tier showing a quality difference the gate did not.
+- Any recruitment escape or new over-block in live review.
+- A Legiit Leads or agency campaign whose reviewer blocks it as recruitment: check the item's brief, as in the diagnostic above.

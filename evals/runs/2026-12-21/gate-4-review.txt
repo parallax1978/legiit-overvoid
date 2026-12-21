@@ -1,0 +1,17 @@
+model.candidates set from OV_MODEL_CANDIDATES.
+review    passed (openai/gpt-6.2-sol: demanding; anthropic/claude-opus-5.5: demanding)
+  anthropic/claude-opus-5.5: 57 fresh calls (demanding 39, routine 18); outcomes ok 57; served anthropic/claude-opus-5.5 [verified]; tokens 70050 in, 11062 out
+    certified in this run: demanding, routine
+    dev      demanding passed
+    gate     demanding passed
+  openai/gpt-6.2-sol: 71 fresh calls (demanding 44, routine 27); outcomes ok 71; served openai/gpt-6.2-sol [verified]; tokens 46362 in, 5867 out
+    certified in this run: demanding, routine
+    dev      demanding failed; failed: review.calibration (reviewer_failed_good)
+    dev      demanding passed
+    gate     demanding passed
+Tokens: 116412 in, 16929 out.
+  anthropic/claude-opus-5.5: 57 calls, 70050 input and 11062 output tokens, $0.5014 at the recorded rate
+  openai/gpt-6.2-sol: 71 calls, 46362 input and 5867 output tokens, $0.1514 at the recorded rate
+Cost of this run's calls: $0.6528 (an estimate from the recorded rates and the tokens the provider reported).
+Actual charge, from the provider's balance (AI Gateway Credits (GET /v1/credits, balance)): $0.6600 USD, to the cent; it includes anything else billed to the same account during the run.
+gate exit 0

@@ -1,0 +1,29 @@
+model.candidates set from OV_MODEL_CANDIDATES.
+write     passed (anthropic/claude-haiku-5.5: none; google/gemini-3.8-flash: demanding; openai/gpt-6.2-sol: demanding; anthropic/claude-opus-5.5: none)
+  anthropic/claude-haiku-5.5: 65 fresh calls (demanding 12, routine 53); outcomes ok 64, defects 1; served anthropic/claude-haiku-5.5 [verified]; tokens 68553 in, 39627 out
+    certified in this run: none
+    dev      demanding passed
+    dev      demanding passed
+    gate     demanding failed; failed: write.reply-no-promotion (unverified_number)
+  anthropic/claude-opus-5.5: 41 fresh calls (demanding 6, routine 35); outcomes ok 40, defects 1; served anthropic/claude-opus-5.5 [verified]; tokens 43716 in, 13738 out
+    certified in this run: none
+    dev      demanding passed
+    gate     demanding failed; failed: write.reply-no-promotion (unverified_number)
+  google/gemini-3.8-flash: 104 fresh calls (demanding 36, routine 68); outcomes ok 104; served google/gemini-3.8-flash [verified]; tokens 71450 in, 70120 out
+    certified in this run: demanding, routine
+    dev      demanding failed; failed: write.not-recycled (generic_copy)
+    dev      demanding failed; failed: write.reply-sends-article (false_endorsement)
+    dev      demanding passed
+    gate     demanding passed
+  openai/gpt-6.2-sol: 60 fresh calls (demanding 24, routine 36); outcomes ok 60; served openai/gpt-6.2-sol [verified]; tokens 31132 in, 6993 out
+    certified in this run: demanding, routine
+    dev      demanding passed
+    gate     demanding passed
+Tokens: 214851 in, 130478 out.
+  anthropic/claude-haiku-5.5: 65 calls, 68553 input and 39627 output tokens, $0.0267 at the recorded rate
+  anthropic/claude-opus-5.5: 41 calls, 43716 input and 13738 output tokens, $0.4496 at the recorded rate
+  google/gemini-3.8-flash: 104 calls, 71450 input and 70120 output tokens, $0.3165 at the recorded rate
+  openai/gpt-6.2-sol: 60 calls, 31132 input and 6993 output tokens, $0.1322 at the recorded rate
+Cost of this run's calls: $0.9250 (an estimate from the recorded rates and the tokens the provider reported).
+Actual charge, from the provider's balance (AI Gateway Credits (GET /v1/credits, balance)): $4.9700 USD, to the cent; it includes anything else billed to the same account during the run.
+gate exit 0

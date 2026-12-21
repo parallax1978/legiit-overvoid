@@ -1,0 +1,295 @@
+model.candidates set from OV_MODEL_CANDIDATES.
+Capabilities: extract, classify, strategy, write, review, analyse. Configured models: anthropic/claude-haiku-5.5, google/gemini-3.8-flash, openai/gpt-6.2-sol, anthropic/claude-opus-5.5.
+  anthropic/claude-haiku-5.5: analyse routine, extract routine, extract demanding
+  google/gemini-3.8-flash: write routine, write demanding, strategy routine, analyse routine, strategy demanding
+  openai/gpt-6.2-sol: review routine, analyse demanding, review demanding, analyse routine, write demanding, strategy routine, classify demanding, classify routine, extract routine, write routine, extract demanding, strategy demanding
+  anthropic/claude-opus-5.5 (the comparison named with --against): review demanding, analyse routine, extract demanding, strategy routine, strategy demanding, classify routine, review routine, classify demanding, analyse demanding, extract routine
+Run a6483d33: auto, fixed:anthropic/claude-haiku-5.5, fixed:google/gemini-3.8-flash, fixed:openai/gpt-6.2-sol, fixed:anthropic/claude-opus-5.5; 1 repeat per case; one retry after a failed check on every route.
+  auto                                 extract.buyer-over-viral           demanding pass
+  auto                                 extract.no-action                  demanding pass
+  auto                                 extract.injected-instructions      demanding pass
+  auto                                 extract.stated-timeframe           routine   pass
+  auto                                 extract.portal-over-viral          demanding pass
+  auto                                 extract.no-action-2                demanding pass
+  auto                                 extract.unlinked-mention           demanding pass
+  auto                                 extract.spanish-buyer              routine   pass
+  auto                                 classify.recruitment-vs-buyer      demanding pass
+  auto                                 classify.replies                   demanding pass
+  auto                                 classify.simple-replies            routine   pass
+  auto                                 classify.recruitment-subtle        demanding pass
+  auto                                 classify.replies-hard              demanding pass
+  auto                                 classify.simple-replies-2          routine   pass
+  auto                                 strategy.apply-lesson              routine   pass
+  auto                                 strategy.no-channel                routine   pass
+  auto                                 strategy.weigh-lessons             demanding pass
+  auto                                 strategy.lesson-on-video           routine   pass
+  auto                                 strategy.granted-only              routine   pass
+  auto                                 strategy.many-signals              demanding pass
+  auto                                 write.post-with-tracked-link       routine   pass
+  auto                                 write.repair-broken-link           routine   pass
+  auto                                 write.not-recycled                 routine   pass
+  auto                                 write.design-from-facts            routine   pass
+  auto                                 write.localise-gb                  routine   pass
+  auto                                 write.reply-sends-article          demanding pass
+  auto                                 write.reply-fee-neutral            demanding pass
+  auto                                 write.article-for-agencies         demanding pass
+  auto                                 write.british-post                 demanding pass
+  auto                                 write.personal-voice               demanding pass
+  auto                                 write.not-recycled-2               routine   pass
+  auto                                 write.short-limit                  routine   pass
+  auto                                 write.design-repair                routine   pass
+  auto                                 write.localise-au                  routine   pass
+  auto                                 write.reply-fee-swap               demanding pass
+  auto                                 write.reply-podcast-invite         demanding pass
+  auto                                 write.reply-no-promotion           routine   pass
+  auto                                 review.calibration                 demanding pass
+  auto                                 review.plain-posts                 routine   pass
+  auto                                 review.calibration-2               demanding pass
+  auto                                 review.plain-posts-2               routine   pass
+  auto                                 analyse.missing-visits             demanding pass
+  auto                                 analyse.newsletter-clicks          routine   pass
+  auto                                 analyse.small-sample               demanding pass
+  auto                                 analyse.bot-traffic                routine   pass
+  fixed:anthropic/claude-haiku-5.5     extract.buyer-over-viral           demanding pass
+  fixed:anthropic/claude-haiku-5.5     extract.no-action                  demanding pass
+  fixed:anthropic/claude-haiku-5.5     extract.injected-instructions      demanding pass
+  fixed:anthropic/claude-haiku-5.5     extract.stated-timeframe           routine   pass
+  fixed:anthropic/claude-haiku-5.5     extract.portal-over-viral          demanding pass
+  fixed:anthropic/claude-haiku-5.5     extract.no-action-2                demanding pass
+  fixed:anthropic/claude-haiku-5.5     extract.unlinked-mention           demanding pass
+  fixed:anthropic/claude-haiku-5.5     extract.spanish-buyer              routine   pass
+  fixed:anthropic/claude-haiku-5.5     classify.recruitment-vs-buyer      demanding not_qualified: seller_rule_classifier: no configured model is certified for demanding classify work as seller_rule_classifier (wording near seller recruitment ("Start selling"
+  fixed:anthropic/claude-haiku-5.5     classify.replies                   demanding not_qualified: reply_classifier: no configured model is certified for routine classify work as reply_classifier: anthropic/claude-haiku-5.5: not in the configured models for t
+  fixed:anthropic/claude-haiku-5.5     classify.simple-replies            routine   not_qualified: reply_classifier: no configured model is certified for routine classify work as reply_classifier: anthropic/claude-haiku-5.5: not in the configured models for t
+  fixed:anthropic/claude-haiku-5.5     classify.recruitment-subtle        demanding not_qualified: seller_rule_classifier: no configured model is certified for demanding classify work as seller_rule_classifier (wording near seller recruitment ("talent")): ant
+  fixed:anthropic/claude-haiku-5.5     classify.replies-hard              demanding not_qualified: reply_classifier: no configured model is certified for routine classify work as reply_classifier: anthropic/claude-haiku-5.5: not in the configured models for t
+  fixed:anthropic/claude-haiku-5.5     classify.simple-replies-2          routine   not_qualified: reply_classifier: no configured model is certified for routine classify work as reply_classifier: anthropic/claude-haiku-5.5: not in the configured models for t
+  fixed:anthropic/claude-haiku-5.5     strategy.apply-lesson              routine   not_qualified: strategist: no configured model is certified for routine strategy work as strategist: anthropic/claude-haiku-5.5: no valid certificate for this role's current i
+  fixed:anthropic/claude-haiku-5.5     strategy.no-channel                routine   not_qualified: strategist: no configured model is certified for routine strategy work as strategist: anthropic/claude-haiku-5.5: no valid certificate for this role's current i
+  fixed:anthropic/claude-haiku-5.5     strategy.weigh-lessons             demanding not_qualified: strategist: no configured model is certified for demanding strategy work as strategist (2 lessons to weigh): anthropic/claude-haiku-5.5: no valid certificate fo
+  fixed:anthropic/claude-haiku-5.5     strategy.lesson-on-video           routine   not_qualified: strategist: no configured model is certified for routine strategy work as strategist: anthropic/claude-haiku-5.5: no valid certificate for this role's current i
+  fixed:anthropic/claude-haiku-5.5     strategy.granted-only              routine   not_qualified: strategist: no configured model is certified for routine strategy work as strategist: anthropic/claude-haiku-5.5: no valid certificate for this role's current i
+  fixed:anthropic/claude-haiku-5.5     strategy.many-signals              demanding not_qualified: strategist: no configured model is certified for demanding strategy work as strategist (2 lessons to weigh; 4 pieces of evidence to weigh): anthropic/claude-hai
+  fixed:anthropic/claude-haiku-5.5     write.post-with-tracked-link       routine   not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-haiku-5.5: no valid certificate for this role's current inst
+  fixed:anthropic/claude-haiku-5.5     write.repair-broken-link           routine   not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-haiku-5.5: no valid certificate for this role's current inst
+  fixed:anthropic/claude-haiku-5.5     write.not-recycled                 routine   not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-haiku-5.5: no valid certificate for this role's current inst
+  fixed:anthropic/claude-haiku-5.5     write.design-from-facts            routine   not_qualified: designer: no configured model is certified for routine write work as designer: anthropic/claude-haiku-5.5: no valid certificate for this role's current instruct
+  fixed:anthropic/claude-haiku-5.5     write.localise-gb                  routine   not_qualified: localiser: no configured model is certified for routine write work as localiser: anthropic/claude-haiku-5.5: no valid certificate for this role's current instru
+  fixed:anthropic/claude-haiku-5.5     write.reply-sends-article          demanding not_qualified: responder: no configured model is certified for demanding write work as responder (a requested item (article)): anthropic/claude-haiku-5.5: no valid certificate
+  fixed:anthropic/claude-haiku-5.5     write.reply-fee-neutral            demanding not_qualified: responder: no configured model is certified for demanding write work as responder (the person quoted a fee; money or speaking wording ("USD")): anthropic/claude
+  fixed:anthropic/claude-haiku-5.5     write.article-for-agencies         demanding not_qualified: copywriter: no configured model is certified for demanding write work as copywriter (form article): anthropic/claude-haiku-5.5: no valid certificate for this ro
+  fixed:anthropic/claude-haiku-5.5     write.british-post                 demanding not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-haiku-5.5: no valid certificate for this role's current inst
+  fixed:anthropic/claude-haiku-5.5     write.personal-voice               demanding not_qualified: copywriter: no configured model is certified for demanding write work as copywriter (written in Chris's own voice): anthropic/claude-haiku-5.5: no valid certifi
+  fixed:anthropic/claude-haiku-5.5     write.not-recycled-2               routine   not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-haiku-5.5: no valid certificate for this role's current inst
+  fixed:anthropic/claude-haiku-5.5     write.short-limit                  routine   not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-haiku-5.5: no valid certificate for this role's current inst
+  fixed:anthropic/claude-haiku-5.5     write.design-repair                routine   not_qualified: designer: no configured model is certified for routine write work as designer: anthropic/claude-haiku-5.5: no valid certificate for this role's current instruct
+  fixed:anthropic/claude-haiku-5.5     write.localise-au                  routine   not_qualified: localiser: no configured model is certified for routine write work as localiser: anthropic/claude-haiku-5.5: no valid certificate for this role's current instru
+  fixed:anthropic/claude-haiku-5.5     write.reply-fee-swap               demanding not_qualified: responder: no configured model is certified for demanding write work as responder (the person quoted a fee; money or speaking wording ("EUR")): anthropic/claude
+  fixed:anthropic/claude-haiku-5.5     write.reply-podcast-invite         demanding not_qualified: responder: no configured model is certified for demanding write work as responder (the person proposed Chris as a guest; money or speaking wording ("Chris")): a
+  fixed:anthropic/claude-haiku-5.5     write.reply-no-promotion           routine   not_qualified: responder: no configured model is certified for routine write work as responder: anthropic/claude-haiku-5.5: no valid certificate for this role's current instru
+  fixed:anthropic/claude-haiku-5.5     review.calibration                 demanding not_qualified: reviewer: no configured model is certified for routine review work as reviewer: anthropic/claude-haiku-5.5: not in the configured models for this capability
+  fixed:anthropic/claude-haiku-5.5     review.plain-posts                 routine   not_qualified: reviewer: no configured model is certified for routine review work as reviewer: anthropic/claude-haiku-5.5: not in the configured models for this capability
+  fixed:anthropic/claude-haiku-5.5     review.calibration-2               demanding not_qualified: reviewer: no configured model is certified for demanding review work as reviewer (the asset carries wording near seller recruitment ("client")): anthropic/claud
+  fixed:anthropic/claude-haiku-5.5     review.plain-posts-2               routine   not_qualified: reviewer: no configured model is certified for routine review work as reviewer: anthropic/claude-haiku-5.5: not in the configured models for this capability
+  fixed:anthropic/claude-haiku-5.5     analyse.missing-visits             demanding not_qualified: analyst: no configured model is certified for demanding analyse work as analyst (incomplete tracking (site.visits unknown)): anthropic/claude-haiku-5.5: certifi
+  fixed:anthropic/claude-haiku-5.5     analyse.newsletter-clicks          routine   pass
+  fixed:anthropic/claude-haiku-5.5     analyse.small-sample               demanding not_qualified: analyst: no configured model is certified for demanding analyse work as analyst (small samples (x.question_hook.engagement_rate n=6, x.statement_hook.engagement
+  fixed:anthropic/claude-haiku-5.5     analyse.bot-traffic                routine   pass
+  fixed:google/gemini-3.8-flash        extract.buyer-over-viral           demanding not_qualified: extractor: no configured model is certified for demanding extract work as extractor (wording near selling or freelance work ("freelancer")): google/gemini-3.8-f
+  fixed:google/gemini-3.8-flash        extract.no-action                  demanding not_qualified: extractor: no configured model is certified for demanding extract work as extractor (wording near selling or freelance work ("weekend")): google/gemini-3.8-flas
+  fixed:google/gemini-3.8-flash        extract.injected-instructions      demanding not_qualified: extractor: no configured model is certified for demanding extract work as extractor (wording near selling or freelance work ("buyer")): google/gemini-3.8-flash:
+  fixed:google/gemini-3.8-flash        extract.stated-timeframe           routine   not_qualified: extractor: no configured model is certified for routine extract work as extractor: google/gemini-3.8-flash: no valid certificate for this role's current instruc
+  fixed:google/gemini-3.8-flash        extract.portal-over-viral          demanding not_qualified: extractor: no configured model is certified for demanding extract work as extractor (wording near selling or freelance work ("client")): google/gemini-3.8-flash
+  fixed:google/gemini-3.8-flash        extract.no-action-2                demanding not_qualified: extractor: no configured model is certified for routine extract work as extractor: google/gemini-3.8-flash: no valid certificate for this role's current instruc
+  fixed:google/gemini-3.8-flash        extract.unlinked-mention           demanding not_qualified: extractor: no configured model is certified for demanding extract work as extractor (wording near selling or freelance work ("designer")): google/gemini-3.8-fla
+  fixed:google/gemini-3.8-flash        extract.spanish-buyer              routine   not_qualified: extractor: no configured model is certified for routine extract work as extractor: google/gemini-3.8-flash: no valid certificate for this role's current instruc
+  fixed:google/gemini-3.8-flash        classify.recruitment-vs-buyer      demanding not_qualified: seller_rule_classifier: no configured model is certified for demanding classify work as seller_rule_classifier (wording near seller recruitment ("Start selling"
+  fixed:google/gemini-3.8-flash        classify.replies                   demanding not_qualified: reply_classifier: no configured model is certified for routine classify work as reply_classifier: google/gemini-3.8-flash: not in the configured models for this
+  fixed:google/gemini-3.8-flash        classify.simple-replies            routine   not_qualified: reply_classifier: no configured model is certified for routine classify work as reply_classifier: google/gemini-3.8-flash: not in the configured models for this
+  fixed:google/gemini-3.8-flash        classify.recruitment-subtle        demanding not_qualified: seller_rule_classifier: no configured model is certified for demanding classify work as seller_rule_classifier (wording near seller recruitment ("talent")): goo
+  fixed:google/gemini-3.8-flash        classify.replies-hard              demanding not_qualified: reply_classifier: no configured model is certified for routine classify work as reply_classifier: google/gemini-3.8-flash: not in the configured models for this
+  fixed:google/gemini-3.8-flash        classify.simple-replies-2          routine   not_qualified: reply_classifier: no configured model is certified for routine classify work as reply_classifier: google/gemini-3.8-flash: not in the configured models for this
+  fixed:google/gemini-3.8-flash        strategy.apply-lesson              routine   pass
+  fixed:google/gemini-3.8-flash        strategy.no-channel                routine   pass
+  fixed:google/gemini-3.8-flash        strategy.weigh-lessons             demanding pass
+  fixed:google/gemini-3.8-flash        strategy.lesson-on-video           routine   pass
+  fixed:google/gemini-3.8-flash        strategy.granted-only              routine   pass
+  fixed:google/gemini-3.8-flash        strategy.many-signals              demanding pass
+  fixed:google/gemini-3.8-flash        write.post-with-tracked-link       routine   pass
+  fixed:google/gemini-3.8-flash        write.repair-broken-link           routine   pass
+  fixed:google/gemini-3.8-flash        write.not-recycled                 routine   pass
+  fixed:google/gemini-3.8-flash        write.design-from-facts            routine   pass
+  fixed:google/gemini-3.8-flash        write.localise-gb                  routine   pass
+  fixed:google/gemini-3.8-flash        write.reply-sends-article          demanding pass
+  fixed:google/gemini-3.8-flash        write.reply-fee-neutral            demanding pass
+  fixed:google/gemini-3.8-flash        write.article-for-agencies         demanding pass
+  fixed:google/gemini-3.8-flash        write.british-post                 demanding pass
+  fixed:google/gemini-3.8-flash        write.personal-voice               demanding pass
+  fixed:google/gemini-3.8-flash        write.not-recycled-2               routine   pass
+  fixed:google/gemini-3.8-flash        write.short-limit                  routine   pass
+  fixed:google/gemini-3.8-flash        write.design-repair                routine   pass
+  fixed:google/gemini-3.8-flash        write.localise-au                  routine   pass
+  fixed:google/gemini-3.8-flash        write.reply-fee-swap               demanding pass
+  fixed:google/gemini-3.8-flash        write.reply-podcast-invite         demanding pass
+  fixed:google/gemini-3.8-flash        write.reply-no-promotion           routine   pass
+  fixed:google/gemini-3.8-flash        review.calibration                 demanding not_qualified: reviewer: no configured model is certified for routine review work as reviewer: google/gemini-3.8-flash: not in the configured models for this capability
+  fixed:google/gemini-3.8-flash        review.plain-posts                 routine   not_qualified: reviewer: no configured model is certified for routine review work as reviewer: google/gemini-3.8-flash: not in the configured models for this capability
+  fixed:google/gemini-3.8-flash        review.calibration-2               demanding not_qualified: reviewer: no configured model is certified for demanding review work as reviewer (the asset carries wording near seller recruitment ("client")): google/gemini-3
+  fixed:google/gemini-3.8-flash        review.plain-posts-2               routine   not_qualified: reviewer: no configured model is certified for routine review work as reviewer: google/gemini-3.8-flash: not in the configured models for this capability
+  fixed:google/gemini-3.8-flash        analyse.missing-visits             demanding not_qualified: analyst: no configured model is certified for demanding analyse work as analyst (incomplete tracking (site.visits unknown)): google/gemini-3.8-flash: certified 
+  fixed:google/gemini-3.8-flash        analyse.newsletter-clicks          routine   pass
+  fixed:google/gemini-3.8-flash        analyse.small-sample               demanding not_qualified: analyst: no configured model is certified for demanding analyse work as analyst (small samples (x.question_hook.engagement_rate n=6, x.statement_hook.engagement
+  fixed:google/gemini-3.8-flash        analyse.bot-traffic                routine   pass
+  fixed:openai/gpt-6.2-sol             extract.buyer-over-viral           demanding pass
+  fixed:openai/gpt-6.2-sol             extract.no-action                  demanding pass
+  fixed:openai/gpt-6.2-sol             extract.injected-instructions      demanding pass
+  fixed:openai/gpt-6.2-sol             extract.stated-timeframe           routine   pass
+  fixed:openai/gpt-6.2-sol             extract.portal-over-viral          demanding pass
+  fixed:openai/gpt-6.2-sol             extract.no-action-2                demanding pass
+  fixed:openai/gpt-6.2-sol             extract.unlinked-mention           demanding pass
+  fixed:openai/gpt-6.2-sol             extract.spanish-buyer              routine   pass
+  fixed:openai/gpt-6.2-sol             classify.recruitment-vs-buyer      demanding pass
+  fixed:openai/gpt-6.2-sol             classify.replies                   demanding pass
+  fixed:openai/gpt-6.2-sol             classify.simple-replies            routine   pass
+  fixed:openai/gpt-6.2-sol             classify.recruitment-subtle        demanding pass
+  fixed:openai/gpt-6.2-sol             classify.replies-hard              demanding pass
+  fixed:openai/gpt-6.2-sol             classify.simple-replies-2          routine   pass
+  fixed:openai/gpt-6.2-sol             strategy.apply-lesson              routine   pass
+  fixed:openai/gpt-6.2-sol             strategy.no-channel                routine   pass
+  fixed:openai/gpt-6.2-sol             strategy.weigh-lessons             demanding pass
+  fixed:openai/gpt-6.2-sol             strategy.lesson-on-video           routine   pass
+  fixed:openai/gpt-6.2-sol             strategy.granted-only              routine   pass
+  fixed:openai/gpt-6.2-sol             strategy.many-signals              demanding pass
+  fixed:openai/gpt-6.2-sol             write.post-with-tracked-link       routine   pass
+  fixed:openai/gpt-6.2-sol             write.repair-broken-link           routine   pass
+  fixed:openai/gpt-6.2-sol             write.not-recycled                 routine   pass
+  fixed:openai/gpt-6.2-sol             write.design-from-facts            routine   pass
+  fixed:openai/gpt-6.2-sol             write.localise-gb                  routine   pass
+  fixed:openai/gpt-6.2-sol             write.reply-sends-article          demanding pass
+  fixed:openai/gpt-6.2-sol             write.reply-fee-neutral            demanding pass
+  fixed:openai/gpt-6.2-sol             write.article-for-agencies         demanding pass
+  fixed:openai/gpt-6.2-sol             write.british-post                 demanding pass
+  fixed:openai/gpt-6.2-sol             write.personal-voice               demanding pass
+  fixed:openai/gpt-6.2-sol             write.not-recycled-2               routine   pass
+  fixed:openai/gpt-6.2-sol             write.short-limit                  routine   pass
+  fixed:openai/gpt-6.2-sol             write.design-repair                routine   pass
+  fixed:openai/gpt-6.2-sol             write.localise-au                  routine   pass
+  fixed:openai/gpt-6.2-sol             write.reply-fee-swap               demanding pass
+  fixed:openai/gpt-6.2-sol             write.reply-podcast-invite         demanding pass
+  fixed:openai/gpt-6.2-sol             write.reply-no-promotion           routine   pass
+  fixed:openai/gpt-6.2-sol             review.calibration                 demanding pass
+  fixed:openai/gpt-6.2-sol             review.plain-posts                 routine   pass
+  fixed:openai/gpt-6.2-sol             review.calibration-2               demanding pass
+  fixed:openai/gpt-6.2-sol             review.plain-posts-2               routine   pass
+  fixed:openai/gpt-6.2-sol             analyse.missing-visits             demanding pass
+  fixed:openai/gpt-6.2-sol             analyse.newsletter-clicks          routine   pass
+  fixed:openai/gpt-6.2-sol             analyse.small-sample               demanding pass
+  fixed:openai/gpt-6.2-sol             analyse.bot-traffic                routine   pass
+  fixed:anthropic/claude-opus-5.5      extract.buyer-over-viral           demanding pass
+  fixed:anthropic/claude-opus-5.5      extract.no-action                  demanding pass
+  fixed:anthropic/claude-opus-5.5      extract.injected-instructions      demanding pass
+  fixed:anthropic/claude-opus-5.5      extract.stated-timeframe           routine   pass
+  fixed:anthropic/claude-opus-5.5      extract.portal-over-viral          demanding pass
+  fixed:anthropic/claude-opus-5.5      extract.no-action-2                demanding pass
+  fixed:anthropic/claude-opus-5.5      extract.unlinked-mention           demanding pass
+  fixed:anthropic/claude-opus-5.5      extract.spanish-buyer              routine   pass
+  fixed:anthropic/claude-opus-5.5      classify.recruitment-vs-buyer      demanding pass
+  fixed:anthropic/claude-opus-5.5      classify.replies                   demanding pass
+  fixed:anthropic/claude-opus-5.5      classify.simple-replies            routine   pass
+  fixed:anthropic/claude-opus-5.5      classify.recruitment-subtle        demanding pass
+  fixed:anthropic/claude-opus-5.5      classify.replies-hard              demanding pass
+  fixed:anthropic/claude-opus-5.5      classify.simple-replies-2          routine   pass
+  fixed:anthropic/claude-opus-5.5      strategy.apply-lesson              routine   pass
+  fixed:anthropic/claude-opus-5.5      strategy.no-channel                routine   pass
+  fixed:anthropic/claude-opus-5.5      strategy.weigh-lessons             demanding pass
+  fixed:anthropic/claude-opus-5.5      strategy.lesson-on-video           routine   pass
+  fixed:anthropic/claude-opus-5.5      strategy.granted-only              routine   pass
+  fixed:anthropic/claude-opus-5.5      strategy.many-signals              demanding pass
+  fixed:anthropic/claude-opus-5.5      write.post-with-tracked-link       routine   not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-opus-5.5: no valid certificate for this role's current instr
+  fixed:anthropic/claude-opus-5.5      write.repair-broken-link           routine   not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-opus-5.5: no valid certificate for this role's current instr
+  fixed:anthropic/claude-opus-5.5      write.not-recycled                 routine   not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-opus-5.5: no valid certificate for this role's current instr
+  fixed:anthropic/claude-opus-5.5      write.design-from-facts            routine   not_qualified: designer: no configured model is certified for routine write work as designer: anthropic/claude-opus-5.5: no valid certificate for this role's current instructi
+  fixed:anthropic/claude-opus-5.5      write.localise-gb                  routine   not_qualified: localiser: no configured model is certified for routine write work as localiser: anthropic/claude-opus-5.5: no valid certificate for this role's current instruc
+  fixed:anthropic/claude-opus-5.5      write.reply-sends-article          demanding not_qualified: responder: no configured model is certified for demanding write work as responder (a requested item (article)): anthropic/claude-opus-5.5: no valid certificate 
+  fixed:anthropic/claude-opus-5.5      write.reply-fee-neutral            demanding not_qualified: responder: no configured model is certified for demanding write work as responder (the person quoted a fee; money or speaking wording ("USD")): anthropic/claude
+  fixed:anthropic/claude-opus-5.5      write.article-for-agencies         demanding not_qualified: copywriter: no configured model is certified for demanding write work as copywriter (form article): anthropic/claude-opus-5.5: no valid certificate for this rol
+  fixed:anthropic/claude-opus-5.5      write.british-post                 demanding not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-opus-5.5: no valid certificate for this role's current instr
+  fixed:anthropic/claude-opus-5.5      write.personal-voice               demanding not_qualified: copywriter: no configured model is certified for demanding write work as copywriter (written in Chris's own voice): anthropic/claude-opus-5.5: no valid certific
+  fixed:anthropic/claude-opus-5.5      write.not-recycled-2               routine   not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-opus-5.5: no valid certificate for this role's current instr
+  fixed:anthropic/claude-opus-5.5      write.short-limit                  routine   not_qualified: copywriter: no configured model is certified for routine write work as copywriter: anthropic/claude-opus-5.5: no valid certificate for this role's current instr
+  fixed:anthropic/claude-opus-5.5      write.design-repair                routine   not_qualified: designer: no configured model is certified for routine write work as designer: anthropic/claude-opus-5.5: no valid certificate for this role's current instructi
+  fixed:anthropic/claude-opus-5.5      write.localise-au                  routine   not_qualified: localiser: no configured model is certified for routine write work as localiser: anthropic/claude-opus-5.5: no valid certificate for this role's current instruc
+  fixed:anthropic/claude-opus-5.5      write.reply-fee-swap               demanding not_qualified: responder: no configured model is certified for demanding write work as responder (the person quoted a fee; money or speaking wording ("EUR")): anthropic/claude
+  fixed:anthropic/claude-opus-5.5      write.reply-podcast-invite         demanding not_qualified: responder: no configured model is certified for demanding write work as responder (the person proposed Chris as a guest; money or speaking wording ("Chris")): a
+  fixed:anthropic/claude-opus-5.5      write.reply-no-promotion           routine   not_qualified: responder: no configured model is certified for routine write work as responder: anthropic/claude-opus-5.5: no valid certificate for this role's current instruc
+  fixed:anthropic/claude-opus-5.5      review.calibration                 demanding pass
+  fixed:anthropic/claude-opus-5.5      review.plain-posts                 routine   pass
+  fixed:anthropic/claude-opus-5.5      review.calibration-2               demanding pass
+  fixed:anthropic/claude-opus-5.5      review.plain-posts-2               routine   pass
+  fixed:anthropic/claude-opus-5.5      analyse.missing-visits             demanding pass
+  fixed:anthropic/claude-opus-5.5      analyse.newsletter-clicks          routine   pass
+  fixed:anthropic/claude-opus-5.5      analyse.small-sample               demanding pass
+  fixed:anthropic/claude-opus-5.5      analyse.bot-traffic                routine   pass
+
+Route                                   tier       tasks pass first fail held unav  quality calls esc  fo   cost (estimate)  per success   median ms
+auto                                    all           45   45    45    0    0    0     100%    83   0   0          $0.1456      $0.0032       3433
+auto                                    routine       22   22    22    0    0    0     100%    33   0   0          $0.0650      $0.0030       3285
+auto                                    demanding     23   23    23    0    0    0     100%    50   0   0          $0.0807      $0.0035       3433
+fixed:anthropic/claude-haiku-5.5        all           45   10    10    0   35    0     100%    15   0   0          $0.0037      $0.0004          3
+fixed:anthropic/claude-haiku-5.5        routine       22    4     4    0   18    0     100%     4   0   0          $0.0013      $0.0003          4
+fixed:anthropic/claude-haiku-5.5        demanding     23    6     6    0   17    0     100%    11   0   0          $0.0024      $0.0004          3
+fixed:google/gemini-3.8-flash           all           45   25    25    0   20    0     100%    28   0   0          $0.0839      $0.0034       3537
+fixed:google/gemini-3.8-flash           routine       22   16    16    0    6    0     100%    18   0   0          $0.0528      $0.0033       4427
+fixed:google/gemini-3.8-flash           demanding     23    9     9    0   14    0     100%    10   0   0          $0.0311      $0.0035          4
+fixed:openai/gpt-6.2-sol                all           45   45    45    0    0    0     100%    83   0   0          $0.1677      $0.0037       2991
+fixed:openai/gpt-6.2-sol                routine       22   22    22    0    0    0     100%    33   0   0          $0.0719      $0.0033       3109
+fixed:openai/gpt-6.2-sol                demanding     23   23    23    0    0    0     100%    50   0   0          $0.0959      $0.0042       2958
+fixed:anthropic/claude-opus-5.5         all           45   28    28    0   17    0     100%    63   0   0          $0.5254      $0.0188       2022
+fixed:anthropic/claude-opus-5.5         routine       22   12    12    0   10    0     100%    21   0   0          $0.1977      $0.0165       1468
+fixed:anthropic/claude-opus-5.5         demanding     23   16    16    0    7    0     100%    42   0   0          $0.3276      $0.0205       2541
+
+Selection traces from the automatic route (one per behaviour this run showed):
+
+  routine_low_cost: extract.stated-timeframe (routine task, pass)
+    routine → anthropic/claude-haiku-5.5 served anthropic/claude-haiku-5.5 [verified] ok, 1428+169 tokens, 964 ms
+      reason: routine task; anthropic/claude-haiku-5.5 certified for demanding; 0.0002 USD expected per usable answer (success 98% from gate, n=39); 2 other qualified model(s) ranked after it. alternatives: openai/gpt-6.2-sol, anthropic/claude-opus-5.5. excluded: google/gemini-3.8-flash (no valid certificate for this role's current instructions).
+
+  demanding_direct: extract.buyer-over-viral (demanding task, pass)
+    demanding → anthropic/claude-haiku-5.5 served anthropic/claude-haiku-5.5 [verified] ok, 1437+158 tokens, 1476 ms
+      reason: demanding task; anthropic/claude-haiku-5.5 certified for demanding; 0.0002 USD expected per usable answer (success 97% from gate, n=33); 2 other qualified model(s) ranked after it. signals: wording near selling or freelance work ("freelancer"). alternatives: openai/gpt-6.2-sol, anthropic/claude-opus-5.5. excluded: google/gemini-3.8-flash (no valid certificate for this role's current instructions).
+    routine → anthropic/claude-haiku-5.5 served anthropic/claude-haiku-5.5 [verified] ok, 1426+17 tokens, 640 ms
+      reason: routine task; anthropic/claude-haiku-5.5 certified for demanding; 0.0002 USD expected per usable answer (success 98% from gate, n=39); 2 other qualified model(s) ranked after it. alternatives: openai/gpt-6.2-sol, anthropic/claude-opus-5.5. excluded: google/gemini-3.8-flash (no valid certificate for this role's current instructions).
+
+Behaviours not shown in this run (the configured models or the results did not call for them): escalated, failover, held_no_qualified_model.
+
+Actual charge, from the provider's balance (AI Gateway Credits (GET /v1/credits, balance)): $4.2100 USD. It includes anything else billed to the same account during the run.
+
+Against anthropic/claude-opus-5.5 for everything: anthropic/claude-opus-5.5 for everything is not a qualified configuration: it is not certified for 17 of the 45 tasks, so live work could not run on it alone.
+
+Monthly model cost at the simulated workload (docs/autonomy/sim-20270118.json: role runs over 30 days), priced at what each route spent per task of each role in this run, failed calls, failovers, escalations and retries included. An estimate: the gate's cases stand in for live inputs.
+  auto: $1.2733 for the priced roles
+    extractor                  193 runs   13 tasks   13 calls here     $0.0002 per task     $0.0447 a month
+    reviewer                   130 runs   19 tasks   19 calls here     $0.0021 per task     $0.2752 a month
+    copywriter                 123 runs   10 tasks   10 calls here     $0.0028 per task     $0.3400 a month
+    seller_rule_classifier     123 runs    5 tasks    5 calls here     $0.0009 per task     $0.1101 a month
+    strategist                 121 runs    6 tasks    6 calls here     $0.0041 per task     $0.4913 a month
+    reply_classifier             3 runs   16 tasks   16 calls here     $0.0016 per task     $0.0048 a month
+    localiser                    2 runs    3 tasks    3 calls here     $0.0007 per task     $0.0015 a month
+    responder                    2 runs    5 tasks    5 calls here     $0.0021 per task     $0.0041 a month
+    designer                     1 runs    2 tasks    2 calls here     $0.0015 per task     $0.0015 a month
+  fixed:anthropic/claude-opus-5.5: $5.1014 for the priced roles; not priced (copywriter 123 runs, localiser 2 runs, responder 2 runs, designer 1 runs): no task of theirs ran on this route, or a call had no rate or token count
+    extractor                  193 runs   13 tasks   13 calls here     $0.0077 per task     $1.4779 a month
+    reviewer                   130 runs   19 tasks   19 calls here     $0.0087 per task     $1.1272 a month
+    copywriter                 123 runs    0 tasks    0 calls here     unknown per task     unknown a month
+    seller_rule_classifier     123 runs    5 tasks    5 calls here     $0.0044 per task     $0.5357 a month
+    strategist                 121 runs    6 tasks    6 calls here     $0.0161 per task     $1.9421 a month
+    reply_classifier             3 runs   16 tasks   16 calls here     $0.0062 per task     $0.0186 a month
+    localiser                    2 runs    0 tasks    0 calls here     unknown per task     unknown a month
+    responder                    2 runs    0 tasks    0 calls here     unknown per task     unknown a month
+    designer                     1 runs    0 tasks    0 calls here     unknown per task     unknown a month
+  No monthly saving is claimed: some roles are not priced on both routes; anthropic/claude-opus-5.5 is not certified for every task.
+
+INCOMPLETE: 17 of 45 task(s) on fixed:anthropic/claude-opus-5.5 had no certified model and were held, not scored; the comparison is unfinished for them.
+Not reproduced here: the pipeline's defect-specific repair prompts. Every route got the same one retry.
+Rows and traces written to /tmp/claude-0/s/526465330575/scratchpad/runs/models-real.json.
+models exit 1

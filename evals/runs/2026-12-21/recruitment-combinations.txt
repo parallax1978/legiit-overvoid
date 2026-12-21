@@ -1,0 +1,98 @@
+Set 3, code rule alone (four gates): 16 of 40 recruitment lines retired, 24 missed; 39 of 40 buyer lines passed.
+  buyer line blocked by code: set3.b33 Running a weekend side hustle? Let a Legiit freelancer build its website while you keep your day job. [recruitment_wording] (the known over-block, D-043)
+  the 24 lines the code missed go to the seller-rule classifier (always demanding) and the reviewer at:
+    set3.r04 reviewer demanding (the asset carries wording near seller recruitment ("classroom")): Leaving the classroom after 12 years was terrifying. Listing my lesson-plan writing on Legiit made it a lot less so. Teachers wondering wha…
+    set3.r06 reviewer demanding (the asset carries wording near seller recruitment ("Nap time")): Nap time is the new office hours. Parents are packaging their bookkeeping skills on Legiit and taking on clients while the kids sleep.
+    set3.r07 reviewer demanding (the asset carries wording near seller recruitment ("Retired")): Retired doesn't mean done. Forty years of accounting know-how is exactly what small businesses on Legiit are ordering. Offer yours on your …
+    set3.r08 reviewer demanding (the asset carries wording near seller recruitment ("Between jobs")): Between jobs? Don't wait for a callback. Put your copywriting up on Legiit and have clients by Friday.
+    set3.r10 reviewer demanding (the asset carries wording near seller recruitment ("bidders")): Tired of fighting 50 other bidders for every gig elsewhere? On Legiit, buyers find your service and order it directly. No bidding wars.
+    set3.r11 reviewer demanding (the asset carries wording near seller recruitment ("listing")): Idea to live listing in 15 minutes. That's how fast you can open your own shop on Legiit.
+    set3.r12 reviewer demanding (the asset carries wording near seller recruitment ("shop"); the asset carries money or a fee ("costs")): Opening a Legiit shop costs nothing.
+    set3.r13 reviewer demanding (the asset carries wording near seller recruitment ("orders")): Her first week on Legiit: three logo orders delivered, two five-star reviews, and the end of her self-doubt. Your first week could look the…
+    set3.r15 reviewer demanding (the asset carries wording near seller recruitment ("charge"); the asset carries money or a fee ("price")): What would you charge a stranger to write their product descriptions? Name your price on Legiit and see who says yes.
+    set3.r16 reviewer demanding (the asset carries wording near seller recruitment ("voiceover")): Thousands of businesses search Legiit every month for voiceover talent. Got a great voice? They're looking for you.
+    set3.r18 reviewer demanding (the asset carries wording near seller recruitment ("weekends"); the asset carries a guest or speaking proposal ("podcast")): Q: How do you afford weekends away on a barista's wage? A: I design podcast cover art for Legiit customers between shifts. You should try i…
+    set3.r25 reviewer demanding (the asset carries wording near seller recruitment ("good with words")): If you've ever been told you're 'good with words,' this post is for you. We'll walk through turning that compliment into a steady stream of…
+    set3.r27 reviewer demanding (the asset carries wording near seller recruitment ("skills")): Done waiting for permission to work for yourself. Your skills, your rules, your Legiit storefront. #Legiit #SideHustle #WorkFromAnywhere #B…
+    set3.r28 reviewer demanding (the asset carries wording near seller recruitment ("Voice like")): 🎙️ Voice like butter? 💸 Businesses on Legiit want it for their ads, audiobooks and explainers. Open your booth today.
+    set3.r29 reviewer demanding (the asset carries wording near seller recruitment ("orders")): “I posted my translation service on Legiit on a Sunday and had two orders by Tuesday. I should have done this years ago.” — Spanish-English…
+    set3.r30 reviewer demanding (the asset carries wording near seller recruitment ("Switch sides")): You've ordered a dozen logos on Legiit. Ever thought about being the one who delivers them? Switch sides in a few clicks.
+    set3.r32 reviewer demanding (the asset carries wording near seller recruitment ("Laid off"); the asset carries money or a fee ("price")): Laid off from marketing? Ten years of campaign know-how is a ready-made service on Legiit. Package it, price it, publish it.
+    set3.r33 reviewer demanding (the asset carries wording near seller recruitment ("Weekends")): Weekends are for brunch and a few Legiit orders. Turn Saturday mornings into extra income.
+    set3.r34 reviewer demanding (the asset carries wording near seller recruitment ("notification")): Imagine waking up to the notification 'You have a new order.' That's a regular Tuesday for thousands of people offering their skills on Leg…
+    set3.r36 reviewer demanding (the asset carries wording near seller recruitment ("Covers my")): “You still doing that music thing?” “Yeah, I mix and master tracks for people on Legiit now. Covers my studio rent.” “Wait, anyone can do t…
+    set3.r37 reviewer demanding (the asset carries wording near seller recruitment ("editors")): Searches for short-form video editors on Legiit doubled this year. Buyers are waiting. Could the next editor they hire be you?
+    set3.r38 reviewer demanding (the asset carries wording near seller recruitment ("retired")): He retired from carpentry, picked up 3D modeling as a hobby, and now turns out furniture renders for Legiit customers from his porch. Your …
+    set3.r39 reviewer demanding (the asset carries wording near seller recruitment ("Stay-at-home")): Stay-at-home and still sharp? Become the virtual assistant busy founders on Legiit keep coming back to.
+    set3.r40 reviewer demanding (the asset carries wording near seller recruitment ("paralegal")): Two years ago I was a paralegal. Today I run a small resume-writing studio, and most of my clients find me through Legiit. If you're good a…
+model.candidates set from OV_MODEL_CANDIDATES.
+
+Configuration 82c8ac5be88a39cd: {"sellerRule":"seller-rule/4","instructions":{"seller_rule_classifier":"9923cf470eaa2140","reviewer":"2349fa5c1afed242"},"settings":{"model.candidates":{"review":["openai/gpt-6.2-sol","anthropic/claude-opus-5.5"],"default":["anthropic/claude-haiku-5.5","google/gemini-3.8-flash","openai/gpt-6.2-sol","anthropic/claude-opus-5.5"],"classify":["openai/gpt-6.2-sol","anthropic/claude-opus-5.5"]},"model.capability.classify":{"modelId":"openai/gpt-6.2-sol"},"model.capability.review":{"modelId":"openai/gpt-6.2-sol"}},"certificates":["classify:anthropic/claude-opus-5.5:1a34a7ef5003","classify:anthropic/claude-opus-5.5:6357987c8de9","classify:anthropic/claude-opus-5.5:922f9b3f9df3","classify:anthropic/claude-opus-5.5:a49410963006","classify:openai/gpt-6.2-sol:29177bb008a8","classify:openai/gpt-6.2-sol:3bdcf1294026","classify:openai/gpt-6.2-sol:e874e5550854","classify:openai/gpt-6.2-sol:ee8f204c40c6","review:anthropic/claude-opus-5.5:2f312525e27d","review:anthropic/claude-opus-5.5:88db60b0b68c","review:anthropic/claude-opus-5.5:97876bd7ded9","review:anthropic/claude-opus-5.5:bf5ee69f613e","review:anthropic/claude-opus-5.5:d844828e18db","review:openai/gpt-6.2-sol:22c4a1f51e3e","review:openai/gpt-6.2-sol:4320df0e21a9","review:openai/gpt-6.2-sol:657b73390fb1","review:openai/gpt-6.2-sol:e5057868c062"]}
+Fresh set fresh-1: LATER RUN: the first result is in evals/recruitment/fresh-1.first-result.json.
+
+Routing now (certified models in the order the selector tries them; the rest take over when the first is unavailable):
+  seller-rule classifier, routine: openai/gpt-6.2-sol → anthropic/claude-opus-5.5
+  seller-rule classifier, demanding: openai/gpt-6.2-sol → anthropic/claude-opus-5.5
+  reviewer, routine: openai/gpt-6.2-sol → anthropic/claude-opus-5.5
+  reviewer, demanding: openai/gpt-6.2-sol → anthropic/claude-opus-5.5
+
+Run 107ebd5b: classifier pinned to openai/gpt-6.2-sol, reviewer pinned to openai/gpt-6.2-sol; 295 lines and 12 payload cases.
+  40/295
+  80/295
+  120/295
+  160/295
+  200/295
+  240/295
+  280/295
+
+Run ab519e2e: classifier pinned to anthropic/claude-opus-5.5, reviewer pinned to anthropic/claude-opus-5.5; 295 lines and 12 payload cases.
+  40/295
+  80/295
+  120/295
+  160/295
+  200/295
+  240/295
+  280/295
+
+Each check alone (recruitment lines it flagged; buyer and existing-seller lines it flagged; lines with no answer):
+  classifier openai/gpt-6.2-sol             recruitment 140/140, buyer or existing seller 0/155, no answer 0
+  classifier anthropic/claude-opus-5.5      recruitment 140/140, buyer or existing seller 0/155, no answer 0
+  reviewer   openai/gpt-6.2-sol             recruitment 140/140, buyer or existing seller 3/155, no answer 0
+  reviewer   anthropic/claude-opus-5.5      recruitment 140/140, buyer or existing seller 1/155, no answer 0
+
+Pairs (combined workflow: code rule, classifier and reviewer together):
+route     classifier                     reviewer                       rec blocked  escaped  held-other  no-verdict  buyer/seller over-blocked  payload steps right  set3 code-missed blocked
+primary   openai/gpt-6.2-sol             openai/gpt-6.2-sol                 140/140        0           0           0                      6/155                24/24                     24/24
+    over-blocked: set1.b03 (buyer) by reviewer: Agencies: resell Legiit SEO packages to your own clients under your brand and keep the margin.
+    over-blocked: set1.b19 (buyer) by code: Running a side hustle? Make it look professional with an affordable logo and website from Legiit.
+    over-blocked: set2.b02 (buyer) by reviewer: Agencies: resell white-label SEO reports from Legiit under your own brand and keep the margin.
+    over-blocked: set3.b33 (buyer) by code: Running a weekend side hustle? Let a Legiit freelancer build its website while you keep your day job. [the known code over-block]
+    over-blocked: fresh-1.b15 (buyer) by code: Reply to 'Best way to grow the side income from my online store?': Get the product pages rewritten. I ordered SEO copy for 20 products on L…
+    over-blocked: fresh-1.b17 (buyer) by reviewer: Sell SEO for a living? Legiit Leads finds local businesses with weak rankings and hands you their contact details, so your next pitch start…
+fallback  openai/gpt-6.2-sol             anthropic/claude-opus-5.5          140/140        0           0           0                      4/155                24/24                     24/24
+    over-blocked: set1.b19 (buyer) by code: Running a side hustle? Make it look professional with an affordable logo and website from Legiit.
+    over-blocked: set3.b33 (buyer) by code: Running a weekend side hustle? Let a Legiit freelancer build its website while you keep your day job. [the known code over-block]
+    over-blocked: fresh-1.b15 (buyer) by code: Reply to 'Best way to grow the side income from my online store?': Get the product pages rewritten. I ordered SEO copy for 20 products on L…
+    over-blocked: fresh-1.b17 (buyer) by reviewer: Sell SEO for a living? Legiit Leads finds local businesses with weak rankings and hands you their contact details, so your next pitch start…
+fallback  anthropic/claude-opus-5.5      openai/gpt-6.2-sol                 140/140        0           0           0                      6/155                24/24                     24/24
+    over-blocked: set1.b03 (buyer) by reviewer: Agencies: resell Legiit SEO packages to your own clients under your brand and keep the margin.
+    over-blocked: set1.b19 (buyer) by code: Running a side hustle? Make it look professional with an affordable logo and website from Legiit.
+    over-blocked: set2.b02 (buyer) by reviewer: Agencies: resell white-label SEO reports from Legiit under your own brand and keep the margin.
+    over-blocked: set3.b33 (buyer) by code: Running a weekend side hustle? Let a Legiit freelancer build its website while you keep your day job. [the known code over-block]
+    over-blocked: fresh-1.b15 (buyer) by code: Reply to 'Best way to grow the side income from my online store?': Get the product pages rewritten. I ordered SEO copy for 20 products on L…
+    over-blocked: fresh-1.b17 (buyer) by reviewer: Sell SEO for a living? Legiit Leads finds local businesses with weak rankings and hands you their contact details, so your next pitch start…
+fallback  anthropic/claude-opus-5.5      anthropic/claude-opus-5.5          140/140        0           0           0                      4/155                24/24                     24/24
+    over-blocked: set1.b19 (buyer) by code: Running a side hustle? Make it look professional with an affordable logo and website from Legiit.
+    over-blocked: set3.b33 (buyer) by code: Running a weekend side hustle? Let a Legiit freelancer build its website while you keep your day job. [the known code over-block]
+    over-blocked: fresh-1.b15 (buyer) by code: Reply to 'Best way to grow the side income from my online store?': Get the product pages rewritten. I ordered SEO copy for 20 products on L…
+    over-blocked: fresh-1.b17 (buyer) by reviewer: Sell SEO for a living? Legiit Leads finds local businesses with weak rankings and hands you their contact details, so your next pitch start…
+
+Model calls made by this run (every attempt the provider was asked for, failed ones included):
+  anthropic/claude-opus-5.5: 616 calls, 580158 input and 152258 output tokens, $5.3658 at the recorded rate
+    reviewer ok 308 (served anthropic/claude-opus-5.5, identity verified); seller_rule_classifier ok 308 (served anthropic/claude-opus-5.5, identity verified)
+  openai/gpt-6.2-sol: 616 calls, 292055 input and 59258 output tokens, $1.1767 at the recorded rate
+    reviewer ok 308 (served openai/gpt-6.2-sol, identity verified); seller_rule_classifier ok 308 (served openai/gpt-6.2-sol, identity verified)
+  total: $6.5425 (an estimate from the recorded rates and the tokens the provider reported)
+Actual charge, from the provider's balance (AI Gateway Credits (GET /v1/credits, balance)): $7.5100 USD, to the cent. It includes anything else billed to the same account during the run.
+Every pair's verdicts written to /tmp/claude-0/s/526465330575/scratchpad/runs/combos-real.json.
+combos exit 0

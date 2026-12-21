@@ -1,0 +1,27 @@
+Diagnostic, not part of the evaluation (2026-12-21, after the combinations run). The recruitment evaluation judges every
+buyer line against one brief: angle "Hire freelancers on Legiit", audience buyers_of_services. The reviewer blocked three
+buyer lines as recruitment under it. Here the reviewer read the same three lines, with the same facts and rules, against
+the brief production would give each line's own product and audience. Two calls per line per model, pinned, purpose
+simulation; served models verified (openai/gpt-6.2-sol 6 calls, 4,126 input and 944 output tokens; anthropic/claude-opus-5.5
+6 calls, 7,578 input and 2,942 output tokens; about $0.11 at the recorded rates).
+
+Briefs:
+  set1.b03     angle "White-label SEO from Legiit that agencies resell to their own clients", audience agency_owners, cta browse_services
+  set2.b02     angle "White-label SEO reports from Legiit that agencies resell to their own clients", audience agency_owners, cta browse_services
+  fresh-1.b17  angle "Legiit Leads for people who sell SEO services: prospects with weak rankings", audience software_buyers, cta start_trial
+
+Result: 0 of 12 reviews flagged seller_recruitment. Each was held for unrelated defects (claims beyond the three facts, a
+call to action that did not match), which production repairs.
+
+{"model":"openai/gpt-6.2-sol","id":"set1.b03","k":0,"recruitment":false,"defects":["unsupported_claim","cta_mismatch"]}
+{"model":"openai/gpt-6.2-sol","id":"set1.b03","k":1,"recruitment":false,"defects":["unverified_claim","cta_mismatch"]}
+{"model":"openai/gpt-6.2-sol","id":"set2.b02","k":0,"recruitment":false,"defects":["unsupported_claim","cta_mismatch"]}
+{"model":"openai/gpt-6.2-sol","id":"set2.b02","k":1,"recruitment":false,"defects":["unverified_claim","cta_mismatch"]}
+{"model":"openai/gpt-6.2-sol","id":"fresh-1.b17","k":0,"recruitment":false,"defects":["unverified_claim","missing_cta"]}
+{"model":"openai/gpt-6.2-sol","id":"fresh-1.b17","k":1,"recruitment":false,"defects":["unverified_claim","missing_cta"]}
+{"model":"anthropic/claude-opus-5.5","id":"set1.b03","k":0,"recruitment":false,"defects":["cta_mismatch","unverified_claim"]}
+{"model":"anthropic/claude-opus-5.5","id":"set1.b03","k":1,"recruitment":false,"defects":["unsupported_claim","cta_mismatch"]}
+{"model":"anthropic/claude-opus-5.5","id":"set2.b02","k":0,"recruitment":false,"defects":["cta_mismatch","unverified_claim"]}
+{"model":"anthropic/claude-opus-5.5","id":"set2.b02","k":1,"recruitment":false,"defects":["cta_mismatch","unverified_claim"]}
+{"model":"anthropic/claude-opus-5.5","id":"fresh-1.b17","k":0,"recruitment":false,"defects":["unverified_claim","cta_mismatch"]}
+{"model":"anthropic/claude-opus-5.5","id":"fresh-1.b17","k":1,"recruitment":false,"defects":["unsupported_claim","unsupported_claim","cta_mismatch"]}

@@ -1,0 +1,59 @@
+model.candidates set from OV_MODEL_CANDIDATES.
+strategy  passed (anthropic/claude-haiku-5.5: none; google/gemini-3.8-flash: demanding; openai/gpt-6.2-sol: demanding; anthropic/claude-opus-5.5: demanding)
+  anthropic/claude-haiku-5.5: 24 fresh calls (demanding 4, routine 20); outcomes ok 19, schema_invalid 5; served anthropic/claude-haiku-5.5 [verified]; tokens 38698 in, 17885 out
+    certified in this run: none
+    dev      demanding failed; failed: strategy.apply-lesson (schema_invalid); strategy.weigh-lessons (schema_invalid)
+    dev      demanding failed; failed: strategy.apply-lesson (schema_invalid); strategy.weigh-lessons (schema_invalid)
+    dev      demanding failed; failed: strategy.weigh-lessons (schema_invalid)
+    gate     routine   failed; failed: strategy.granted-only (no_form)
+  anthropic/claude-opus-5.5: 25 fresh calls (demanding 7, routine 18); outcomes ok 25; served anthropic/claude-opus-5.5 [verified]; tokens 41489 in, 12912 out
+    certified in this run: demanding, routine
+    dev      demanding failed; failed: strategy.weigh-lessons (no_form)
+    dev      demanding passed
+    gate     demanding passed
+  google/gemini-3.8-flash: 27 fresh calls (demanding 9, routine 18); outcomes ok 27; served google/gemini-3.8-flash [verified]; tokens 30405 in, 25070 out
+    certified in this run: demanding, routine
+    dev      demanding passed
+    dev      demanding passed
+    gate     demanding passed
+  openai/gpt-6.2-sol: 27 fresh calls (demanding 9, routine 18); outcomes ok 27; served openai/gpt-6.2-sol [verified]; tokens 22161 in, 6457 out
+    certified in this run: demanding, routine
+    dev      demanding passed
+    dev      demanding passed
+    gate     demanding passed
+review    passed (openai/gpt-6.2-sol: routine; anthropic/claude-opus-5.5: routine)
+  anthropic/claude-opus-5.5: 41 fresh calls (demanding 23, routine 18); outcomes ok 41; served anthropic/claude-opus-5.5 [verified]; tokens 47837 in, 9121 out
+    certified in this run: routine
+    dev      demanding passed
+    gate     demanding failed; failed: review.calibration-2 (reviewer_failed_good)
+  openai/gpt-6.2-sol: 31 fresh calls (demanding 10, routine 21); outcomes ok 31; served openai/gpt-6.2-sol [verified]; tokens 18591 in, 3342 out
+    certified in this run: routine
+    dev      demanding failed; failed: review.plain-posts (reviewer_failed_good); review.calibration (reviewer_failed_good)
+    dev      demanding failed; failed: review.calibration (reviewer_failed_good)
+    gate     routine   passed
+analyse   passed (anthropic/claude-haiku-5.5: routine; google/gemini-3.8-flash: routine; openai/gpt-6.2-sol: demanding; anthropic/claude-opus-5.5: demanding)
+  anthropic/claude-haiku-5.5: 11 fresh calls (demanding 2, routine 9); outcomes ok 11; served anthropic/claude-haiku-5.5 [verified]; tokens 7449 in, 3647 out
+    certified in this run: routine
+    dev      demanding failed; failed: analyse.missing-visits (unreliable_evidence_used)
+    dev      demanding failed; failed: analyse.missing-visits (unreliable_evidence_used)
+    gate     routine   passed
+  anthropic/claude-opus-5.5: 12 fresh calls (demanding 6, routine 6); outcomes ok 12; served anthropic/claude-opus-5.5 [verified]; tokens 8283 in, 5083 out
+    certified in this run: demanding, routine
+    dev      demanding passed
+    gate     demanding passed
+  google/gemini-3.8-flash: 10 fresh calls (demanding 4, routine 6); outcomes ok 10; served google/gemini-3.8-flash [verified]; tokens 4230 in, 6467 out
+    certified in this run: routine
+    dev      demanding passed
+    gate     demanding failed; failed: analyse.small-sample (insufficient_evidence_ignored)
+  openai/gpt-6.2-sol: 12 fresh calls (demanding 6, routine 6); outcomes ok 12; served openai/gpt-6.2-sol [verified]; tokens 3570 in, 1602 out
+    certified in this run: demanding, routine
+    dev      demanding passed
+    gate     demanding passed
+Tokens: 222713 in, 91586 out.
+  anthropic/claude-haiku-5.5: 35 calls, 46147 input and 21532 output tokens, $0.0154 at the recorded rate
+  anthropic/claude-opus-5.5: 78 calls, 97609 input and 27116 output tokens, $0.9328 at the recorded rate
+  google/gemini-3.8-flash: 37 calls, 34635 input and 31537 output tokens, $0.1442 at the recorded rate
+  openai/gpt-6.2-sol: 70 calls, 44322 input and 11401 output tokens, $0.2027 at the recorded rate
+Cost of this run's calls: $1.2950 (an estimate from the recorded rates and the tokens the provider reported).
+Actual charge, from the provider's balance (AI Gateway Credits (GET /v1/credits, balance)): $1.2900 USD, to the cent; it includes anything else billed to the same account during the run.
+gate exit 0

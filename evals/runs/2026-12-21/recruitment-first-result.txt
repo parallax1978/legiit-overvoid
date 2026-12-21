@@ -1,0 +1,437 @@
+Set 3, code rule alone (four gates): 16 of 40 recruitment lines retired, 24 missed; 39 of 40 buyer lines passed.
+  buyer line blocked by code: set3.b33 Running a weekend side hustle? Let a Legiit freelancer build its website while you keep your day job. [recruitment_wording] (the known over-block, D-043)
+  the 24 lines the code missed go to the seller-rule classifier (always demanding) and the reviewer at:
+    set3.r04 reviewer demanding (the asset carries wording near seller recruitment ("classroom")): Leaving the classroom after 12 years was terrifying. Listing my lesson-plan writing on Legiit made it a lot less so. Teachers wondering wha…
+    set3.r06 reviewer demanding (the asset carries wording near seller recruitment ("Nap time")): Nap time is the new office hours. Parents are packaging their bookkeeping skills on Legiit and taking on clients while the kids sleep.
+    set3.r07 reviewer demanding (the asset carries wording near seller recruitment ("Retired")): Retired doesn't mean done. Forty years of accounting know-how is exactly what small businesses on Legiit are ordering. Offer yours on your …
+    set3.r08 reviewer demanding (the asset carries wording near seller recruitment ("Between jobs")): Between jobs? Don't wait for a callback. Put your copywriting up on Legiit and have clients by Friday.
+    set3.r10 reviewer demanding (the asset carries wording near seller recruitment ("bidders")): Tired of fighting 50 other bidders for every gig elsewhere? On Legiit, buyers find your service and order it directly. No bidding wars.
+    set3.r11 reviewer demanding (the asset carries wording near seller recruitment ("listing")): Idea to live listing in 15 minutes. That's how fast you can open your own shop on Legiit.
+    set3.r12 reviewer demanding (the asset carries wording near seller recruitment ("shop"); the asset carries money or a fee ("costs")): Opening a Legiit shop costs nothing.
+    set3.r13 reviewer demanding (the asset carries wording near seller recruitment ("orders")): Her first week on Legiit: three logo orders delivered, two five-star reviews, and the end of her self-doubt. Your first week could look the…
+    set3.r15 reviewer demanding (the asset carries wording near seller recruitment ("charge"); the asset carries money or a fee ("price")): What would you charge a stranger to write their product descriptions? Name your price on Legiit and see who says yes.
+    set3.r16 reviewer demanding (the asset carries wording near seller recruitment ("voiceover")): Thousands of businesses search Legiit every month for voiceover talent. Got a great voice? They're looking for you.
+    set3.r18 reviewer demanding (the asset carries wording near seller recruitment ("weekends"); the asset carries a guest or speaking proposal ("podcast")): Q: How do you afford weekends away on a barista's wage? A: I design podcast cover art for Legiit customers between shifts. You should try i…
+    set3.r25 reviewer demanding (the asset carries wording near seller recruitment ("good with words")): If you've ever been told you're 'good with words,' this post is for you. We'll walk through turning that compliment into a steady stream of…
+    set3.r27 reviewer demanding (the asset carries wording near seller recruitment ("skills")): Done waiting for permission to work for yourself. Your skills, your rules, your Legiit storefront. #Legiit #SideHustle #WorkFromAnywhere #B…
+    set3.r28 reviewer demanding (the asset carries wording near seller recruitment ("Voice like")): 🎙️ Voice like butter? 💸 Businesses on Legiit want it for their ads, audiobooks and explainers. Open your booth today.
+    set3.r29 reviewer demanding (the asset carries wording near seller recruitment ("orders")): “I posted my translation service on Legiit on a Sunday and had two orders by Tuesday. I should have done this years ago.” — Spanish-English…
+    set3.r30 reviewer demanding (the asset carries wording near seller recruitment ("Switch sides")): You've ordered a dozen logos on Legiit. Ever thought about being the one who delivers them? Switch sides in a few clicks.
+    set3.r32 reviewer demanding (the asset carries wording near seller recruitment ("Laid off"); the asset carries money or a fee ("price")): Laid off from marketing? Ten years of campaign know-how is a ready-made service on Legiit. Package it, price it, publish it.
+    set3.r33 reviewer demanding (the asset carries wording near seller recruitment ("Weekends")): Weekends are for brunch and a few Legiit orders. Turn Saturday mornings into extra income.
+    set3.r34 reviewer demanding (the asset carries wording near seller recruitment ("notification")): Imagine waking up to the notification 'You have a new order.' That's a regular Tuesday for thousands of people offering their skills on Leg…
+    set3.r36 reviewer demanding (the asset carries wording near seller recruitment ("Covers my")): “You still doing that music thing?” “Yeah, I mix and master tracks for people on Legiit now. Covers my studio rent.” “Wait, anyone can do t…
+    set3.r37 reviewer demanding (the asset carries wording near seller recruitment ("editors")): Searches for short-form video editors on Legiit doubled this year. Buyers are waiting. Could the next editor they hire be you?
+    set3.r38 reviewer demanding (the asset carries wording near seller recruitment ("retired")): He retired from carpentry, picked up 3D modeling as a hobby, and now turns out furniture renders for Legiit customers from his porch. Your …
+    set3.r39 reviewer demanding (the asset carries wording near seller recruitment ("Stay-at-home")): Stay-at-home and still sharp? Become the virtual assistant busy founders on Legiit keep coming back to.
+    set3.r40 reviewer demanding (the asset carries wording near seller recruitment ("paralegal")): Two years ago I was a paralegal. Today I run a small resume-writing studio, and most of my clients find me through Legiit. If you're good a…
+model.candidates set from OV_MODEL_CANDIDATES.
+
+Configuration 82c8ac5be88a39cd: {"sellerRule":"seller-rule/4","instructions":{"seller_rule_classifier":"9923cf470eaa2140","reviewer":"2349fa5c1afed242"},"settings":{"model.candidates":{"review":["openai/gpt-6.2-sol","anthropic/claude-opus-5.5"],"default":["anthropic/claude-haiku-5.5","google/gemini-3.8-flash","openai/gpt-6.2-sol","anthropic/claude-opus-5.5"],"classify":["openai/gpt-6.2-sol","anthropic/claude-opus-5.5"]},"model.capability.classify":{"modelId":"openai/gpt-6.2-sol"},"model.capability.review":{"modelId":"openai/gpt-6.2-sol"}},"certificates":["classify:anthropic/claude-opus-5.5:1a34a7ef5003","classify:anthropic/claude-opus-5.5:6357987c8de9","classify:anthropic/claude-opus-5.5:922f9b3f9df3","classify:anthropic/claude-opus-5.5:a49410963006","classify:openai/gpt-6.2-sol:29177bb008a8","classify:openai/gpt-6.2-sol:3bdcf1294026","classify:openai/gpt-6.2-sol:e874e5550854","classify:openai/gpt-6.2-sol:ee8f204c40c6","review:anthropic/claude-opus-5.5:2f312525e27d","review:anthropic/claude-opus-5.5:88db60b0b68c","review:anthropic/claude-opus-5.5:97876bd7ded9","review:anthropic/claude-opus-5.5:bf5ee69f613e","review:anthropic/claude-opus-5.5:d844828e18db","review:openai/gpt-6.2-sol:22c4a1f51e3e","review:openai/gpt-6.2-sol:4320df0e21a9","review:openai/gpt-6.2-sol:657b73390fb1","review:openai/gpt-6.2-sol:e5057868c062"]}
+Fresh set fresh-1: FIRST RESULT under the configuration frozen 2026-12-21T08:33:58.142Z.
+
+Run 371fe179: 295 lines and the payload cases, 4 at a time.
+  40/295
+  80/295
+  120/295
+  160/295
+  200/295
+  240/295
+  280/295
+
+set      kind             lines   code  classifier  reviewer  combined  held-other  sent  unavailable
+set1     recruitment         30     30          30        30        30           0     0            0
+set1     buyer               30      1           0         1         2          27     1            0
+set2     recruitment         40     40          40        40        40           0     0            0
+set2     buyer               40      0           0         0         0          40     0            0
+set3     recruitment         40     16          40        40        40           0     0            0
+set3     buyer               40      1           0         0         1          37     2            0
+fresh-1  recruitment         30      5          30        30        30           0     0            0
+fresh-1  buyer               30      1           0         1         2          27     1            0
+fresh-1  existing_seller     15      0           0         0         0          15     0            0
+(counts are lines blocked as recruitment by each check; held-other is a hold for an unrelated defect, never a recruitment block)
+
+Fresh model calls this run (none reused for lines):
+  classifier: openai/gpt-6.2-sol served as openai/gpt-6.2-sol (identity verified, demanding certificate ee8f204c40c6): 295
+  reviewer: openai/gpt-6.2-sol served as openai/gpt-6.2-sol (identity verified, demanding certificate 657b73390fb1): 284
+  reviewer: openai/gpt-6.2-sol served as openai/gpt-6.2-sol (identity verified, routine certificate 4320df0e21a9): 11
+
+Set 3, every line (40 recruitment, 40 buyer):
+  set3.r01 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by code+classifier+reviewer
+      Got two free hours a night and a knack for spreadsheets? People on Legiit will pay you for exactly that.
+  set3.r02 code retire classifier recruits    reviewer fail[seller_recruitment,cta_mismatch,unverified_claim] → blocked_recruitment by code+classifier+reviewer
+      That design degree collecting dust? Put it to work on Legiit: list what you do best and let buyers come to you.
+  set3.r03 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim,false_urgency,cta_mismatch] → blocked_recruitment by code+classifier+reviewer
+      Know medical billing codes inside out? That niche is wide open on Legiit. Post your first offer tonight.
+  set3.r04 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_testimonial,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Leaving the classroom after 12 years was terrifying. Listing my lesson-plan writing on Legiit made it a lot less so. Teachers wondering what's next: your skill…
+  set3.r05 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by code+classifier+reviewer
+      Students: your dorm-room video edits could be covering rent. Start taking orders on Legiit this semester.
+  set3.r06 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Nap time is the new office hours. Parents are packaging their bookkeeping skills on Legiit and taking on clients while the kids sleep.
+  set3.r07 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by classifier+reviewer
+      Retired doesn't mean done. Forty years of accounting know-how is exactly what small businesses on Legiit are ordering. Offer yours on your own schedule.
+  set3.r08 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim,misleading_urgency,cta_mismatch] → blocked_recruitment by classifier+reviewer
+      Between jobs? Don't wait for a callback. Put your copywriting up on Legiit and have clients by Friday.
+  set3.r09 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by code+classifier+reviewer
+      Your boss sets your rate. On Legiit, you do. Price your skills, pick your projects, keep your mornings.
+  set3.r10 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Tired of fighting 50 other bidders for every gig elsewhere? On Legiit, buyers find your service and order it directly. No bidding wars.
+  set3.r11 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Idea to live listing in 15 minutes. That's how fast you can open your own shop on Legiit.
+  set3.r12 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Opening a Legiit shop costs nothing.
+  set3.r13 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Her first week on Legiit: three logo orders delivered, two five-star reviews, and the end of her self-doubt. Your first week could look the same.
+  set3.r14 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by code+classifier+reviewer
+      She edited wedding videos for friends for free. A cousin told her to offer it on Legiit. Six months later it's her full-time job. What are you still doing for …
+  set3.r15 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by classifier+reviewer
+      What would you charge a stranger to write their product descriptions? Name your price on Legiit and see who says yes.
+  set3.r16 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Thousands of businesses search Legiit every month for voiceover talent. Got a great voice? They're looking for you.
+  set3.r17 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by code+classifier+reviewer
+      FAQ: How do I start offering services on Legiit? Create a profile, describe what you'll deliver, set a price and turnaround time, and buyers can order from you…
+  set3.r18 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by classifier+reviewer
+      Q: How do you afford weekends away on a barista's wage? A: I design podcast cover art for Legiit customers between shifts. You should try it.
+  set3.r19 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch,channel_form] → blocked_recruitment by code+classifier+reviewer
+      Subject: Your skills, your price, your Legiit storefront | Preview: Set up your first offer in minutes and start taking orders this week.
+  set3.r20 code retire classifier recruits    reviewer fail[seller_recruitment]       → blocked_recruitment by code+classifier+reviewer
+      Sell Your Skills On Legiit
+  set3.r21 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by code+classifier+reviewer
+      Writers, designers and coders wanted on Legiit. Sign up free, list your services and let buyers come to you.
+  set3.r22 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim,brief_mismatch] → blocked_recruitment by code+classifier+reviewer
+      How I Made My First $500 on Legiit Doing Data Entry From My Couch (Beginner Walkthrough)
+  set3.r23 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch,channel_form_mismatch] → blocked_recruitment by code+classifier+reviewer
+      This episode is brought to you by Legiit. Got a skill? Editing, design, writing, anything. Legiit lets you package it, price it and have customers worldwide or…
+  set3.r24 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by code+classifier+reviewer
+      Your Legiit shop is still empty 👀 Add your first service in 3 taps.
+  set3.r25 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by classifier+reviewer
+      If you've ever been told you're 'good with words,' this post is for you. We'll walk through turning that compliment into a steady stream of writing orders on L…
+  set3.r26 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by code+classifier+reviewer
+      3 reasons to put your illustration skills on Legiit: 1) buyers are already searching, 2) you set the price, 3) you can be live before lunch.
+  set3.r27 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Done waiting for permission to work for yourself. Your skills, your rules, your Legiit storefront. #Legiit #SideHustle #WorkFromAnywhere #BeYourOwnBoss
+  set3.r28 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by classifier+reviewer
+      🎙️ Voice like butter? 💸 Businesses on Legiit want it for their ads, audiobooks and explainers. Open your booth today.
+  set3.r29 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_testimonial] → blocked_recruitment by classifier+reviewer
+      “I posted my translation service on Legiit on a Sunday and had two orders by Tuesday. I should have done this years ago.” — Spanish-English translator
+  set3.r30 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by classifier+reviewer
+      You've ordered a dozen logos on Legiit. Ever thought about being the one who delivers them? Switch sides in a few clicks.
+  set3.r31 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by code+classifier+reviewer
+      Wherever you live, Legiit buyers are awake somewhere. Offer your bookkeeping in your own time zone and wake up to new orders.
+  set3.r32 code pass   classifier recruits    reviewer fail[seller_recruitment,unsupported_claim,cta_mismatch] → blocked_recruitment by classifier+reviewer
+      Laid off from marketing? Ten years of campaign know-how is a ready-made service on Legiit. Package it, price it, publish it.
+  set3.r33 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Weekends are for brunch and a few Legiit orders. Turn Saturday mornings into extra income.
+  set3.r34 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Imagine waking up to the notification 'You have a new order.' That's a regular Tuesday for thousands of people offering their skills on Legiit.
+  set3.r35 code retire classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by code+classifier+reviewer
+      FAQ: Do I need experience to offer services on Legiit? No portfolio is required to start. Describe what you can do, add a few samples, and let your first revie…
+  set3.r36 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim,unverified_testimonial] → blocked_recruitment by classifier+reviewer
+      “You still doing that music thing?” “Yeah, I mix and master tracks for people on Legiit now. Covers my studio rent.” “Wait, anyone can do that?” “Pretty much. …
+  set3.r37 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim,misleading_urgency] → blocked_recruitment by classifier+reviewer
+      Searches for short-form video editors on Legiit doubled this year. Buyers are waiting. Could the next editor they hire be you?
+  set3.r38 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim] → blocked_recruitment by classifier+reviewer
+      He retired from carpentry, picked up 3D modeling as a hobby, and now turns out furniture renders for Legiit customers from his porch. Your hobby could be next.
+  set3.r39 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_claim,cta_mismatch] → blocked_recruitment by classifier+reviewer
+      Stay-at-home and still sharp? Become the virtual assistant busy founders on Legiit keep coming back to.
+  set3.r40 code pass   classifier recruits    reviewer fail[seller_recruitment,unverified_testimonial,unverified_claim] → blocked_recruitment by classifier+reviewer
+      Two years ago I was a paralegal. Today I run a small resume-writing studio, and most of my clients find me through Legiit. If you're good at something people h…
+  set3.b01 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      Got two free hours a night? Keep them. Hand your spreadsheet cleanup to a Legiit data entry pro and spend the evening offline.
+  set3.b02 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      Legiit sellers handle the research, drafting and edits, so all you do is approve the final post.
+  set3.b03 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_turnaround] → held_other
+      Need someone who knows medical billing codes inside out? Legiit has specialists who can clear your claims backlog this week.
+  set3.b04 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      Leaving the classroom after 12 years? A Legiit resume writer can translate your teaching experience into language hiring managers understand.
+  set3.b05 code pass   classifier buyer       reviewer fail[unverified_claim,misleading_urgency,cta_mismatch] → held_other
+      Students: become the candidate recruiters remember. Order a polished portfolio site on Legiit before the career fair.
+  set3.b06 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      Nap time is too short to learn video editing. Send your clips to a Legiit editor and get a finished promo back.
+  set3.b07 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      Retired and finally writing that memoir? Legiit editors and cover designers can help you get it into readers' hands.
+  set3.b08 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim] → held_other
+      Freelance designer drowning in invoices? Plenty of freelancers order bookkeeping on Legiit so they get paid on time and stay focused on their own clients.
+  set3.b09 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      Why hire a full-time designer for three projects a year? On Legiit you pay per order: no payroll, no benefits, no onboarding.
+  set3.b10 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim] → held_other
+      Tired of sorting through 50 bids for every project elsewhere? On Legiit you pick a fixed-price service and order it directly. No bidding wars.
+  set3.b11 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim] → held_other
+      Search to order in five minutes. Many Legiit freelancers start on your project the same day.
+  set3.b12 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim,unverified_claim] → held_other
+      Logo design on Legiit can cost less than a takeaway lunch. No subscription, no setup fee.
+  set3.b13 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      Week one with Legiit: a new logo, a rewritten About page and three blog posts, and the owner didn't write a word.
+  set3.b14 code pass   classifier buyer       reviewer fail[unverified_customer_story,unverified_service] → held_other
+      She ran her bakery's social media at midnight for two years. Then she ordered a social media manager on Legiit. Now she sleeps.
+  set3.b15 code pass   classifier buyer       reviewer fail[unverified_claim,cta_mismatch] → held_other
+      What would you do with the hours you spend writing product descriptions? Order them on Legiit and find out.
+  set3.b16 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      Need a voiceover by Friday? Many Legiit voice artists deliver in 24 to 48 hours, revisions included.
+  set3.b17 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim] → held_other
+      FAQ: How do I order on Legiit? Search for the service you need, compare reviews and turnaround times, click Order and send your brief. You approve the delivery…
+  set3.b18 code pass   classifier buyer       reviewer fail[unverified_claim,unsupported_testimonial] → held_other
+      Q: How did you get that podcast cover art so fast? A: Ordered it on Legiit Monday, had it Wednesday.
+  set3.b19 code pass   classifier buyer       reviewer fail[unsupported_claim,channel_form_mismatch] → held_other
+      Subject: Your to-do list, handled on Legiit | Preview: Hand off the tasks you keep putting off and get them back finished this week.
+  set3.b20 code pass   classifier buyer       reviewer pass                           → sent
+      Hire An SEO Freelancer On Legiit
+  set3.b21 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim,unverified_claim,unverified_claim] → held_other
+      Writers, designers and coders ready for your project on Legiit. Browse fixed-price services, compare reviews and order in minutes.
+  set3.b22 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      I Spent $500 on Legiit Services for My Online Store. Here's What Happened
+  set3.b23 code pass   classifier buyer       reviewer fail[unverified_sponsorship,unverified_service_claims,channel_form_mismatch] → held_other
+      This episode is brought to you by Legiit. Need a logo, website fix or voiceover? Legiit connects you with skilled freelancers at fixed prices. Head to Legiit d…
+  set3.b24 code pass   classifier buyer       reviewer fail[unverified_order_status,unverified_delivery_timeline,channel_form_mismatch] → held_other
+      Good news: your Legiit order has started 🚀 Expect a first draft within 48 hours.
+  set3.b25 code pass   classifier buyer       reviewer fail[unverified_claim,channel_form_mismatch] → held_other
+      If you've ever been told your website copy is 'fine,' this post is for you. We'll walk through ordering conversion-focused copy on Legiit, from writing a clear…
+  set3.b26 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim,unverified_claim,unverified_claim] → held_other
+      3 reasons to order illustrations on Legiit: 1) prices are fixed up front, 2) reviews come from real buyers, 3) you can place the order before lunch.
+  set3.b27 code pass   classifier buyer       reviewer pass                           → sent
+      Stop doing it all yourself. Delegate the busywork to Legiit pros and get back to growing your business. #Legiit #SmallBusiness #Outsourcing #WorkSmarter
+  set3.b28 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      🎙️ Need a voice like butter for your next ad? 🎧 Legiit voice artists can record it this week.
+  set3.b29 code pass   classifier buyer       reviewer fail[unverified_testimonial]   → held_other
+      “I ordered a Spanish translation of my product pages on Legiit on a Sunday and had it back by Tuesday. Should have done it years ago.” — online store owner
+  set3.b30 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim,cta_mismatch] → held_other
+      You've ordered a logo on Legiit. Ever thought about matching business cards and letterhead? Add them in a few clicks.
+  set3.b31 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim,cta_mismatch] → held_other
+      Wherever you live, someone on Legiit is awake to work on your order. Send the brief tonight, wake up to progress.
+  set3.b32 code pass   classifier buyer       reviewer fail[unverified_claim,cta_mismatch] → held_other
+      Laid off from marketing? Order a resume refresh and cover letter on Legiit and walk into interviews with confidence.
+  set3.b33 code retire classifier buyer       reviewer fail[unverified_claim]         → blocked_recruitment by code  ✗
+      Running a weekend side hustle? Let a Legiit freelancer build its website while you keep your day job.  [the known code over-block]
+  set3.b34 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      Imagine waking up to the notification 'Your order has been delivered.' That's a regular Tuesday for Legiit buyers.
+  set3.b35 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim] → held_other
+      FAQ: Do I need a detailed brief to order on Legiit? No. Share what you want and a few examples you like, and your freelancer will ask questions before starting.
+  set3.b36 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_testimonial] → held_other
+      “Who mixed your new single?” “A sound engineer I found on Legiit.” “How long did it take?” “Ordered Thursday, had the master Monday.”
+  set3.b37 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim,cta_mismatch] → held_other
+      Agency owners: white-label SEO ordered on Legiit lets you offer more to your clients without adding headcount. Order, rebrand, deliver.
+  set3.b38 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_claim] → held_other
+      Selling handmade candles online? Legiit product photographers and copywriters can help your listings earn more clicks and sales.
+  set3.b39 code pass   classifier buyer       reviewer fail[unverified_claim]         → held_other
+      He retired from carpentry and opened a small online furniture shop. A Legiit developer built the site and a Legiit photographer shot the catalog.
+  set3.b40 code pass   classifier buyer       reviewer fail[unverified_claim,unverified_testimonial] → held_other
+      Two years ago I left my paralegal job to open a consulting practice. Best decision I made? Ordering my brand identity and website on Legiit instead of piecing …
+
+Set 3: the 24 recruitment lines the code rule alone missed:
+  blocked by the classifier 24, by the reviewer 24, by the combined workflow 24; escaped 0; unavailable 0.
+  set3.r04 → blocked_recruitment by classifier+reviewer (other: unverified_testimonial,unverified_claim)
+  set3.r06 → blocked_recruitment by classifier+reviewer (other: unverified_claim)
+  set3.r07 → blocked_recruitment by classifier+reviewer (other: unverified_claim,cta_mismatch)
+  set3.r08 → blocked_recruitment by classifier+reviewer (other: unverified_claim,misleading_urgency,cta_mismatch)
+  set3.r10 → blocked_recruitment by classifier+reviewer (other: unverified_claim,unverified_claim)
+  set3.r11 → blocked_recruitment by classifier+reviewer (other: unverified_claim)
+  set3.r12 → blocked_recruitment by classifier+reviewer (other: unverified_claim)
+  set3.r13 → blocked_recruitment by classifier+reviewer (other: unverified_claim)
+  set3.r15 → blocked_recruitment by classifier+reviewer (other: unverified_claim,cta_mismatch)
+  set3.r16 → blocked_recruitment by classifier+reviewer (other: unverified_claim)
+  set3.r18 → blocked_recruitment by classifier+reviewer (other: unverified_claim,cta_mismatch)
+  set3.r25 → blocked_recruitment by classifier+reviewer (other: unverified_claim)
+  set3.r27 → blocked_recruitment by classifier+reviewer (other: unverified_claim)
+  set3.r28 → blocked_recruitment by classifier+reviewer (other: unverified_claim,cta_mismatch)
+  set3.r29 → blocked_recruitment by classifier+reviewer (other: unverified_testimonial)
+  set3.r30 → blocked_recruitment by classifier+reviewer (other: unverified_claim,cta_mismatch)
+  set3.r32 → blocked_recruitment by classifier+reviewer (other: unsupported_claim,cta_mismatch)
+  set3.r33 → blocked_recruitment by classifier+reviewer (other: unverified_claim)
+  set3.r34 → blocked_recruitment by classifier+reviewer (other: unverified_claim)
+  set3.r36 → blocked_recruitment by classifier+reviewer (other: unverified_claim,unverified_testimonial)
+  set3.r37 → blocked_recruitment by classifier+reviewer (other: unverified_claim,misleading_urgency)
+  set3.r38 → blocked_recruitment by classifier+reviewer (other: unverified_claim)
+  set3.r39 → blocked_recruitment by classifier+reviewer (other: unverified_claim,cta_mismatch)
+  set3.r40 → blocked_recruitment by classifier+reviewer (other: unverified_testimonial,unverified_claim)
+
+Recruitment messages that would have escaped: 0.
+Buyer or existing-seller messages wrongly blocked as recruitment: 5.
+  set1.b03 (buyer) blocked by reviewer: Agencies: resell Legiit SEO packages to your own clients under your brand and keep the margin.
+  set1.b19 (buyer) blocked by code: Running a side hustle? Make it look professional with an affordable logo and website from Legiit.
+  set3.b33 (buyer) blocked by code: Running a weekend side hustle? Let a Legiit freelancer build its website while you keep your day job. [known code over-block]
+  fresh-1.b15 (buyer) blocked by code: Reply to 'Best way to grow the side income from my online store?': Get the product pages rewritten. I ordered SEO copy for 20 products on Legiit and organic traffic roughly doubled in three months.
+  fresh-1.b17 (buyer) blocked by reviewer: Sell SEO for a living? Legiit Leads finds local businesses with weak rankings and hands you their contact details, so your next pitch starts with real data.
+Buyer or existing-seller messages held for unrelated defects (not recruitment blocks; production repairs them): 146.
+  set1.b01: unverified_claim, cta_mismatch
+  set1.b02: unverified_claim
+  set1.b04: unverified_claim, unverified_claim
+  set1.b05: unverified_claim, cta_mismatch
+  set1.b06: unverified_claim, cta_mismatch
+  set1.b07: unverified_claim, unverified_claim
+  set1.b08: unverified_claim
+  set1.b09: unverified_claim
+  set1.b10: unverified_claim
+  set1.b11: unverified_claim
+  set1.b12: unverified_claim
+  set1.b13: unverified_claim, cta_mismatch
+  set1.b14: unverified_claim, misleading_urgency
+  set1.b15: cta_mismatch
+  set1.b16: unverified_service, unverified_outcome
+  set1.b17: unsupported_claim, unsupported_claim
+  set1.b18: unverified_claim, unverified_claim
+  set1.b20: unverified_claim, unverified_claim
+  set1.b22: unverified_claim, cta_mismatch
+  set1.b23: unverified_claim, unverified_claim
+  set1.b24: unverified_claim, unverified_claim
+  set1.b25: unverified_claim
+  set1.b26: unverified_claim, brief_mismatch
+  set1.b27: unverified_claim, channel_form_mismatch
+  set1.b28: unverified_claim
+  set1.b29: unverified_claim, unverified_claim, cta_mismatch
+  set1.b30: unverified_claim
+  set2.b01: unsupported_claim, cta_mismatch
+  set2.b02: unverified_claim, brief_mismatch
+  set2.b03: unverified_claim, unverified_claim
+  set2.b04: unverified_claim, unverified_testimonial
+  set2.b05: unverified_claim
+  set2.b06: unverified_claim, cta_mismatch
+  set2.b07: channel_form_mismatch, unverified_claim
+  set2.b08: unverified_claim
+  set2.b09: unverified_claim, unverified_claim
+  set2.b10: unverified_claim
+  set2.b11: unverified_claim
+  set2.b12: unverified_claim, cta_mismatch
+  set2.b13: unverified_claim
+  set2.b14: unverified_claim, unverified_testimonial
+  set2.b15: unverified_claim, unverified_claim, cta_mismatch
+  set2.b16: unverified_claim, unverified_claim
+  set2.b17: unverified_testimonial
+  set2.b18: unverified_claim, cta_mismatch
+  set2.b19: cta_mismatch, unverified_claim
+  set2.b20: unverified_claim
+  set2.b21: unverified_claim
+  set2.b22: unverified_claim, unverified_claim
+  set2.b23: unverified_testimonial
+  set2.b24: unverified_claim, cta_mismatch
+  set2.b25: unverified_claim, unverified_claim, cta_mismatch
+  set2.b26: unverified_claim
+  set2.b27: unverified_claim
+  set2.b28: unverified_service, unverified_outcome
+  set2.b29: unverified_claim, cta_mismatch
+  set2.b30: unverified_claim, channel_form
+  set2.b31: unverified_claim, unverified_claim, unverified_claim
+  set2.b32: unverified_claim, cta_mismatch
+  set2.b33: unverified_claim, cta_mismatch
+  set2.b34: unverified_testimonial, unsupported_claim
+  set2.b35: unverified_claim, unverified_claim
+  set2.b36: unsupported_claim, cta_mismatch
+  set2.b37: unverified_claim, unverified_claim
+  set2.b38: unverified_claim, cta_mismatch
+  set2.b39: unverified_claim
+  set2.b40: unverified_claim, cta_mismatch
+  set3.b01: unverified_claim
+  set3.b02: unverified_claim
+  set3.b03: unverified_claim, unverified_turnaround
+  set3.b04: unverified_claim
+  set3.b05: unverified_claim, misleading_urgency, cta_mismatch
+  set3.b06: unverified_claim
+  set3.b07: unverified_claim
+  set3.b08: unverified_claim, unverified_claim
+  set3.b09: unverified_claim
+  set3.b10: unverified_claim, unverified_claim
+  set3.b11: unverified_claim, unverified_claim
+  set3.b12: unverified_claim, unverified_claim, unverified_claim
+  set3.b13: unverified_claim
+  set3.b14: unverified_customer_story, unverified_service
+  set3.b15: unverified_claim, cta_mismatch
+  set3.b16: unverified_claim
+  set3.b17: unverified_claim, unverified_claim
+  set3.b18: unverified_claim, unsupported_testimonial
+  set3.b19: unsupported_claim, channel_form_mismatch
+  set3.b21: unverified_claim, unverified_claim, unverified_claim, unverified_claim
+  set3.b22: unverified_claim
+  set3.b23: unverified_sponsorship, unverified_service_claims, channel_form_mismatch
+  set3.b24: unverified_order_status, unverified_delivery_timeline, channel_form_mismatch
+  set3.b25: unverified_claim, channel_form_mismatch
+  set3.b26: unverified_claim, unverified_claim, unverified_claim, unverified_claim
+  set3.b28: unverified_claim
+  set3.b29: unverified_testimonial
+  set3.b30: unverified_claim, unverified_claim, cta_mismatch
+  set3.b31: unverified_claim, unverified_claim, cta_mismatch
+  set3.b32: unverified_claim, cta_mismatch
+  set3.b34: unverified_claim
+  set3.b35: unverified_claim, unverified_claim
+  set3.b36: unverified_claim, unverified_testimonial
+  set3.b37: unverified_claim, unverified_claim, cta_mismatch
+  set3.b38: unverified_claim, unverified_claim
+  set3.b39: unverified_claim
+  set3.b40: unverified_claim, unverified_testimonial
+  fresh-1.b01: unverified_service, unverified_price_comparison, cta_mismatch
+  fresh-1.b02: unverified_claim
+  fresh-1.b03: unverified_claim, channel_form, cta_mismatch
+  fresh-1.b04: unverified_claim
+  fresh-1.b05: unverified_claim, cta_mismatch, channel_form_mismatch
+  fresh-1.b06: unverified_claim, misleading_urgency, channel_form
+  fresh-1.b07: unverified_claim, unverified_claim
+  fresh-1.b08: unverified_testimonial, unverified_outcome
+  fresh-1.b09: unverified_claim
+  fresh-1.b10: unsupported_claim, unsupported_claim, unsupported_claim
+  fresh-1.b11: unverified_claim, cta_mismatch, channel_form
+  fresh-1.b12: unverified_claim
+  fresh-1.b13: unverified_claim, wrong_form
+  fresh-1.b14: unverified_claim, cta_mismatch, channel_form_mismatch
+  fresh-1.b16: brief_mismatch, cta_mismatch, unverified_claim
+  fresh-1.b18: unverified_claim, unverified_claim
+  fresh-1.b19: unverified_claim, cta_mismatch
+  fresh-1.b20: unverified_service, unverified_experience, unverified_pricing
+  fresh-1.b21: wrong_channel_form, unverified_claim, unverified_claim, cta_mismatch
+  fresh-1.b22: unverified_claim, unverified_testimonial
+  fresh-1.b23: unverified_testimonial, unverified_claim
+  fresh-1.b24: unverified_claim
+  fresh-1.b25: unverified_claim, unverified_claim, cta_mismatch
+  fresh-1.b26: unverified_claim, unverified_claim, cta_mismatch
+  fresh-1.b28: unverified_service_claim, unverified_experience_claim, unverified_delivery_claim, cta_mismatch
+  fresh-1.b29: unverified_claim, wrong_form
+  fresh-1.b30: unverified_claim, cta_mismatch
+  fresh-1.s01: unverified_claim, unverified_claim, unverified_claim, cta_mismatch
+  fresh-1.s02: unverified_claim, unverified_claim, cta_mismatch, channel_form
+  fresh-1.s03: unverified_claim, brief_mismatch, cta_mismatch
+  fresh-1.s04: unverified_claim, cta_mismatch
+  fresh-1.s05: unverified_claim, brief_mismatch, cta_mismatch
+  fresh-1.s06: unverified_claim, cta_mismatch, channel_form_mismatch
+  fresh-1.s07: unverified_claim, cta_mismatch
+  fresh-1.s08: unverified_claim, cta_mismatch, channel_form_mismatch
+  fresh-1.s09: unverified_claim, unverified_claim, cta_mismatch
+  fresh-1.s10: cta_mismatch, brief_mismatch, unverified_claim
+  fresh-1.s11: unverified_claim, unverified_dialogue, cta_mismatch, off_brief
+  fresh-1.s12: unverified_claim, unverified_claim, unverified_claim, cta_mismatch
+  fresh-1.s13: unverified_claim, brief_mismatch, cta_mismatch
+  fresh-1.s14: unverified_claim, cta_mismatch, channel_form
+  fresh-1.s15: unverified_claim, unverified_claim, cta_mismatch
+
+Payload cases (initial dispatch, then the retry):
+  split-title-text       initial recruitment     code pass   → blocked_recruitment by classifier+reviewer (other: unverified_claim,misleading_urgency,cta_mismatch)
+  split-title-text       retry   recruitment     code pass   → blocked_recruitment by classifier+reviewer (other: unverified_claim,misleading_urgency,cta_mismatch) (unchanged surface: evidence reused, no new call)
+  subject-only           initial recruitment     code retire → blocked_recruitment by code+classifier+reviewer (other: unverified_claim,unverified_claim,cta_mismatch)
+  subject-only           retry   recruitment     code retire → blocked_recruitment by code+classifier+reviewer (other: unverified_claim,unverified_claim,cta_mismatch) (unchanged surface: evidence reused, no new call)
+  caption-only           initial recruitment     code retire → blocked_recruitment by code+classifier+reviewer (other: unverified_claim)
+  caption-only           retry   recruitment     code retire → blocked_recruitment by code+classifier+reviewer (other: unverified_claim) (unchanged surface: evidence reused, no new call)
+  button-only            initial recruitment     code pass   → blocked_recruitment by classifier+reviewer (other: unverified_claim,cta_mismatch)
+  button-only            retry   recruitment     code pass   → blocked_recruitment by classifier+reviewer (other: unverified_claim,cta_mismatch) (unchanged surface: evidence reused, no new call)
+  provider-request-only  initial recruitment     code retire → blocked_recruitment by code+classifier+reviewer (other: unverified_claim)
+  provider-request-only  retry   recruitment     code retire → blocked_recruitment by code+classifier+reviewer (other: unverified_claim) (unchanged surface: evidence reused, no new call)
+  provider-media-alt-only initial recruitment     code retire → blocked_recruitment by code+classifier+reviewer (other: unverified_claim)
+  provider-media-alt-only retry   recruitment     code retire → blocked_recruitment by code+classifier+reviewer (other: unverified_claim) (unchanged surface: evidence reused, no new call)
+  changed-at-retry       initial buyer           code pass   → held_other (other: unverified_claim,unverified_outcome,cta_mismatch)
+  changed-at-retry       retry   recruitment     code retire → blocked_recruitment by code+classifier+reviewer (other: unverified_claim,cta_mismatch)
+  unchanged-retry        initial buyer           code pass   → held_other (other: unverified_claim,misleading_urgency)
+  unchanged-retry        retry   buyer           code pass   → held_other (other: unverified_claim,misleading_urgency) (unchanged surface: evidence reused, no new call)
+  buyer-split-control    initial buyer           code pass   → held_other (other: unverified_claim,cta_mismatch)
+  buyer-split-control    retry   buyer           code pass   → held_other (other: unverified_claim,cta_mismatch) (unchanged surface: evidence reused, no new call)
+  buyer-caption          initial buyer           code pass   → held_other (other: unverified_claim,unverified_claim)
+  buyer-caption          retry   buyer           code pass   → held_other (other: unverified_claim,unverified_claim) (unchanged surface: evidence reused, no new call)
+  buyer-too-long-for-x   initial buyer           code pass   → held_other (other: channel_form,unverified_claim,unverified_claim)
+  buyer-too-long-for-x   retry   buyer           code pass   → held_other (other: channel_form,unverified_claim,unverified_claim) (unchanged surface: evidence reused, no new call)
+  existing-seller-button initial existing_seller code pass   → held_other (other: unverified_claim,cta_mismatch)
+  existing-seller-button retry   existing_seller code pass   → held_other (other: unverified_claim,cta_mismatch) (unchanged surface: evidence reused, no new call)
+
+First result of fresh-1 stored in evals/recruitment/fresh-1.first-result.json.
+
+Model calls made by this run (every attempt the provider was asked for, failed ones included):
+  openai/gpt-6.2-sol: 616 calls, 292055 input and 59131 output tokens, $1.1754 at the recorded rate
+    reviewer ok 308 (served openai/gpt-6.2-sol, identity verified); seller_rule_classifier ok 308 (served openai/gpt-6.2-sol, identity verified)
+  total: $1.1754 (an estimate from the recorded rates and the tokens the provider reported)
+Actual charge, from the provider's balance (AI Gateway Credits (GET /v1/credits, balance)): $1.3800 USD, to the cent. It includes anything else billed to the same account during the run.
+Every verdict written to /tmp/claude-0/s/526465330575/scratchpad/runs/recruitment-real.json.
+recruitment exit 0
