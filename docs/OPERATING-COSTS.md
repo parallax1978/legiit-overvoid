@@ -65,6 +65,19 @@ month ≈ Σ job classes [ runs × events per run × $0.00002 ]
 
 **Model calls are chosen per task (D-044).** Each task goes to the qualified model with the lowest expected cost per usable answer: price per call (the model's measured tokens for that role, or the role's average across models while it has none, at its recorded rate) divided by its measured success rate. Failed attempts, failovers, escalations and repairs are calls too and are counted in every model line. A model with no recorded rate reads unknown and ranks after priced models; it is never treated as free. Where the provider reports a balance or a charge (AI Gateway credits), `pnpm eval:models` shows that actual charge beside the estimate. The dashboard's **Models** section shows each model's estimate, its cost per usable answer, and why demanding work went to it. Whether routing saves money on Legiit's work is measured by `pnpm eval:models` against fixed-model baselines; it is unproven until that runs on Chris's models. One finding already holds without a model: review of marketplace copy almost always runs at the demanding tier, because the wording that triggers it (selling, orders, freelancers, buyers) is broad on purpose.
 
+**Model rates recorded (verified 2026-12-21, D-045).** Chris's four candidates on Vercel AI Gateway, from the gateway's own catalog, in US cents per million input and output tokens:
+
+| Model | Input | Output | Long-context tier | Caching |
+|---|---|---|---|---|
+| `anthropic/claude-haiku-5.5` | 10 | 50 | from 100,001 input tokens: 50 and 250 | only on request; Overvoid requests none |
+| `google/gemini-3.8-flash` | 75 | 375 | none listed | implicit; cached input $0.075 per million, so the input rate is an upper bound |
+| `openai/gpt-6.2-sol` | 200 | 1,000 | from 272,001 input tokens: 400 and 1,500 | implicit; cached input $0.10 per million, so the input rate is an upper bound |
+| `anthropic/claude-opus-5.5` | 400 | 2,000 | none listed | only on request; Overvoid requests none |
+
+A call whose input reaches a tier is priced entirely at that tier: the catalog does not say whether the tier applies to the whole request or only to the tokens past the threshold, and pricing the whole call cannot understate. Regional, fast, priority and flex prices are listed in the catalog but not used: Overvoid pins no region and requests no service tier. The local evaluation install now loads these rates into the database as an installation does (`pnpm db:migrate --install`).
+
+**Model cost at the simulated workload: a bound, not a measurement (D-045).** No model has answered yet: the gateway refused all four for the account's free tier, and buying credit is Chris's decision outside Overvoid. The simulated month made 698 model calls. Priced with each role's instructions, output schema and the simulation's inputs at about four characters per token, and the simulation's short answers, the month costs about $2.29 with Opus 5.5 for everything and $0.29 on the cheapest route Chris's restrictions allow (classification and review on GPT-6.2 Sol, the rest on Haiku 5.5). With inputs doubled and outputs tripled: $5.33 against $0.63. With inputs four times and outputs ten times: $13.69 against $1.42. Reasoning tokens are not included. Real volume depends on how much work qualifies, and the automatic route reaches the lower figure only where the cheaper models pass; `pnpm eval:models` replaces these figures with measured cost per successful task once the models answer.
+
 **Events per durable run** cannot be counted by the run itself, because the workflow runtime writes some events after the step returns. It is measured once production has a week of runs (section 4). Until then every workflow amount reads unknown, and the dashboard says why.
 
 **Arithmetic with no workload assumed** (plan section 4):

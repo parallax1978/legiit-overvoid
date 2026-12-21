@@ -11,5 +11,45 @@
     "source": "https://vercel.com/docs/functions/usage-and-pricing (Active CPU per hour: $0.128 in iad1, cle1 and pdx1)",
     "readAt": "2026-12-20",
     "applicability": "Functions running in Washington D.C. (iad1), Cleveland (cle1) or Portland (pdx1). Other regions cost more, up to $0.221 per CPU-hour (gru1); change this value if the functions run elsewhere."
+  },
+  "models": {
+    "anthropic/claude-haiku-5.5": {
+      "inPerMTokMinor": 10,
+      "outPerMTokMinor": 50,
+      "longContext": {
+        "fromInputTokens": 100001,
+        "inPerMTokMinor": 50,
+        "outPerMTokMinor": 250
+      },
+      "source": "https://ai-gateway.vercel.sh/v1/models (Vercel AI Gateway model catalog, pricing in USD per token)",
+      "readAt": "2026-12-21",
+      "applicability": "Claude Haiku 5.5: $0.10 per million input tokens and $0.50 per million output tokens. The catalog lists a long-context tier from 100,001 input tokens: $0.50 in and $2.50 out per million; it does not say whether the tier prices the whole request or only the tokens past it, so Overvoid prices the whole call at the higher tier. Pinning a region (au, eu, jp, us) costs 10% more ($0.11 / $0.55). Read from the gateway's official catalog on 2026-12-21; the rate applies to requests billed through Vercel AI Gateway with no region pinned and the standard service tier. Overvoid sets neither a region, a fast mode nor a priority or flex tier, so those prices do not apply. This model caches only on request (the catalog lists explicit caching) and Overvoid requests none, so the cache read and write prices do not apply."
+    },
+    "google/gemini-3.8-flash": {
+      "inPerMTokMinor": 75,
+      "outPerMTokMinor": 375,
+      "source": "https://ai-gateway.vercel.sh/v1/models (Vercel AI Gateway model catalog, pricing in USD per token)",
+      "readAt": "2026-12-21",
+      "applicability": "Gemini 3.8 Flash: $0.75 per million input tokens and $3.75 per million output tokens, with no context-length tier listed (context window 1,000,000 tokens). The flex tier ($0.375 / $1.875), the priority tier ($1.35 / $6.75) and regional pinning to eu or us ($0.825 / $4.125) are other prices. Read from the gateway's official catalog on 2026-12-21; the rate applies to requests billed through Vercel AI Gateway with no region pinned and the standard service tier. Overvoid sets neither a region, a fast mode nor a priority or flex tier, so those prices do not apply. This model also caches repeated prompt text on its own (the catalog lists implicit caching), and input read from that cache is billed at the lower cache-read price ($0.075 per million): for input, this rate is therefore an upper bound."
+    },
+    "openai/gpt-6.2-sol": {
+      "inPerMTokMinor": 200,
+      "outPerMTokMinor": 1000,
+      "longContext": {
+        "fromInputTokens": 272001,
+        "inPerMTokMinor": 400,
+        "outPerMTokMinor": 1500
+      },
+      "source": "https://ai-gateway.vercel.sh/v1/models (Vercel AI Gateway model catalog, pricing in USD per token)",
+      "readAt": "2026-12-21",
+      "applicability": "GPT-6.2 Sol: $2.00 per million input tokens and $10.00 per million output tokens. The catalog lists a long-context tier from 272,001 input tokens: $4.00 in and $15.00 out per million; Overvoid prices the whole call at the higher tier, as the catalog does not say whether it applies only past the threshold. Fast ($4 / $20), priority and ultrafast tiers and regional pinning (10% more) are other prices. Read from the gateway's official catalog on 2026-12-21; the rate applies to requests billed through Vercel AI Gateway with no region pinned and the standard service tier. Overvoid sets neither a region, a fast mode nor a priority or flex tier, so those prices do not apply. This model also caches repeated prompt text on its own (the catalog lists implicit caching), and input read from that cache is billed at the lower cache-read price ($0.10 per million): for input, this rate is therefore an upper bound."
+    },
+    "anthropic/claude-opus-5.5": {
+      "inPerMTokMinor": 400,
+      "outPerMTokMinor": 2000,
+      "source": "https://ai-gateway.vercel.sh/v1/models (Vercel AI Gateway model catalog, pricing in USD per token)",
+      "readAt": "2026-12-21",
+      "applicability": "Claude Opus 5.5: $4.00 per million input tokens and $20.00 per million output tokens, with no context-length tier listed (context window 1,000,000 tokens). Fast mode ($8 / $40) and regional pinning ($4.40 / $22.00) are other prices. Read from the gateway's official catalog on 2026-12-21; the rate applies to requests billed through Vercel AI Gateway with no region pinned and the standard service tier. Overvoid sets neither a region, a fast mode nor a priority or flex tier, so those prices do not apply. This model caches only on request (the catalog lists explicit caching) and Overvoid requests none, so the cache read and write prices do not apply."
+    }
   }
 }

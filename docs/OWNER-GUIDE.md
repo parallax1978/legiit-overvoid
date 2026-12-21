@@ -35,7 +35,7 @@ When one action needs several of these, it waits for each. A staff approval neve
 Follow **docs/OWNER-CONNECTIONS.md → Minimum launch set**. In short:
 
 1. Deploy to the one target Chris authorized and sign in as the owner (`OV_OWNER_EMAIL`).
-2. Configure one model provider, with the models the check may certify in `OV_MODEL_CANDIDATES`. The private model check runs by itself; a capability is used live only once a model has passed it. To see what your models do before going live, run the three evaluations on isolated local Postgres (README, "Evaluations on isolated local Postgres").
+2. Configure one model provider, with the models the check may certify in `OV_MODEL_CANDIDATES`. The private model check runs by itself; a capability is used live only once a model has passed it. To see what your models do before going live, run the three evaluations on isolated local Postgres (README, "Evaluations on isolated local Postgres"). The provider account must be able to use the models you list: a Vercel AI Gateway account on the free tier refuses them, every check then has no verdict, and nothing is certified (D-045). Adding credit or changing the plan is your decision and happens at the provider, never in Overvoid.
 3. Set one alert destination, so an outage is reported even when the dashboard is closed.
 4. Connect one account that can publish, bind it and grant it.
 

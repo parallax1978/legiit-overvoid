@@ -569,7 +569,8 @@
         "src/engine/pipeline/balances.ts",
         "src/deploy/deploy.ts",
         "config/cost-rates.json",
-        "supabase/migrations/0035_provider_balances.sql"
+        "supabase/migrations/0035_provider_balances.sql",
+        "src/db/local-install.ts"
       ],
       "tests": [
         "tests/scenarios/s6-boundaries.test.ts",
@@ -579,7 +580,8 @@
         "tests/db/balances.test.ts",
         "src/engine/pipeline/balances.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
-        "tests/db/model-selection.test.ts"
+        "tests/db/model-selection.test.ts",
+        "tests/db/local-install.test.ts"
       ],
       "status": "tested"
     },

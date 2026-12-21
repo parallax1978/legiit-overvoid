@@ -71,7 +71,7 @@ Other commands:
 
 ### Evaluations on isolated local Postgres
 
-The three evaluations call the model provider and models Chris configured, with synthetic test data, against a local database installed exactly as an installation would install it. Every publishing, email and marketing provider stays an emulator, the calls are recorded as simulation, and nothing is sent. Without a provider each one reports "not run" and exits 0.
+The three evaluations call the model provider and models Chris configured, with synthetic test data, against a local database installed exactly as an installation would install it. Every publishing, email and marketing provider stays an emulator, the calls are recorded as simulation, and nothing is sent. Without a provider each one reports "not run" and exits 0, so `pnpm verify` can run without credentials; "not run" is never a pass.
 
 ```bash
 scripts/local-pg.sh start
@@ -84,6 +84,8 @@ createdb -h 127.0.0.1 -p 54329 -U postgres overvoid_eval
 ```bash
 DATABASE_URL=postgres://postgres@127.0.0.1:54329/overvoid_eval pnpm db:migrate --install test --project-ref local-eval
 ```
+
+The install also loads the provider rates from `config/cost-rates.json` into the database (`cost.rates`), reads them back and prints them; every cost the evaluations show is priced from those stored rows (D-045).
 
 Then, with the provider's key in the environment from the secret store (never typed into chat or a file in the repository) and the model ids Chris chose:
 
@@ -100,10 +102,16 @@ pnpm eval:recruitment
 ```
 
 ```bash
-pnpm eval:models
+pnpm eval:recruitment --combinations
 ```
 
-Run the gate first: only certified models take the other two. `--install` takes only `test` or `simulation` and only a database on this machine; staging and production are installed by `pnpm overvoid:deploy`.
+```bash
+pnpm eval:models --against anthropic/claude-opus-5.5
+```
+
+Run the gate first: only certified models take the others. `--combinations` pairs every certified classifier with every certified reviewer, the fallback pairs included, from each model's actual answers. `--against` names the model the automatic route is compared with (otherwise the strongest certified candidate), and `--workload <sim.json>` names the simulated month whose role runs price the monthly estimate (default `docs/autonomy/sim-20270118.json`). Each run prints the calls it made per model, their tokens and estimated cost, and the provider's actual charge from its balance where it reports one. A check with no verdict, or a task no certified model could take, is never counted as passed: the run says INCOMPLETE and exits 1. `--install` takes only `test` or `simulation` and only a database on this machine; staging and production are installed by `pnpm overvoid:deploy`.
+
+Where the provider's key is added by an HTTPS proxy rather than set in the environment (as in a hosted coding session), set `NODE_USE_ENV_PROXY=1` so Node's built-in fetch goes through the proxy, and give the SDK a placeholder key (`AI_GATEWAY_API_KEY=proxy-injected`); the proxy replaces it.
 
 ## Environments
 

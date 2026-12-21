@@ -24,7 +24,7 @@
  */
 import type { Deps } from "../engine/deps";
 import { all, one } from "../db/pool";
-import type { CostRates } from "../core/cost-rates";
+import { modelCallMinor, type CostRates } from "../core/cost-rates";
 import type { ScoringModel } from "../core/scoring";
 import type { PriorityRecord } from "../core/priority";
 import { RoleRefused, runRole } from "../roles/harness";
@@ -41,6 +41,9 @@ export const routeName = (r: Route) => (r.kind === "auto" ? "auto" : `fixed:${r.
 export type CaseOutcome = "pass" | "fail" | "not_qualified" | "unavailable";
 
 export interface CallRecord {
+  /** The role that made the call, and the task it belonged to (failover and escalation stay in one task). */
+  roleId: string;
+  taskKey: string;
   modelId: string;
   served: string | null;
   identity: string | null;
@@ -119,7 +122,7 @@ export function costOf(calls: readonly CallRecord[], rates: CostRates): number |
   for (const c of calls) {
     const r = rates.models?.[c.modelId];
     if (!r || c.inputTokens === null || c.outputTokens === null) return null;
-    total += (c.inputTokens / 1e6) * r.inPerMTokMinor + (c.outputTokens / 1e6) * r.outPerMTokMinor;
+    total += modelCallMinor(r, c.inputTokens, c.outputTokens);
   }
   return total;
 }
@@ -160,12 +163,14 @@ async function callsFor(deps: Deps, keyPrefix: string): Promise<CallRecord[]> {
   const rows = await deps.db.tx("ov_app", (c) =>
     all(
       c,
-      `select model_id, served_model_id, identity, tier, status, input_tokens, output_tokens, duration_ms, selection
+      `select role_id, task_key, model_id, served_model_id, identity, tier, status, input_tokens, output_tokens, duration_ms, selection
          from ov.role_runs where task_key like $1 order by created_at, id`,
       [`${keyPrefix}:%`],
     ),
   );
   return rows.map((r) => ({
+    roleId: String(r.role_id),
+    taskKey: String(r.task_key),
     modelId: String(r.model_id),
     served: r.served_model_id ?? null,
     identity: r.identity ?? null,
@@ -301,4 +306,35 @@ export function tracesByBehaviour(rows: readonly CompareRow[]): Partial<Record<B
   const single = first((r) => r.calls.length > 0 && configured(r) === 0 && r.escalations === 0);
   if (single) out.single_model = single;
   return out;
+}
+
+export interface RoleMonth {
+  role: string;
+  /** Role runs in the simulated month (each one a task the pipeline gave the role). */
+  runsPerMonth: number;
+  /** Tasks this route ran for the role in the comparison (first attempts), and every call they took, retries included. */
+  tasks: number;
+  calls: number;
+  /** Everything those tasks cost (failed calls, failovers, escalations and the shared retry included) per task. */
+  costPerTaskMinor: number | null;
+  monthlyMinor: number | null;
+}
+
+/**
+ * A month's model cost for one route, estimated from a simulated month's role runs and what the route actually spent
+ * per task of each role in the comparison: every call it made for that role (failed ones, failovers, escalations and
+ * the shared retry included) over the tasks it was given. A role the comparison never ran (no gate case uses it) or
+ * whose calls lack a rate or a token count is left unpriced and listed, never counted as free. An estimate: the gate's
+ * cases stand in for live inputs, and the simulated month for the real workload.
+ */
+export function monthlyEstimate(rows: readonly CompareRow[], route: string, runsPerMonth: Readonly<Record<string, number>>, rates: CostRates): { roles: RoleMonth[]; pricedMinor: number; unpriced: string[] } {
+  const calls = rows.filter((r) => r.route === route).flatMap((r) => r.calls);
+  const roles: RoleMonth[] = Object.entries(runsPerMonth).map(([role, n]) => {
+    const mine = calls.filter((c) => c.roleId === role);
+    const tasks = new Set(mine.filter((c) => /:1:\d+$/.test(c.taskKey)).map((c) => c.taskKey)).size;
+    const cost = mine.length ? costOf(mine, rates) : null;
+    const perTask = tasks && cost !== null ? cost / tasks : null;
+    return { role, runsPerMonth: n, tasks, calls: mine.length, costPerTaskMinor: perTask, monthlyMinor: perTask === null ? null : perTask * n };
+  });
+  return { roles, pricedMinor: roles.reduce((a, r) => a + (r.monthlyMinor ?? 0), 0), unpriced: roles.filter((r) => r.monthlyMinor === null).map((r) => r.role) };
 }

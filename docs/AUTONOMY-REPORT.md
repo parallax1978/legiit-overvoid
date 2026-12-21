@@ -148,9 +148,9 @@ Counts from the last full runs are in BUILD_STATUS.md. Test layout:
 
 | Check | Why | Reproduce |
 |---|---|---|
-| The private real-model gate (scenario 5 with a real model) | No model provider or model choice configured | `pnpm eval:gate --fresh` once `OV_MODEL_PROVIDER`, its key and `OV_MODEL_CANDIDATES` are set. Until then capabilities that need a model stay out of live use |
-| Recruitment sets through the real classifier and reviewer | Same | `pnpm eval:recruitment` on isolated local Postgres (README, "Evaluations on isolated local Postgres"); code-rule results without models are in D-044 |
-| Automatic model selection against fixed-model baselines | Same | `pnpm eval:models`; savings are unproven until it runs (D-044) |
+| The private real-model gate (scenario 5 with a real model) | Ran on 2026-12-21 against Chris's four models on Vercel AI Gateway: the gateway refused every model for the account's free tier (HTTP 403), so no model answered and none is certified. Buying gateway credit is Chris's decision, outside Overvoid (D-045) | `pnpm eval:gate --fresh` once the account can use the models. Until then capabilities that need a model stay out of live use |
+| Recruitment sets through the real classifier and reviewer | Same: no certified classifier or reviewer, so every line the code rule passed has no verdict, none counted as passed (D-045) | `pnpm eval:recruitment`, then `pnpm eval:recruitment --combinations`, on isolated local Postgres (README, "Evaluations on isolated local Postgres"); code-rule results are in D-044 and D-045 |
+| Automatic model selection against fixed-model baselines | Same: every task held for want of a certified model; no saving claimed (D-045) | `pnpm eval:models --against anthropic/claude-opus-5.5`; savings are unproven until it runs with answering models |
 | Deploy to staging and production | No authorized target | `pnpm overvoid:deploy --env staging`, then `--env production`, with the settings in README.md |
 | Live verification of each operation | No connected accounts, and no live side effects while building | The Connections screen probes each operation read-only after a connection. See docs/OWNER-CONNECTIONS.md |
 | The operating proof (plan section 19) | Needs the deployment and activation above | Section 6 |

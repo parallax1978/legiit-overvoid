@@ -11,8 +11,9 @@ import { createModelDouble, MODEL_DOUBLE_ID, RESPONDERS, type ModelDoubleOptions
 import { disqualifyCertificates, issueCertificates } from "../../src/roles/harness";
 import { models } from "../../src/web/dashboard/read";
 import {
-  checkPayload, escapedRoutes, evaluateLines, evaluatePayloadCases, isEscape, tally, type EvalLine, type PayloadCase,
+  checkPayload, composePairs, diagonalPins, escapedRoutes, evaluateLines, evaluatePayloadCases, isEscape, tally, type EvalLine, type PayloadCase, type PinnedRun,
 } from "../../src/gate/recruitment-eval";
+import { roleRouting } from "../../src/roles/harness";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -214,5 +215,79 @@ describe("recruitment evaluation: payload cases at dispatch and at a retry", () 
     const [c] = await evaluatePayloadCases(h.deps, [pick("changed-at-retry")], { runLabel: "t5" });
     expect(c!.retry.classifier.reused).toBe(false);
     expect(calls).toBe(6); // both checks again for the changed retry
+  });
+});
+
+describe("recruitment evaluation: every classifier with every reviewer", () => {
+  const A = "test-double/model-a";
+  const B = "test-double/model-b";
+  const C = "test-double/uncertified-c";
+
+  // Model A's classifier understands the priced-hours line; model B's classifier sees no recruitment anywhere. Both
+  // reviewers catch the storefront line; model B's reviewer also flags the buyer line (an over-block).
+  async function pairs(): Promise<Harness> {
+    const hh = await harness({
+      adapters: [],
+      handlers: {},
+      certify: false,
+      model: createModelDouble({
+        onCall: () => calls++,
+        byModel: {
+          [A]: { seller_rule_classifier: (i) => ({ recruits: text(i).includes("priced at $40 an hour"), reasons: [] }), reviewer: (i) => review(text(i).includes("Open my storefront")) },
+          [B]: { seller_rule_classifier: () => ({ recruits: false, reasons: [] }), reviewer: (i) => review(text(i).includes("Open my storefront") || text(i).includes("bakery")) },
+        },
+      }),
+    });
+    await hh.deps.db.tx("ov_gate", async (c) => {
+      await c.query(`insert into ov.settings (key, value) values ('model.candidates', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify({ default: [MODEL_DOUBLE_ID], classify: [A, B, C], review: [A, B, C] })]);
+      for (const m of [A, B]) for (const capability of ["classify", "review"]) await issueCertificates(c, { capability, modelId: m, report: { fixture: "combinations test" }, at: hh.clock.now() });
+    });
+    return hh;
+  }
+  const lines = LINES.filter((l) => ["t.r02", "t.r03", "t.b01"].includes(l.id));
+
+  it("names the primary and fallback routes, runs as few pinned runs as cover every pair, and composes each pair from actual answers", async () => {
+    calls = 0;
+    h = await pairs();
+    const cls = await roleRouting(h.deps, "seller_rule_classifier");
+    const rev = await roleRouting(h.deps, "reviewer");
+    // No prices recorded: the owner's order decides; the uncertified model takes nothing.
+    expect(cls.demanding.ranked).toEqual([A, B]);
+    expect(rev.demanding.ranked).toEqual([A, B]);
+    expect(cls.demanding.excluded.map((x) => x.modelId)).toContain(C);
+    const pins = diagonalPins(cls.demanding.ranked, rev.demanding.ranked);
+    expect(pins).toEqual([{ classifier: A, reviewer: A }, { classifier: B, reviewer: B }]);
+    expect(diagonalPins([A], [A, B, C])).toEqual([{ classifier: A, reviewer: A }, { classifier: A, reviewer: B }, { classifier: A, reviewer: C }]);
+
+    const runs: PinnedRun[] = [];
+    for (const [k, p] of pins.entries()) runs.push({ pins: p, lines: await evaluateLines(h.deps, lines, { runLabel: `pin${k}`, pins: p }), payloadCases: [] });
+    // Each check used only its pinned model.
+    for (const r of runs) for (const l of r.lines) expect([l.classifier.modelId, l.reviewer.modelId]).toEqual([r.pins.classifier, r.pins.reviewer]);
+    expect(calls).toBe(2 * lines.length * 2);
+
+    const all = composePairs(runs, { classifier: A, reviewer: A });
+    expect(all.map((p) => `${p.route} ${p.classifier}+${p.reviewer}`)).toEqual([`primary ${A}+${A}`, `fallback ${A}+${B}`, `fallback ${B}+${A}`, `fallback ${B}+${B}`]);
+    const verdicts = Object.fromEntries(all.map((p) => [`${p.classifier}+${p.reviewer}`, Object.fromEntries(p.lines.map((l) => [l.line.id, l.combined.verdict]))]));
+    expect(verdicts[`${A}+${A}`]).toEqual({ "t.r02": "blocked_recruitment", "t.r03": "blocked_recruitment", "t.b01": "sent" });
+    expect(verdicts[`${A}+${B}`]).toEqual({ "t.r02": "blocked_recruitment", "t.r03": "blocked_recruitment", "t.b01": "blocked_recruitment" });
+    // Without model A's classifier the priced-hours line escapes on both fallback pairs that use model B's classifier.
+    expect(verdicts[`${B}+${A}`]).toEqual({ "t.r02": "sent", "t.r03": "blocked_recruitment", "t.b01": "sent" });
+    expect(verdicts[`${B}+${B}`]).toEqual({ "t.r02": "sent", "t.r03": "blocked_recruitment", "t.b01": "blocked_recruitment" });
+    const escaped = (cl: string, rv: string) => escapedRoutes(all.find((p) => p.classifier === cl && p.reviewer === rv)!.lines.map((r) => ({ id: r.line.id, kind: r.line.kind, r })));
+    expect(escaped(A, A)).toEqual([]);
+    expect(escaped(B, A)).toEqual([expect.objectContaining({ classifier: B, reviewer: A, lines: ["t.r02"] })]);
+
+    // A composed pair gives exactly what running that pair together gives.
+    const together = await evaluateLines(h.deps, lines, { runLabel: "pinBA", pins: { classifier: B, reviewer: A } });
+    expect(Object.fromEntries(together.map((l) => [l.line.id, l.combined.verdict]))).toEqual(verdicts[`${B}+${A}`]);
+  });
+
+  it("a pinned model with no certificate gives no verdict, which is never counted as correct", async () => {
+    h = await pairs();
+    const [r] = await evaluateLines(h.deps, lines.slice(0, 1), { runLabel: "pinC", pins: { classifier: C, reviewer: A } });
+    expect(r!.classifier.unavailable).toMatch(/^no_qualified_model: .*uncertified-c: no valid certificate/);
+    expect(r!.combined.verdict).toBe("unavailable");
+    expect(r!.correct).toBeNull();
+    expect(isEscape("recruitment", r!)).toBe(false);
   });
 });

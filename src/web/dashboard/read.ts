@@ -21,6 +21,7 @@ import { REVOKED_SQL } from "../../engine/pipeline/paid";
 import { purchaseView, type PurchaseView } from "../../engine/pipeline/paid-terms";
 import type { WebSession } from "../session";
 import type { SitePreview } from "../../site/preview";
+import { longContextStarts, modelUsageMinor, type CostRates } from "../../core/cost-rates";
 
 const DAY = 86_400_000;
 
@@ -237,17 +238,19 @@ export async function costs(c: pg.PoolClient, now: Date) {
  */
 export async function models(c: pg.PoolClient, now: Date) {
   const since = new Date(now.getTime() - 30 * DAY);
+  const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
   const rows = await all(
     c,
     `select model_id, capability, coalesce(tier, 'untiered') as tier, status, coalesce(identity, 'unrecorded') as identity, evidence_class,
             count(*)::int as n, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp,
+            coalesce(sum(input_tokens) filter (where input_tokens >= ($2::jsonb->>model_id)::bigint), 0)::bigint as long_inp, coalesce(sum(output_tokens) filter (where input_tokens >= ($2::jsonb->>model_id)::bigint), 0)::bigint as long_outp,
             count(*) filter (where input_tokens is null or output_tokens is null)::int as no_usage,
             count(*) filter (where selection ? 'failoverFrom' and status in ('ok', 'defects'))::int as took_over,
             count(*) filter (where (selection ? 'escalatedFrom' or selection->'signals' @> '["escalated after a failed answer"]'::jsonb) and status in ('ok', 'defects'))::int as escalated,
             percentile_cont(0.5) within group (order by duration_ms)::int as p50_ms
        from ov.role_runs where purpose = 'live' and created_at > $1
       group by 1, 2, 3, 4, 5, 6`,
-    [since],
+    [since, JSON.stringify(longContextStarts(rates))],
   );
   const served = await all(c, `select model_id, served_model_id, identity, count(*)::int as n from ov.role_runs where purpose = 'live' and created_at > $1 and served_model_id is distinct from model_id group by 1, 2, 3 order by n desc`, [since]);
   const why = await all(
@@ -276,7 +279,6 @@ export async function models(c: pg.PoolClient, now: Date) {
        left join lateral (select v.role_id from ov.role_versions v where encode(sha256(convert_to(v.instructions, 'UTF8')), 'hex') = mc.instructions_hash limit 1) rv on true
       where mc.report ? 'disqualified' group by 1, 2, 3 order by 1, 2, 3`,
   );
-  const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as { models?: Record<string, { inPerMTokMinor: number; outPerMTokMinor: number; source?: string; readAt?: string }> };
   const ids = [...new Set([...rows.map((r) => String(r.model_id)), ...certs.map((r) => String(r.model_id)), ...barred.map((r) => String(r.model_id))])].sort();
   return {
     since: since.toISOString(),
@@ -290,7 +292,7 @@ export async function models(c: pg.PoolClient, now: Date) {
       const rate = rates.models?.[id];
       const withoutUsage = sum((r) => r.no_usage);
       // Failed attempts are paid for too: the estimate covers every call with reported usage.
-      const costMinor = rate ? Math.round((inputTokens / 1e6) * rate.inPerMTokMinor + (outputTokens / 1e6) * rate.outPerMTokMinor) : null;
+      const costMinor = rate ? Math.round(modelUsageMinor(rate, { inputTokens, outputTokens, longInputTokens: sum((r) => Number(r.long_inp)), longOutputTokens: sum((r) => Number(r.long_outp)) })) : null;
       const by = <K extends string>(key: (r: (typeof mine)[number]) => K) => mine.reduce<Record<string, number>>((a, r) => ((a[key(r)] = (a[key(r)] ?? 0) + r.n), a), {});
       return {
         modelId: id,

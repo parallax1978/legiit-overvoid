@@ -363,6 +363,24 @@ async function callOnce<I, O>(deps: Deps, spec: RoleSpec<I, O>, roleId: string, 
 }
 
 /** The roles one capability's certificate covers (one model choice per capability). */
+/**
+ * How a role's work would be routed now, per tier: the certified configured models in the order the selector would try
+ * them (the first answers, the rest take over when it is unavailable) and the configured models that cannot take that
+ * tier, with why. Read-only; used by the evaluations to name the primary and fallback routes they test.
+ */
+export async function roleRouting(deps: Deps, roleId: RoleId): Promise<Record<Tier, { ranked: string[]; excluded: Array<{ modelId: string; why: string }> }>> {
+  const spec = ROLE_SPECS[roleId] as unknown as RoleSpec;
+  const prep = await prepare(deps, roleId, spec.capability);
+  const instructions = prep.ver?.instructions ?? spec.instructions;
+  const hashes = { instructionsHash: instructionsHash(instructions), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion) };
+  const out = {} as Record<Tier, { ranked: string[]; excluded: Array<{ modelId: string; why: string }> }>;
+  for (const tier of TIERS) {
+    const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier, minSample: prep.minSample }));
+    out[tier] = { ranked: sel.ranked.map((r) => r.modelId), excluded: sel.excluded };
+  }
+  return out;
+}
+
 export function rolesOf(capability: string): RoleSpec[] {
   return (Object.values(ROLE_SPECS) as RoleSpec[]).filter((s) => s.capability === capability);
 }

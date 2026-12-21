@@ -15,7 +15,7 @@ import { openException, resolveException } from "../exceptions";
 import { enqueue } from "../jobs";
 import { readBalances, watchBalances } from "./balances";
 import { backoffSeconds } from "../../core/recovery";
-import type { CostRates } from "../../core/cost-rates";
+import { longContextStarts, modelUsageMinor, type CostRates } from "../../core/cost-rates";
 export type { CostRates } from "../../core/cost-rates";
 
 const HOUR = 3_600_000;
@@ -188,9 +188,9 @@ export const costCollectHandler: Handler = async (ctx) => {
     const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
     const rows: Array<{ provider: string; category: string; amount: number | null; usage: Record<string, unknown>; jobClass: string | null }> = [];
     // Model usage by model id.
-    for (const m of await all(c, `select model_id, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp, count(*)::int as runs from ov.role_runs where created_at > $1 and created_at <= $2 and purpose = 'live' group by model_id`, [start, end])) {
+    for (const m of await all(c, `select model_id, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp, coalesce(sum(input_tokens) filter (where input_tokens >= ($3::jsonb->>model_id)::bigint), 0)::bigint as long_inp, coalesce(sum(output_tokens) filter (where input_tokens >= ($3::jsonb->>model_id)::bigint), 0)::bigint as long_outp, count(*)::int as runs from ov.role_runs where created_at > $1 and created_at <= $2 and purpose = 'live' group by model_id`, [start, end, JSON.stringify(longContextStarts(rates))])) {
       const r = rates.models?.[m.model_id];
-      const amount = r ? Math.round((Number(m.inp) / 1e6) * r.inPerMTokMinor + (Number(m.outp) / 1e6) * r.outPerMTokMinor) : null;
+      const amount = r ? Math.round(modelUsageMinor(r, { inputTokens: Number(m.inp), outputTokens: Number(m.outp), longInputTokens: Number(m.long_inp), longOutputTokens: Number(m.long_outp) })) : null;
       rows.push({ provider: `model:${m.model_id}`, category: "model", amount, usage: { inputTokens: Number(m.inp), outputTokens: Number(m.outp), runs: m.runs, rate: r ?? null }, jobClass: null });
     }
     // Durable job events and rendering, by job class.

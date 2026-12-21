@@ -20,6 +20,7 @@ import type pg from "pg";
 import { all, one } from "../db/pool";
 import { funnel, ratio, unknown, type FilterReason, type FunnelMetrics, type Measured, type SessionRecord } from "../core/measurement";
 import { durableEvents, type CostRates } from "../engine/pipeline/ops";
+import { longContextStarts, modelUsageMinor } from "../core/cost-rates";
 import { USABLE_CAPABILITY } from "../engine/pipeline/context";
 import { groupCoverage, siteCoverage, siteOf, trackedPaths } from "./visit-sources";
 
@@ -167,11 +168,11 @@ async function attributableCosts(c: pg.PoolClient, m: any, spend: number | null,
   // AI: live role runs for this work order's jobs, priced at the recorded per-model rates.
   const runs = await all(
     c,
-    `select r.model_id, coalesce(sum(r.input_tokens), 0)::bigint as inp, coalesce(sum(r.output_tokens), 0)::bigint as outp, count(*)::int as n,
+    `select r.model_id, coalesce(sum(r.input_tokens), 0)::bigint as inp, coalesce(sum(r.output_tokens), 0)::bigint as outp, coalesce(sum(r.input_tokens) filter (where r.input_tokens >= ($3::jsonb->>r.model_id)::bigint), 0)::bigint as long_inp, coalesce(sum(r.output_tokens) filter (where r.input_tokens >= ($3::jsonb->>r.model_id)::bigint), 0)::bigint as long_outp, count(*)::int as n,
             count(*) filter (where r.input_tokens is null or r.output_tokens is null)::int as missing
        from ov.role_runs r join ov.jobs j on j.id = r.job_id
       where j.payload->>'workOrderId' = $1 and r.purpose = 'live' and r.created_at <= $2 group by r.model_id`,
-    [wo, until],
+    [wo, until, JSON.stringify(longContextStarts(rates))],
   );
   if (!runs.length) lines.push({ category: "ai", amountMinor: 0, basis: "none", detail: "no model runs for this work" });
   else {
@@ -180,7 +181,7 @@ async function attributableCosts(c: pg.PoolClient, m: any, spend: number | null,
     if (noRate.length) lines.push({ category: "ai", amountMinor: null, basis: "estimate", detail: `no recorded rate for model ${noRate.join(", ")}` });
     else if (noTokens.length) lines.push({ category: "ai", amountMinor: null, basis: "estimate", detail: `token counts not reported for model ${noTokens.join(", ")}` });
     else {
-      const amount = runs.reduce((s, r) => s + (Number(r.inp) / 1e6) * rates.models![r.model_id]!.inPerMTokMinor + (Number(r.outp) / 1e6) * rates.models![r.model_id]!.outPerMTokMinor, 0);
+      const amount = runs.reduce((s, r) => s + modelUsageMinor(rates.models![r.model_id]!, { inputTokens: Number(r.inp), outputTokens: Number(r.outp), longInputTokens: Number(r.long_inp), longOutputTokens: Number(r.long_outp) }), 0);
       lines.push({ category: "ai", amountMinor: Math.round(amount), basis: "estimate", detail: `${runs.reduce((s, r) => s + r.n, 0)} model run(s) at recorded rates` });
     }
   }

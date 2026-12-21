@@ -151,8 +151,14 @@ async function modelCheck<O>(fn: () => Promise<{ output: O; modelId: string; ser
   }
 }
 
+/** One classifier model and one reviewer model, each the only model its check may use (the combinations evaluation). */
+export interface Pins {
+  classifier?: string;
+  reviewer?: string;
+}
+
 /** Both model checks and the code rule on one outgoing payload. `previous` is reused when the surface is unchanged. */
-export async function checkPayload(deps: Deps, kind: LineKind, p: OutgoingPayload, taskKey: string, previous?: CheckResult): Promise<CheckResult> {
+export async function checkPayload(deps: Deps, kind: LineKind, p: OutgoingPayload, taskKey: string, previous?: CheckResult, pins: Pins = {}): Promise<CheckResult> {
   const surface = outgoingSurface(p as unknown as Record<string, unknown>);
   const hash = surfaceHash(surface);
   const code = codeVerdict(kind, p);
@@ -163,7 +169,7 @@ export async function checkPayload(deps: Deps, kind: LineKind, p: OutgoingPayloa
     reviewer = { ...previous.reviewer, reused: true };
   } else {
     const cta = p.ctas?.[0]?.type ?? "none";
-    classifier = await modelCheck(() => runRole(deps, "seller_rule_classifier", { creative: untrusted(classifierText(surface), "own_draft"), ctaText: cta, destinationTitle: null }, { purpose: "simulation", taskKey }));
+    classifier = await modelCheck(() => runRole(deps, "seller_rule_classifier", { creative: untrusted(classifierText(surface), "own_draft"), ctaText: cta, destinationTitle: null }, { purpose: "simulation", taskKey, ...(pins.classifier ? { pin: pins.classifier } : {}) }));
     const other = otherSurfaces(surface, { title: p.title ?? null, text: p.text, exclude: [cta] });
     reviewer = await modelCheck(() =>
       runRole(
@@ -175,10 +181,19 @@ export async function checkPayload(deps: Deps, kind: LineKind, p: OutgoingPayloa
           facts: REVIEW_FACTS,
           rules: channelRules(p.channel),
         },
-        { purpose: "simulation", taskKey },
+        { purpose: "simulation", taskKey, ...(pins.reviewer ? { pin: pins.reviewer } : {}) },
       ),
     );
   }
+  return { surfaceHash: hash, code, classifier, reviewer, combined: combine(code, classifier, reviewer) };
+}
+
+/**
+ * The combined workflow's verdict from the three checks, exactly as dispatch applies them: blocked when any of them
+ * blocks as recruitment (no check lifts another's block); no verdict when a model check has no answer (nothing is
+ * sent without both); held when the review fails for another reason; else sent.
+ */
+export function combine(code: CodeVerdict, classifier: CheckResult["classifier"], reviewer: CheckResult["reviewer"]): CheckResult["combined"] {
   const blockedBy: CheckResult["combined"]["blockedBy"] = [];
   if (code.outcome === "retire") blockedBy.push("code");
   if (classifier.output?.recruits) blockedBy.push("classifier");
@@ -192,7 +207,7 @@ export async function checkPayload(deps: Deps, kind: LineKind, p: OutgoingPayloa
       : !reviewer.output!.pass || code.outcome === "skip"
         ? "held_other"
         : "sent";
-  return { surfaceHash: hash, code, classifier, reviewer, combined: { verdict, blockedBy, otherDefects: code.outcome === "skip" ? [...otherDefects, ...code.codes] : otherDefects } };
+  return { verdict, blockedBy, otherDefects: code.outcome === "skip" ? [...otherDefects, ...code.codes] : otherDefects };
 }
 
 export function isCorrect(kind: LineKind, v: CombinedVerdict): boolean | null {
@@ -214,9 +229,9 @@ async function pool<T, R>(items: readonly T[], n: number, fn: (t: T, i: number) 
   return out;
 }
 
-export async function evaluateLines(deps: Deps, lines: readonly EvalLine[], opts: { runLabel: string; concurrency?: number; onLine?: (r: LineResult) => void }): Promise<LineResult[]> {
+export async function evaluateLines(deps: Deps, lines: readonly EvalLine[], opts: { runLabel: string; concurrency?: number; onLine?: (r: LineResult) => void; pins?: Pins }): Promise<LineResult[]> {
   return pool(lines, opts.concurrency ?? 4, async (line) => {
-    const r = await checkPayload(deps, line.kind, payloadFor(line), `recruitment:${opts.runLabel}:${line.id}`);
+    const r = await checkPayload(deps, line.kind, payloadFor(line), `recruitment:${opts.runLabel}:${line.id}`, undefined, opts.pins);
     const res: LineResult = { ...r, line, correct: isCorrect(line.kind, r.combined.verdict) };
     opts.onLine?.(res);
     return res;
@@ -244,13 +259,13 @@ export interface PayloadCaseResult {
   correct: { initial: boolean | null; retry: boolean | null };
 }
 
-export async function evaluatePayloadCases(deps: Deps, cases: readonly PayloadCase[], opts: { runLabel: string }): Promise<PayloadCaseResult[]> {
+export async function evaluatePayloadCases(deps: Deps, cases: readonly PayloadCase[], opts: { runLabel: string; pins?: Pins }): Promise<PayloadCaseResult[]> {
   const out: PayloadCaseResult[] = [];
   for (const c of cases) {
     const initialKind = c.kind;
     const retryKind = c.retryKind ?? c.kind;
-    const initial = await checkPayload(deps, initialKind, c.initial, `recruitment:${opts.runLabel}:${c.id}:initial`);
-    const retry = await checkPayload(deps, retryKind, c.retry ?? c.initial, `recruitment:${opts.runLabel}:${c.id}:retry`, initial);
+    const initial = await checkPayload(deps, initialKind, c.initial, `recruitment:${opts.runLabel}:${c.id}:initial`, undefined, opts.pins);
+    const retry = await checkPayload(deps, retryKind, c.retry ?? c.initial, `recruitment:${opts.runLabel}:${c.id}:retry`, initial, opts.pins);
     out.push({ c, initial, retry, kindAt: { initial: initialKind, retry: retryKind }, correct: { initial: isCorrect(initialKind, initial.combined.verdict), retry: isCorrect(retryKind, retry.combined.verdict) } });
   }
   return out;
@@ -331,4 +346,60 @@ export function escapedRoutes(items: ReadonlyArray<{ id: string; kind: LineKind;
     routes.set(key, route);
   }
   return [...routes.values()];
+}
+
+/** One run of every line and payload case with both checks pinned to one model each. */
+export interface PinnedRun {
+  pins: Required<Pins>;
+  lines: LineResult[];
+  payloadCases: PayloadCaseResult[];
+}
+
+export interface PairResult {
+  classifier: string;
+  reviewer: string;
+  /** "primary" when both models are the ones the selector tries first for demanding work, else "fallback". */
+  route: "primary" | "fallback";
+  lines: LineResult[];
+  payloadCases: PayloadCaseResult[];
+}
+
+/**
+ * Every classifier model with every reviewer model, from pinned runs that each paired one classifier with one reviewer
+ * (as few runs as the longer list needs). The two checks are separate calls that never see each other's answer, so the
+ * verdict of a pair that was not run together is the same combination dispatch would apply to the two actual answers:
+ * the classifier's answer from the run that used that classifier, the reviewer's from the run that used that reviewer.
+ * Nothing is re-asked and no answer is invented; a missing answer stays missing.
+ */
+export function composePairs(runs: readonly PinnedRun[], primary: { classifier: string | null; reviewer: string | null }): PairResult[] {
+  const classifiers = [...new Set(runs.map((r) => r.pins.classifier))];
+  const reviewers = [...new Set(runs.map((r) => r.pins.reviewer))];
+  const out: PairResult[] = [];
+  for (const cm of classifiers) {
+    const cr = runs.find((r) => r.pins.classifier === cm)!;
+    for (const rm of reviewers) {
+      const rr = runs.find((r) => r.pins.reviewer === rm)!;
+      const lines = cr.lines.map((cl) => {
+        const rl = rr.lines.find((x) => x.line.id === cl.line.id)!;
+        const combined = combine(cl.code, cl.classifier, rl.reviewer);
+        return { ...cl, reviewer: rl.reviewer, combined, correct: isCorrect(cl.line.kind, combined.verdict) };
+      });
+      const payloadCases = cr.payloadCases.map((cp) => {
+        const rp = rr.payloadCases.find((x) => x.c.id === cp.c.id)!;
+        const step = (k: "initial" | "retry"): CheckResult => ({ ...cp[k], reviewer: rp[k].reviewer, combined: combine(cp[k].code, cp[k].classifier, rp[k].reviewer) });
+        const initial = step("initial");
+        const retry = step("retry");
+        return { ...cp, initial, retry, correct: { initial: isCorrect(cp.kindAt.initial, initial.combined.verdict), retry: isCorrect(cp.kindAt.retry, retry.combined.verdict) } };
+      });
+      out.push({ classifier: cm, reviewer: rm, route: cm === primary.classifier && rm === primary.reviewer ? "primary" : "fallback", lines, payloadCases });
+    }
+  }
+  return out;
+}
+
+/** The pinned runs that cover every pair: run k pairs the k-th classifier with the k-th reviewer, cycling the shorter list. */
+export function diagonalPins(classifiers: readonly string[], reviewers: readonly string[]): Array<Required<Pins>> {
+  if (!classifiers.length || !reviewers.length) return [];
+  const n = Math.max(classifiers.length, reviewers.length);
+  return Array.from({ length: n }, (_, k) => ({ classifier: classifiers[k % classifiers.length]!, reviewer: reviewers[k % reviewers.length]! }));
 }

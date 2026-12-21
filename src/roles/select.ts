@@ -23,7 +23,7 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { canonicalJson } from "../core/canonical";
-import type { CostRates } from "../core/cost-rates";
+import { modelCallMinor, type CostRates } from "../core/cost-rates";
 import { all, one } from "../db/pool";
 import { GATE_REVISION } from "../gate/revision";
 import { TIERS, tierCovers, type Tier } from "./difficulty";
@@ -157,7 +157,7 @@ export async function selectModel(c: pg.PoolClient, s: SelectInput): Promise<Sel
     const r = rates.models?.[e.modelId];
     const price = r ? { inPerMTokMinor: r.inPerMTokMinor, outPerMTokMinor: r.outPerMTokMinor, source: r.source } : null;
     const tk = tokens.get(e.modelId) ?? roleAverage;
-    const perCall = price && tk ? (tk.input / 1e6) * price.inPerMTokMinor + (tk.output / 1e6) * price.outPerMTokMinor : null;
+    const perCall = r && tk ? modelCallMinor(r, tk.input, tk.output) : null;
     return { modelId: e.modelId, configuredRank: e.rank, certifiedFor: e.held, certHash: e.certHash, price, tokens: tk, success, expectedCostPerSuccessMinor: perCall === null ? null : perCall / success.rate };
   });
   ranked.sort((a, b) => {

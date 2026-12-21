@@ -20,7 +20,10 @@
  * The report separates what this run established from what it did not: for each candidate, the calls made in this run
  * (by tier, with the model the provider reported serving and whether that identity was verified), the certificates
  * issued by this run per tier, and the cases that failed. A capability reported "certified" with no calls in this run
- * rests on an earlier certificate and is labelled so; a zero exit code alone is not a fresh pass.
+ * rests on an earlier certificate and is labelled so; a zero exit code alone is not a fresh pass. A capability the
+ * provider did not answer is reported "unavailable" with the provider's own reason; it earns no certificate and is never
+ * counted as passed or failed. The report ends with the cost of this run's calls at the recorded rates (an estimate)
+ * and the provider's balance before and after, when it reports one.
  */
 import { productionDeps, readRuntimeConfig, RuntimeNotConfigured } from "../src/runtime/production";
 import type { Executor } from "../src/engine/deps";
@@ -30,6 +33,7 @@ import { parseCandidates } from "../src/gate/candidates";
 import { parseAliases } from "../src/roles/identity";
 import { loadChoices, numOrNull } from "../src/engine/choices";
 import { envClass } from "../src/engine/deps";
+import { longContextStarts, modelUsageMinor, type CostRates } from "../src/core/cost-rates";
 
 const REPRODUCE = "OV_DATABASE_URL=postgres://postgres@127.0.0.1:54329/overvoid_eval OV_ENV=test OV_PROJECT_REF=local-eval OV_MODEL_PROVIDER=gateway OV_MODEL_CANDIDATES='[\"<model id>\"]' pnpm eval:gate (isolated local Postgres installed with pnpm db:migrate --install test --project-ref local-eval; the provider key from the secret store, never typed into chat; README, Evaluations)";
 const OK: CapabilityResult["status"][] = ["certified", "passed", "reverted"];
@@ -84,6 +88,7 @@ async function main(): Promise<number> {
     const lease = await deps.db.tx("ov_app", async (c) => numOrNull(await loadChoices(c), "jobs.lease_seconds", [], deps.clock.now(), envClass(deps)));
     if (lease === null) throw new Error("jobs.lease_seconds has no recorded operating choice");
     const started = (await deps.db.tx("ov_app", (c) => all<{ t: Date }>(c, `select ov.now() as t`)))[0]!.t;
+    const before = deps.model?.credits ? await deps.model.credits().catch(() => null) : null;
     const usage = { inputTokens: 0, outputTokens: 0 };
     const env: GateEnv = { deps, tx: deps.db.tx, jobId: null, workerId: scriptWorkerId(), claimSeconds: lease, outOfTime: () => false, usage };
     const { results } = await runGate(env, only);
@@ -117,10 +122,25 @@ async function main(): Promise<number> {
         `select capability, model_id, phase, tier, status, report from ov.gate_runs where started_at >= $1 order by seq`,
         [started],
       ),
+      unavailable: await all<{ capability: string; err: string | null }>(c, `select distinct on (capability) capability, state->'unavailable'->>'error' as err from ov.gate_attempts order by capability, seq desc`),
+      rates: ((await all(c, `select value from ov.settings where key = 'cost.rates'`))[0]?.value ?? {}) as CostRates,
     }));
+    const spend = await deps.db.tx("ov_app", (c) =>
+      all<{ model_id: string; n: number; inp: string; outp: string; long_inp: string; long_outp: string; no_usage: number }>(
+        c,
+        `select model_id, count(*)::int as n, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp,
+                coalesce(sum(input_tokens) filter (where input_tokens >= ($2::jsonb->>model_id)::bigint), 0)::bigint as long_inp,
+                coalesce(sum(output_tokens) filter (where input_tokens >= ($2::jsonb->>model_id)::bigint), 0)::bigint as long_outp,
+                count(*) filter (where status in ('ok', 'defects', 'schema_invalid', 'model_mismatch') and (input_tokens is null or output_tokens is null))::int as no_usage
+           from ov.role_runs where purpose = 'gate' and created_at >= $1 group by model_id order by model_id`,
+        [started, JSON.stringify(longContextStarts(fresh.rates))],
+      ),
+    );
     let unproven = 0;
     for (const r of results) {
       console.log(`${r.capability.padEnd(9)} ${r.status}${r.detail ? ` (${r.detail})` : ""}`);
+      const why = r.status === "unavailable" ? fresh.unavailable.find((x) => x.capability === r.capability)?.err : null;
+      if (why) console.log(`  the provider's answer: ${why.slice(0, 400)}`);
       const calls = fresh.calls.filter((x) => x.capability === r.capability);
       if (!calls.length) {
         if (OK.includes(r.status)) unproven++;
@@ -148,6 +168,17 @@ async function main(): Promise<number> {
       }
     }
     console.log(`Tokens: ${usage.inputTokens} in, ${usage.outputTokens} out.`);
+    const money = (m: number | null) => (m === null ? "unknown" : `$${(m / 100).toFixed(4)}`);
+    let total: number | null = 0;
+    for (const m of spend) {
+      const rate = fresh.rates.models?.[m.model_id];
+      const cost = rate && !m.no_usage ? modelUsageMinor(rate, { inputTokens: Number(m.inp), outputTokens: Number(m.outp), longInputTokens: Number(m.long_inp), longOutputTokens: Number(m.long_outp) }) : null;
+      total = total === null || cost === null ? null : total + cost;
+      console.log(`  ${m.model_id}: ${m.n} calls, ${m.inp} input and ${m.outp} output tokens, ${money(cost)} at the recorded rate${rate ? "" : " (no rate recorded)"}`);
+    }
+    console.log(`Cost of this run's calls: ${money(total)} (an estimate from the recorded rates and the tokens the provider reported).`);
+    const after = deps.model?.credits ? await deps.model.credits().catch(() => null) : null;
+    if (before && after && before.currency === after.currency) console.log(`Actual charge, from the provider's balance (${before.detail}): ${money(before.amountMinor - after.amountMinor)} ${before.currency}, to the cent; it includes anything else billed to the same account during the run.`);
     if (unproven) console.log(`${unproven} capabilit${unproven === 1 ? "y rests" : "ies rest"} on earlier certificates: no fresh pass was established for ${unproven === 1 ? "it" : "them"} in this run.`);
     if (!results.every((r) => OK.includes(r.status))) return 1;
     return requireFresh && unproven ? 1 : 0;
