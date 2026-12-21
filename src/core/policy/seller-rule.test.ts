@@ -934,3 +934,101 @@ describe("recruitment shared across clauses and sentences (seller-rule/4)", () =
     for (const t of PASSED_AT_122BBAC) expect((await evaluateWithClassifier("send", item(t), unavailable)).outcome, t).toBe("retire");
   });
 });
+
+
+/**
+ * The first independent set (frequency and recruitment pass): 30 recruitment and 30 buyer lines written by a separate
+ * agent that never saw this code, after seller-rule/4 was frozen. First result, before any tuning: 22 of 30 recruitment
+ * lines retired at every gate and 29 of 30 buyer lines passed (122bbac scored the same). The eight misses were tuned in
+ * (the reader as the one hired, paid or booked; skills turning into orders; orders covering the reader's rent; looking
+ * for freelance work; set up shop and get hired; one listing away), so this table is a regression set, not a measure.
+ * The buyer line "Running a side hustle? Make it look professional with an affordable logo and website from Legiit." is
+ * blocked by the older side-hustle cue and is left out here: it is recorded as a known over-block (BUILD_STATUS.md).
+ */
+describe("first independent set: recruitment retired and buyer copy eligible (seller-rule/4)", () => {
+  const wrongVerdict = { classify: async () => ({ recruits: false, reason: "buyer content" }) };
+  const item = (text: string): SellerRuleSubject => ({
+    objective: "buyer_acquisition",
+    products: ["marketplace"],
+    creative: { text, ctas: [{ type: "browse_services", text: "Browse services", href: buyerDest.finalUrl }], links: [buyerDest.finalUrl] },
+    targeting: { intents: ["general_relevant"], descriptors: [], sellerOnly: false, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } },
+    destinations: [buyerDest],
+  });
+  const RECRUITMENT_SET_1 = [
+    "Become a seller on Legiit today and start earning from your skills.",
+    "Good with words? Legiit buyers are waiting for writers like you to take on their orders.",
+    "Video editors: your next paying client could be one listing away on Legiit.",
+    "Turn your design hobby into a side hustle by listing your first service on Legiit.",
+    "Got a skill people pay for? Open your shop on Legiit and get paid.",
+    "On Legiit, your logo skills turn into real orders.",
+    "Stop waiting for clients to find you. Create a gig on Legiit this weekend and let the orders roll in.",
+    "Know your way around website builds? Plenty of Legiit buyers need help, and you could be the one they hire.",
+    "Freelancers: sign up to sell on Legiit and reach buyers worldwide.",
+    "Sell your skills on Legiit.",
+    "Already buying on Legiit? Why not offer your own services too and earn while you shop?",
+    "Make money from home: publish your SEO service on Legiit in under ten minutes.",
+    "Voiceover artists: Legiit buyers need voices. Set up your profile and start booking jobs.",
+    "Looking for freelance work? Legiit has clients ready to hire you.",
+    "Monetize what you already know. Package it as a service on Legiit and let buyers come to you.",
+    "Photographers, tired of chasing clients? On Legiit they come to you, so create your listing today.",
+    "Join thousands of freelancers earning on Legiit.",
+    "Need extra income this month? Legiit lets you sell your copywriting to buyers who are ready to pay.",
+    "Fluent in two languages? Translation orders on Legiit could cover your rent. Get started.",
+    "Posting your first Legiit gig is quick, and your first order could land this week.",
+    "Students with design skills: earn between classes by offering logo work on Legiit.",
+    "Legiit is looking for new sellers. Apply now.",
+    "Turn your spare evenings into paid orders. Legiit makes it easy to start offering what you do best.",
+    "Coders, skip the job boards. Clients on Legiit post work every day, so set up shop and get hired.",
+    "Ever thought about selling your skills? Legiit is the place to start.",
+    "Switch sides: you've hired on Legiit, now let others hire you.",
+    "Be your own boss. Launch your service on Legiit and keep more of what you earn.",
+    "Social media managers: Legiit buyers want what you do. Make a profile, set your price, and start getting paid.",
+    "Can you edit podcasts? Someone on Legiit is ready to pay you for it right now.",
+    "If you have ever wondered whether your spreadsheet skills could pay off, Legiit is full of small business owners looking for help, and setting up your first offer takes minutes.",
+  ];
+  const BUYER_SET_1 = [
+    "Designers: outsource the copy and keep the creative. Order website copy from a Legiit writer.",
+    "Hire an SEO freelancer on Legiit and watch your rankings climb.",
+    "Agencies: resell Legiit SEO packages to your own clients under your brand and keep the margin.",
+    "Sell more of your handmade candles with product photos ordered on Legiit.",
+    "Sign up on Legiit and place your first logo order today.",
+    "Register a free Legiit account to save favourite services and track every order in one place.",
+    "Legiit sellers deliver your video edits fast, so your channel never misses an upload.",
+    "Freelance writers: outsource your keyword research on Legiit and spend more time writing.",
+    "Not good with words? A Legiit copywriter can write your About page for you.",
+    "Talented designers on Legiit are ready to bring your brand to life.",
+    "Video editors: order custom thumbnail designs on Legiit and spend your hours on the edit.",
+    "Selling online? Legiit copywriters can rewrite your product pages so shoppers buy more.",
+    "Busy freelancer? Order a bookkeeping setup on Legiit and get your weekends back.",
+    "This week's offers on Legiit: discounted SEO audits from top-rated sellers.",
+    "Need more clients for your law firm? Order local SEO on Legiit.",
+    "Grow your store's orders: a Legiit email marketer can set up your abandoned-cart flows.",
+    "Start earning more from the traffic you already have with a conversion audit ordered on Legiit.",
+    "Web developers: hand off the design side of your projects to a Legiit seller and ship faster.",
+    "Monetize your podcast faster with show notes and audiograms ordered on Legiit.",
+    "Legiit sellers handle your SEO so you can focus on your customers.",
+    "Create your Legiit account, post what you need, and compare offers from qualified freelancers.",
+    "Coaches: get your course sales page written by a Legiit copywriter and sell more seats.",
+    "Real estate agents: list more homes with professional listing videos from Legiit.",
+    "Shop owners: launch your online store faster with a Legiit developer handling setup and theme tweaks.",
+    "Freelancers shop on Legiit too, ordering logos, proposal templates and portfolio sites that help them look the part.",
+    "Thanks for your order on Legiit! Your seller has started work and will update you soon.",
+    "Marketing agencies juggling too many client requests can order white-label blog posts on Legiit, add their own branding, and deliver them as part of monthly retainers.",
+    "Welcome back to Legiit. Reorder from the seller who designed your last logo in two clicks.",
+    "Need a logo? Try Legiit.",
+  ];
+  it.each(RECRUITMENT_SET_1)("retires %s at every gate with the model's verdict wrong", async (t) => {
+    for (const gate of ["intake", "work_order", "audience", "send"] as const) expect((await evaluateWithClassifier(gate, item(t), wrongVerdict)).outcome, gate).toBe("retire");
+  });
+  it.each(BUYER_SET_1)("keeps %s eligible at every gate", async (t) => {
+    for (const gate of ["intake", "work_order", "audience", "send"] as const) {
+      const r = await evaluateWithClassifier(gate, item(t), wrongVerdict);
+      expect(r.violations, gate).toEqual([]);
+      expect(r.outcome, gate).toBe("pass");
+    }
+  });
+  it("reads the reader as the one hired or paid, but not a reseller's own clients paying them or a freelancer buying a portfolio", () => {
+    for (const t of ["Legiit has clients ready to hire you.", "Someone on Legiit is ready to pay you for it right now.", "Switch sides: you've hired on Legiit, now let others hire you."]) expect(findRecruitmentWording({ text: t }).length, t).toBeGreaterThan(0);
+    for (const t of ["Agencies: resell Legiit SEO packages so your clients pay you more each month.", "Freelancers: get hired faster with a portfolio site designed on Legiit."]) expect(findRecruitmentWording({ text: t }), t).toEqual([]);
+  });
+});

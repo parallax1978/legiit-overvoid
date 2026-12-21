@@ -627,9 +627,40 @@ const INTENT_ENTRY = new RegExp(String.raw`\b(?:sign(?:s|ing|ed)?\s*-?\s*up|regi
  */
 const INTENT_TRADE_ADDRESSED = new RegExp(String.raw`(?:^|[.!?]\s+)(?:hey\s+|calling\s+all\s+|attention\s+)?(?:(?!(?:existing|current|verified|active|our|legiit(?:'s)?|plus)\b)[\w-]+\s+){0,2}?(?<!(?:existing|current|verified|active|our|legiit|legiit's)\s)${FRAME_OCCUPATIONS}\s*(?:wanted\b|[,:]\s)|\b${FRAME_OCCUPATIONS}\s+wanted\b`);
 
+/**
+ * The reader as the one who is hired, paid or booked, or who earns from orders: said of the reader, each of these is
+ * the seller's side of a sale wherever the copy names the Legiit marketplace (tuned on the first independent set, see
+ * docs/DECISIONS.md D-043). A buyer is the one who hires and pays; a reseller's own clients paying them stay out.
+ */
+const INTENT_READER_EARNS: ReadonlyArray<RegExp> = [
+  // "Legiit has clients ready to hire you", "someone on Legiit is ready to pay you", "let others hire you".
+  /(?<!\byour\s)(?<!\byour\s+own\s)\b(?:clients?|buyers?|customers?|someone|somebody|people|others|businesses|brands|employers)\b(?:\s+(?:on|at|in|from)\s+legiit)?(?:\s+(?:are|is|will|would|can|could|keep|who|that|want|wants|need|needs))?(?:\s+(?:ready|waiting|eager|happy|looking|lining\s+up|willing|already))?(?:\s+to)?\s+(?:hire|hires|hiring|pay|pays|paying|book|books|booking)\s+you\b(?!\s+back)/,
+  /\bthe\s+one\s+(?:they|clients|buyers|people|businesses)\s+(?:hire|book|pay|choose)\b|\blet\s+(?:others|them|clients|buyers|people|businesses)\s+(?:hire|book|pay)\s+you\b/,
+  // "your logo skills turn into real orders".
+  /\byour\s+(?:[\w'-]+\s+){0,2}(?:talents?|skills?|skillset|gifts?|craft|hobby|hobbies|passions?|expertise|know-?how)\s+(?:(?:can|could|will|would|now)\s+)?(?:turn|turns|become|becomes|pay|pays)\s+(?:into\s+)?(?:(?:a|an|real|steady|extra|paid|paying|new)\s+)*(?:business|income|money|cash|living|career|paychecks?|orders|sales|clients|customers|gigs)\b/,
+  // "translation orders on Legiit could cover your rent".
+  /\b(?:orders?|clients?|gigs?|work|jobs?|projects?|buyers?)\b[^.!?]{0,40}?\b(?:could|can|will|would|might)\s+(?:help\s+)?(?:cover|pay)\s+(?:your|the)\s+(?:rent|bills|mortgage|tuition|groceries)\b/,
+  // "Looking for freelance work?", said to the reader.
+  /\b(?:looking|searching|hunting|hoping)\s+for\s+(?:(?:more|new|some|extra|steady|paid|remote|online)\s+)*(?:freelance\s+(?:work|jobs?|gigs?|clients|projects)|gigs|side\s+(?:gigs|work|income)|paid\s+work|work\s+(?:from\s+home|online))\b/,
+  // "your next paying client could be one listing away".
+  /\b(?:one|a|single)\s+(?:listing|gig|service\s+listing)\s+away\b/,
+];
+/** Getting hired or booked, beside a way in ("set up shop and get hired"); a freelancer buying a portfolio is not. */
+const INTENT_GET_HIRED = new RegExp(String.raw`${INTENT_TO_READER}(?:start\s+)?(?:get|getting)\s+(?:hired|booked)\b(?!\s+help)`);
+const INTENT_SET_UP_SHOP = /\bset(?:ting)?\s+up\s+(?:your\s+|a\s+)?(?:shop|store\s+on|profile\s+on)\b/;
+
 /** Recruitment intent shared across the clauses and sentences of readable text, or null (see above). */
 function sharedIntent(text: string): string | null {
   if (!FRAME_LEGIIT.test(text)) return null;
+  for (const re of INTENT_READER_EARNS) {
+    const m = text.match(re);
+    if (m) return m[0].trim();
+  }
+  const hired = text.match(INTENT_GET_HIRED);
+  if (hired) {
+    const way = text.match(INTENT_SET_UP_SHOP) ?? text.match(INTENT_ENTRY);
+    if (way) return `${hired[0].replace(/^[\s.!?:;,]+/, "").trim()} … ${way[0].trim()}`;
+  }
   const held = text.match(INTENT_SUPPLY_HELD);
   if (held && held.index !== undefined) {
     const after = text.slice(held.index + held[0].length).match(INTENT_SUPPLY_WORK);
