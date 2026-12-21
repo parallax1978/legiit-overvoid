@@ -12,7 +12,7 @@ The stages of plan section 14, item 6. A stage waiting on permission, a model ch
 
 | Stage | State | What it needs |
 |---|---|---|
-| Built and tested | **Done**: `pnpm verify` passed end to end on 2026-12-20, after the correction pass (D-040) | `pnpm verify` (section 4); counts in BUILD_STATUS.md |
+| Built and tested | **Done**: `pnpm verify` passed on 2026-12-21, after the frequency and recruitment pass (D-042, D-043) | `pnpm verify` (section 4); counts in BUILD_STATUS.md |
 | Deployed | Pending | Chris authorizes the isolated target and sets its credentials, then runs `pnpm overvoid:deploy --env staging`, then `--env production` |
 | Activated | Pending | A recorded account grant, a granted operation whose checks pass, a model certified by the private gate, and the monitor checked in |
 | Unattended operation verified | Pending | Two scheduled cycles with stored results and the deliberate missed-run check, with the coding session closed |
