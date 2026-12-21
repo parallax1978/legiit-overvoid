@@ -11,7 +11,7 @@ import { SELLER_ONLY_PRODUCTS, type Product, type SellerStatus } from "../types"
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../canonical";
 
-export const SELLER_RULE_VERSION = "seller-rule/3";
+export const SELLER_RULE_VERSION = "seller-rule/4";
 
 /** Closed list of objectives. There is no seller-acquisition member, so none can be selected. */
 export const OBJECTIVES = [
@@ -591,6 +591,75 @@ const FRAME_WEAK: ReadonlyArray<{ cue: string; re: RegExp }> = [
   { cue: "work for the reader to find", re: new RegExp(String.raw`\b(?:find|finding|get|getting|land|landing|steady|regular|paid|paying)\s+(?:steady\s+|regular\s+|paid\s+|paying\s+|remote\s+|more\s+)?(?:work|gigs?|jobs?|projects\s+to\s+work\s+on)\b(?!\s+done)`) },
 ];
 
+/*
+ * Recruitment spread across clauses and sentences (seller-rule/4). The patterns and cues above read one clause at a
+ * time, so copy that splits the invitation passed them all: "Freelancers, create your free Legiit account today and
+ * start accepting orders"; "Register on Legiit and offer logo design to buyers"; "Have a talent? Make it your business
+ * on Legiit. Sign up and sell it." This check reads the copy as a whole. It looks for work only a seller does, said to
+ * the reader (taking orders, offering a service to buyers, selling or making a living from a talent the reader has),
+ * together anywhere in the same copy with a way in (signing up, registering, joining, creating an account) or with the
+ * reader addressed as the supply side (a trade called on, a talent or skill the reader has). Each part alone is common
+ * in buyer copy: buyers sign up too, freelancers who buy are customers, and businesses sell their own products. A
+ * seller's work said of others ("sellers on Legiit start accepting orders within hours") describes supply and does not
+ * count. Like the frame, it applies only where the copy names the Legiit marketplace, and it can only add a block.
+ */
+/** Where words are said to the reader: the start of a clause, or after "and", "to", "you can" and the like. */
+const INTENT_TO_READER = String.raw`(?:^|[.!?:;,]\s*|\b(?:and|to|then|now|today|just|also|you\s+can|you\s+could|you'll|you\s+will|why\s+not)\s+)`;
+const INTENT_SELLER_WORK: ReadonlyArray<RegExp> = [
+  // Taking orders ("start accepting orders", "and take new orders"). A reseller taking orders from their own clients is not.
+  new RegExp(String.raw`${INTENT_TO_READER}(?:start(?:ing)?\s+|begin(?:ning)?\s+)?(?:accept|accepting|take|taking|receive|receiving|fulfil|fulfill|fulfilling|fulfiling|handle|handling)\s+(?:(?:new|more|paid|paying|incoming|your\s+first|first)\s+)?orders\b(?!\s+(?:from|for)\s+your\s+(?:own\s+)?(?:clients|customers))`),
+  // Offering a service to Legiit's buyers ("and offer logo design to buyers"). A store selling its own products to its
+  // buyers is a business that buys on Legiit, and stays out.
+  new RegExp(String.raw`${INTENT_TO_READER}(?:start(?:ing)?\s+)?(?:offer|offering|sell|selling|provide|providing|pitch|pitching)\s+(?:(?!(?:more|products?|goods|items|merch\w*|inventory|stock|houses?|homes?|cars?|propert\w*|tickets?|books?)\b)[\w'&-]+\s+){1,4}?to\s+(?:legiit(?:'s)?\s+|our\s+|the\s+)?(?:(?:thousands|hundreds|millions)\s+of\s+|\d[\d,.]*\s*k?\+?\s+)?(?:new\s+|more\s+|eager\s+|real\s+|ready\s+)?buyers\b(?!\s+(?:on|at|in|through|via)\s+(?:amazon|etsy|ebay|shopify|your))`),
+];
+/** A talent or skill the reader has ("Have a talent?", "got skills", "your expertise"): the reader as the supply side. */
+const INTENT_SUPPLY_HELD = /\b(?:have|has|got|with|own|your)\s+(?:(?:a|an|some|the|real|special|rare|creative|hidden|natural|unique)\s+){0,2}(?:[\w'-]+\s+)?(?:talents?|skills?|skillset|gifts?|knack|craft|hobby|hobbies|passions?|expertise|know-?how)\b/;
+/** Selling or making a living from it, after the reader's talent is named ("make it your business", "sell it"). */
+const INTENT_SUPPLY_WORK = /\b(?:sell|sells|selling|monetize|monetise|monetizing|monetising|list|listing|offer|offering)\s+(?:it|them|that)\b(?!\s+(?:out|off|for\s+you))|\bmak(?:e|es|ing)\s+(?:it|them|that)\s+(?:into\s+)?(?:your|a|an)\s+(?:(?:own|real|full-time|part-time|paying|side|small|new|little)\s+)?(?:business|living|income|career|job|paycheck|side\s+hustle|side\s+income|shop|store)\b|\bmak(?:e|es|ing)\s+(?:it|them|that)\s+pay\b|\bturn(?:s|ing)?\s+(?:it|them|that)\s+into\s+(?:(?:a|an|your|real|steady|extra|side|full-time)\s+)*(?:business|income|money|cash|living|career|paychecks?|side\s+(?:hustle|income)|gigs?|orders|sales|clients)\b|\bget(?:ting)?\s+paid\s+for\s+(?:it|them|that)\b|\b(?:earn|earning|make\s+money|making\s+money|profit|profiting|cash\s+in)\s+(?:from|with|off|on)\s+(?:it|them|that)\b/;
+/**
+ * A way in: buyers take these steps too, so one counts only beside a seller's work. Joining or signing up for Seller
+ * Plus or seller advertising is an existing seller's upgrade, for work limited to verified existing sellers (OD-12).
+ */
+const INTENT_ENTRY = new RegExp(String.raw`\b(?:sign(?:s|ing|ed)?\s*-?\s*up|register(?:s|ing|ed)?|join(?:s|ing)?|enrol(?:l)?(?:s|ing)?|apply|applying|applies|onboard(?:s|ing)?|(?:create|open|set\s+up|make)\s+(?:an?\s+|your\s+)?(?:free\s+)?(?:${LEGIIT_NAME}\s+)?account)\b(?!\s+(?:(?:for|to|with)\s+)?(?:(?:legiit(?:'s)?|the)\s+)?(?:seller\s+plus|plus\b|seller\s+advertising|seller\s+ads|promoted\s+(?:listings|services)))`);
+/**
+ * The reader addressed as a trade ("Freelancers, …", "Designers: …", "Video editors wanted"). Existing, current or
+ * Legiit sellers addressed by seller-only work are people who already sell (OD-12), not a trade called on.
+ */
+const INTENT_TRADE_ADDRESSED = new RegExp(String.raw`(?:^|[.!?]\s+)(?:hey\s+|calling\s+all\s+|attention\s+)?(?:(?!(?:existing|current|verified|active|our|legiit(?:'s)?|plus)\b)[\w-]+\s+){0,2}?(?<!(?:existing|current|verified|active|our|legiit|legiit's)\s)${FRAME_OCCUPATIONS}\s*(?:wanted\b|[,:]\s)|\b${FRAME_OCCUPATIONS}\s+wanted\b`);
+
+/** Recruitment intent shared across the clauses and sentences of readable text, or null (see above). */
+function sharedIntent(text: string): string | null {
+  if (!FRAME_LEGIIT.test(text)) return null;
+  const held = text.match(INTENT_SUPPLY_HELD);
+  if (held && held.index !== undefined) {
+    const after = text.slice(held.index + held[0].length).match(INTENT_SUPPLY_WORK);
+    if (after) return `${held[0].trim()} … ${after[0].trim()}`;
+  }
+  for (const re of INTENT_SELLER_WORK) {
+    const work = text.match(re);
+    if (!work) continue;
+    const with_ = text.match(INTENT_ENTRY) ?? text.match(INTENT_TRADE_ADDRESSED) ?? held;
+    if (with_) return `${work[0].replace(/^[\s.!?:;,]+/, "").trim()} … ${with_[0].replace(/^[\s.!?:;,]+/, "").trim()}`;
+  }
+  return null;
+}
+
+/** Fields a reader meets first: titles, subject lines and headlines come before the body they introduce. */
+const READ_FIRST = /(?:^|\.)(?:title|subject|headline\d*)$/i;
+
+/**
+ * The supplier frame and the shared intent found in copy read as a whole: every text field of one item joined in the
+ * order a reader meets them (title, subject line and headlines before the body), so an invitation split between a
+ * title, a body, a caption and a button is read as one (checkCreative).
+ */
+export function findRecruitmentAcrossFields(fields: Record<string, string | undefined | null>): PatternHit | null {
+  const entries = Object.entries(fields).filter((e): e is [string, string] => !!e[1]);
+  const ordered = [...entries.filter(([k]) => READ_FIRST.test(k)), ...entries.filter(([k]) => !READ_FIRST.test(k))];
+  const whole = readableText(ordered.map(([, v]) => v).join(".\n"));
+  const m = supplierFrame(whole);
+  return m ? { lang: "en", match: m, field: "creative read as a whole" } : null;
+}
+
 /** The supplier frame found in readable text, or null (see above). */
 function supplierFrame(text: string): string | null {
   if (!FRAME_LEGIIT.test(text)) return null;
@@ -598,6 +667,8 @@ function supplierFrame(text: string): string | null {
     const m = text.match(re);
     if (m) return m[0];
   }
+  const shared = sharedIntent(text);
+  if (shared) return shared;
   const weak = FRAME_WEAK.flatMap((w) => {
     const m = text.match(w.re);
     return m ? [`${w.cue}: ${m[0].trim()}`] : [];
@@ -816,7 +887,11 @@ function checkCreative(c: Creative | undefined, v: Violation[]) {
   (c.headlines ?? []).forEach((t, i) => (fields[`headline${i}`] = t));
   (c.descriptions ?? []).forEach((t, i) => (fields[`description${i}`] = t));
   for (const [path, t] of Object.entries(c.sent ?? {})) fields[path] = t;
-  for (const h of findRecruitmentWording(fields)) v.push({ code: "recruitment_wording", detail: `${h.field} [${h.lang}]: "${h.match}"` });
+  const hits = findRecruitmentWording(fields);
+  for (const h of hits) v.push({ code: "recruitment_wording", detail: `${h.field} [${h.lang}]: "${h.match}"` });
+  // The same copy read as one: an invitation split between the title, the body, a caption and a button (seller-rule/4).
+  const whole = hits.length ? null : findRecruitmentAcrossFields({ ...fields, ...Object.fromEntries(c.ctas.map((x, i) => [`cta${i}`, x.text])) });
+  if (whole) v.push({ code: "recruitment_wording", detail: `${whole.field} [${whole.lang}]: "${whole.match}"` });
   for (const cta of c.ctas) {
     if (!(CTA_TYPES as readonly string[]).includes(cta.type)) v.push({ code: "unknown_cta", detail: String(cta.type) });
     if (findRecruitmentWording({ cta: cta.text }).length || (cta.href && isRecruitmentUrl(cta.href))) {

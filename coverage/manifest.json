@@ -3628,6 +3628,7 @@
       },
       "code": "src/providers/getresponse",
       "tests": [
+        "tests/db/frequency-steps.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/families/14-email.test.ts",
         "tests/families/20-events.test.ts",
@@ -3805,6 +3806,7 @@
       "tests": [
         "tests/db/clean-install.test.ts",
         "tests/db/found-pages.test.ts",
+        "tests/db/frequency-steps.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/families/10-video-podcasts.test.ts",
@@ -6247,6 +6249,7 @@
         "tests/db/catch-up.test.ts",
         "tests/db/daily-limits.test.ts",
         "tests/db/dashboard.test.ts",
+        "tests/db/frequency-steps.test.ts",
         "tests/db/grant-operations.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/operating-stages.test.ts",

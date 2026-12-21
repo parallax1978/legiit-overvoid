@@ -820,3 +820,117 @@ describe("the supplier frame: recruitment by the reader's role, with buyer look-
     expect(evaluateSellerRule("send", subject(text)).outcome).toBe("pass");
   });
 });
+
+/**
+ * The owner's reproduction (frequency and recruitment pass, item 2): at 122bbac each of these passed intake, work_order,
+ * audience and send on a Marketplace buyer item whose second check wrongly said recruits=false. Each says work only a
+ * seller does (taking orders, offering a service to buyers, selling a talent as a business) beside a way in or an
+ * address to the reader as the supply side, spread over clauses and sentences (seller-rule/4). The same invitation
+ * split between the title, the body, a button and the provider request is read as one. Buyer copy built the same way,
+ * and seller-only copy for verified existing sellers, stays as it was.
+ */
+describe("recruitment shared across clauses and sentences (seller-rule/4)", () => {
+  const GATES = ["intake", "work_order", "audience", "send"] as const;
+  const wrongVerdict = { classify: async () => ({ recruits: false, reason: "buyer content" }) };
+  const item = (text: string, c: Partial<NonNullable<SellerRuleSubject["creative"]>> = {}): SellerRuleSubject => ({
+    objective: "buyer_acquisition",
+    products: ["marketplace"],
+    creative: { text, ctas: [{ type: "browse_services", text: "Browse services", href: buyerDest.finalUrl }], links: [buyerDest.finalUrl], ...c },
+    targeting: { intents: ["general_relevant"], descriptors: [], sellerOnly: false, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } },
+    destinations: [buyerDest],
+  });
+  const PASSED_AT_122BBAC = [
+    "Freelancers, create your free Legiit account today and start accepting orders.",
+    "Register on Legiit and offer logo design to buyers.",
+    "Have a talent? Make it your business on Legiit. Sign up and sell it.",
+  ];
+
+  it.each(PASSED_AT_122BBAC)("retires %s at intake, work_order, audience and send although the model clears it", async (t) => {
+    expect(findRecruitmentWording({ text: t }).length, t).toBeGreaterThan(0);
+    for (const gate of GATES) {
+      const r = await evaluateWithClassifier(gate, item(t), wrongVerdict);
+      expect(r.outcome, `${gate}: ${t}`).toBe("retire");
+      expect(r.violations.map((v) => v.code), `${gate}: ${t}`).toContain("recruitment_wording");
+    }
+  });
+
+  it.each(PASSED_AT_122BBAC)("retires %s on every surface of the final copy, the exact provider request included", async (t) => {
+    const body = "Hire an SEO freelancer on Legiit.";
+    const clean = item(body);
+    const surfaces: Array<[string, SellerRuleSubject]> = [
+      ["title", item(body, { title: t })],
+      ["html", item(body, { html: `<p>Hire vetted SEO help.</p><p>${t}</p>` })],
+      ["image text", item(body, { imageText: [t] })],
+      ["captions", item(body, { captions: t })],
+      ["ad description", item(body, { descriptions: [t] })],
+      ["email subject in the provider request", item(body, { sent: { "request.subject": t } })],
+      ["text of the provider request", item(body, { sent: { "request.text": t } })],
+    ];
+    for (const [surface, s] of surfaces) {
+      for (const gate of ["audience", "send"] as const) expect((await evaluateWithClassifier(gate, s, wrongVerdict)).outcome, `${surface} at ${gate}`).toBe("retire");
+    }
+    expect((await evaluateWithClassifier("send", clean, wrongVerdict)).outcome).toBe("pass");
+  });
+
+  it("reads one invitation split between the title, the body, a button and the provider request; each part alone passes", async () => {
+    const splits: Array<[string, Partial<NonNullable<SellerRuleSubject["creative"]>> & { text: string }, string[]]> = [
+      ["title and body", { title: "Have a talent?", text: "Make it your business on Legiit. Sign up and sell it." }, ["Have a talent?", "Make it your business on Legiit. Sign up and sell it."]],
+      ["body and button", { text: "Offer logo design to buyers on Legiit.", ctas: [{ type: "browse_services", text: "Sign up free", href: buyerDest.finalUrl }] }, ["Offer logo design to buyers on Legiit.", "Sign up free"]],
+      ["request subject and body", { text: "Start accepting orders this week.", sent: { "request.subject": "Freelancers, create your free Legiit account today." } }, ["Start accepting orders this week.", "Freelancers, create your free Legiit account today."]],
+    ];
+    for (const [where, c, parts] of splits) {
+      for (const p of parts) expect(findRecruitmentWording({ text: p }), `${where}: "${p}" alone`).toEqual([]);
+      for (const gate of GATES) {
+        const r = await evaluateWithClassifier(gate, item(c.text, c), wrongVerdict);
+        expect(r.outcome, `${where} at ${gate}`).toBe("retire");
+        expect(r.violations.some((v) => v.code === "recruitment_wording" && v.detail.startsWith("creative read as a whole")), `${where} at ${gate}`).toBe(true);
+      }
+    }
+  });
+
+  it("gives these phrasings no learning credit: a lesson or playbook step worded with them fails validation", () => {
+    for (const t of PASSED_AT_122BBAC) expect(validateNoRecruitmentSteps([{ id: "hook", description: t }]).length, t).toBeGreaterThan(0);
+  });
+
+  // Buyer copy with the same shape: a way in, an address to a trade, "orders", "offer", "talent", "sell".
+  const BUYER_LOOKALIKES = [
+    "Freelancers, create your free Legiit account today and start ordering the services your clients need.",
+    "Register on Legiit and order logo design from vetted designers.",
+    "Have a project? Make it happen on Legiit. Sign up and hire it out.",
+    "Have a product? Sign up on Legiit and get it photographed by a pro.",
+    "Create your free Legiit account today and start placing orders in minutes.",
+    "Sellers on Legiit start accepting orders within hours of your request. Sign up and post your brief.",
+    "Got a talent for spotting good designers? Sign up on Legiit and hire one today.",
+    "Designers: sign up on Legiit and buy the fonts and mockups you need.",
+    "Agencies, register on Legiit and take on more client orders by outsourcing the fulfilment to vetted SEO sellers.",
+    "Hire an SEO freelancer on Legiit.",
+  ];
+  it.each(BUYER_LOOKALIKES)("keeps the buyer look-alike %s eligible at every gate", async (t) => {
+    expect(findRecruitmentWording({ text: t }), t).toEqual([]);
+    for (const gate of GATES) {
+      const r = await evaluateWithClassifier(gate, item(t), wrongVerdict);
+      expect(r.violations, `${gate}: ${t}`).toEqual([]);
+      expect(r.outcome, `${gate}: ${t}`).toBe("pass");
+    }
+  });
+
+  it("leaves seller-only copy for verified existing sellers as it was: Seller Plus runs for them, is skipped unverified and never widened", async () => {
+    const sp = (text: string, t: Partial<NonNullable<SellerRuleSubject["targeting"]>> = {}): SellerRuleSubject => ({
+      objective: "existing_seller_monetization",
+      products: ["seller_plus"],
+      creative: { text, ctas: [{ type: "upgrade_seller_plus", text: "Join Seller Plus" }], links: [] },
+      targeting: { intents: ["existing_sellers"], descriptors: [], sellerOnly: true, sellerVerification: { source: "first_party_seller_record", allMembersVerified: true, verifiedAt: "2026-12-19" }, expansion: { lookalike: false, broadMatch: false, interestExpansion: false }, ...t },
+    });
+    for (const text of ["Join Seller Plus and start accepting more orders on Legiit.", "Seller Plus gives your existing services more visibility", "Seller Plus puts your existing services in front of more buyers."]) {
+      expect((await evaluateWithClassifier("audience", sp(text), wrongVerdict)).outcome, text).toBe("pass");
+      expect((await evaluateWithClassifier("audience", sp(text, { sellerVerification: { source: "none", allMembersVerified: false } }), wrongVerdict)).outcome, text).toBe("skip");
+      expect((await evaluateWithClassifier("audience", sp(text, { expansion: { lookalike: true, broadMatch: false, interestExpansion: false } }), wrongVerdict)).outcome, text).toBe("retire");
+    }
+  });
+
+  it("keeps an item the second check cannot judge unsent, while a recruitment item is retired whatever the second check does", async () => {
+    const unavailable = { classify: async () => "unavailable" as const };
+    expect((await evaluateWithClassifier("send", item("Hire an SEO freelancer on Legiit."), unavailable)).outcome).toBe("defer");
+    for (const t of PASSED_AT_122BBAC) expect((await evaluateWithClassifier("send", item(t), unavailable)).outcome, t).toBe("retire");
+  });
+});

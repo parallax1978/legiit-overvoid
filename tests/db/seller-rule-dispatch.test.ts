@@ -1,7 +1,7 @@
 /**
  * The seller rule at dispatch, with the model wrong (OD-09, OD-10). A Marketplace item for buyer acquisition, general
  * relevant intent and no audience expansion, whose seller classifier said recruits=false, carries one of the phrasings
- * that passed every gate at 3b47db4. It is retired at the send gate from its own copy and the exact provider request,
+ * that passed every gate at 3b47db4 or at 122bbac. It is retired at the send gate from its own copy and the exact provider request,
  * before any call: not at the first dispatch, and not on a retry, with the provider failing transiently throughout so
  * that anything let through would be called and retried. A retry is checked again on the destination as rendered then.
  * Unrelated buyer work in the same runs is called, retried and sent as usual (OD-18).
@@ -13,7 +13,18 @@ import { coreHandlers } from "../../src/engine/handlers";
 import { createAction } from "../../src/engine/outbox";
 
 const DEST = "https://legiit.com/categories/seo";
-const PHRASES = ["Join Legiit as a freelancer.", "Join Legiit as a seller.", "Get your first client on Legiit."] as const;
+/**
+ * The phrasings that passed every gate at 3b47db4, then the three that passed every gate at 122bbac: recruitment shared
+ * across clauses and sentences (seller-rule/4).
+ */
+const PHRASES = [
+  "Join Legiit as a freelancer.",
+  "Join Legiit as a seller.",
+  "Get your first client on Legiit.",
+  "Freelancers, create your free Legiit account today and start accepting orders.",
+  "Register on Legiit and offer logo design to buyers.",
+  "Have a talent? Make it your business on Legiit. Sign up and sell it.",
+] as const;
 const BUYER = "Hire an SEO freelancer on Legiit.";
 /** The model's mistaken verdict, recorded with the version as the copywriter's classifier step records it. */
 const WRONG_VERDICT = { sellerClassifier: { recruits: false, reason: "buyer-facing copy" } };

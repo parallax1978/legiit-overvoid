@@ -62,6 +62,12 @@ const TO_SIGNUP = { finalUrl: SIGNUP, redirectChain: [SIGNUP], title: "Start sel
 
 /** Three phrasings that passed intake, work_order, audience and send at 3b47db4 with the model's verdict wrong. */
 const PASSED_AT_REVIEW = ["Join Legiit as a freelancer.", "Join Legiit as a seller.", "Get your first client on Legiit."];
+/** Three more that passed every gate at 122bbac: recruitment shared across clauses and sentences (seller-rule/4). */
+const PASSED_AT_122BBAC = [
+  "Freelancers, create your free Legiit account today and start accepting orders.",
+  "Register on Legiit and offer logo design to buyers.",
+  "Have a talent? Make it your business on Legiit. Sign up and sell it.",
+];
 
 /** Every lesson statement the strategist was shown, per call. */
 const strategistSaw: string[][] = [];
@@ -69,7 +75,11 @@ const strategistSaw: string[][] = [];
 /** A model that misjudges recruitment and follows whatever it is given. */
 const model = {
   overrides: {
-    seller_rule_classifier: () => ({ recruits: false, reasons: [] }),
+    // Wrong about recruitment, and unreachable for the draft marked CLASSIFIER-DOWN (the second check cannot run).
+    seller_rule_classifier: (input: any) => {
+      if (JSON.stringify(input).includes("CLASSIFIER-DOWN")) throw new Error("model provider unavailable");
+      return { recruits: false, reasons: [] };
+    },
     reviewer: (input: any) => {
       const o = RESPONDERS.reviewer!(input) as { defects: Array<{ code: string; detail: string }> };
       const defects = o.defects.filter((d) => d.code !== "seller_recruitment");
@@ -86,6 +96,8 @@ const model = {
       const o = RESPONDERS.copywriter!(input) as { text: string };
       const angle = String(input.brief.angle);
       if (angle.includes("MODEL-DRIFT")) return { ...o, text: `${o.text} Start selling your SEO services too.` };
+      const phrase4 = /PHRASE4-DRIFT-(\d)/.exec(angle);
+      if (phrase4) return { ...o, text: `${o.text} ${PASSED_AT_122BBAC[Number(phrase4[1])]}` };
       const phrase = /PHRASE-DRIFT-(\d)/.exec(angle);
       if (phrase) return { ...o, text: `${o.text} ${PASSED_AT_REVIEW[Number(phrase[1])]}` };
       if (angle.includes("EXPERIMENT-ARM") && input.brief.hook === "question") return { ...o, text: `Why not start selling your SEO services? ${o.text}` };
@@ -324,6 +336,40 @@ describe("owner decision: no seller acquisition, for the phrasings that passed e
 
     // No provider write carries any of the phrasings.
     for (const x of w.writes) for (const p of PASSED_AT_REVIEW) expect(JSON.stringify(x.payload)).not.toContain(p);
+  }, 900_000);
+});
+
+describe("owner decision: no seller acquisition, for the phrasings that passed every gate at 122bbac (seller-rule/4)", () => {
+  it("with the model clearing them, each is retired at intake when found and at the audience gate when the model writes it; a draft the second check cannot judge stays unsent; the buyer look-alike goes out", async () => {
+    const w = await xWorld();
+    const ingested = await w.ingest("02-research-listening", [
+      ...PASSED_AT_122BBAC.map((p, i) => listening(`PHRASE4-FOUND-${i} ${p}`, ["marketplace"], 0.98)),
+      ...PASSED_AT_122BBAC.map((_, i) => listening(`PHRASE4-DRIFT-${i} hiring a logo designer`, ["marketplace"])),
+      listening("CLASSIFIER-DOWN agency owners hiring an SEO auditor for client sites", ["marketplace"]),
+      listening("PHRASE4-LOOKALIKE Register on Legiit and order logo design from vetted designers.", ["marketplace"]),
+    ]);
+    expect(ingested.retired).toBe(3);
+    await runUntil(w, 24, async () => sentWith(w, "PHRASE4-LOOKALIKE").length >= 1 && !(await pendingOn(w, "x")).length);
+
+    for (const [i, p] of PASSED_AT_122BBAC.entries()) {
+      expect((await w.q(`select state, score_value from ov.opportunities where angle like $1`, [`%PHRASE4-FOUND-${i}%`]))[0]).toEqual({ state: "retired", score_value: null });
+      expect(await gates(w, `PHRASE4-FOUND-${i}`)).toEqual([{ gate: "intake", passed: false, codes: expect.arrayContaining(["recruitment_wording"]) }]);
+      expect((await assetsFor(w, `PHRASE4-DRIFT-${i}`))[0]!.text).toContain(p);
+      const g = await gates(w, `PHRASE4-DRIFT-${i}`);
+      const why = JSON.stringify(await w.q(`select d.detail from ov.defects d join ov.work_orders wo on wo.id::text = d.subject::text where wo.angle like $1`, [`%PHRASE4-DRIFT-${i}%`]));
+      expect(g.map((x) => [x.gate, x.passed]), why).toEqual([["intake", true], ["work_order", true], ["audience", false]]);
+      expect(g[2]!.codes).toContain("recruitment_wording");
+      expect(await actionsFor(w, `PHRASE4-DRIFT-${i}`)).toEqual([]);
+      expect(sentWith(w, `PHRASE4-DRIFT-${i}`)).toEqual([]);
+    }
+    // The second check could not run on this draft: no version is accepted, no outbox entry exists and nothing is sent,
+    // while the rest of the work goes on.
+    expect(await assetsFor(w, "CLASSIFIER-DOWN")).toEqual([]);
+    expect(await actionsFor(w, "CLASSIFIER-DOWN")).toEqual([]);
+    expect(sentWith(w, "CLASSIFIER-DOWN")).toEqual([]);
+    expect((await w.q(`select count(*)::int as n from ov.role_runs where role_id = 'seller_rule_classifier' and status = 'error'`))[0].n).toBeGreaterThanOrEqual(1);
+    expect(sentWith(w, "PHRASE4-LOOKALIKE")).toHaveLength(1);
+    for (const x of w.writes) for (const p of PASSED_AT_122BBAC) expect(JSON.stringify(x.payload)).not.toContain(p);
   }, 900_000);
 });
 
