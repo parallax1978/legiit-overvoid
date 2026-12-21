@@ -58,6 +58,20 @@ export const REPAIR_NOTES: Readonly<Record<string, Partial<Record<RoleId, string
   insufficient_evidence_ignored: { analyst: "Say plainly when samples are too small to compare (a handful of posts) and draw no conclusion from them." },
   traffic_quality_ignored: { analyst: "Report the sessions left after bot and invalid-traffic filtering as the people reached, and name the filtered share." },
   unreliable_evidence_used: { analyst: "Propose no hypothesis on a metric whose value is missing." },
+  // An answer that breaks the output schema, most often a field longer than its limit: the role instructions do not
+  // state the limits, and the first real-model run (2026-12-21) showed strategist answers failing on a 'why' over 200
+  // characters. Each note states that role's own limits, as src/roles/specs.ts sets them.
+  schema_invalid: {
+    extractor: "Stay within the output's limits: at most 20 findings, each quote at most 600 characters, each topic and service at most 120, a stated timeframe at most 60, and a country as a two-letter code.",
+    seller_rule_classifier: "Stay within the output's limits: at most 5 reasons, each at most 200 characters.",
+    reply_classifier: "Stay within the output's limits: the summary at most 400 characters and the requested topic at most 200.",
+    strategist: "Stay within the output's limits: the angle at most 300 characters, at most 8 forms, each form's why one sentence of at most 200 characters, and the reason at most 400.",
+    copywriter: "Stay within the output's limits: a title at most 200 characters, alt text at most 400, and at most 5 hashtags.",
+    designer: "Stay within the output's limits: the headline at most 90 characters, the sub-line at most 140, and at most 6 bullets of at most 80 characters each.",
+    analyst: "Stay within the output's limits: the summary at most 1,200 characters and at most 5 hypotheses, each statement at most 300 characters.",
+    reviewer: "Stay within the output's limits: at most 10 defects, each detail at most 300 characters.",
+    responder: "Stay within the output's limits: the reply at most 5,000 characters.",
+  },
 };
 
 /** A note's key: the role it amends and the defect code it answers. */

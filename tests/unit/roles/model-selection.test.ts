@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import { assessTask, minimumTier, tierCovers } from "../../../src/roles/difficulty";
 import { BUYER_PAGE, codeVerdict } from "../../../src/gate/recruitment-eval";
 import { identityOf, parseAliases } from "../../../src/roles/identity";
-import { classifyProviderError, createAiSdkModel } from "../../../src/roles/ai-sdk-model";
+import { classifyProviderError, createAiSdkModel, schemaIssues } from "../../../src/roles/ai-sdk-model";
 import { ModelOutputInvalid, ModelRequestRejected, ModelUnavailable } from "../../../src/roles/model";
 import { NoObjectGeneratedError } from "ai";
 import { untrusted } from "../../../src/roles/specs";
@@ -160,6 +160,17 @@ describe("provider failures: another model, or the whole gateway", () => {
     // Never read as the provider or the model being unavailable.
     expect(scopeOf(e)).toBe("answer");
     expect(r).not.toBeInstanceOf(ModelRequestRejected);
+  });
+
+  it("names the fields and rules an unparseable answer broke, never the answer's own text", () => {
+    const zodLike = { name: "ZodError", issues: [{ path: ["choices", 0, "angle"], code: "too_big", message: "Too big: expected string to have <=200 characters" }, { path: ["reason"], code: "invalid_type", message: "Invalid input: expected string, received undefined" }] };
+    const cause = Object.assign(new Error("Type validation failed: Value: {\"angle\":\"Dear Dana Smith, private draft\"}"), { name: "AI_TypeValidationError", cause: zodLike });
+    const e = new NoObjectGeneratedError({ message: "No object generated: response did not match schema.", cause, text: "{}", response: { id: "r", timestamp: new Date(0), modelId: "provider/model-a" }, usage: { inputTokens: 1, outputTokens: 1 } as never, finishReason: "stop" as never });
+    const r = classifyProviderError(e) as ModelOutputInvalid;
+    expect(r.message).toContain("choices.0.angle: too_big (Too big: expected string to have <=200 characters)");
+    expect(r.message).toContain("reason: invalid_type");
+    expect(r.message).not.toContain("Dana");
+    expect(schemaIssues(Object.assign(new Error("JSON parsing failed: Text: secret draft"), { name: "AI_JSONParseError" }))).toBe(" [AI_JSONParseError]");
   });
 
   it("calls the provider once per request, with the SDK's own retries off, and passes on the served id as reported", async () => {

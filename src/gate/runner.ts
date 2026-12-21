@@ -44,7 +44,7 @@ import { TIERS, type Tier } from "../roles/difficulty";
 import { configuredFrom } from "../roles/select";
 import { casesFor } from "./cases";
 import { check } from "./expectations";
-import { repairNotes, withNotes } from "./notes";
+import { REPAIR_NOTES, repairNotes, withNotes } from "./notes";
 import { GATE_REVISION } from "./revision";
 import { caseTier, casesNeeded, lowerTier, routineFirst, tierEarned, tiersUpTo } from "./tiers";
 import type { GateCase, GateDefect, StepOutcome } from "./types";
@@ -127,7 +127,21 @@ export interface CapabilityResult {
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 export const configHash = (modelId: string, instructions: Record<string, string>) => sha(canonicalJson({ modelId, instructions }));
 /** What an attempt tests: the configured candidates, the instructions per role and the case revision. */
-const triggerHashOf = (candidates: string[], instructions: Record<string, string>, cap: string) => sha(canonicalJson({ candidates, instructions, gateRevision: GATE_REVISION[cap] ?? "" }));
+/**
+ * The repair notes the gate can apply to a capability's roles. It is part of what an attempt's result rests on: a
+ * candidate that failed for want of a note the catalogue now has gets a new attempt, as it would after any other change
+ * to the configuration it was tested under. Certificates are unaffected (they rest on the instructions they passed with).
+ */
+function repairCatalogue(cap: string): Record<string, Record<string, string>> {
+  const roles = new Set<string>(rolesOf(cap).map((r) => r.id));
+  const out: Record<string, Record<string, string>> = {};
+  for (const [code, byRole] of Object.entries(REPAIR_NOTES)) {
+    const mine = Object.fromEntries(Object.entries(byRole).filter(([role, note]) => roles.has(role) && !!note)) as Record<string, string>;
+    if (Object.keys(mine).length) out[code] = mine;
+  }
+  return out;
+}
+const triggerHashOf = (candidates: string[], instructions: Record<string, string>, cap: string) => sha(canonicalJson({ candidates, instructions, gateRevision: GATE_REVISION[cap] ?? "", repairs: repairCatalogue(cap) }));
 const scope = (cap: string) => `capability:${cap}`;
 
 /**

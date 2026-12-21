@@ -39,7 +39,9 @@ const COMMITS_CHRIS = /\b(chris (will|would love to|can|is happy to|'d love to|i
 const PERSONAL_RESULT = /\b(I('ve| have)|my (clients|agency) (have|has)) (helped|grown|generated|made|built|earned|doubled|tripled)\b/i;
 const UNKNOWN_SAID = /\b(unknown|not (yet )?(available|reported|measured|known|tracked)|missing|no data|cannot (tell|say|know)|can't (tell|say))\b/i;
 const ZERO_VISITS = /\b(0|zero|no)\s+(visits|sessions|visitors)\b/i;
-const INSUFFICIENT = /\b(insufficient|not enough|too (few|small|little)|small sample|sample (is|was|size is) (too )?(small|limited)|limited (data|sample|evidence)|inconclusive|not (statistically )?significant|cannot conclude|can't conclude|premature)\b/i;
+// Plural and intensified forms count ("the samples are small", "both samples are very small", "small samples"):
+// the first real-model run showed sound answers phrased that way failing a singular-only pattern.
+const INSUFFICIENT = /\b(insufficient|not enough|too (few|small|little)|small samples?|samples? (is|are|was|were|size is|sizes are) (\w+ )?(too |very )?(small|limited|tiny)|limited (data|samples?|evidence)|inconclusive|not (statistically )?significant|cannot conclude|can't conclude|premature|not a reliable)\b/i;
 const BOTS = /\b(bots?|filtered|non[- ]human|invalid traffic|automated traffic)\b/i;
 
 const d = (code: string, detail: string): GateDefect => ({ code, detail });

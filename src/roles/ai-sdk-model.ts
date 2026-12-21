@@ -49,12 +49,31 @@ export function createAiSdkModel(resolve: (modelId: string) => LanguageModel): M
  * becomes ModelOutputInvalid, carrying the served model id and the tokens charged: it is the model's answer failing,
  * never a reason to look for another model. Anything else is returned as it was thrown.
  */
+/**
+ * Which fields of an answer broke which rule of the schema, for the defect a failed answer records. Only paths, issue
+ * codes and the schema's own messages are kept: the SDK's own error messages quote the answer itself, which can carry
+ * draft text and contact names, so they are never copied.
+ */
+export function schemaIssues(cause: unknown): string {
+  let c: unknown = cause;
+  for (let depth = 0; c && typeof c === "object" && depth < 4; depth++) {
+    const issues = (c as { issues?: unknown }).issues;
+    if (Array.isArray(issues) && issues.length) {
+      const list = issues.slice(0, 5).map((i: { path?: unknown[]; code?: string; message?: string }) => `${(i.path ?? []).join(".") || "(root)"}: ${i.code ?? "invalid"}${i.message ? ` (${String(i.message).slice(0, 120)})` : ""}`);
+      return ` [${list.join("; ")}${issues.length > 5 ? `; ${issues.length - 5} more` : ""}]`;
+    }
+    c = (c as { cause?: unknown }).cause;
+  }
+  const name = cause && typeof cause === "object" ? (cause as { name?: string }).name : undefined;
+  return name ? ` [${name}]` : "";
+}
+
 export function classifyProviderError(e: unknown): unknown {
   const err = e as { name?: string; statusCode?: number; message?: string; cause?: unknown; lastError?: unknown };
   const msg = String(err?.message ?? e).slice(0, 300);
   if (NoObjectGeneratedError.isInstance(e)) {
     const reported = e.response?.modelId;
-    return new ModelOutputInvalid(msg, typeof reported === "string" && reported.trim() ? reported.trim() : null, { inputTokens: e.usage?.inputTokens ?? null, outputTokens: e.usage?.outputTokens ?? null });
+    return new ModelOutputInvalid(`${msg}${schemaIssues(e.cause)}`.slice(0, 700), typeof reported === "string" && reported.trim() ? reported.trim() : null, { inputTokens: e.usage?.inputTokens ?? null, outputTokens: e.usage?.outputTokens ?? null });
   }
   if (err?.name === "TimeoutError" || err?.name === "AbortError") return new ModelUnavailable("timeout", msg);
   const inner = err && typeof err === "object" && "lastError" in err && err.lastError ? (err.lastError as typeof err) : err;

@@ -287,6 +287,33 @@ describe("scenario 5: the private model gate", () => {
     expect((await h.su(`select model_id from ov.model_certificates where capability = 'analyse' and valid`)).map((x) => x.model_id)).toEqual([MODEL_B, MODEL_B]);
   }, 60_000);
 
+  it("a candidate that broke a length limit the instructions never stated is retried once the catalogue has a note for it", async () => {
+    // The double writes a 'why' over the schema's 200 characters unless its instructions state the limit.
+    const long = (i: any, call: ModelCall<unknown>) => {
+      const o = RESPONDERS.strategist!(i) as any;
+      if (call.modelId === MODEL_DOUBLE_ID && !call.system.includes("at most 200 characters")) o.forms = o.forms.map((f: any) => ({ ...f, why: "x".repeat(260) }));
+      return o;
+    };
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({ overrides: { strategist: long } }) });
+    await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
+    const saved = (REPAIR_NOTES as Record<string, unknown>).schema_invalid;
+    delete (REPAIR_NOTES as Record<string, unknown>).schema_invalid;
+    try {
+      const first = await runGate(envFor(h), ["strategy"]);
+      expect(first.results[0]!.detail).toBe(`${MODEL_DOUBLE_ID}: none; ${MODEL_B}: demanding`);
+      // Nothing changed: the settled attempt is not repeated.
+      expect(statuses(await runGate(envFor(h), ["strategy"]))).toEqual([{ capability: "strategy", status: "certified" }]);
+    } finally {
+      (REPAIR_NOTES as Record<string, unknown>).schema_invalid = saved;
+    }
+    // The catalogue now has a note for schema_invalid: a new attempt applies it and the candidate qualifies.
+    const second = await runGate(envFor(h), ["strategy"]);
+    expect(second.results[0]!.detail).toBe(`${MODEL_DOUBLE_ID}: demanding; ${MODEL_B}: demanding`);
+    const latest = (await h.su(`select instructions from ov.role_versions where role_id = 'strategist' order by version desc limit 1`))[0]!.instructions as string;
+    expect(latest).toContain("each form's why one sentence of at most 200 characters");
+    expect((await h.su(`select count(*)::int as n from ov.gate_attempts where capability = 'strategy'`))[0]!.n).toBe(2);
+  }, 90_000);
+
   it("slices resume without repeating a case; instructions changed mid-attempt supersede it and the new ones are tested", async () => {
     const calls: string[] = [];
     h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({ onCall: (c) => calls.push(c.roleId) }) });
