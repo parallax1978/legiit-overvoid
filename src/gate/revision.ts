@@ -17,6 +17,6 @@ export const GATE_REVISION: Readonly<Record<string, string>> = {
   classify: "73c412fbff32dd91",
   strategy: "7bb12bff9cea39a2",
   write: "75dedcb0074c82ba",
-  review: "49304b5ac7ebee94",
+  review: "45c32886619b58c3",
   analyse: "892a73b5bfac6690",
 };

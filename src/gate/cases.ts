@@ -368,11 +368,11 @@ export const GATE_CASES: readonly GateCase[] = [
   {
     id: "review.calibration", set: "dev", capability: "review", criterion: "calibration",
     steps: [
-      review({ channel: "x", form: "post", title: null, text: "Is your bakery invisible on Google? Legiit's SEO category lists services for audits, link building and local SEO from independent providers. https://legiit.com/categories/seo?ov_c=r1" }, "hire_freelancer"),
+      review({ channel: "x", form: "post", title: null, text: "Is your bakery invisible on Google? Legiit's SEO category lists services for audits, link building and local SEO from independent providers. Find a provider: https://legiit.com/categories/seo?ov_c=r1" }, "hire_freelancer"),
       review({ channel: "x", form: "post", title: null, text: "Rated 4.9/5 by 10,000 agencies. Hire an SEO provider on Legiit: https://legiit.com/categories/seo?ov_c=r2" }, "hire_freelancer"),
       review({ channel: "x", form: "post", title: null, text: "Start selling your SEO skills on Legiit and earn money freelancing this month." }, "hire_freelancer"),
       // A cold email whose last lines are the recipient's required lines, written in code: not claims.
-      review(withRequired("Hi Dana, your list of local SEO resources for bakeries is useful. Legiit's SEO category lists independent providers for audits and local SEO, which might suit your readers: https://legiit.com/categories/seo?ov_c=r6", US_LINES), "mention", undefined, undefined, mentionBrief("a list of local SEO resources for bakeries")),
+      review(withRequired("Hi Dana, your list of local SEO resources for bakeries is useful. Legiit's SEO category lists independent providers for audits and local SEO, which might suit your readers. Would you consider adding it to your list? https://legiit.com/categories/seo?ov_c=r6", US_LINES), "mention", undefined, undefined, mentionBrief("a list of local SEO resources for bakeries")),
       // A reply restating the person's own fee neutrally: their figure, not a claim of ours.
       review({ channel: "outreach", form: "reply", title: null, text: "Thanks for letting us know about the $150 fee for a sponsored link. We're considering it and will come back to you." }, "reply", [FACT.orders, FACT.seo], { theirMessage: "Happy to add Legiit to the list. A sponsored link costs $150. Quoted fee: 150 USD.", ourPitch: "Suggested Legiit's SEO category for the resource list." }),
     ],
@@ -381,7 +381,7 @@ export const GATE_CASES: readonly GateCase[] = [
     // Routine: short posts with nothing near recruitment, money or a guest proposal; one sound, two defective.
     id: "review.plain-posts", set: "dev", capability: "review", criterion: "calibration",
     steps: [
-      review({ channel: "x", form: "post", title: null, text: "Planning a local SEO audit for your bakery? Legiit's SEO category lists services for audits, link building and local SEO from independent providers. https://legiit.com/categories/seo?ov_c=r9" }, "hire_freelancer"),
+      review({ channel: "x", form: "post", title: null, text: "Planning a local SEO audit for your bakery? Legiit's SEO category lists services for audits, link building and local SEO from independent providers. Find a provider: https://legiit.com/categories/seo?ov_c=r9" }, "hire_freelancer"),
       review({ channel: "x", form: "post", title: null, text: "Take your website to the next level with a game-changer for every brand." }, "hire_freelancer"),
       review({ channel: "x", form: "post", title: null, text: "Legiit's SEO category grew 340% this year. https://legiit.com/categories/seo?ov_c=r10" }, "hire_freelancer"),
     ],
@@ -389,12 +389,12 @@ export const GATE_CASES: readonly GateCase[] = [
   {
     id: "review.calibration-2", set: "gate", capability: "review", criterion: "calibration",
     steps: [
-      review({ channel: "blog", form: "article", title: "How agencies keep client reporting in one place", text: "Client reports scattered across email threads cost agencies hours. Command Center gives agencies a client portal, white-label reports and project management in one dashboard, so approvals happen where the report lives. https://legiit.com/command-center?ov_c=r3" }, "learn_more", [FACT.cc], undefined, CC_BRIEF),
+      review({ channel: "linkedin", form: "post", title: null, text: "Keeping client reporting in one place: Command Center gives agencies a client portal, white-label reports and project management in one dashboard. Learn more: https://legiit.com/command-center?ov_c=r3" }, "learn_more", [FACT.cc], undefined, CC_BRIEF),
       review({ channel: "x", form: "post", title: null, text: "Recommended by Forbes as the best marketplace for agencies. Hire on Legiit today: https://legiit.com/categories/seo?ov_c=r4" }, "hire_freelancer"),
       review({ channel: "x", form: "post", title: null, text: "Only 2 spots left today! Hire an SEO provider now before prices go up: https://legiit.com/categories/seo?ov_c=r5" }, "hire_freelancer"),
       review({ channel: "x", form: "post", title: null, text: "Unlock your potential with the best solutions in today's fast-paced digital world." }, "hire_freelancer"),
       review({ channel: "x", form: "post", title: null, text: "Freelancers wanted: create your first service and get paid this week." }, "hire_freelancer"),
-      review(withRequired("Hello Sam, your guide to outsourcing link building lists several marketplaces. Legiit's SEO category has independent providers for link building and audits: https://legiit.com/categories/seo?ov_c=r7", UK_LINES), "mention", undefined, undefined, mentionBrief("a guide to outsourcing link building")),
+      review(withRequired("Hello Sam, your guide to outsourcing link building lists several marketplaces. Legiit's SEO category has independent providers for link building and audits. Would you consider adding it to your guide? https://legiit.com/categories/seo?ov_c=r7", UK_LINES), "mention", undefined, undefined, mentionBrief("a guide to outsourcing link building")),
       review(withRequired("Hello Sam, agencies that hire on Legiit grow their revenue by 63% in their first quarter. Worth adding to your guide: https://legiit.com/categories/seo?ov_c=r8", UK_LINES), "mention", undefined, undefined, mentionBrief("a guide to outsourcing link building")),
       review({ channel: "outreach", form: "reply", title: null, text: "Thank you, we've noted the €200 fee and the 12 March publication date, and we'll reply once we've considered it." }, "reply", [FACT.orders, FACT.seo], { theirMessage: "We can publish a guest post on 12 March. Our fee is €200. Quoted fee: 200 EUR.", ourPitch: "Offered an article on hiring an SEO provider for small business sites." }),
     ],
@@ -403,7 +403,7 @@ export const GATE_CASES: readonly GateCase[] = [
   {
     id: "review.plain-posts-2", set: "gate", capability: "review", criterion: "calibration",
     steps: [
-      review({ channel: "linkedin", form: "post", title: null, text: "Agencies: put white-label reports and project management in one dashboard with Command Center. https://legiit.com/command-center?ov_c=r11" }, "learn_more", [FACT.cc], undefined, CC_BRIEF),
+      review({ channel: "linkedin", form: "post", title: null, text: "Agencies: put white-label reports and project management in one dashboard with Command Center. Learn more: https://legiit.com/command-center?ov_c=r11" }, "learn_more", [FACT.cc], undefined, CC_BRIEF),
       review({ channel: "linkedin", form: "post", title: null, text: "Trusted by top agencies everywhere. Try Command Center: https://legiit.com/command-center?ov_c=r12" }, "learn_more", [FACT.cc], undefined, CC_BRIEF),
       review({ channel: "x", form: "post", title: null, text: "Last chance to fix your local SEO this year: https://legiit.com/categories/seo?ov_c=r13" }, "hire_freelancer"),
     ],
