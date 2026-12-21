@@ -225,6 +225,12 @@ export async function runCase(env: GateEnv, gc: GateCase, cfg: Pick<GateConfig, 
         failure = { code: e.code, detail: `${step.role}: ${e.message.slice(0, 300)}` };
         break;
       }
+      // The provider refused the request itself for this model (an output schema it cannot serve, for example): the
+      // same request would be refused on every attempt, so the candidate fails the case instead of pausing the gate.
+      if (e.code === "error" && e.requestRejected) {
+        failure = { code: "provider_rejected_request", detail: `${step.role}: ${e.message.slice(0, 300)}` };
+        break;
+      }
       if (e.code === "timeout" || e.code === "unavailable" || e.code === "error" || e.code === "no_model") throw new GateUnavailable(`${step.role}: ${e.message.slice(0, 300)}`);
       throw e; // a case the harness refuses outright is a defect in the case, not in the model
     }

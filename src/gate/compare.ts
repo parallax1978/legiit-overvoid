@@ -148,6 +148,8 @@ async function attemptCase(deps: Deps, gc: GateCase, route: Route, ctx: { scorin
     } catch (e) {
       if (!(e instanceof RoleRefused)) throw e;
       if (e.code === "no_qualified_model" || e.code === "not_certified") return { outcome: "not_qualified", defects: [], reason: `${step.role}: ${e.message.slice(0, 400)}` };
+      // A request the provider refused as invalid for the model fails the task, as it does in the gate.
+      if (e.code === "error" && e.requestRejected) return { outcome: "fail", defects: [{ code: "provider_rejected_request", detail: `${step.role}: ${e.message.slice(0, 300)}` }], reason: null };
       if (e.code === "timeout" || e.code === "unavailable" || e.code === "error" || e.code === "no_model") return { outcome: "unavailable", defects: [], reason: `${step.role}: ${e.code}: ${e.message.slice(0, 300)}` };
       if ((e.code === "schema_invalid" && !e.message.startsWith("input for")) || e.code === "model_mismatch") {
         return { outcome: "fail", defects: [{ code: e.code, detail: `${step.role}: ${e.message.slice(0, 300)}` }], reason: null };

@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { harness, TEST_HOST, type Harness } from "../support/harness";
 import { createModelDouble, MODEL_DOUBLE_ID, RESPONDERS } from "../../packages/emulators/src/model-double";
-import type { ModelCall } from "../../src/roles/model";
+import { ModelOutputInvalid, ModelRequestRejected, type ModelCall } from "../../src/roles/model";
 import { runRole, insertRoleVersion } from "../../src/roles/harness";
 import { ROLE_SPECS } from "../../src/roles/specs";
 import { GATE_CASES, casesFor } from "../../src/gate/cases";
@@ -244,6 +244,47 @@ describe("scenario 5: the private model gate", () => {
     expect(statuses(await runGate(envFor(h), ["extract"]))).toEqual([{ capability: "extract", status: "passed" }]);
     expect(await openExceptions(h, "model_gate_unavailable")).toEqual([]);
     expect(await h.su(`select count(*)::int as n from ov.gate_attempts`)).toEqual([{ n: 1 }]);
+  }, 60_000);
+
+  it("a request the provider refuses for one model fails that candidate's cases; the gate moves on and opens no outage", async () => {
+    // Seen with a real provider: one model refused the extractor's output schema ("too many states for serving").
+    // The same request is refused on every attempt, so it is the candidate failing, not the provider being down.
+    h = await harness({
+      adapters: [], handlers: {}, certify: false,
+      model: createModelDouble({ overrides: { extractor: (i, call) => { if (call.modelId === MODEL_DOUBLE_ID) throw new ModelRequestRejected("The specified schema produces a constraint that has too many states for serving."); return RESPONDERS.extractor!(i); } } }),
+    });
+    await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
+    expect((await runGate(envFor(h), ["extract"])).results).toEqual([{ capability: "extract", status: "passed", detail: `${MODEL_DOUBLE_ID}: none; ${MODEL_B}: demanding` }]);
+    expect(await openExceptions(h, "model_gate_unavailable")).toEqual([]);
+    const refused = await h.su(`select g.passed, g.defects from ov.gate_results g join ov.gate_runs r on r.id = g.run_id where r.model_id = $1`, [MODEL_DOUBLE_ID]);
+    expect(refused.length).toBeGreaterThan(0);
+    for (const g of refused) {
+      expect(g.passed).toBe(false);
+      expect(g.defects).toEqual([expect.objectContaining({ code: "provider_rejected_request", detail: expect.stringMatching(/too many states/) })]);
+    }
+    // No repair note exists for a refused request, so the instructions are unchanged; only the other model is certified.
+    expect(await h.su(`select count(*)::int as n from ov.role_versions where role_id = 'extractor'`)).toEqual([{ n: 1 }]);
+    expect((await h.su(`select model_id from ov.model_certificates where capability = 'extract' and valid`)).map((x) => x.model_id)).toEqual([MODEL_B, MODEL_B]);
+  }, 60_000);
+
+  it("an answer that does not parse into the schema fails that candidate's case; the gate never reads it as an outage", async () => {
+    h = await harness({
+      adapters: [], handlers: {}, certify: false,
+      model: createModelDouble({ overrides: { analyst: (i, call) => { if (call.modelId === MODEL_DOUBLE_ID) throw new ModelOutputInvalid("No object generated: response did not match schema.", MODEL_DOUBLE_ID, { inputTokens: 30, outputTokens: 5 }); return RESPONDERS.analyst!(i); } } }),
+    });
+    await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
+    const r = await runGate(envFor(h), ["analyse"]);
+    expect(statuses(r)).toEqual([{ capability: "analyse", status: "passed" }]);
+    expect(r.results[0]!.detail).toBe(`${MODEL_DOUBLE_ID}: none; ${MODEL_B}: demanding`);
+    expect(await openExceptions(h, "model_gate_unavailable")).toEqual([]);
+    const failed = await h.su(`select g.passed, g.defects, g.input_tokens from ov.gate_results g join ov.gate_runs r on r.id = g.run_id where r.model_id = $1`, [MODEL_DOUBLE_ID]);
+    expect(failed.length).toBeGreaterThan(0);
+    for (const g of failed) {
+      expect(g.passed).toBe(false);
+      expect(g.defects).toEqual([expect.objectContaining({ code: "schema_invalid", detail: expect.stringMatching(/did not match schema/) })]);
+      expect(g.input_tokens).toBeGreaterThanOrEqual(30); // the provider charged for the answer, so the gate counts it
+    }
+    expect((await h.su(`select model_id from ov.model_certificates where capability = 'analyse' and valid`)).map((x) => x.model_id)).toEqual([MODEL_B, MODEL_B]);
   }, 60_000);
 
   it("slices resume without repeating a case; instructions changed mid-attempt supersede it and the new ones are tested", async () => {

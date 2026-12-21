@@ -21,7 +21,8 @@ import { assessTask, minimumTier, tierCovers } from "../../../src/roles/difficul
 import { BUYER_PAGE, codeVerdict } from "../../../src/gate/recruitment-eval";
 import { identityOf, parseAliases } from "../../../src/roles/identity";
 import { classifyProviderError, createAiSdkModel } from "../../../src/roles/ai-sdk-model";
-import { ModelUnavailable } from "../../../src/roles/model";
+import { ModelOutputInvalid, ModelRequestRejected, ModelUnavailable } from "../../../src/roles/model";
+import { NoObjectGeneratedError } from "ai";
 import { untrusted } from "../../../src/roles/specs";
 import { classifierText, otherSurfaces, outgoingSurface, surfaceHash } from "../../../src/core/clearance";
 
@@ -138,7 +139,27 @@ describe("provider failures: another model, or the whole gateway", () => {
     expect(scopeOf({ message: "connect ECONNREFUSED", code: "ECONNREFUSED" })).toBe("network/provider");
     // A bad request or a schema failure is the model's answer failing: never a reason to look for another model.
     expect(scopeOf({ message: "invalid request", statusCode: 400 })).toBe("answer");
+    // A request the provider refuses for this model is kept apart: the gate fails that candidate instead of pausing.
+    expect(classifyProviderError({ message: "schema has too many states", statusCode: 400 })).toBeInstanceOf(ModelRequestRejected);
+    expect(classifyProviderError({ message: "unprocessable", lastError: { statusCode: 422 } })).toBeInstanceOf(ModelRequestRejected);
+    expect(classifyProviderError({ message: "bad key", statusCode: 401 })).not.toBeInstanceOf(ModelRequestRejected);
     expect(scopeOf(new Error("could not parse the structured output"))).toBe("answer");
+  });
+
+  it("an answer the SDK could not turn into the schema's object is the model's answer failing, with its served id and charged tokens", () => {
+    const e = new NoObjectGeneratedError({
+      message: "No object generated: response did not match schema.",
+      text: "{\"angle\":",
+      response: { id: "resp-1", timestamp: new Date(0), modelId: "provider/model-a" },
+      usage: { inputTokens: 40, outputTokens: 7 } as never,
+      finishReason: "stop" as never,
+    });
+    const r = classifyProviderError(e);
+    expect(r).toBeInstanceOf(ModelOutputInvalid);
+    expect(r).toMatchObject({ servedModelId: "provider/model-a", usage: { inputTokens: 40, outputTokens: 7 } });
+    // Never read as the provider or the model being unavailable.
+    expect(scopeOf(e)).toBe("answer");
+    expect(r).not.toBeInstanceOf(ModelRequestRejected);
   });
 
   it("calls the provider once per request, with the SDK's own retries off, and passes on the served id as reported", async () => {

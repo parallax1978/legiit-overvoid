@@ -24,7 +24,7 @@ import { canonicalJson } from "../core/canonical";
 import type { Deps } from "../engine/deps";
 import { all, one } from "../db/pool";
 import { GATE_REVISION } from "../gate/revision";
-import { ModelMismatch, ModelUnavailable, type ModelUsage } from "./model";
+import { ModelMismatch, ModelOutputInvalid, ModelRequestRejected, ModelUnavailable, type ModelUsage } from "./model";
 import { ROLE_SPECS, type RoleId, type RoleInput, type RoleOutput, type RoleSpec } from "./specs";
 import { evidenceClassOfEnv } from "../core/types";
 import { assessTask, TIERS, type Assessment, type Tier } from "./difficulty";
@@ -42,6 +42,8 @@ export class RoleRefused extends Error {
   constructor(
     readonly code: "no_model" | "no_model_choice" | "not_certified" | "no_qualified_model" | "test_double_in_production" | "untrusted_to_tool_role" | "schema_invalid" | "model_mismatch" | "timeout" | "unavailable" | "error",
     message: string,
+    /** With code "error": the provider refused the request itself as invalid for this model (ModelRequestRejected). */
+    readonly requestRejected = false,
   ) {
     super(message);
   }
@@ -336,6 +338,22 @@ async function callOnce<I, O>(deps: Deps, spec: RoleSpec<I, O>, roleId: string, 
       status = e.reason === "timeout" ? "timeout" : e.reason === "rate_limit" ? "rate_limited" : "unavailable";
       unavailable = e.scope;
       failure = new RoleRefused(e.reason === "timeout" ? "timeout" : "unavailable", `${x.modelId}: ${e.reason}: ${e.message}`);
+    } else if (e instanceof ModelOutputInvalid) {
+      // The model answered but the answer is not the schema's object: the same as a failed output parse below.
+      served = e.servedModelId;
+      usage = e.usage;
+      const id = identityOf(x.modelId, served, x.prep.aliases);
+      identity = id.identity;
+      if (id.identity === "mismatch") {
+        status = "model_mismatch";
+        failure = new RoleRefused("model_mismatch", id.detail);
+      } else {
+        status = "schema_invalid";
+        failure = new RoleRefused("schema_invalid", `output for ${roleId}: ${e.message}`);
+      }
+    } else if (e instanceof ModelRequestRejected) {
+      status = "error";
+      failure = new RoleRefused("error", `${x.modelId}: the provider refused the request: ${e.message}`, true);
     } else if ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError") {
       status = "timeout";
       unavailable = "model";

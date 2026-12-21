@@ -3,6 +3,7 @@ import { harness, type Harness } from "../support/harness";
 import { createModelDouble, MODEL_DOUBLE_ID } from "../../packages/emulators/src/model-double";
 import { runRole, RoleRefused, issueCertificates } from "../../src/roles/harness";
 import { untrusted } from "../../src/roles/specs";
+import { ModelOutputInvalid } from "../../src/roles/model";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -79,6 +80,12 @@ describe("role harness (plan section 9, items 11, 13, 14)", () => {
     expect((await h.su(`select status from ov.role_runs`))[0].status).toBe("model_mismatch");
     const prod = { ...h.deps, env: { name: "production" as const, targetKind: "real" as const } };
     await expect(runRole(prod, "copywriter", brief(), { purpose: "live" })).rejects.toMatchObject({ code: "test_double_in_production" });
+  });
+
+  it("records an answer the SDK could not parse as schema_invalid with the tokens charged, never as the provider being down", async () => {
+    h = await harness({ adapters: [], handlers: {}, model: createModelDouble({ overrides: { reviewer: () => { throw new ModelOutputInvalid("No object generated: response did not match schema.", MODEL_DOUBLE_ID, { inputTokens: 40, outputTokens: 7 }); } } }), certify: true });
+    await expect(runRole(h.deps, "reviewer", { asset: { channel: "x", form: "post", title: null, text: "t" }, brief: { angle: "a", audience: "b", cta: "c" }, facts: [], rules: [] }, { purpose: "live" })).rejects.toMatchObject({ code: "schema_invalid" });
+    expect(await h.su(`select status, served_model_id, input_tokens, output_tokens from ov.role_runs`)).toEqual([{ status: "schema_invalid", served_model_id: MODEL_DOUBLE_ID, input_tokens: 40, output_tokens: 7 }]);
   });
 
   it("rejects output that does not match the schema", async () => {

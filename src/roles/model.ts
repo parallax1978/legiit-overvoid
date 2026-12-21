@@ -38,6 +38,35 @@ export interface ModelPort {
 export class ModelMismatch extends Error {}
 
 /**
+ * The provider refused the request itself as invalid for this model (HTTP 400 or 422): for example an output schema
+ * the model cannot serve. It is a property of the model and the role's request, not an outage: the same call would be
+ * refused again, so it is never retried and never read as the provider being down. Live work stops on it like any
+ * other failed answer; in the private gate it fails the case for that candidate (gate defect provider_rejected_request).
+ */
+export class ModelRequestRejected extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ModelRequestRejected";
+  }
+}
+
+/**
+ * The model answered, but its answer does not fit the role's output schema (the SDK could not produce the object).
+ * Like an output that fails the harness's own schema check, this is the model's answer failing, not an outage: the
+ * harness records it as schema_invalid, with the tokens the provider still charged for, and it never triggers failover.
+ */
+export class ModelOutputInvalid extends Error {
+  constructor(
+    message: string,
+    readonly servedModelId: string | null,
+    readonly usage: ModelUsage,
+  ) {
+    super(message);
+    this.name = "ModelOutputInvalid";
+  }
+}
+
+/**
  * The provider did not answer this call: a timeout, a rate limit, a server or network fault, or this one model not
  * being served. A qualified alternative may take the task (failover); the same model is not called again for it.
  * `scope` says whether the fault is the one model's or the whole provider's. An authentication or account refusal at
