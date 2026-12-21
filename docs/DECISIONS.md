@@ -607,3 +607,75 @@ Legiit buyer pages are an app shell filled in by the browser (plan section 2), s
 - **Media tests in CI.** CI installs ffmpeg and ffprobe, so the eight media tests that were skipped on GitHub run there. With `OV_REQUIRE_MEDIA_TOOLS` set, as it is in CI, they fail instead of skipping if the tools go missing.
 
 **Trigger to revisit.** Recruitment wording that the code check misses and only the classifier catches; a reminder that a real thread needs but the fixed set lacks; partial-day tag outages; the first real staging deployment.
+
+## D-042 Frequency steps judge each result once (2026-12-21)
+
+**Context.** Chris asked for the repeated posting-limit cuts to be fixed, with the same defect in outreach volume and newsletter spacing (review base 122bbac). Each case was reproduced on 122bbac first, through the real learning job and the stored settings, and each confirmed defect has a test that fails there and passes now. No posting target, fixed delay, floor or new approval was added.
+
+**Before.** Steps 4 (posting ceiling), 4b (new contacts per sending account) and 4c (newsletter spacing per segment) compared the latest `learning.compare_window_days` with the window before and moved one step when results fell or fatigue rose. Nothing tied the readings to the value they were made under. The next run compared largely the same readings again, before any work had run under the new value, and moved again. On Chris's readings (prior 7, 9, 8, 9, 7, 8, 8, 9, 7, 8, 9, 7, 8, 9; recent 4, 3, 4, 5, 4, 3, 3, 5, 4, 5, 4, 5, 4; minimum sample 10; no fatigue), six unchanged runs at 122bbac gave:
+
+| Setting | 122bbac | Now |
+|---|---|---|
+| `posting.max_per_day` (start 8) | 8, 6, 4, 3, 2, 1, 1 | 8, 6, 6, 6, … |
+| `outreach.max_new_per_day` (start 8) | 8, 6, 4, 3, 2, 1 | 8, 6, 6, … |
+| `newsletter.min_days_between` for a segment (start 7, inverse direction) | 7, 9, 11, 14, 18, 23, 29 | 7, 9, 9, … |
+
+**The rule now (`stepEvidence` in `src/engine/pipeline/learn.ts`).**
+- **A first step on a value in force for the whole window still takes effect at once,** on the existing comparison, minimum sample and significance rules (`frequencyStep` in `src/core/learning.ts`, unchanged).
+- **After a value changes, the recent side is only work created under that value,** since it took effect, matched by account, channel, kind of work, segment and the record version in force. A trial kept or extended at the same value does not restart it.
+- **The baseline is the work just before that value,** so a further step compares fresh results with the period that prompted the change, not the same readings twice.
+- **A further step waits for the recorded minimum sample of fresh, matured results.** The learning job records why it waited ("waits for 10 results of work under the current value (3 so far)").
+- **Late readings never move the new value.** An old post whose metrics arrive after the cut belongs to the old value, by its creation time.
+- **New contacts are judged on first pitches only** (`cold_outreach`). Follow-ups read their own settings and never stand in for new contacts.
+- **Delivery protections stay prompt.** A bounce counts as soon as its failure receipt exists; bounces and complaints already acted on never move the value again, and new ones on messages sent under the new value cut as soon as the minimum sample of them exists. Address suppression is untouched.
+- **Steps 4 to 4c read the values in force after step 0 concludes trials,** so a trial kept or returned in the same run is the starting point, never the superseded value.
+
+**Evidence.**
+- `tests/db/frequency-steps.test.ts` (7 cases, all failing at 122bbac): Chris's readings stay at 8, 6, 6, 6 across a retried job, a restart and scheduled runs; too few new results with overlapping windows; an old post's late readings; genuinely worse fresh results cut once more (6 → 4) on those results alone and only once; recovery under the lower ceiling raises it once its trial is kept, without repeating; outreach (a bounce rise cuts at once, the same bounces never again, follow-ups are not first pitches, new bounces cut promptly); newsletter spacing in both directions (buyers 7 → 9, agencies 7 → 5), each moving again only on issues sent under the new spacing.
+- `tests/unit/learning.test.ts`: first pitches only; issue windows by number.
+- Repeated simulated months (seeds 20270118 three times, 1, 2, 3, 4 and 5): no step reused readings. Every step's record names its window: for example a 10 → 7 cut on "5 item(s) of work created under 10 from 2027-02-02 … against 19 just before" (minimum sample 4 in the simulated world).
+
+**Trigger to revisit.** A setting that moves twice within one window of its own work; a step whose record names work created under another value.
+
+## D-043 Seller rule reads recruitment across clauses, sentences and fields (seller-rule/4, 2026-12-21)
+
+**Context.** Chris found three lines that passed all four code checks at 122bbac on a marketplace buyer item while the classifier wrongly said `recruits=false` (OD-09, OD-10):
+- "Freelancers, create your free Legiit account today and start accepting orders."
+- "Register on Legiit and offer logo design to buyers."
+- "Have a talent? Make it your business on Legiit. Sign up and sell it."
+
+Each was reproduced on 122bbac at intake, the work order, audience selection and the send gate, and through the outgoing provider request and its retries.
+
+**Cause.** Each check read one clause or one field. The recruitment intent in these lines is shared: a way in ("create your account", "register", "sign up") in one clause or sentence, and seller work said of the reader ("start accepting orders", "offer logo design to buyers", "sell it") in another. Neither half alone is recruitment, and buyer copy uses each half on its own.
+
+**The fix (`sharedIntent` and `findRecruitmentAcrossFields` in `src/core/policy/seller-rule.ts`).**
+- **Seller work said of the reader** (taking or accepting orders, offering or selling a service to buyers) together with a way in, a trade addressed by name or a talent the reader holds, anywhere in the same text, blocks. "Register on Legiit and order logo design from vetted designers." stays eligible.
+- **A talent held, then turned into seller work** ("Have a talent? … sell it", "make that skill your paycheck") blocks.
+- **Fields are read together in reader order:** title, subject and headlines first, then body, captions and every call to action. A title "Have a talent?" over a body "Sign up on Legiit and sell it." blocks, as does a body that offers design to buyers under a "Sign up on Legiit" button. Each part alone still passes.
+- **Exclusions kept:** a way in followed by Seller Plus, seller advertising or promoted listings, and a trade addressed as existing, current, verified, active or "our" sellers, are seller-only work for verified existing sellers (OD-12), which runs only for them, is skipped unverified and is retired if widened.
+- **No new path around it.** The send gate already reads the exact provider request at dispatch and at every retry, so the same check covers the request body, subject and captions. An item the classifier cannot judge ("unavailable") stays unsent under the existing defer rule while other work continues.
+
+**Evidence.**
+- `tests/db/seller-rule-dispatch.test.ts`: each of the three lines, with the classifier wrong, reaches no provider at the first dispatch or any retry, including through the request subject and a re-render at retry; a buyer post beside them meets a transient fault, is retried and sent. The 12 new cases fail at 122bbac.
+- `tests/owner-decisions/seller-rule.test.ts`: the lines are retired at intake; drifted drafts are retired at the audience gate; with the classifier down, no asset version is accepted, nothing is sent and the role error is recorded; the buyer look-alike is sent once.
+- `src/core/policy/seller-rule.test.ts`: every gate and surface, split fields, learning credit, ten buyer look-alikes, Seller Plus for verified sellers.
+
+**Fresh, independent wording (each set written by a separate agent that never saw this code; scored with all four gates and the classifier wrong).** The first result on each set is reported apart from any result after tuning on it.
+
+| Set | Rule measured | Recruitment retired | Buyer lines eligible | Status |
+|---|---|---|---|---|
+| 1 (30 + 30) | seller-rule/4 as first frozen (2b9253a); 122bbac scored the same | 22 / 30 | 29 / 30 | first result |
+| 1 | after tuning round 1 on set 1 (17d950a) | 30 / 30 | 29 / 30 | tuned, not a measure |
+| 2 (40 + 40, deliberately indirect) | after round 1 (17d950a); 2b9253a and 122bbac: 11 / 40 | 13 / 40 | 40 / 40 | first result |
+| 2 | after tuning round 2 on set 2 (f602e50) | 40 / 40 | 40 / 40 | tuned, not a measure |
+| 3 (40 + 40, harder formats) | f602e50, never tuned on; 122bbac: 14 / 40 and 39 / 40 | **16 / 40** | **39 / 40** | first result, untouched |
+
+- **Tuning round 1** read the reader as the one hired, paid or booked: clients ready to hire or pay "you", skills that turn into orders or income, "one listing away", looking for freelance work. A reseller's own clients paying them stay eligible.
+- **Tuning round 2** read seller mechanics said of the reader: payouts and withdrawals, packages and tiers the reader sets, a first sale or five-star review, first-person listing testimonials, "the other side of the order", demand waiting for the reader. Their buyer forms stay eligible (a store's new orders, a blog turned into income, a referral commission).
+- **What set 3 shows.** Each tuning round brought the set it was tuned on to full marks but moved an unseen set by about two lines (122bbac 14 → f602e50 16 of 40). Phrase and frame patterns do not generalise to new paraphrases: testimonials ("I posted my translation service on Legiit … two orders by Tuesday"), dialogue, FAQ answers about offering services, "open your shop", "switch sides", "Become the virtual assistant busy founders on Legiit keep coming back to". With the classifier's verdict wrong, 24 of set 3's 40 lines pass every code check.
+- **No tuning on set 3.** Further rounds would only memorise the newest set. Set 3 is kept in `seller-rule.test.ts` as a floor (at least 16 of 40 retired, the 39 buyer lines eligible), not as a target.
+- **Known over-block, unchanged.** "Running a weekend side hustle? Let a Legiit freelancer build its website while you keep your day job." (set 3) and the side-hustle buyer line in set 1 are blocked by the older side-hustle cue.
+
+**Consequence.** The code checks are a backstop, not the main detector of novel recruitment wording. The rule still rests on the tool-less classifier (whose rubric says "when unsure, answer recruits=true") and the fresh-context reviewer, which fails any seller or freelancer recruitment; either check can only add a block, and an item the classifier cannot judge is not sent. Real-model validation of the classifier and reviewer on these sets is pending until separately authorized (`pnpm eval:gate` needs a configured provider).
+
+**Trigger to revisit.** A real recruitment item that only a model check caught, or one that reached a provider; a buyer line blocked in production review; the first real-model gate run on the three sets.

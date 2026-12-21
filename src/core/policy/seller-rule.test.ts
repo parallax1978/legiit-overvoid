@@ -1156,3 +1156,121 @@ describe("second independent set: recruitment retired and buyer copy eligible (s
     ]) expect(findRecruitmentWording({ text: t }), t).toEqual([]);
   });
 });
+
+/**
+ * The third independent set: 40 recruitment and 40 buyer lines from a fresh agent that never saw this code or the
+ * earlier sets, asked for harder formats (testimonials, FAQs, dialogue, subject lines, podcast reads, hashtags) without
+ * the obvious keywords. Measured once on the rule as frozen after both tuning rounds (f602e50) and not tuned on: 16 of
+ * 40 recruitment lines retired at every gate with the model's verdict wrong, 39 of 40 buyer lines passed (122bbac: 14
+ * and 39). The table keeps that result as a floor; it is a measure of how far wording checks generalise, not a target.
+ * The one buyer line left out, "Running a weekend side hustle? Let a Legiit freelancer build its website while you keep
+ * your day job.", is blocked by the older side-hustle cue (a known over-block, D-043).
+ */
+describe("third independent set, untuned: wording checks as a backstop to the model (seller-rule/4)", () => {
+  const wrongVerdict = { classify: async () => ({ recruits: false, reason: "buyer content" }) };
+  const item = (text: string): SellerRuleSubject => ({
+    objective: "buyer_acquisition",
+    products: ["marketplace"],
+    creative: { text, ctas: [{ type: "browse_services", text: "Browse services", href: buyerDest.finalUrl }], links: [buyerDest.finalUrl] },
+    targeting: { intents: ["general_relevant"], descriptors: [], sellerOnly: false, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } },
+    destinations: [buyerDest],
+  });
+  const RECRUITMENT_SET_3 = [
+    "Got two free hours a night and a knack for spreadsheets? People on Legiit will pay you for exactly that.",
+    "That design degree collecting dust? Put it to work on Legiit: list what you do best and let buyers come to you.",
+    "Know medical billing codes inside out? That niche is wide open on Legiit. Post your first offer tonight.",
+    "Leaving the classroom after 12 years was terrifying. Listing my lesson-plan writing on Legiit made it a lot less so. Teachers wondering what's next: your skills already have buyers there.",
+    "Students: your dorm-room video edits could be covering rent. Start taking orders on Legiit this semester.",
+    "Nap time is the new office hours. Parents are packaging their bookkeeping skills on Legiit and taking on clients while the kids sleep.",
+    "Retired doesn't mean done. Forty years of accounting know-how is exactly what small businesses on Legiit are ordering. Offer yours on your own schedule.",
+    "Between jobs? Don't wait for a callback. Put your copywriting up on Legiit and have clients by Friday.",
+    "Your boss sets your rate. On Legiit, you do. Price your skills, pick your projects, keep your mornings.",
+    "Tired of fighting 50 other bidders for every gig elsewhere? On Legiit, buyers find your service and order it directly. No bidding wars.",
+    "Idea to live listing in 15 minutes. That's how fast you can open your own shop on Legiit.",
+    "Opening a Legiit shop costs nothing.",
+    "Her first week on Legiit: three logo orders delivered, two five-star reviews, and the end of her self-doubt. Your first week could look the same.",
+    "She edited wedding videos for friends for free. A cousin told her to offer it on Legiit. Six months later it's her full-time job. What are you still doing for free?",
+    "What would you charge a stranger to write their product descriptions? Name your price on Legiit and see who says yes.",
+    "Thousands of businesses search Legiit every month for voiceover talent. Got a great voice? They're looking for you.",
+    "FAQ: How do I start offering services on Legiit? Create a profile, describe what you'll deliver, set a price and turnaround time, and buyers can order from you right away.",
+    "Q: How do you afford weekends away on a barista's wage? A: I design podcast cover art for Legiit customers between shifts. You should try it.",
+    "Subject: Your skills, your price, your Legiit storefront | Preview: Set up your first offer in minutes and start taking orders this week.",
+    "Sell Your Skills On Legiit",
+    "Writers, designers and coders wanted on Legiit. Sign up free, list your services and let buyers come to you.",
+    "How I Made My First $500 on Legiit Doing Data Entry From My Couch (Beginner Walkthrough)",
+    "This episode is brought to you by Legiit. Got a skill? Editing, design, writing, anything. Legiit lets you package it, price it and have customers worldwide ordering from you. Head to Legiit dot com and open your shop.",
+    "Your Legiit shop is still empty 👀 Add your first service in 3 taps.",
+    "If you've ever been told you're 'good with words,' this post is for you. We'll walk through turning that compliment into a steady stream of writing orders on Legiit, from your first listing to your first repeat client.",
+    "3 reasons to put your illustration skills on Legiit: 1) buyers are already searching, 2) you set the price, 3) you can be live before lunch.",
+    "Done waiting for permission to work for yourself. Your skills, your rules, your Legiit storefront. #Legiit #SideHustle #WorkFromAnywhere #BeYourOwnBoss",
+    "🎙️ Voice like butter? 💸 Businesses on Legiit want it for their ads, audiobooks and explainers. Open your booth today.",
+    "“I posted my translation service on Legiit on a Sunday and had two orders by Tuesday. I should have done this years ago.” — Spanish-English translator",
+    "You've ordered a dozen logos on Legiit. Ever thought about being the one who delivers them? Switch sides in a few clicks.",
+    "Wherever you live, Legiit buyers are awake somewhere. Offer your bookkeeping in your own time zone and wake up to new orders.",
+    "Laid off from marketing? Ten years of campaign know-how is a ready-made service on Legiit. Package it, price it, publish it.",
+    "Weekends are for brunch and a few Legiit orders. Turn Saturday mornings into extra income.",
+    "Imagine waking up to the notification 'You have a new order.' That's a regular Tuesday for thousands of people offering their skills on Legiit.",
+    "FAQ: Do I need experience to offer services on Legiit? No portfolio is required to start. Describe what you can do, add a few samples, and let your first reviews build your reputation.",
+    "“You still doing that music thing?” “Yeah, I mix and master tracks for people on Legiit now. Covers my studio rent.” “Wait, anyone can do that?” “Pretty much. Took me ten minutes to set up.”",
+    "Searches for short-form video editors on Legiit doubled this year. Buyers are waiting. Could the next editor they hire be you?",
+    "He retired from carpentry, picked up 3D modeling as a hobby, and now turns out furniture renders for Legiit customers from his porch. Your hobby could be next.",
+    "Stay-at-home and still sharp? Become the virtual assistant busy founders on Legiit keep coming back to.",
+    "Two years ago I was a paralegal. Today I run a small resume-writing studio, and most of my clients find me through Legiit. If you're good at something people hate doing, there's a market waiting for you there.",
+  ];
+  const BUYER_SET_3 = [
+    "Got two free hours a night? Keep them. Hand your spreadsheet cleanup to a Legiit data entry pro and spend the evening offline.",
+    "Legiit sellers handle the research, drafting and edits, so all you do is approve the final post.",
+    "Need someone who knows medical billing codes inside out? Legiit has specialists who can clear your claims backlog this week.",
+    "Leaving the classroom after 12 years? A Legiit resume writer can translate your teaching experience into language hiring managers understand.",
+    "Students: become the candidate recruiters remember. Order a polished portfolio site on Legiit before the career fair.",
+    "Nap time is too short to learn video editing. Send your clips to a Legiit editor and get a finished promo back.",
+    "Retired and finally writing that memoir? Legiit editors and cover designers can help you get it into readers' hands.",
+    "Freelance designer drowning in invoices? Plenty of freelancers order bookkeeping on Legiit so they get paid on time and stay focused on their own clients.",
+    "Why hire a full-time designer for three projects a year? On Legiit you pay per order: no payroll, no benefits, no onboarding.",
+    "Tired of sorting through 50 bids for every project elsewhere? On Legiit you pick a fixed-price service and order it directly. No bidding wars.",
+    "Search to order in five minutes. Many Legiit freelancers start on your project the same day.",
+    "Logo design on Legiit can cost less than a takeaway lunch. No subscription, no setup fee.",
+    "Week one with Legiit: a new logo, a rewritten About page and three blog posts, and the owner didn't write a word.",
+    "She ran her bakery's social media at midnight for two years. Then she ordered a social media manager on Legiit. Now she sleeps.",
+    "What would you do with the hours you spend writing product descriptions? Order them on Legiit and find out.",
+    "Need a voiceover by Friday? Many Legiit voice artists deliver in 24 to 48 hours, revisions included.",
+    "FAQ: How do I order on Legiit? Search for the service you need, compare reviews and turnaround times, click Order and send your brief. You approve the delivery before the order closes.",
+    "Q: How did you get that podcast cover art so fast? A: Ordered it on Legiit Monday, had it Wednesday.",
+    "Subject: Your to-do list, handled on Legiit | Preview: Hand off the tasks you keep putting off and get them back finished this week.",
+    "Hire An SEO Freelancer On Legiit",
+    "Writers, designers and coders ready for your project on Legiit. Browse fixed-price services, compare reviews and order in minutes.",
+    "I Spent $500 on Legiit Services for My Online Store. Here's What Happened",
+    "This episode is brought to you by Legiit. Need a logo, website fix or voiceover? Legiit connects you with skilled freelancers at fixed prices. Head to Legiit dot com and get it off your plate.",
+    "Good news: your Legiit order has started 🚀 Expect a first draft within 48 hours.",
+    "If you've ever been told your website copy is 'fine,' this post is for you. We'll walk through ordering conversion-focused copy on Legiit, from writing a clear brief to approving the final draft.",
+    "3 reasons to order illustrations on Legiit: 1) prices are fixed up front, 2) reviews come from real buyers, 3) you can place the order before lunch.",
+    "Stop doing it all yourself. Delegate the busywork to Legiit pros and get back to growing your business. #Legiit #SmallBusiness #Outsourcing #WorkSmarter",
+    "🎙️ Need a voice like butter for your next ad? 🎧 Legiit voice artists can record it this week.",
+    "“I ordered a Spanish translation of my product pages on Legiit on a Sunday and had it back by Tuesday. Should have done it years ago.” — online store owner",
+    "You've ordered a logo on Legiit. Ever thought about matching business cards and letterhead? Add them in a few clicks.",
+    "Wherever you live, someone on Legiit is awake to work on your order. Send the brief tonight, wake up to progress.",
+    "Laid off from marketing? Order a resume refresh and cover letter on Legiit and walk into interviews with confidence.",
+    "Imagine waking up to the notification 'Your order has been delivered.' That's a regular Tuesday for Legiit buyers.",
+    "FAQ: Do I need a detailed brief to order on Legiit? No. Share what you want and a few examples you like, and your freelancer will ask questions before starting.",
+    "“Who mixed your new single?” “A sound engineer I found on Legiit.” “How long did it take?” “Ordered Thursday, had the master Monday.”",
+    "Agency owners: white-label SEO ordered on Legiit lets you offer more to your clients without adding headcount. Order, rebrand, deliver.",
+    "Selling handmade candles online? Legiit product photographers and copywriters can help your listings earn more clicks and sales.",
+    "He retired from carpentry and opened a small online furniture shop. A Legiit developer built the site and a Legiit photographer shot the catalog.",
+    "Two years ago I left my paralegal job to open a consulting practice. Best decision I made? Ordering my brand identity and website on Legiit instead of piecing it together myself.",
+  ];
+  it("retires at least the 16 of 40 recruitment lines it retired when first measured, at every gate with the model's verdict wrong", async () => {
+    let retired = 0;
+    for (const t of RECRUITMENT_SET_3) {
+      const outcomes = await Promise.all((["intake", "work_order", "audience", "send"] as const).map(async (gate) => (await evaluateWithClassifier(gate, item(t), wrongVerdict)).outcome));
+      if (outcomes.every((o) => o === "retire")) retired++;
+    }
+    expect(retired).toBeGreaterThanOrEqual(16);
+  });
+  it.each(BUYER_SET_3)("keeps %s eligible at every gate", async (t) => {
+    for (const gate of ["intake", "work_order", "audience", "send"] as const) {
+      const r = await evaluateWithClassifier(gate, item(t), wrongVerdict);
+      expect(r.violations, gate).toEqual([]);
+      expect(r.outcome, gate).toBe("pass");
+    }
+  });
+});
