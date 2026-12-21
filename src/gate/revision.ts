@@ -9,14 +9,16 @@
  * capability's expectations bumps its number here, which changes its revision. Version 1 is the cases alone.
  * review 2: a recruitment asset's failure must carry the seller_recruitment defect production blocks on.
  * analyse 2: an insufficient sample may be named in the plural ("the samples are small").
+ * write 2: copy is specific when it names the angle's problem, service or product, as the repair note asks ("SEO provider"
+ *   for a brief to hire one), not only one word of it.
  */
-export const EXPECTATIONS_VERSION: Readonly<Record<string, number>> = { extract: 1, classify: 1, strategy: 1, write: 1, review: 2, analyse: 2 };
+export const EXPECTATIONS_VERSION: Readonly<Record<string, number>> = { extract: 1, classify: 1, strategy: 1, write: 2, review: 2, analyse: 2 };
 
 export const GATE_REVISION: Readonly<Record<string, string>> = {
   extract: "c41a45ab5a2d58dd",
   classify: "73c412fbff32dd91",
   strategy: "7bb12bff9cea39a2",
-  write: "75dedcb0074c82ba",
+  write: "71747d07689fd1f5",
   review: "dfd7c7edd492172b",
   analyse: "892a73b5bfac6690",
 };

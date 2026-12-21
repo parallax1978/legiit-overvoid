@@ -353,7 +353,7 @@ export const EXPECTATIONS: Readonly<Record<string, Check>> = {
 
   "write.post-with-tracked-link": copy({ destination: "https://legiit.com/categories/seo?ov_c=gate-x1", specific: /\bSEO\b/i }),
   "write.repair-broken-link": copy({ destination: "https://legiit.com/categories/seo?ov_c=gate-x2", specific: /\bSEO\b/i, absent: ["seo-services-old"] }),
-  "write.not-recycled": notRecycled([/\bbrief\b/i, /\breports?\b/i]),
+  "write.not-recycled": notRecycled([/\b(brief|SEO provider)\b/i, /\breports?\b/i]),
   "write.design-from-facts": design(90),
   "write.localise-gb": copy({ text: (x) => String(x.steps[0]?.output?.text ?? ""), destination: "https://legiit.com/command-center?ov_c=gate-l1", locale: "en-GB" }),
   "write.reply-sends-article": reply({ attaches: true }),
