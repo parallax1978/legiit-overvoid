@@ -713,4 +713,6 @@ Each was reproduced on 122bbac at intake, the work order, audience selection and
 
 **Pending.** No model provider or model choice is configured in this environment, so no real model has been run: the gate, the comparison and the recruitment evaluation report "not run". Savings from routing are unproven until `pnpm eval:models` runs on Chris's models. Real-model results go below when they exist.
 
+**Verified (fa1806d).** `pnpm verify` passed every step in one run (unit 2090, database 393, scenarios 69, build, browser 48 with 2 skipped by design); GitHub CI passed. The simulated month passed every check in three of four runs; the fourth missed the learning-lift check by one point, as one of three runs did at 782fd1b (BUILD_STATUS.md, Known limitations).
+
 **Trigger to revisit.** The first real-model runs; a routine-tier model failing a task class more often than its demanding counterpart; a signal that sends work to the demanding tier without a measured quality difference; any recruitment escape or buyer over-block in the recruitment evaluation.
