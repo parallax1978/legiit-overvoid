@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CHOICE_KEYS, LEARNABLE_CHOICE_KEYS } from "../../src/core/operating-choices";
 import { compareArms, concludeTrial, frequencyStep, holdsRecently, NOT_A_RESULT, rankMetrics, weekOf, withinWeeks, type Observation } from "../../src/core/learning";
+import { stepEvidence } from "../../src/engine/pipeline/learn";
 
 const at = (iso: string) => new Date(iso);
 
@@ -105,6 +106,76 @@ describe("frequencyStep sample floor", () => {
   it("raises only when the recent window holds the minimum sample", () => {
     expect(frequencyStep({ ...base, perPostRecent: [5, 6], perPostPrior: [], fatigueRecent: [], fatiguePrior: [], minSample: 5 }).next).toBe(8);
     expect(frequencyStep({ ...base, perPostRecent: [5, 6, 5, 6, 5], perPostPrior: [], fatigueRecent: [], fatiguePrior: [], minSample: 5 }).next).toBe(10);
+  });
+});
+
+describe("frequency steps: each result serves one decision (OD-20, OD-22)", () => {
+  const PRIOR = [7, 9, 8, 9, 7, 8, 8, 9, 7, 8, 9, 7, 8, 9];
+  const RECENT = [4, 3, 4, 5, 4, 3, 3, 5, 4, 5, 4, 5, 4];
+  const H = 3600_000;
+  const T0 = new Date("2027-01-20T00:00:00Z").getTime();
+  const atH = (hours: number) => new Date(T0 + hours * H);
+  const v = (version: number, value: number, from: number, until: number | null, scope = "account:a") => ({ scope, version, value, createdAt: atH(from), supersededAt: until === null ? null : atH(until) });
+  const item = (hours: number, over: Partial<{ accountId: string; channel: string; kind: string; segment: string | null }> = {}) => ({ accountId: "a", channel: "x", kind: "original", segment: null, createdAt: atH(hours), ...over });
+  const mine = (r: { accountId: string; channel: string }) => r.accountId === "a" && r.channel === "x";
+
+  it("frequencyStep judges only the readings it is given: fed the same readings again it cuts again (8 → 6 → 4 → 3), so the workflow must not feed them again", () => {
+    const seq = [8];
+    for (let i = 0; i < 3; i++) seq.push(frequencyStep({ current: seq.at(-1)!, providerMax: null, capacityLimitedDays: 0, perPostRecent: RECENT, perPostPrior: PRIOR, fatigueRecent: [], fatiguePrior: [], minSample: 10 }).next);
+    expect(seq).toEqual([8, 6, 4, 3]);
+  });
+
+  it("gives a new value only the work created under it as its recent side, with the work just before as the baseline", () => {
+    const versions = [v(1, 8, -30 * 24, 0), v(2, 6, 0, null)];
+    const before = RECENT.map((_, i) => item(-6 * 24 + i * 10));
+    const late = [item(-20)]; // made under 8, whatever day its readings arrive
+    const under6 = [item(2), item(10), item(30)];
+    const other = [item(5, { accountId: "b" }), item(6, { channel: "linkedin" }), item(7, { kind: "reply" })];
+    const ev = stepEvidence({ key: "posting.max_per_day", scope: "account:a", versions, items: [...before, ...late, ...under6, ...other], match: mine, now: atH(48), window: { days: 7 } });
+    expect(ev.since).toEqual(atH(0));
+    expect(ev.freshOnly).toBe(true);
+    expect(ev.recent).toEqual([item(30), item(10), item(2)]);
+    expect(ev.prior).toHaveLength(14);
+    expect(ev.from).toEqual(atH(0));
+  });
+
+  it("does not restart on a trial kept or extended with the same value, and does restart on any change of value", () => {
+    const kept = [v(1, 8, -30 * 24, 0), v(2, 6, 0, 5 * 24), v(3, 6, 5 * 24, null)];
+    expect(stepEvidence({ key: "posting.max_per_day", scope: "account:a", versions: kept, items: [item(2)], match: mine, now: atH(6 * 24), window: { days: 7 } }).since).toEqual(atH(0));
+    const back = [v(1, 8, -30 * 24, 0), v(2, 6, 0, 5 * 24), v(3, 8, 5 * 24, null)];
+    const ev = stepEvidence({ key: "posting.max_per_day", scope: "account:a", versions: back, items: [item(2), item(5 * 24 + 1)], match: mine, now: atH(6 * 24), window: { days: 7 } });
+    expect(ev.since).toEqual(atH(5 * 24));
+    expect(ev.recent).toEqual([item(5 * 24 + 1)]);
+  });
+
+  it("judges a value in force for the whole window as before: the latest window against the one before it", () => {
+    const versions = [v(1, 8, -30 * 24, null)];
+    const items = [...PRIOR.map((_, i) => item(-13 * 24 + i * 10)), ...RECENT.map((_, i) => item(-6 * 24 + i * 10))];
+    const ev = stepEvidence({ key: "posting.max_per_day", scope: "account:a", versions, items, match: mine, now: atH(0), window: { days: 7 } });
+    expect(ev.freshOnly).toBe(false);
+    expect([ev.recent.length, ev.prior.length]).toEqual([13, 14]);
+  });
+
+  it("counts new contacts on first pitches only: a follow-up sent under the new volume is no evidence of it", () => {
+    const versions = [v(1, 8, -30 * 24, 0), v(2, 6, 0, null)];
+    const pitch = (h: number) => item(h, { channel: "outreach", kind: "cold_outreach" });
+    const follow = (h: number) => item(h, { channel: "outreach", kind: "follow_up" });
+    const ev = stepEvidence({ key: "outreach.max_new_per_day", scope: "account:a", versions, items: [pitch(-30), pitch(3), follow(4), follow(5)], match: (r) => r.accountId === "a", now: atH(24), window: { days: 7 } });
+    expect(ev.recent).toEqual([pitch(3)]);
+    expect(ev.prior).toEqual([pitch(-30)]);
+  });
+
+  it("counts newsletter issues by number: the latest issues under the spacing in force, against as many before them", () => {
+    const versions = [v(1, 7, -60 * 24, 0, "segment:buyers"), v(2, 9, 0, null, "segment:buyers")];
+    const issue = (days: number) => item(days * 24, { channel: "email", kind: "newsletter", segment: "buyers" });
+    const old = [-27, -22, -17, -12, -7].map(issue);
+    const seg = (r: { accountId: string; segment: string | null }) => r.accountId === "a" && r.segment === "buyers";
+    const few = stepEvidence({ key: "newsletter.min_days_between_issues", scope: "segment:buyers", versions, items: [...old, issue(2), issue(11)], match: seg, now: atH(12 * 24), window: { items: 5 } });
+    expect([few.freshOnly, few.recent.length]).toEqual([true, 2]);
+    const enough = stepEvidence({ key: "newsletter.min_days_between_issues", scope: "segment:buyers", versions, items: [...old, ...[2, 11, 20, 29, 38].map(issue)], match: seg, now: atH(39 * 24), window: { items: 5 } });
+    expect(enough.freshOnly).toBe(false);
+    expect(enough.recent.map((r) => r.createdAt)).toEqual([38, 29, 20, 11, 2].map((d) => atH(d * 24)));
+    expect(enough.prior.map((r) => r.createdAt)).toEqual([-7, -12, -17, -22, -27].map((d) => atH(d * 24)));
   });
 });
 

@@ -352,6 +352,86 @@ export function trialEvidence(i: {
   return { during: during.filter(mine), before: before.filter(mine), account, why: null };
 }
 
+/** An item of work for a frequency step: whose it is, what kind, and when it was created (the value it read is the one
+ * in force then). */
+export interface StepItem {
+  accountId: string;
+  channel: string;
+  kind: string;
+  segment: string | null;
+  createdAt: Date;
+}
+
+/**
+ * The evidence one frequency step may be taken on (steps 4, 4b and 4c; OD-20, OD-22, OD-24). Each result serves one
+ * decision about a value:
+ * - The work is the work that reads the setting (READ_BY): its kind, and the account, channel and segment `match`
+ *   names, each item matched to the version of the record in force when it was created.
+ * - The recent side is only work created under the value now in force at `scope`, since that value took effect. A trial
+ *   kept or extended with the same value does not restart it; any change of value does. So after a step, the results
+ *   that prompted it cannot count again as evidence of how the new value performs: a further step waits until the
+ *   recorded minimum sample of fresh, matured results exists under the new value (`freshOnly` says the recent side is
+ *   held to them). An old item whose readings matured late is no evidence of the new value, whichever way it points.
+ * - The prior side is the baseline: the same work just before the recent side began, under whatever value governed it.
+ * A value in force for a whole window (or, counted in items, for all of the latest items) is judged as before: the
+ * latest window against the one before it.
+ */
+export function stepEvidence<T extends StepItem>(i: {
+  key: ChoiceKey;
+  /** The scope whose record governs the work (the one the value in force was read from). */
+  scope: string;
+  versions: ReadonlyArray<ChoiceVersion>;
+  items: ReadonlyArray<T>;
+  match: (r: T) => boolean;
+  now: Date;
+  window: { days: number } | { items: number };
+}): { since: Date | null; recent: T[]; prior: T[]; freshOnly: boolean; from: Date } {
+  const reads = READ_BY[i.key];
+  const current = versionAt(i.versions, i.scope, i.now);
+  if (!reads || !current) return { since: null, recent: [], prior: [], freshOnly: false, from: i.now };
+  // The value took effect with the earliest of the unbroken run of versions at this scope that hold it.
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const atScope = i.versions.filter((v) => v.scope === i.scope).sort((a, b) => b.version - a.version);
+  let first = current;
+  for (const v of atScope) {
+    if (v.version >= current.version) continue;
+    if (v.version !== first.version - 1 || !same(v.value, current.value)) break;
+    first = v;
+  }
+  const since = first.createdAt;
+  const governed = (r: T) => {
+    for (const s of reads.scopes(r)) {
+      const v = versionAt(i.versions, s, r.createdAt);
+      if (v) return v.scope === i.scope && v.version >= first.version && v.version <= current.version;
+    }
+    return false;
+  };
+  const work = i.items.filter((r) => reads.kinds.includes(r.kind) && i.match(r)).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const fresh = work.filter((r) => r.createdAt.getTime() >= since.getTime() && governed(r));
+  if ("days" in i.window) {
+    const span = i.window.days * DAY;
+    const from = new Date(Math.max(since.getTime(), i.now.getTime() - span));
+    const recent = fresh.filter((r) => r.createdAt.getTime() >= from.getTime());
+    const prior = work.filter((r) => r.createdAt.getTime() < from.getTime() && r.createdAt.getTime() >= from.getTime() - span);
+    return { since, recent, prior, freshOnly: since.getTime() > i.now.getTime() - span, from };
+  }
+  const n = i.window.items;
+  const recent = fresh.slice(0, n);
+  const from = recent.length ? recent[recent.length - 1]!.createdAt : since;
+  const prior = work.filter((r) => r.createdAt.getTime() < from.getTime()).slice(0, n);
+  return { since, recent, prior, freshOnly: fresh.length < n && work.some((r) => r.createdAt.getTime() < since.getTime()), from };
+}
+
+/** Every version of a record, at every scope (the history stepEvidence and trialEvidence match work against). */
+async function versionsOf(c: pg.PoolClient, key: ChoiceKey): Promise<ChoiceVersion[]> {
+  return (await all(c, `select scope, version, value, created_at, superseded_at from ov.operating_choices where key = $1`, [key])).map((v) => ({ scope: v.scope, version: v.version, value: v.value, createdAt: new Date(v.created_at), supersededAt: v.superseded_at ? new Date(v.superseded_at) : null }));
+}
+
+/** The evidence a frequency step was taken on, as its record states it. */
+function stepWindow(ev: { since: Date | null; recent: ReadonlyArray<StepItem>; prior: ReadonlyArray<StepItem>; from: Date }, value: unknown): string {
+  return `${ev.recent.length} item(s) of work created under ${JSON.stringify(value)} from ${ev.from.toISOString()} (the value in force since ${ev.since?.toISOString() ?? "unknown"}), against ${ev.prior.length} just before`;
+}
+
 /** Fatigue and deliverability signals of one item, from the guardrails it reported (none reported: unknown, not zero).
  * An email issue is read per delivered message, since issues differ in size. */
 export function fatigueOf(r: ActionResult): number | null {
@@ -403,9 +483,10 @@ export const learnHandler: Handler = async (ctx) => {
     const learnEvery = numOrNull(choices, "schedule.cadence_seconds", ["schedule:learn"], now, env) ?? DAY / 1000;
     // Only trials of what results tune are learning's to conclude; a trial the owner recorded stays his.
     const dueTrials = await all(c, `select * from ov.operating_choices where superseded_at is null and status = 'trial' and (trial->>'expiresAt')::timestamptz <= $1 and key = any($2) order by key, scope`, [new Date(now.getTime() + 2 * learnEvery * 1000), LEARNABLE_CHOICE_KEYS]);
-    // When each result's work was created: the value it read is the one in force then (the version under test).
+    // When each result's work was created: the value it read is the one in force then (the version under test, and
+    // the version a frequency step judges in steps 4 to 4c).
     const createdAt = new Map<string, Date>();
-    if (dueTrials.length && results.length) {
+    if (results.length) {
       for (const row of await all(c, `select id::text as id, created_at from ov.actions where id = any($1::uuid[])`, [results.map((r) => r.actionId)])) createdAt.set(row.id, new Date(row.created_at));
     }
     const timed = results.flatMap((r) => (createdAt.has(r.actionId) ? [{ ...r, createdAt: createdAt.get(r.actionId)! }] : []));
@@ -413,7 +494,7 @@ export const learnHandler: Handler = async (ctx) => {
     const owners = new Map<string, string>();
     for (const r of segmentIds.length ? await all(c, `select id, account_id from ov.audiences where id = any($1) and account_id is not null`, [segmentIds]) : []) owners.set(r.id, r.account_id);
     for (const t of dueTrials) {
-      const versions: ChoiceVersion[] = (await all(c, `select scope, version, value, created_at, superseded_at from ov.operating_choices where key = $1`, [t.key])).map((v) => ({ scope: v.scope, version: v.version, value: v.value, createdAt: new Date(v.created_at), supersededAt: v.superseded_at ? new Date(v.superseded_at) : null }));
+      const versions = await versionsOf(c, t.key);
       const started = new Date(t.trial?.startedAt ?? t.created_at);
       const span = Math.max(DAY, now.getTime() - started.getTime());
       // The value in force at this scope just before the trial began (an extension keeps the trial's start, so the
@@ -626,39 +707,47 @@ export const learnHandler: Handler = async (ctx) => {
 
     // 4. Posting ceilings from demonstrated results and fatigue signals. The latest window (learning.compare_window_days)
     //    is compared with the one before it; each needs the recorded minimum sample, and a change is a trial of the
-    //    recorded length (learning.trial_days). Without those records nothing is changed.
+    //    recorded length (learning.trial_days). Without those records nothing is changed. Each result serves one step
+    //    (stepEvidence): after a change, only posts created under the new ceiling count as its recent results, so the
+    //    posts that prompted a cut never prompt another. Steps 4 to 4c read the values in force after step 0 concluded
+    //    any trial in this pass.
+    const current = await loadChoices(c);
+    const ceilingVersions = await versionsOf(c, "posting.max_per_day");
     const accts = await all(c, `select distinct account_id, channel from ov.actions where kind = 'original' and state = 'verified' and evidence_class = any($1) and account_id is not null`, [classes]);
     for (const p of accts) {
-      const cur = valueOrNull<number>(choices, "posting.max_per_day", [`account:${p.account_id}`], now, env);
+      const scope = `account:${p.account_id}`;
+      const cur = valueOrNull<number>(current, "posting.max_per_day", [scope], now, env);
       if (cur === null) continue;
-      const { minSample, trialDays, windowDays } = evaluation(choices, p.account_id, now, env);
+      const { minSample, trialDays, windowDays } = evaluation(current, p.account_id, now, env);
       if (minSample === null || trialDays === null || windowDays === null) continue;
-      const recentStart = new Date(now.getTime() - windowDays * DAY);
-      const priorStart = new Date(now.getTime() - 2 * windowDays * DAY);
-      const mine = results.filter((r) => r.accountId === p.account_id);
-      const { metric } = primaryMetric(mine, visitsAvailable);
+      const ev = stepEvidence({ key: "posting.max_per_day", scope, versions: ceilingVersions, items: timed, match: (r) => r.accountId === p.account_id && r.channel === p.channel, now, window: { days: windowDays } });
+      const { metric } = primaryMetric([...ev.recent, ...ev.prior], visitsAvailable);
       if (!metric) continue;
-      const perPost = (from: Date, to: Date) => mine.filter((r) => r.verifiedAt >= from && r.verifiedAt < to).map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number");
-      const fatigue = (from: Date, to: Date) => mine.filter((r) => r.verifiedAt >= from && r.verifiedAt < to).map(fatigueOf).filter((v): v is number => v !== null);
-      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [poolKey("post", p.account_id, p.channel), recentStart]);
+      const perPost = (rs: ActionResult[]) => rs.map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number");
+      const fatigue = (rs: ActionResult[]) => rs.map(fatigueOf).filter((v): v is number => v !== null);
+      if (ev.freshOnly && perPost(ev.recent).length < minSample) {
+        summary.heldBack.push(`posting.max_per_day:${p.account_id}: waits for ${minSample} results of work under the current value (${perPost(ev.recent).length} so far)`);
+        continue;
+      }
+      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [poolKey("post", p.account_id, p.channel), ev.from]);
       const reg = deps.providers.adapters;
       let providerMax: number | null = null;
       for (const a of reg.values()) for (const s of a.operations) if (s.channel === p.channel && !s.isRead && s.limits?.perDay) providerMax = providerMax === null ? s.limits.perDay : Math.min(providerMax, s.limits.perDay);
-      const step = frequencyStep({ current: cur, providerMax, capacityLimitedDays: limited?.n ?? 0, perPostRecent: perPost(recentStart, now), perPostPrior: perPost(priorStart, recentStart), fatigueRecent: fatigue(recentStart, now), fatiguePrior: fatigue(priorStart, recentStart), minSample });
+      const step = frequencyStep({ current: cur, providerMax, capacityLimitedDays: limited?.n ?? 0, perPostRecent: perPost(ev.recent), perPostPrior: perPost(ev.prior), fatigueRecent: fatigue(ev.recent), fatiguePrior: fatigue(ev.prior), minSample });
       if (step.next === cur) continue;
       // A raise is itself a trial: no further raise until that trial has been concluded on its outcomes (step 0).
-      // Lowering on fatigue or falling results is never held back.
-      const rec = choices.get<number>("posting.max_per_day", `account:${p.account_id}`);
+      // Lowering on fatigue or falling results is not held back by a running trial; it needs its own fresh evidence.
+      const rec = current.get<number>("posting.max_per_day", scope);
       if (step.next > cur && rec?.status === "trial" && rec.trial && new Date(rec.trial.expiresAt) > now) {
         summary.heldBack.push(`posting.max_per_day:${p.account_id}: raise waits for the running trial`);
         continue;
       }
       const w = await writeChoiceVersion(c, {
-        key: "posting.max_per_day", scope: `account:${p.account_id}`, value: step.next, unit: "posts per day (ceiling)", status: "trial",
-        basis: { providerRequirements: [], research: [], firstParty: [{ metric, window: `last ${2 * windowDays} days`, n: perPost(priorStart, now).length, summary: step.why }] },
-        method: "frequencyStep: raise one step when the ceiling held back qualifying work and results per post held; lower one step on fatigue or falling results.",
-        changeTrigger: "Fatigue signals, results per post, or qualifying work held back by the ceiling.", rationale: step.why, uncertainty: `medium: two ${windowDays}-day windows`, applicability: `account ${p.account_id}`,
-        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + trialDays * DAY).toISOString(), bound: `ceiling ${step.next}; lowered at once on fatigue`, accountId: p.account_id },
+        key: "posting.max_per_day", scope, value: step.next, unit: "posts per day (ceiling)", status: "trial",
+        basis: { providerRequirements: [], research: [], firstParty: [{ metric, window: stepWindow(ev, cur), n: perPost(ev.recent).length + perPost(ev.prior).length, summary: step.why }] },
+        method: "frequencyStep: raise one step when the ceiling held back qualifying work and results per post held; lower one step on fatigue or falling results. Recent results are only posts created under the ceiling in force, each used for one step (stepEvidence).",
+        changeTrigger: "Fatigue signals, results per post, or qualifying work held back by the ceiling, on posts made under the ceiling in force.", rationale: step.why, uncertainty: `medium: up to two ${windowDays}-day windows`, applicability: `account ${p.account_id}`,
+        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + trialDays * DAY).toISOString(), bound: `ceiling ${step.next}; lowered at once on fatigue in posts made under it`, accountId: p.account_id },
         evidenceClass: classes[0] as any, createdBy: "learning", now,
       });
       if (w.written) summary.ceilings++;
@@ -667,35 +756,48 @@ export const learnHandler: Handler = async (ctx) => {
     // 4b. Outreach volume per sending account (new contacts a day): raised one step when qualifying prospects waited for
     //     the day's volume while replies per message held, nothing bounced more and nobody complained more; lowered one
     //     step when bounces or complaints rose (deliverability) or replies per message fell. A bounced message is not a
-    //     verified delivery, so it is read from its failure receipt. The latest window (learning.compare_window_days) is
-    //     compared with the one before it.
+    //     verified delivery, so it is read from its failure receipt as soon as it bounces. The latest window
+    //     (learning.compare_window_days) is compared with the one before it. The evidence is first pitches only: the
+    //     volume is read by the first message of each sequence (READ_BY), while a follow-up belongs to a sequence opened
+    //     earlier, under whatever volume was in force then, and has its own settings. Each message serves one step
+    //     (stepEvidence): after a change, only first pitches sent under the new volume are its recent evidence, so
+    //     bounces or complaints already acted on never move it again, and new ones on messages sent under it count as
+    //     soon as the recorded minimum sample of them exists. Suppressing a bounced or complaining address is not
+    //     learning's: that happens at once, whatever this step does.
+    const volumeVersions = await versionsOf(c, "outreach.max_new_per_day");
     const senders = await all(c, `select distinct account_id from ov.actions where kind = 'cold_outreach' and state in ('verified', 'failed') and evidence_class = any($1) and account_id is not null`, [classes]);
     for (const p of senders) {
       const scope = `account:${p.account_id}`;
-      const cur = valueOrNull<number>(choices, "outreach.max_new_per_day", [scope], now, env);
+      const cur = valueOrNull<number>(current, "outreach.max_new_per_day", [scope], now, env);
       if (cur === null) continue;
-      const { minSample, trialDays, windowDays } = evaluation(choices, p.account_id, now, env);
+      const { minSample, trialDays, windowDays } = evaluation(current, p.account_id, now, env);
       if (minSample === null || trialDays === null || windowDays === null) continue;
-      const recentStart = new Date(now.getTime() - windowDays * DAY);
       const priorStart = new Date(now.getTime() - 2 * windowDays * DAY);
-      const mine = results.filter((r) => r.accountId === p.account_id && (r.kind === "cold_outreach" || r.kind === "follow_up"));
-      const { metric } = primaryMetric(mine, visitsAvailable);
+      const firstPitches = results.filter((r) => r.accountId === p.account_id && r.kind === "cold_outreach");
+      const { metric } = primaryMetric(firstPitches, visitsAvailable);
       if (!metric) continue;
       const sent = await all(c,
-        `select a.id, a.submitted_at, exists (select 1 from ov.receipts r where r.action_id = a.id and r.kind = 'failed' and r.evidence ? 'bounce') as bounced
-           from ov.actions a where a.account_id = $1 and a.kind in ('cold_outreach', 'follow_up') and a.evidence_class = any($2) and a.submitted_at >= $3 and a.state in ('verified', 'failed')`,
+        `select a.id, a.channel, a.created_at, exists (select 1 from ov.receipts r where r.action_id = a.id and r.kind = 'failed' and r.evidence ? 'bounce') as bounced
+           from ov.actions a where a.account_id = $1 and a.kind = 'cold_outreach' and a.evidence_class = any($2) and a.created_at >= $3 and a.state in ('verified', 'failed')`,
         [p.account_id, classes, priorStart]);
-      const byId = new Map(mine.map((r) => [r.actionId, r]));
-      const inWindow = (from: Date, to: Date) => sent.filter((m) => new Date(m.submitted_at) >= from && new Date(m.submitted_at) < to);
-      const perMessage = (from: Date, to: Date) => inWindow(from, to).map((m) => byId.get(m.id)?.metrics[metric]).filter((v): v is number => typeof v === "number");
-      const delivery = (from: Date, to: Date) =>
-        inWindow(from, to).filter((m) => m.bounced || byId.has(m.id)).map((m) => (m.bounced ? 1 : 0) + (typeof byId.get(m.id)?.metrics.complaints === "number" ? (byId.get(m.id)!.metrics.complaints as number) : 0));
-      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [poolKey("outreach", p.account_id), recentStart]);
+      const byId = new Map(firstPitches.map((r) => [r.actionId, r]));
+      // A message counts once it bounced or its readings matured; one still maturing is not evidence yet.
+      const messages = sent.flatMap((m) =>
+        m.bounced || byId.has(m.id) ? [{ accountId: p.account_id as string, channel: m.channel as string, kind: "cold_outreach", segment: null, createdAt: new Date(m.created_at), bounced: !!m.bounced, result: byId.get(m.id) ?? null }] : [],
+      );
+      const ev = stepEvidence({ key: "outreach.max_new_per_day", scope, versions: volumeVersions, items: messages, match: (m) => m.accountId === p.account_id, now, window: { days: windowDays } });
+      const perMessage = (ms: typeof messages) => ms.flatMap((m) => (m.bounced ? [] : [m.result?.metrics[metric]])).filter((v): v is number => typeof v === "number");
+      const delivery = (ms: typeof messages) => ms.map((m) => (m.bounced ? 1 : 0) + (typeof m.result?.metrics.complaints === "number" ? (m.result.metrics.complaints as number) : 0));
+      if (ev.freshOnly && ev.recent.length < minSample) {
+        summary.heldBack.push(`outreach.max_new_per_day:${p.account_id}: waits for ${minSample} first pitches sent under the current value (${ev.recent.length} so far)`);
+        continue;
+      }
+      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [poolKey("outreach", p.account_id), ev.from]);
       let providerMax: number | null = null;
       for (const a of deps.providers.adapters.values()) for (const s of a.operations) if (s.channel === "outreach" && !s.isRead && s.limits?.perDay) providerMax = providerMax === null ? s.limits.perDay : Math.min(providerMax, s.limits.perDay);
-      const step = frequencyStep({ current: cur, providerMax, capacityLimitedDays: limited?.n ?? 0, perPostRecent: perMessage(recentStart, now), perPostPrior: perMessage(priorStart, recentStart), fatigueRecent: delivery(recentStart, now), fatiguePrior: delivery(priorStart, recentStart), minSample });
+      const step = frequencyStep({ current: cur, providerMax, capacityLimitedDays: limited?.n ?? 0, perPostRecent: perMessage(ev.recent), perPostPrior: perMessage(ev.prior), fatigueRecent: delivery(ev.recent), fatiguePrior: delivery(ev.prior), minSample });
       if (step.next === cur) continue;
-      const rec = choices.get<number>("outreach.max_new_per_day", scope);
+      const rec = current.get<number>("outreach.max_new_per_day", scope);
       if (step.next > cur && rec?.status === "trial" && rec.trial && new Date(rec.trial.expiresAt) > now) {
         summary.heldBack.push(`outreach.max_new_per_day:${p.account_id}: raise waits for the running trial`);
         continue;
@@ -703,10 +805,10 @@ export const learnHandler: Handler = async (ctx) => {
       const why = step.why.replace("fatigue signals rose", "bounces or complaints rose (deliverability)").replace("results per post", "replies per message");
       const w = await writeChoiceVersion(c, {
         key: "outreach.max_new_per_day", scope, value: step.next, unit: "new contacts per day", status: "trial",
-        basis: { providerRequirements: [], research: [], firstParty: [{ metric: `${metric}; bounces and complaints per message`, window: `last ${2 * windowDays} days`, n: inWindow(priorStart, now).length, summary: why }] },
-        method: "frequencyStep: raise one step when prospects waited for the day's volume and replies held with no rise in bounces or complaints; lower one step on a rise in bounces or complaints or a fall in replies.",
-        changeTrigger: "Bounce, complaint or reply rates; prospects held back by the volume.", rationale: why, uncertainty: `medium: two ${windowDays}-day windows`, applicability: `sending account ${p.account_id}`,
-        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + trialDays * DAY).toISOString(), bound: `volume ${step.next}; lowered at once on bounces or complaints`, accountId: p.account_id },
+        basis: { providerRequirements: [], research: [], firstParty: [{ metric: `${metric}; bounces and complaints per first pitch`, window: stepWindow(ev, cur), n: ev.recent.length + ev.prior.length, summary: why }] },
+        method: "frequencyStep: raise one step when prospects waited for the day's volume and replies held with no rise in bounces or complaints; lower one step on a rise in bounces or complaints or a fall in replies. Evidence is first pitches only, and recent evidence only those sent under the volume in force, each used for one step (stepEvidence).",
+        changeTrigger: "Bounce, complaint or reply rates of first pitches sent under the volume in force; prospects held back by the volume.", rationale: why, uncertainty: `medium: up to two ${windowDays}-day windows`, applicability: `sending account ${p.account_id}`,
+        trial: { startedAt: now.toISOString(), expiresAt: new Date(now.getTime() + trialDays * DAY).toISOString(), bound: `volume ${step.next}; lowered at once on bounces or complaints in first pitches sent under it`, accountId: p.account_id },
         evidenceClass: classes[0] as any, createdBy: "learning", now,
       });
       if (w.written) summary.ceilings++;
@@ -720,8 +822,11 @@ export const learnHandler: Handler = async (ctx) => {
     //     is a different audience: the record moves only on the issues of the account it belongs to (the account named
     //     on its trial, else the audience's owner, else the only account sending to the segment). Issues of any other
     //     account leave it alone, and with several accounts and none named nothing is moved.
-    const segments = new Map<string, ActionResult[]>();
-    for (const r of results) {
+    //     Each issue serves one step (stepEvidence): after a change, only issues sent under the new spacing are its recent
+    //     evidence, so the issues that prompted a change never prompt another, in either direction.
+    const spacingVersions = await versionsOf(c, "newsletter.min_days_between_issues");
+    const segments = new Map<string, Array<ActionResult & { createdAt: Date }>>();
+    for (const r of timed) {
       if ((r.kind !== "newsletter" && r.kind !== "return_campaign") || !r.segment) continue;
       const k = JSON.stringify([r.accountId, r.segment]);
       segments.set(k, [...(segments.get(k) ?? []), r]);
@@ -737,31 +842,35 @@ export const learnHandler: Handler = async (ctx) => {
       const [acct, segment] = JSON.parse(k) as [string, string];
       // The whole list is the account's own record; a named segment's record is read first (spacingScopes).
       const scope = spacingScope(acct, segment);
-      const cur = valueOrNull<number>(choices, "newsletter.min_days_between_issues", spacingScopes(acct, segment), now, env);
+      const cur = valueOrNull<number>(current, "newsletter.min_days_between_issues", spacingScopes(acct, segment), now, env);
       if (cur === null) continue;
-      const named = scope.startsWith("account:") ? acct : (choices.get<number>("newsletter.min_days_between_issues", scope)?.trial?.accountId ?? segmentOwners.get(segment) ?? null);
+      // The record the spacing in force was read from (the segment's own, else the account's): it governs the issues.
+      const governing = spacingScopes(acct, segment).find((sc) => current.get("newsletter.min_days_between_issues", sc)) ?? scope;
+      const named = scope.startsWith("account:") ? acct : (current.get<number>("newsletter.min_days_between_issues", scope)?.trial?.accountId ?? segmentOwners.get(segment) ?? null);
       const segmentSenders = sendersTo.get(segment)!;
       const owner = named ?? (segmentSenders.size === 1 ? acct : null);
       if (owner !== acct) {
         summary.heldBack.push(`newsletter.min_days_between_issues:${segment}: ${owner ? `the record is ${owner}'s; issues of ${acct} are not its evidence` : `${segmentSenders.size} accounts send to this segment and its record names none`}`);
         continue;
       }
-      const { minSample, trialDays } = evaluation(choices, acct, now, env);
+      const { minSample, trialDays } = evaluation(current, acct, now, env);
       if (minSample === null || trialDays === null) continue;
       const { metric } = primaryMetric(issues, visitsAvailable);
       if (!metric) continue;
-      const ordered = [...issues].sort((a, b) => b.verifiedAt.getTime() - a.verifiedAt.getTime());
-      const recent = ordered.slice(0, minSample);
-      const prior = ordered.slice(minSample, 2 * minSample);
+      const ev = stepEvidence({ key: "newsletter.min_days_between_issues", scope: governing, versions: spacingVersions, items: issues, match: (r) => r.accountId === acct && r.segment === segment, now, window: { items: minSample } });
+      const { recent, prior } = ev;
       const per = (rs: ActionResult[]) => rs.map((r) => r.metrics[metric]).filter((v): v is number => typeof v === "number");
       const tired = (rs: ActionResult[]) => rs.map(fatigueOf).filter((v): v is number => v !== null);
-      const since = recent[recent.length - 1]?.verifiedAt ?? now;
-      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [poolKey("newsletter", acct, segment), since]);
+      if (ev.freshOnly) {
+        summary.heldBack.push(`newsletter.min_days_between_issues:${segment}: waits for ${minSample} issues sent under the current spacing (${recent.length} so far)`);
+        continue;
+      }
+      const limited = await one(c, `select count(distinct date_trunc('day', updated_at))::int n from ov.opportunities where state in ('scored', 'expired') and qualifies and decision->>'pool' = $1 and updated_at > $2`, [poolKey("newsletter", acct, segment), ev.from]);
       // Spacing is the inverse of a rate: a step up in frequency is a step down in days, never below one day.
       const step = frequencyStep({ current: cur, providerMax: null, capacityLimitedDays: limited?.n ?? 0, perPostRecent: per(recent), perPostPrior: per(prior), fatigueRecent: tired(recent), fatiguePrior: tired(prior), minSample });
       const next = Math.max(1, cur - (step.next - cur));
       if (next === cur) continue;
-      const rec = choices.get<number>("newsletter.min_days_between_issues", scope);
+      const rec = current.get<number>("newsletter.min_days_between_issues", scope);
       if (next < cur && rec?.status === "trial" && rec.trial && new Date(rec.trial.expiresAt) > now) {
         summary.heldBack.push(`newsletter.min_days_between_issues:${segment}: sooner issues wait for the running trial`);
         continue;
@@ -769,7 +878,7 @@ export const learnHandler: Handler = async (ctx) => {
       const why = step.why.replace("fatigue signals rose", "unsubscribes, complaints or bounces per delivered message rose").replace("results per post", "results per issue").replace("held back by the ceiling", "held back by the spacing");
       const w = await writeChoiceVersion(c, {
         key: "newsletter.min_days_between_issues", scope, value: next, unit: "days", status: "trial",
-        basis: { providerRequirements: [], research: [], firstParty: [{ metric: `${metric}; unsubscribes, complaints and bounces per delivered message`, window: `the segment's last ${recent.length + prior.length} issues`, n: recent.length + prior.length, summary: why }] },
+        basis: { providerRequirements: [], research: [], firstParty: [{ metric: `${metric}; unsubscribes, complaints and bounces per delivered message`, window: stepWindow(ev, cur), n: recent.length + prior.length, summary: why }] },
         method: "frequencyStep on the issue rate: sooner when material waited for the spacing and results held with no rise in unsubscribes, complaints or bounces; further apart when those rose or results per issue fell.",
         changeTrigger: "Unsubscribe, complaint or bounce rates per delivered message; results per issue; material held back by the spacing.", rationale: why, uncertainty: "medium: a few issues per window", applicability: `segment ${segment} on ${acct}`,
         // At least the recorded trial length, and long enough for twice the minimum sample of issues at the new spacing.
