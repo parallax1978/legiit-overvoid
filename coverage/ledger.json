@@ -469,14 +469,21 @@
         "src/engine/pipeline/learn.ts",
         "src/measurement/visit-sources.ts",
         "src/engine/pipeline/visits.ts",
-        "src/engine/pipeline/tag-visits.ts"
+        "src/engine/pipeline/tag-visits.ts",
+        "src/engine/pipeline/exploration.ts",
+        "src/engine/pipeline/lesson-history.ts",
+        "src/core/learning.ts"
       ],
       "tests": [
         "tests/families/21-international.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/scenarios/s7-learning.test.ts",
         "tests/db/learning-trials.test.ts",
-        "tests/db/visit-sources.test.ts"
+        "tests/db/visit-sources.test.ts",
+        "tests/db/lasting-lessons.test.ts",
+        "tests/unit/engine/exploration-size.test.ts",
+        "tests/unit/learning.test.ts",
+        "tests/db/audience-fit.test.ts"
       ],
       "status": "tested"
     },
@@ -692,11 +699,13 @@
         "src/engine/pipeline/measure.ts",
         "src/engine/pipeline/learn.ts",
         "src/engine/work-orders.ts",
-        "supabase/migrations/0002_work.sql"
+        "supabase/migrations/0002_work.sql",
+        "src/providers/link-delivery.ts"
       ],
       "tests": [
         "tests/scenarios/s1-unattended.test.ts",
-        "tests/db/pipeline.test.ts"
+        "tests/db/pipeline.test.ts",
+        "tests/unit/providers/link-delivery.test.ts"
       ],
       "status": "tested"
     },
@@ -838,14 +847,17 @@
         "src/providers/http.ts",
         "packages/emulators/src/index.ts",
         "src/connections/service.ts",
-        "src/providers/placements"
+        "src/providers/placements",
+        "src/providers/link-delivery.ts"
       ],
       "tests": [
         "tests/unit/providers/contract.test.ts",
         "tests/unit/providers/registry.test.ts",
         "tests/unit/providers/placements.test.ts",
         "tests/db/connections.test.ts",
-        "tests/unit/deploy-workflow-hosts.test.ts"
+        "tests/unit/deploy-workflow-hosts.test.ts",
+        "tests/unit/providers/link-delivery.test.ts",
+        "tests/families/09-organic-social.test.ts"
       ],
       "status": "tested",
       "evidence": [
@@ -864,7 +876,10 @@
         "src/core/learning.ts",
         "src/engine/pipeline/learn.ts",
         "packages/tracking-tag",
-        "src/measurement/visit-sources.ts"
+        "src/measurement/visit-sources.ts",
+        "src/engine/pipeline/exploration.ts",
+        "src/engine/pipeline/lesson-history.ts",
+        "supabase/migrations/0046_usable_evidence.sql"
       ],
       "tests": [
         "src/core/core.test.ts",
@@ -873,7 +888,10 @@
         "tests/db/measurement.test.ts",
         "tests/families/22-operations-qa.test.ts",
         "tests/db/visit-sources.test.ts",
-        "tests/db/learning-trials.test.ts"
+        "tests/db/learning-trials.test.ts",
+        "tests/db/lasting-lessons.test.ts",
+        "tests/unit/engine/exploration-size.test.ts",
+        "tests/unit/learning.test.ts"
       ],
       "status": "tested"
     },

@@ -2,7 +2,8 @@
  * Audience fit per account and product, learned from the account's own verified results (OD-21, OD-22): a product
  * whose work drew significantly less than the account's other work is recorded as a poor fit (an expiring lesson
  * that planning reads); below the minimum sample nothing is recorded (the account stays eligible as a trial); when
- * the evidence no longer shows the gap, the lesson is withdrawn. The hierarchy governs learning (OD-02): a product is
+ * later results contradict the gap (D-050: a gap significantly smaller than the one it was learned from, not merely an
+ * inconclusive comparison), the lesson is withdrawn. The hierarchy governs learning (OD-02): a product is
  * compared only with work of the same or a higher priority class, so Legiit Leads drawing more attention never makes a
  * primary product look unfit, while Leads is still judged against the primary work.
  */
@@ -82,10 +83,13 @@ describe("audience fit per account and product", () => {
     expect(lesson).toMatchObject({ status: "active", prefer: { arm: false, product: "marketplace" }, evidence_class: "simulated" });
     expect(lesson.statement).toMatch(/poor audience fit for marketplace/);
 
-    // Later marketplace work does as well as the rest: the gap is gone and the lesson is withdrawn.
+    // Later marketplace work does as well as the rest: the gap measured now is significantly smaller than the one the
+    // lesson was learned from, which contradicts it, so it is cleared on those grounds (D-050).
     await results("marketplace", [24, 26, 23, 25, 22, 27, 24, 25, 23, 26, 24, 25, 22, 26, 25, 24, 23, 26, 25, 24]);
     await learn();
     expect((await fit()).map((l) => l.status)).toEqual(["superseded"]);
+    const [cleared] = await h!.su(`select e.kind, e.detail from ov.lesson_events e join ov.lessons l on l.id = e.lesson_id where l.dimension = 'fit:marketplace' order by e.seq desc limit 1`);
+    expect(cleared).toMatchObject({ kind: "fit_cleared", detail: { grounds: "contradicted" } });
   }, 120_000);
 
   it("never judges a primary product against lower-priority work that draws easier attention, and still judges Leads", async () => {

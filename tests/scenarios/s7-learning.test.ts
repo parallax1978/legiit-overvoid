@@ -209,13 +209,15 @@ describe("scenario 7: learning quality", () => {
     const [lesson] = await lessons("fb-legiit");
     expect(lesson).toMatchObject({ status: "active", prefer: { arm: "question" }, metric: "qualified_visits" });
 
-    // The analytics source corrects those late visits: they were automated traffic. The difference is gone, so the
-    // lesson is withdrawn and its playbook version rolled back; new work explores again.
+    // The analytics source corrects those late visits: they were automated traffic. The results the lesson was learned
+    // from, read again, no longer show the difference: the original evidence is invalidated (D-050), so the lesson is
+    // withdrawn on those grounds and its playbook version rolled back; new work explores again.
     await h!.su(`update ov.visits set filter_reason = 'bot', qualified = false where event_id like 'late-%'`);
     await learn();
     const after = await lessons("fb-legiit");
     expect(after).toMatchObject([{ status: "superseded" }]);
-    expect(JSON.stringify(after[0].evidence)).toMatch(/no longer/);
+    const events = await h!.su(`select kind, detail from ov.lesson_events where lesson_id = $1 order by seq`, [lesson.id]);
+    expect(events.at(-1)).toMatchObject({ kind: "invalidated", detail: { why: expect.stringMatching(/results it was learned from, read again, no longer show it on qualified_visits/) } });
     expect(await h!.su(`select status from ov.playbook_versions where id = $1`, [lesson.playbook_version_id])).toEqual([{ status: "rolled_back" }]);
   }, 180_000);
 

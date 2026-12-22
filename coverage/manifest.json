@@ -901,9 +901,11 @@
       "acceptance": {
         "file": "tests/families/09-organic-social.test.ts",
         "cases": [
-          "adapts a long form only where the audience fits, in each network's form, and holds comment replies"
+          "adapts a long form only where the audience fits, in each network's form, and holds comment replies",
+          "delivers the planned destination in the post the provider receives, and repairs a promise the link cannot keep (D-049)"
         ],
         "operationsExercised": [
+          "bluesky.posts.create",
           "facebook.page.posts.create",
           "instagram.media.publish",
           "threads.posts.create",
@@ -2782,10 +2784,12 @@
       },
       "code": "src/providers/bluesky",
       "tests": [
+        "tests/families/09-organic-social.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/owner-decisions/seller-rule.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
-        "tests/unit/providers/bluesky.test.ts"
+        "tests/unit/providers/bluesky.test.ts",
+        "tests/unit/providers/link-delivery.test.ts"
       ]
     },
     {
@@ -3102,7 +3106,8 @@
       "code": "src/providers/discourse",
       "tests": [
         "tests/families/12-community.test.ts",
-        "tests/unit/providers/discourse.test.ts"
+        "tests/unit/providers/discourse.test.ts",
+        "tests/unit/providers/link-delivery.test.ts"
       ]
     },
     {
@@ -3156,7 +3161,8 @@
       "code": "src/providers/discourse",
       "tests": [
         "tests/families/12-community.test.ts",
-        "tests/unit/providers/discourse.test.ts"
+        "tests/unit/providers/discourse.test.ts",
+        "tests/unit/providers/link-delivery.test.ts"
       ]
     },
     {
@@ -3335,7 +3341,8 @@
         "tests/scenarios/s7-learning.test.ts",
         "tests/unit/engine/exploration-size.test.ts",
         "tests/unit/media/specs.test.ts",
-        "tests/unit/providers/facebook.test.ts"
+        "tests/unit/providers/facebook.test.ts",
+        "tests/unit/providers/link-delivery.test.ts"
       ]
     },
     {
@@ -3637,7 +3644,8 @@
         "tests/families/14-email.test.ts",
         "tests/families/20-events.test.ts",
         "tests/scenarios/s7-learning.test.ts",
-        "tests/unit/providers/getresponse.test.ts"
+        "tests/unit/providers/getresponse.test.ts",
+        "tests/unit/providers/link-delivery.test.ts"
       ]
     },
     {
@@ -3824,7 +3832,8 @@
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s7-learning.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
-        "tests/unit/providers/gmail.test.ts"
+        "tests/unit/providers/gmail.test.ts",
+        "tests/unit/providers/link-delivery.test.ts"
       ]
     },
     {
@@ -4374,7 +4383,8 @@
         "tests/families/11-brand-creative.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/unit/media/specs.test.ts",
-        "tests/unit/providers/instagram.test.ts"
+        "tests/unit/providers/instagram.test.ts",
+        "tests/unit/providers/link-delivery.test.ts"
       ]
     },
     {
@@ -4652,6 +4662,7 @@
       },
       "code": "src/providers/linkedin",
       "tests": [
+        "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/linkedin.test.ts"
       ]
     },
@@ -5123,6 +5134,7 @@
       "code": "src/providers/pinterest",
       "tests": [
         "tests/unit/media/specs.test.ts",
+        "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/pinterest.test.ts"
       ]
     },
@@ -5863,6 +5875,7 @@
         "tests/families/21-international.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/unit/media/specs.test.ts",
+        "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/threads.test.ts"
       ]
     },
@@ -6019,6 +6032,7 @@
       "code": "src/providers/tiktok",
       "tests": [
         "tests/unit/media/specs.test.ts",
+        "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/tiktok.test.ts"
       ]
     },
@@ -6284,6 +6298,7 @@
         "tests/unit/engine/action-model.test.ts",
         "tests/unit/engine/exploration-size.test.ts",
         "tests/unit/media/specs.test.ts",
+        "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/x.test.ts",
         "tests/unit/sim-judge.test.ts",
         "src/core/core.test.ts",

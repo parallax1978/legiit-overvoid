@@ -5,6 +5,7 @@
  * the work-order seller gate. "Nothing qualifies" is a recorded outcome, never a reason to post filler.
  */
 import { spacingScopes } from "./newsletter-spacing";
+import { evidenceStateSql } from "./exploration";
 import type pg from "pg";
 import type { Handler } from "../runner";
 import { envClass } from "../deps";
@@ -49,12 +50,13 @@ export const selectHandler: Handler = async (ctx) => {
     fctx.exploreShare = numOrNull(choices, "experiment.share", ["global"], now, env);
     // A poor fit is explored only as far as its re-evaluation needs (D-048): the product's work on the account since
     // the lesson, inside the results window learning compares (twice learning.horizon_days), against learning.min_sample.
+    // Only work with a usable result on the lesson's metric, or still able to produce one, counts (D-050).
     const fitHorizon = numOrNull(choices, "learning.horizon_days", [], now, env);
     if (fitHorizon !== null && fctx.poorFit?.length) {
       const since = new Date(now.getTime() - fitHorizon * 2 * 86_400_000);
       const rows = await all(
         c,
-        `select l.id::text as id, count(w.id)::int as n
+        `select l.id::text as id, (count(w.id) filter (where ${evidenceStateSql("w", "l.metric")} <> 'unusable'))::int as n
            from ov.lessons l
            left join ov.work_orders w on w.account_id = replace(l.scope, 'account:', '') and w.products @> array[l.prefer->>'product']
                 and w.created_at > greatest(l.created_at, $2) and w.state not in ('retired', 'blocked')

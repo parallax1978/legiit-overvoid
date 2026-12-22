@@ -5,21 +5,29 @@
  * against the verified results in its scope, and the evidence state it finds is kept on the lesson (`review`) and, when
  * it changes, in the lesson's append-only history (`ov.lesson_events`):
  * - confirmed: a comparison meeting the recorded minimum sample still supports the lesson;
- * - not_contradicted: evidence meeting the sample neither supports nor contradicts it significantly;
+ * - not_contradicted: the work that applied it is not significantly below the arm it replaced;
+ * - inconclusive: a comparison meeting the sample finds no significant difference between the arms, and the
+ *   difference it measures is consistent with the one the lesson was learned from (effectContradicted, D-050);
  * - insufficient: new evidence exists but is below the recorded sample, so nothing can be concluded from it;
  * - no_recent_evidence: no verified result in the lesson's scope within the results window.
- * None of these four changes the lesson: it stays in force. Only evidence that meets the recorded sample changes a
- * conclusion (rolled back, withdrawn, replaced, reversed, fit cleared), and each change is recorded with its reason
- * and the aggregate figures behind it. The history holds aggregates only (arms, means, samples, z), never content.
+ * None of these five changes the lesson: it stays in force. A conclusion changes only on adequate evidence (D-050):
+ * - contradicted: later results at the sample measure a difference significantly smaller than the one it rests on
+ *   (for an audience-fit lesson this clears the fit, recorded as fit_cleared with those grounds);
+ * - invalidated: the results it was learned from, read again, no longer show it (a corrected or late reading, or
+ *   results since found not delivered);
+ * - replaced or reversed: a later comparison prefers another arm significantly; rolled back: the work that applied
+ *   it fell significantly below the arm it replaced.
+ * Each change is recorded with its reason and the aggregate figures behind it ('withdrawn' remains only for history
+ * recorded before D-050). The history holds aggregates only (arms, means, samples, z), never content.
  */
 import type pg from "pg";
 import { all, one } from "../../db/pool";
 
-export type ReviewOutcome = "confirmed" | "not_contradicted" | "insufficient" | "no_recent_evidence";
-export type LessonEventKind = ReviewOutcome | "learned" | "promoted" | "rolled_back" | "withdrawn" | "replaced" | "reversed" | "fit_cleared" | "reinstated";
+export type ReviewOutcome = "confirmed" | "not_contradicted" | "inconclusive" | "insufficient" | "no_recent_evidence";
+export type LessonEventKind = ReviewOutcome | "learned" | "promoted" | "rolled_back" | "withdrawn" | "contradicted" | "invalidated" | "replaced" | "reversed" | "fit_cleared" | "reinstated";
 
 /** How strongly a re-evaluation spoke: a stronger finding in one step of a pass is not overwritten by a weaker one. */
-const STRENGTH: Record<ReviewOutcome, number> = { no_recent_evidence: 0, insufficient: 1, not_contradicted: 2, confirmed: 3 };
+const STRENGTH: Record<ReviewOutcome, number> = { no_recent_evidence: 0, insufficient: 1, inconclusive: 2, not_contradicted: 3, confirmed: 4 };
 
 export interface Review {
   outcome: ReviewOutcome;
@@ -52,7 +60,7 @@ export async function changeLesson(
   c: pg.PoolClient,
   l: { id: string; status?: string; evidence_class: string },
   to: string,
-  kind: Extract<LessonEventKind, "rolled_back" | "withdrawn" | "replaced" | "reversed" | "fit_cleared">,
+  kind: Extract<LessonEventKind, "rolled_back" | "contradicted" | "invalidated" | "replaced" | "reversed" | "fit_cleared">,
   detail: Record<string, unknown>,
   now: Date,
 ): Promise<void> {
@@ -78,7 +86,7 @@ export function setAsideArm(l: { rollback_trigger?: any; baseline?: any } | null
  * question (insufficient).
  */
 export async function recordReviews(c: pg.PoolClient, reviews: Reviews, classes: ReadonlyArray<string>, scopesWithResults: ReadonlySet<string>, windowDays: number, now: Date): Promise<Record<ReviewOutcome, number>> {
-  const counts: Record<ReviewOutcome, number> = { confirmed: 0, not_contradicted: 0, insufficient: 0, no_recent_evidence: 0 };
+  const counts: Record<ReviewOutcome, number> = { confirmed: 0, not_contradicted: 0, inconclusive: 0, insufficient: 0, no_recent_evidence: 0 };
   const active = await all(c, `select id, scope, dimension, review, evidence_class from ov.lessons where status = 'active' and evidence_class = any($1)`, [classes]);
   for (const l of active) {
     const r: Review =

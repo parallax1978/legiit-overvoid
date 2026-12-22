@@ -34,10 +34,14 @@ export interface LessonRef {
  * - A lesson in full force (share 1) is applied to all new work but the exploration share, interleaved by count
  *   (`counts`: its applications and explorations inside the results window learning compares): the first work after
  *   it applies it, and every later item that would put explorations below the recorded share tests an arm it set
- *   aside, until those explorations reach `sample`, what one re-evaluation needs (learning.min_sample per arm, D-048).
- *   Exploration beyond that buys nothing the next review can use and costs work on an arm the evidence placed lower;
- *   it resumes as explorations age out of the window, so every review keeps fresh results on the arms set aside. With
- *   no sample recorded the share alone bounds it.
+ *   aside, until the explorations that count reach `sample`, what one re-evaluation needs (learning.min_sample per
+ *   arm, D-048). Those that count (`counted`) produced a usable result on the lesson's metric or can still produce one
+ *   (D-050, exploration.ts): work that ended without one does not, so exploration continues until enough usable
+ *   evidence exists, and work still on its way counts, so it is not overproduced. Exploration beyond that buys nothing
+ *   the next review can use and costs work on an arm the evidence placed lower; it resumes as explorations age out of
+ *   the window, so every review keeps fresh results on the arms set aside. The share is judged on every exploration
+ *   made (`explored`), so failed work never raises exploration above it. With no sample recorded the share alone
+ *   bounds it.
  * Where no lesson holds, an arm is picked at random. Returns the lessons applied and those explored against.
  */
 export function chooseVariant(
@@ -46,7 +50,7 @@ export function chooseVariant(
   lessons: LessonRef[],
   random: () => number,
   explore: number | null = null,
-  counts: ReadonlyMap<string, { applied: number; explored: number }> = new Map(),
+  counts: ReadonlyMap<string, { applied: number; explored: number; counted?: number }> = new Map(),
   sample: number | null = null,
 ): { variant: Record<string, string | boolean>; applied: string[]; explored: string[] } {
   const variant: Record<string, string | boolean> = {};
@@ -66,7 +70,7 @@ export function chooseVariant(
         ? random() < Math.min(rollout, 1 - share)
         : (() => {
             const n = counts.get(lesson.id) ?? { applied: 0, explored: 0 };
-            const enough = sample !== null && sample > 0 && n.explored >= sample;
+            const enough = sample !== null && sample > 0 && (n.counted ?? n.explored) >= sample;
             return !(share > 0 && !enough && n.explored + 1 <= share * (n.applied + n.explored + 1));
           })();
     if (apply) {

@@ -6,6 +6,8 @@
  * policy engine (reviews A and B, rule C, purchases). Nothing here can release a hold.
  */
 import { spacingScopes } from "./newsletter-spacing";
+import { linkField, promiseDefects, reachDefects, textWithDestination } from "../../providers/link-delivery";
+import { evidenceStateSql } from "./exploration";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
@@ -181,14 +183,16 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
   // preflight, since an arm can decide whether the item needs an image. Replies carry no variant.
   const explore = numOrNull(choices, "experiment.share", [`account:${wo.account_id}`, `channel:${wo.channel}`, "global"], now, env);
   // Exploration of an established lesson is sized to what its re-evaluation needs (D-048): the learning pass compares
-  // the results inside its window (twice learning.horizon_days) and needs learning.min_sample on each arm, so the
-  // explorations inside that window on work that was not blocked or retired count toward it. Without a recorded
-  // horizon nothing is judged, and the share alone bounds exploration.
+  // the results inside its window (twice learning.horizon_days) and needs learning.min_sample on each arm. Toward that
+  // sample count only explorations inside the window whose work produced a usable result on the lesson's metric or can
+  // still produce one; work that ended without one does not, so the arms set aside keep being explored until enough
+  // usable evidence exists, while work on its way stops overproduction (D-050, exploration.ts). The share counts every
+  // exploration made. Without a recorded horizon nothing is judged, and the share alone bounds exploration.
   const horizonDays = numOrNull(choices, "learning.horizon_days", [], now, env);
   const sample = horizonDays === null ? null : numOrNull(choices, "learning.min_sample", [`account:${wo.account_id}`, `family:${wo.family}`], now, env);
   const since = horizonDays === null ? null : new Date(now.getTime() - horizonDays * 2 * 86_400_000);
   const counted = lessons.filter((l) => l.dimension && !String(l.dimension).startsWith("fit:")).map((l) => String(l.id));
-  const counts = new Map<string, { applied: number; explored: number }>();
+  const counts = new Map<string, { applied: number; explored: number; counted: number }>();
   if (counted.length && wo.role !== "responder") {
     const rows = await ctx.tx("ov_app", (c) =>
       all(
@@ -197,12 +201,14 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
                 (select count(*)::int from ov.lesson_applications a join ov.work_orders w on w.id = a.work_order_id
                   where a.lesson_id = l.id and ($2::timestamptz is null or a.applied_at > $2) and w.state not in ('retired', 'blocked')) as applied,
                 (select count(*)::int from ov.lesson_explorations e join ov.work_orders w on w.id = e.work_order_id
-                  where e.lesson_id = l.id and ($2::timestamptz is null or e.explored_at > $2) and w.state not in ('retired', 'blocked')) as explored
+                  where e.lesson_id = l.id and ($2::timestamptz is null or e.explored_at > $2) and w.state not in ('retired', 'blocked')) as explored,
+                (select count(*)::int from ov.lesson_explorations e join ov.work_orders w on w.id = e.work_order_id
+                  where e.lesson_id = l.id and ($2::timestamptz is null or e.explored_at > $2) and ${evidenceStateSql("w", "l.metric")} <> 'unusable') as counted
            from ov.lessons l where l.id = any($1::uuid[])`,
         [counted, since],
       ),
     );
-    for (const r of rows) counts.set(r.id, { applied: r.applied, explored: r.explored });
+    for (const r of rows) counts.set(r.id, { applied: r.applied, explored: r.explored, counted: r.counted });
   }
   const chosen = wo.role === "responder" ? null : chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random, explore, counts, sample);
   const chosenVariant: Record<string, unknown> = chosen ? { ...chosen.variant, ...wo.variant } : { ...wo.variant };
@@ -319,7 +325,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         const linked = base && !r.output.text.includes(base) ? `${r.output.text}\n\n${destination}` : r.output.text;
         const replyText = disclosure ? `${linked}\n\n${disclosure}` : linked;
         const cnt: AssetDraftContent = { channel: wo.channel, form: wo.form, title: null, text: replyText, links: (replyText.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
-        return { cnt, defects: [...r.defects, ...family.validate(cnt, draft, factValues), ...channelValidators(cnt, maxChars, adLimits), ...offerDefects(creativeFields(cnt), factValues, now)] };
+        return { cnt, defects: [...r.defects, ...family.validate(cnt, draft, factValues), ...channelValidators(cnt, maxChars, adLimits, deliveryOf(wo, destination)), ...offerDefects(creativeFields(cnt), factValues, now)] };
       };
       // Targeted repair, as for original work and inside the same repair limit, only while repairs make progress:
       // first the reply's own defects and the channel's checks (an invented number, a reply over the platform's
@@ -377,7 +383,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       strat = { output: { angle: wo.angle, objective: wo.objective ?? "awareness", cta: "reply" }, runId: null, certHash: null };
       copy = { runId: null, certHash: null, defects: [], output: { title: null, text: reminder, altText: null, factIds: [] } } as unknown as RoleRun<any>;
       content = { channel: wo.channel, form: wo.form, title: null, text: reminder, links: [] };
-      defects = [...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
+      defects = [...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination)), ...offerDefects(creativeFields(content), factValues, now)];
       content = { ...content, text: [reminder, quoted.join("\n"), ...(footer.length ? [footer.join("\n")] : [])].join("\n\n") };
       codeLines = [reminder, ...quoted, ...footer];
     } else {
@@ -416,7 +422,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       content = toContent(wo, copy.output, destination);
       // Validated against the variant actually chosen (a link-free arm carries no destination by design).
       const chosenDraft: WorkOrderDraft = { ...draft, variant: variant as WorkOrderDraft["variant"] };
-      defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
+      defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination)), ...offerDefects(creativeFields(content), factValues, now)];
       let escalated = false;
       while (defects.length && repairs < maxRepairs) {
         const before = defects.length;
@@ -425,7 +431,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         if (!next) break;
         copy = next;
         content = toContent(wo, copy.output, destination);
-        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
+        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination)), ...offerDefects(creativeFields(content), factValues, now)];
         repairs++;
         if (defects.length >= before) {
           // No progress: once on a demanding-tier model when the routine one could not fix it, then stop repairing.
@@ -447,7 +453,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         if (!next) break;
         copy = next;
         content = toContent(wo, copy.output, destination);
-        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
+        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination)), ...offerDefects(creativeFields(content), factValues, now)];
         repairs++;
         rv = await reviewOf(content, s1.output.angle, s1.output.cta);
         if (defects.length + rv.output.defects.length >= before) {
@@ -541,6 +547,11 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         review = await reviewOf(content, strat.output.angle, strat.output.cta);
         if (review.output.defects.length >= before && !review.output.pass) break; // no progress
       }
+    }
+    // The final request, exactly as the adapter receives it: when a destination is planned, the reader must be able to
+    // follow exactly it there (a link facet, a URL in the text, the link field), or the asset does not pass (D-049).
+    for (const d of reachDefects(wo.operation, outgoingOf(wo, content, draft, { destination, ctaType: strat.output.cta }, emailReq).request, destination)) {
+      if (!defects.some((x) => x.code === d.code)) defects.push(d);
     }
     const qualityPassed = defects.length === 0 && review.output.pass && !classifier.output.recruits;
 
@@ -751,15 +762,25 @@ function outgoingOf(wo: any, content: AssetDraftContent, draft: WorkOrderDraft, 
 }
 
 function toContent(wo: any, out: { title: string | null; text: string; altText: string | null; headlines?: string[]; descriptions?: string[] }, destination: string | null): AssetDraftContent {
+  // Where the provider follows links written in the text, the planned destination is written into the copy when the
+  // writer left it out, before the checks and the review read it: what is reviewed is what is sent (D-049).
+  out = { ...out, text: textWithDestination(wo.operation, out.text, destination) };
   const links = (out.text.match(/\bhttps?:\/\/[^\s)]+/g) ?? []).filter((u: string, i: number, a: string[]) => a.indexOf(u) === i);
   if (destination && !links.includes(destination)) links.push(destination);
   return { channel: wo.channel, form: wo.form, title: out.title, text: out.text, links, altText: out.altText, ...(out.headlines ? { headlines: out.headlines } : {}), ...(out.descriptions ? { descriptions: out.descriptions } : {}) };
 }
 
 /** Provider text limits are provider facts recorded on the operation; empty text never passes. */
-function channelValidators(c: AssetDraftContent, maxChars: number | null, ad: Parameters<typeof adCreativeDefects>[1] | null): Defect[] {
+/** Where the work's link leads: the operation that sends it, the tracked link and the planned destination itself. */
+function deliveryOf(wo: any, destination: string | null): { operation: string | null; tracked: string | null; url: string | null } {
+  return { operation: wo.operation ?? null, tracked: destination, url: destination ? (wo.destination_url ?? null) : null };
+}
+
+function channelValidators(c: AssetDraftContent, maxChars: number | null, ad: Parameters<typeof adCreativeDefects>[1] | null, delivery?: ReturnType<typeof deliveryOf>): Defect[] {
   const d: Defect[] = [];
   if (!c.text.trim()) d.push({ code: "empty", detail: "no text" });
+  // What the copy promises against where its link leads, on the operation that sends it (D-049).
+  if (delivery) d.push(...promiseDefects(delivery.operation, c.text, delivery));
   if (maxChars !== null && c.text.length > maxChars) d.push({ code: "too_long", detail: `${c.text.length} > ${maxChars}` });
   // Ad creative the platform requires: checked in code, never truncated (the approved creative is what launches).
   if (ad) d.push(...adCreativeDefects({ headlines: c.headlines ?? [], descriptions: c.descriptions ?? [] }, ad));
@@ -787,7 +808,11 @@ function providerRequest(wo: any, content: AssetDraftContent, draft: WorkOrderDr
   return {
     text: content.text,
     title: content.title,
-    link: content.links[0] ?? null,
+    // The provider's own link field, where its adapter has one: Pinterest's link, or a preview card on a Facebook or
+    // Threads post without media (a photo post's link belongs in its text). Never another URL found in the text (D-049).
+    link: linkField(wo.operation, chosen.destination, (content.media ?? wo.meta?.media ?? []).length > 0),
+    // A Pin's text is its description (the Pinterest adapter sends `description`).
+    ...(wo.operation === "pinterest.pins.create" ? { description: content.text } : {}),
     altText: content.altText ?? null,
     recipients: draft.recipients ?? [],
     conversationId: draft.conversationId ?? null,

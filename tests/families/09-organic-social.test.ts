@@ -7,6 +7,9 @@
  */
 import { describe, expect, it } from "vitest";
 import { RESPONDERS } from "../../packages/emulators/src/model-double";
+import { createRouter } from "../../packages/emulators/src/router";
+import { createBlueskyEmulator } from "../../packages/emulators/src/bluesky";
+import { blueskyAdapter } from "@/providers/bluesky";
 import { expectRecruitmentStopped, familyWorld, sentWith } from "./kit";
 
 const SEO = "https://legiit.com/categories/seo";
@@ -120,5 +123,56 @@ describe("family 09: organic social", () => {
     // The seller rule: the recruitment video stopped at intake; the look-alike buyer video went out.
     await expectRecruitmentStopped(w, "RECRUIT-NINE");
     expect(posts.length).toBeGreaterThan(0);
+  }, 600_000);
+
+  it("delivers the planned destination in the post the provider receives, and repairs a promise the link cannot keep (D-049)", async () => {
+    // The real Bluesky adapter against the Bluesky emulator: the judge is the record the provider stored.
+    const router = createRouter();
+    const bsky = createBlueskyEmulator({ now: () => w.h.clock.now() });
+    router.register("bsky_pds.emulator.local", bsky.handle);
+    router.register("bsky_appview.emulator.local", bsky.handleAppView);
+    bsky.addAccount({ did: "did:plc:legiitbrandaaaaaaaaaaaaa", handle: "legiit.bsky.social", appPassword: "test-token" });
+    // The writer leaves the link out and invites the reader to "read the article", although the destination is a
+    // category page (the December 22 Bluesky post, production.txt 447-450). Asked to repair the promise, it drops it.
+    const w = await familyWorld({
+      adapters: [blueskyAdapter],
+      fetch: router.fetch,
+      model: {
+        overrides: {
+          copywriter: (i: any) => {
+            const r = RESPONDERS.copywriter!(i) as { text: string };
+            const text = r.text.replace(/\s*https?:\/\/\S+/g, "");
+            const repairing = (i.repair ?? []).some((d: { code: string }) => d.code === "article_promise_mismatch");
+            return { ...r, text: repairing ? text : `${text} Read the article to see how it works.` };
+          },
+        },
+      },
+    });
+    await w.h.su(`insert into ov.accounts (id, identity, channel, provider, external_id, display_name) values ('bluesky-legiit', 'legiit', 'bluesky', 'bluesky', 'legiit.bsky.social', 'Legiit on Bluesky')`);
+    await w.account("bluesky-legiit", "bluesky", ["bluesky.posts.create"]);
+    await w.choice("posting.max_per_day", "account:bluesky-legiit", 8);
+    await w.destination({ url: SEO, product: "marketplace" });
+    await w.lesson("account:bluesky-legiit", "link", true, "Linked posts on this account brought qualified visits; link-free ones brought none.");
+    await w.ingest("09-organic-social", [
+      { kind: "new_long_form", summary: "LINKED-NINE New video: how to hire an SEO freelancer your clients will trust", products: ["marketplace"], url: VIDEO, meta: { longFormUrl: VIDEO, destinationUrl: SEO, buyerIntent: "buyer" } },
+    ]);
+    const created = () => router.effects("bsky_pds.emulator.local", "POST", "/xrpc/com.atproto.repo.createRecord").filter((e) => e.status < 300);
+    for (let i = 0; i < 24 && created().length < 1; i++) await w.run(1);
+
+    const [wo] = await w.q(`select id, destination_url, variant from ov.work_orders where channel = 'bluesky' and angle like '%LINKED-NINE%'`);
+    expect(wo).toMatchObject({ destination_url: SEO, variant: expect.objectContaining({ link: true }) });
+    expect(created()).toHaveLength(1);
+    const record = created()[0]!.body.record as { text: string; facets?: Array<{ features: Array<{ uri?: string }> }> };
+    // The post the provider stored gives the reader a link facet to the planned page, tracked to this work order.
+    const links = (record.facets ?? []).flatMap((f) => f.features.map((x) => x.uri)).filter(Boolean) as string[];
+    expect(links).toHaveLength(1);
+    const u = new URL(links[0]!);
+    expect(`${u.origin}${u.pathname}`).toBe(SEO);
+    expect(u.searchParams.get("ov_c")).toBe(wo!.id);
+    expect(record.text).toContain(links[0]);
+    // The promise of an article the link does not lead to was repaired before review, and is not in the post.
+    expect(record.text).not.toMatch(/read the article/i);
+    const [version] = await w.q(`select v.quality from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = $1`, [wo!.id]);
+    expect(version!.quality.repaired).toEqual(expect.arrayContaining([expect.objectContaining({ code: "article_promise_mismatch" })]));
   }, 600_000);
 });

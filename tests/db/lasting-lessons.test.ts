@@ -7,6 +7,11 @@
  * - an established lesson stays in force after the date it used to expire, and a pass with no result in its scope
  *   records "no recent evidence", never failure;
  * - new evidence below the recorded minimum sample leaves it unchanged, recorded as insufficient;
+ * - a later comparison at the sample that finds no significant difference, but measures one consistent with what it
+ *   was learned from, leaves it in force, recorded as inconclusive (D-050);
+ * - later results whose difference is significantly smaller than the one it was learned from contradict it: it is
+ *   withdrawn on those grounds (D-050);
+ * - a correction to the results it was learned from, read again, invalidates it: withdrawn on those grounds (D-050);
  * - contradictory evidence that meets the sample reverses it, the arm it had set aside is recognized as the better
  *   one, and the whole history stays readable after the reversal (lesson rows, events, dashboard);
  * - a poor audience fit lasts until the account's results change it, then is cleared on them;
@@ -17,7 +22,9 @@
  * - a lesson whose old expiry date has passed still sets the arm of new work and is shown to the strategist;
  * - after the selected model changes, the new model is given the same lessons and the work still applies them;
  * - an established lesson leaves the recorded exploration share of new work to the arm it set aside, interleaved by
- *   count, so the alternatives keep producing the evidence that can change it.
+ *   count, so the alternatives keep producing the evidence that can change it;
+ * - only explorations with a usable result on the lesson's metric, or still able to produce one, count toward the
+ *   sample a re-evaluation needs (D-050).
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { asInstaller, fixtureAccount, harness, TEST_HOST, type Harness } from "../support/harness";
@@ -177,6 +184,76 @@ describe("lasting lessons: the learning pass", () => {
     expect(await lessons()).toMatchObject([{ id: lesson.id, status: "active", prefer: { arm: "question" }, review: { outcome: "insufficient" } }]);
     expect((await history(lesson.id)).map((e) => e.kind)).toEqual(["learned", "confirmed", "insufficient"]);
     expect((await inForce()).map((l) => l.id)).toEqual([lesson.id]);
+  }, 180_000);
+
+  it("a later comparison that is inconclusive leaves it in force: no significant difference, but consistent with what it was learned from (D-050)", async () => {
+    await start();
+    await week("question", "statement");
+    await learn();
+    const [lesson] = await lessons();
+    expect(lesson.evidence.basis).toMatchObject({ metric: "engagements", minSample: 5 });
+
+    // Seventy days on, the old results have left the window. New results meet the minimum sample; questions are still
+    // ahead by about what the lesson measured, but the results are too noisy for a significant difference.
+    const q = [0, 60, 2, 55, 1, 40];
+    const st = [10, 11, 9, 30, 0, 20];
+    advanceDays(70);
+    for (let i = 0; i < 6; i++) {
+      await post({ hook: "question", at: inWeek(1, 10 + i * 12), engagements: q[i]! });
+      await post({ hook: "statement", at: inWeek(1, 16 + i * 12), engagements: st[i]! });
+    }
+    const r = await learn();
+    expect(r).toMatchObject({ withdrawn: 0, contradicted: 0, invalidated: 0, reversed: 0 });
+    expect(r.reviewed).toMatchObject({ inconclusive: 1 });
+    const [after] = await lessons();
+    expect(after).toMatchObject({ id: lesson.id, status: "active", prefer: { arm: "question" }, review: { outcome: "inconclusive" } });
+    expect(after.review.detail).toMatch(/consistent with it on engagements .*the lesson stays in force/);
+    expect((await history(lesson.id)).map((e) => e.kind)).toEqual(["learned", "confirmed", "inconclusive"]);
+    expect((await inForce()).map((l) => l.id)).toEqual([lesson.id]);
+  }, 180_000);
+
+  it("genuinely contradicting evidence withdraws it: at the sample, the difference it rests on is significantly smaller now (D-050)", async () => {
+    await start();
+    await week("question", "statement");
+    await learn();
+    const [lesson] = await lessons();
+
+    // Seventy days on, questions and statements draw the same, on tight samples: the 15-point advantage the lesson
+    // was learned from is not there now.
+    advanceDays(70);
+    for (let i = 0; i < 6; i++) {
+      await post({ hook: "question", at: inWeek(1, 10 + i * 12), engagements: 20 + jitter(i) });
+      await post({ hook: "statement", at: inWeek(1, 16 + i * 12), engagements: 20 + jitter(i + 1) });
+    }
+    const r = await learn();
+    expect(r).toMatchObject({ withdrawn: 1, contradicted: 1, invalidated: 0, reversed: 0 });
+    expect(await lessons()).toMatchObject([{ id: lesson.id, status: "superseded", prefer: { arm: "question" } }]);
+    const events = await history(lesson.id);
+    expect(events.map((e) => [e.kind, e.status_before, e.status_after])).toEqual([["learned", null, "active"], ["confirmed", "active", "active"], ["contradicted", "active", "superseded"]]);
+    expect(events[2]!.detail).toMatchObject({ why: expect.stringMatching(/later results contradict it on engagements: difference .* against 15\.000 when learned/), figures: { metric: "engagements", minSample: 5, z: expect.any(Number) } });
+    expect(await inForce()).toEqual([]);
+  }, 180_000);
+
+  it("invalidated evidence withdraws it: the results it was learned from, corrected and read again, no longer show it (D-050)", async () => {
+    await start();
+    await week("question", "statement");
+    await learn();
+    const [lesson] = await lessons();
+    expect(Object.values(lesson.evidence.basis.arms as Record<string, string[]>).flat()).toHaveLength(12);
+
+    // The provider corrects the question posts' readings: they drew what the statement posts drew. Nothing new has
+    // arrived; the lesson's own evidence no longer supports it.
+    await h!.su(
+      `update ov.action_metrics m set value = 10 from ov.actions a join ov.work_orders w on w.id = a.work_order_id
+        where m.action_id = a.id and w.variant->>'hook' = 'question'`,
+    );
+    const r = await learn();
+    expect(r).toMatchObject({ withdrawn: 1, invalidated: 1, contradicted: 0, reversed: 0 });
+    expect(await lessons()).toMatchObject([{ id: lesson.id, status: "superseded" }]);
+    const events = await history(lesson.id);
+    expect(events.map((e) => e.kind)).toEqual(["learned", "confirmed", "invalidated"]);
+    expect(events[2]!.detail).toMatchObject({ why: expect.stringMatching(/results it was learned from, read again, no longer show it on engagements/), figures: { results: 12, noLongerCounted: 0 } });
+    expect(await inForce()).toEqual([]);
   }, 180_000);
 
   it("sufficient contradictory evidence reverses it: the approach it set aside is recognized as better, and the history stays readable", async () => {
@@ -427,6 +504,33 @@ describe("lasting lessons: the production pipeline", () => {
     await w.h.su(`update ov.lesson_explorations set explored_at = $2 where lesson_id = $1`, [lessonId, new Date(w.h.clock.now().getTime() - (Number(horizon) * 2 + 1) * DAY)]);
     const again = await step("SIZE-E");
     expect([again.link, again.applied, again.explored]).toEqual([false, false, true]);
+    expect((await w.q(`select status from ov.lessons where id = $1`, [lessonId]))[0].status).toBe("active");
+  }, 600_000);
+
+  it("counts toward the sample only exploration with a usable result on the lesson's metric or still able to produce one (D-050)", async () => {
+    const { w, lessonId } = await xWorld();
+    await w.choice("experiment.share", "account:x-legiit", 0.5);
+    await w.choice("learning.min_sample", "account:x-legiit", 1);
+    const step = async (m: string) => {
+      const r = await sendOne(w, m);
+      return { id: r.wo.id as string, applied: await appliedTo(w, lessonId, r.wo.id), explored: (await w.q(`select 1 from ov.lesson_explorations where lesson_id = $1 and work_order_id = $2`, [lessonId, r.wo.id])).length === 1 };
+    };
+    const reading = (id: string, metrics: string[]) =>
+      w.h.su(`insert into ov.learning_readings (work_order_id, metrics, read_at, evidence_class) values ($1, $2, $3, 'simulated') on conflict (work_order_id) do update set metrics = excluded.metrics`, [id, metrics, w.h.clock.now()]);
+    // The exploration is delivered and not yet measured: it can still produce the sample, so the next work applies.
+    const [a, b, c] = [await step("USABLE-A"), await step("USABLE-B"), await step("USABLE-C")];
+    expect([a, b, c].map((o) => [o.applied, o.explored])).toEqual([[true, false], [false, true], [true, false]]);
+
+    // Learning read it and found no value on the lesson's metric (qualified visits): it ended without usable evidence
+    // and no longer counts, so new work tests the arm set aside again, within the share.
+    await reading(b.id, ["engagements"]);
+    const d = await step("USABLE-D");
+    expect([d.applied, d.explored]).toEqual([false, true]);
+
+    // This one produced a reading on the lesson's metric: usable evidence reaches the sample, and the lesson applies.
+    await reading(d.id, ["engagements", "qualified_visits"]);
+    const e = await step("USABLE-E");
+    expect([e.applied, e.explored]).toEqual([true, false]);
     expect((await w.q(`select status from ov.lessons where id = $1`, [lessonId]))[0].status).toBe("active");
   }, 600_000);
 });

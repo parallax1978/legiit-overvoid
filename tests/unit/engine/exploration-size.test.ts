@@ -1,8 +1,9 @@
 /**
  * How much new work tests the arms an established lesson set aside (D-047, D-048). A lesson in full force is applied
  * to all new work but the recorded exploration share, and exploration stops once the arms it set aside hold what one
- * re-evaluation needs (learning.min_sample) inside the results window, resuming as those results age out of it. A
- * poor audience fit is explored the same way. With no sample recorded, the share alone bounds exploration, as before.
+ * re-evaluation needs (learning.min_sample) inside the results window, resuming as those results age out of it. Only
+ * explorations with a usable result on the lesson's metric, or still able to produce one, count toward that sample
+ * (D-050). A poor audience fit is explored the same way. With no sample recorded, the share alone bounds exploration.
  */
 import { describe, expect, it } from "vitest";
 import { chooseVariant } from "../../../src/engine/pipeline/variants";
@@ -11,15 +12,22 @@ import type { FamilyContext, OpportunityRow } from "../../../src/families/types"
 
 const lesson = { id: "L1", dimension: "hook", prefer: { arm: "question" }, baseline: { rolloutShare: 1 } };
 
-/** Runs n items of new work, counting as the window would: every application and exploration stays inside it. */
-function run(n: number, share: number, sample: number | null, start = { applied: 0, explored: 0 }) {
-  const counts = { ...start };
+/**
+ * Runs n items of new work, counting as the window would: every application and exploration stays inside it.
+ * `usable(k)` says whether the k-th exploration produced (or can still produce) a usable result on the lesson's metric;
+ * by default every one does (work in progress counts, D-050).
+ */
+function run(n: number, share: number, sample: number | null, start = { applied: 0, explored: 0 }, usable: (k: number) => boolean = () => true) {
+  const counts = { ...start, counted: start.explored };
   const arms: string[] = [];
   for (let i = 0; i < n; i++) {
     const c = chooseVariant("x", "post", [lesson], () => 0.5, share, new Map([["L1", { ...counts }]]), sample);
     arms.push(String(c.variant.hook));
     if (c.applied.length) counts.applied++;
-    if (c.explored.length) counts.explored++;
+    if (c.explored.length) {
+      counts.explored++;
+      if (usable(counts.explored)) counts.counted++;
+    }
   }
   return { arms, counts };
 }
@@ -40,6 +48,25 @@ describe("exploration of an established lesson", () => {
   it("never explores beyond the recorded share, however far below the sample it is", () => {
     const { counts } = run(50, 0.2, 30);
     expect(counts.explored).toBe(10);
+  });
+
+  it("keeps exploring until enough usable evidence exists: work that ended without a usable result does not count (D-050)", () => {
+    // Every other exploration fails or is delivered without a reading on the lesson's metric: eight are needed for
+    // four usable results, still at the recorded share and never beyond it.
+    const { arms, counts } = run(100, 0.2, 4, undefined, (k) => k % 2 === 0);
+    expect(counts).toMatchObject({ explored: 8, counted: 4 });
+    expect(arms.slice(0, 40).filter((a) => a === "statement")).toHaveLength(8);
+    expect(arms.slice(40).every((a) => a === "question")).toBe(true);
+    // The same counts with every exploration counted, as before D-050, would have stopped at four attempts.
+    expect(chooseVariant("x", "post", [lesson], () => 0.5, 0.2, new Map([["L1", { applied: 60, explored: 5, counted: 1 }]]), 4).explored).toEqual(["L1"]);
+    expect(chooseVariant("x", "post", [lesson], () => 0.5, 0.2, new Map([["L1", { applied: 60, explored: 5 }]]), 4).applied).toEqual(["L1"]);
+  });
+
+  it("counts work still in progress, so explorations on their way are not overproduced", () => {
+    // Four explorations made, none measured yet: they can still produce the sample, so new work applies the lesson.
+    expect(chooseVariant("x", "post", [lesson], () => 0.5, 0.2, new Map([["L1", { applied: 30, explored: 4, counted: 4 }]]), 4).applied).toEqual(["L1"]);
+    // Two of them have since ended without a usable result: exploration resumes, at the share.
+    expect(chooseVariant("x", "post", [lesson], () => 0.5, 0.2, new Map([["L1", { applied: 30, explored: 4, counted: 2 }]]), 4).explored).toEqual(["L1"]);
   });
 
   it("keeps the recorded share alone where no sample is recorded", () => {

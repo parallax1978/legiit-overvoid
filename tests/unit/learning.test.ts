@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CHOICE_KEYS, LEARNABLE_CHOICE_KEYS } from "../../src/core/operating-choices";
-import { compareArms, concludeTrial, frequencyStep, holdsRecently, NOT_A_RESULT, rankMetrics, weekOf, withinWeeks, type Observation } from "../../src/core/learning";
+import { compareArms, concludeTrial, effectContradicted, frequencyStep, holdsRecently, NOT_A_RESULT, rankMetrics, weekOf, withinWeeks, type Observation } from "../../src/core/learning";
 import { stepEvidence } from "../../src/engine/pipeline/learn";
 
 const at = (iso: string) => new Date(iso);
@@ -238,5 +238,39 @@ describe("concludeTrial: a trial is kept only on a meaningful comparison (OD-20,
     expect(up).toMatchObject({ action: "keep", checks: { improvement: "improved", fatigue: "not_reported" } });
     expect(up.why).toMatch(/measured improvement/);
     expect(concludeTrial({ trialOutcomes: 6, perItemTrial: [4, 5, 4, 5, 4, 5], perItemBefore: steady, fatigueTrial: [], fatigueBefore: [], hasPrevious: true, minSample: 5 })).toMatchObject({ action: "revert", checks: { improvement: "fell" } });
+  });
+});
+
+describe("effectContradicted (D-050: established knowledge changes only on adequate evidence)", () => {
+  // The lesson: the preferred arm drew 25 against 10 for the arm it set aside, on tight samples.
+  const learned = { preferred: { mean: 25, sd: 1, n: 6 }, setAside: { mean: 10, sd: 1, n: 6 } };
+
+  it("is insufficient below the recorded minimum sample, however the later figures look", () => {
+    expect(effectContradicted(learned, { preferred: { mean: 5, sd: 1, n: 3 }, setAside: { mean: 30, sd: 1, n: 3 } }, 5).kind).toBe("insufficient");
+  });
+
+  it("is inconclusive when later results find no significant difference but measure one consistent with the original", () => {
+    // Noisy later results: the preferred arm is still ahead by about what was learned, too noisy to be significant.
+    const later = compareArms({ a: [0, 60, 2, 55, 1, 40], b: [10, 11, 9, 30, 0, 20] }, 5);
+    expect(later.kind).toBe("no_difference");
+    const [a, b] = [later.arms.find((x) => x.arm === "a")!, later.arms.find((x) => x.arm === "b")!];
+    const e = effectContradicted(learned, { preferred: a, setAside: b }, 5);
+    expect(e.kind).toBe("inconclusive");
+    expect(e.z).toBeLessThan(1.96);
+  });
+
+  it("is contradicted when the difference measured now is significantly smaller than the one learned", () => {
+    const later = compareArms({ a: [19, 20, 21, 19, 20, 21], b: [20, 21, 19, 20, 21, 19] }, 5);
+    expect(later.kind).toBe("no_difference");
+    const [a, b] = [later.arms.find((x) => x.arm === "a")!, later.arms.find((x) => x.arm === "b")!];
+    const e = effectContradicted(learned, { preferred: a, setAside: b }, 5);
+    expect(e).toMatchObject({ kind: "contradicted" });
+    expect(e.detail).toMatch(/against 15\.000 when learned/);
+  });
+
+  it("reads a lower-is-better metric the other way", () => {
+    const fewer = { preferred: { mean: 2, sd: 0.5, n: 6 }, setAside: { mean: 8, sd: 0.5, n: 6 } };
+    expect(effectContradicted(fewer, { preferred: { mean: 2.2, sd: 0.5, n: 6 }, setAside: { mean: 7.9, sd: 0.5, n: 6 } }, 5, -1).kind).toBe("inconclusive");
+    expect(effectContradicted(fewer, { preferred: { mean: 5, sd: 0.5, n: 6 }, setAside: { mean: 5.1, sd: 0.5, n: 6 } }, 5, -1).kind).toBe("contradicted");
   });
 });

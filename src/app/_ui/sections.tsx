@@ -612,6 +612,7 @@ export function Results({ r, outages, s, now }: { r: R<typeof read.results>; out
 const REVIEW_LABEL: Record<string, string> = {
   confirmed: "still supported by current results",
   not_contradicted: "current results do not contradict it",
+  inconclusive: "enough new results, no clear difference either way, consistent with what it was learned from; kept in force",
   insufficient: "new results too few to judge; kept in force",
   no_recent_evidence: "no recent results; kept in force",
 };

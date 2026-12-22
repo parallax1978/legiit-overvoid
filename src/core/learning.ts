@@ -62,6 +62,8 @@ export interface Observation {
   arm: string;
   value: number;
   at: Date;
+  /** The result it came from, so a lesson can record the results it was learned from. */
+  id?: string;
 }
 
 /** Monday 00:00 UTC of the calendar week holding `at`. */
@@ -157,6 +159,41 @@ export function guardrailVeto(guard: Record<string, number[]>, winner: string, l
   const worse = w.mean - l.mean;
   const veto = se > 0 ? worse / se >= Z95 : worse > 0;
   return { veto, detail: `guardrail winner ${w.mean.toFixed(4)} vs ${l.mean.toFixed(4)}` };
+}
+
+/** An arm's figures as a comparison recorded them. */
+export interface ArmFigures {
+  mean: number;
+  sd: number;
+  n: number;
+}
+
+/**
+ * Whether later results contradict the effect a lesson rests on (correction 2, D-050). A lesson says one arm (or side)
+ * does better than another by the difference its comparison measured. A later comparison at the recorded minimum
+ * sample that finds no significant difference is not, by itself, evidence against that: it is consistent with the
+ * lesson unless the difference now measured is significantly smaller than the one the lesson was learned from (the
+ * two estimates compared with their standard errors, at the same 95% level the comparisons use).
+ * - insufficient: either arm now is below the recorded sample;
+ * - inconclusive: the later difference is consistent with the original one, so the lesson stands;
+ * - contradicted: the later difference is significantly below the original one: the advantage is not there now.
+ */
+export function effectContradicted(
+  original: { preferred: ArmFigures; setAside: ArmFigures },
+  now: { preferred: ArmFigures; setAside: ArmFigures },
+  minSample: number,
+  sign: 1 | -1 = 1,
+): { kind: "insufficient" | "inconclusive" | "contradicted"; z: number; detail: string } {
+  if (now.preferred.n < minSample || now.setAside.n < minSample)
+    return { kind: "insufficient", z: 0, detail: `later results below the minimum sample (${minSample}): ${now.preferred.n}/${now.setAside.n}` };
+  const diff = (a: { preferred: ArmFigures; setAside: ArmFigures }) => sign * (a.preferred.mean - a.setAside.mean);
+  const se = (a: { preferred: ArmFigures; setAside: ArmFigures }) => Math.sqrt(a.preferred.sd ** 2 / Math.max(1, a.preferred.n) + a.setAside.sd ** 2 / Math.max(1, a.setAside.n));
+  const was = diff(original);
+  const is = diff(now);
+  const s = Math.sqrt(se(original) ** 2 + se(now) ** 2);
+  const z = s > 0 ? (was - is) / s : was > is ? Infinity : 0;
+  const detail = `difference ${is.toFixed(3)} now (n=${now.preferred.n}/${now.setAside.n}) against ${was.toFixed(3)} when learned (n=${original.preferred.n}/${original.setAside.n}), z=${Number.isFinite(z) ? z.toFixed(2) : "inf"}`;
+  return z >= Z95 ? { kind: "contradicted", z, detail } : { kind: "inconclusive", z, detail };
 }
 
 /**
