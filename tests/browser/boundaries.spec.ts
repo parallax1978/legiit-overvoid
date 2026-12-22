@@ -29,6 +29,7 @@ test("a held draft's preview, the dashboard and its data need a signed-in person
   const preview = await request.get(`${app.url}/items/${app.items.refresh}/site-preview`, { maxRedirects: 0 });
   expect(preview.status()).toBe(401);
   expect(await preview.text()).not.toContain("Updated intro");
+  expect((await request.get(`${app.url}/media/${app.items.refresh}`, { maxRedirects: 0 })).status()).toBe(401);
   const home = await request.get(app.url, { maxRedirects: 0 });
   expect([302, 303, 307, 308]).toContain(home.status());
   expect(home.headers()["location"]).toMatch(/\/sign-in$/);

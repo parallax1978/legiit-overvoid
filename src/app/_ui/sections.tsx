@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
+import { LEGIIT_SUGGESTION, parseKit } from "../../media/brand";
 import { familyName, type watching as readWatching } from "../../web/dashboard/watching";
 import type { WebSession } from "../../web/session";
 import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, setupSettingAction, staffListAction, storeKeyAction, visitOutageAction } from "../actions";
@@ -405,6 +406,17 @@ export function Watching({ w, now }: { w: R<typeof readWatching>; now: Date }) {
   );
 }
 
+/** The rendered files of a piece of work, exactly as they would be sent. Signed-in people only (/media/<id>). */
+export function MediaFiles({ list }: { list: read.MediaView[] }) {
+  return list.map((m) =>
+    m.kind === "video" ? (
+      <video key={m.id} className="media" src={`/media/${m.id}`} width={m.width} height={m.height} controls preload="metadata" aria-label={m.words || "Rendered video"} />
+    ) : (
+      <img key={m.id} className="media" src={`/media/${m.id}`} width={m.width} height={m.height} loading="lazy" alt={m.words || "Rendered image without words"} />
+    ),
+  );
+}
+
 /** Finished work nobody outside the team has seen, with what is missing before work like it can go out (D-055). */
 export function Previews({ list, now }: { list: R<typeof read.previews>; now: Date }) {
   const ready = list.filter((p) => p.ready);
@@ -437,6 +449,7 @@ export function Previews({ list, now }: { list: R<typeof read.previews>; now: Da
             {p.title ? <strong>{p.title}. </strong> : null}
             {(p.text ?? "").slice(0, 1200)}
           </blockquote>
+          <MediaFiles list={p.media} />
           <p>
             {p.destination ? (
               <>
@@ -1180,8 +1193,17 @@ export function Costs({ c, t, p, l, s, now }: { c: R<typeof read.costs>; t: R<ty
 
 const senderField = (v: unknown, k: "name" | "postalAddress" | "replyAddress") => (v && typeof v === "object" && typeof (v as Record<string, unknown>)[k] === "string" ? String((v as Record<string, unknown>)[k]) : "");
 const modelLines = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v as Record<string, unknown>).map(([k, m]) => `${k} = ${String(m)}`).join("\n") : "");
+/** The brand kit form's values: what is recorded, else what legiit.com itself shows, for a person to check. */
+function kitFields(v: unknown) {
+  const k = v ? parseKit(v) : null;
+  return k?.ok ? { name: k.kit.wordmark ?? "", accent: k.kit.colors.accent, text: k.kit.colors.text, background: k.kit.colors.background, logo: !!k.kit.logo } : { ...LEGIIT_SUGGESTION, logo: false };
+}
 function setupValueLine(key: string, v: unknown): string {
   if (key === "ai.panel.models") return modelLines(v).split("\n").join(" · ");
+  if (key === "brand.kit.legiit") {
+    const k = kitFields(v);
+    return `${k.name} · main colour ${k.accent}, text ${k.text}, background ${k.background} · ${k.logo ? "with a logo" : "no logo"}`;
+  }
   const reply = senderField(v, "replyAddress");
   const postal = senderField(v, "postalAddress");
   return [senderField(v, "name"), postal, reply ? `replies to ${reply}` : ""].filter(Boolean).join(" · ");
@@ -1350,6 +1372,27 @@ export function Connections({ c, s, now, connect, setup }: { c: R<typeof read.co
                   <textarea name="models" rows={2} defaultValue={modelLines(x.value)} placeholder="openai = model id" />
                 </label>
                 <button type="submit">Save panel models</button>
+              </form>
+            )}
+            {can(s, "operator") && x.key === "brand.kit.legiit" && (
+              <form action={setupSettingAction} className="row">
+                <input type="hidden" name="key" value={x.key} />
+                <label>
+                  Name shown <input name="name" required maxLength={40} defaultValue={kitFields(x.value).name} />
+                </label>
+                <label>
+                  Main colour <input name="accent" type="color" defaultValue={kitFields(x.value).accent} />
+                </label>
+                <label>
+                  Text colour <input name="text" type="color" defaultValue={kitFields(x.value).text} />
+                </label>
+                <label>
+                  Background colour <input name="background" type="color" defaultValue={kitFields(x.value).background} />
+                </label>
+                <label>
+                  Logo, PNG or JPEG{kitFields(x.value).logo ? " (leave empty to keep the current one)" : ""} <input name="logo" type="file" accept="image/png,image/jpeg" />
+                </label>
+                <button type="submit">Save brand kit</button>
               </form>
             )}
           </li>

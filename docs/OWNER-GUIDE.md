@@ -42,6 +42,7 @@ Follow **docs/OWNER-CONNECTIONS.md → Minimum launch set**. In short:
 **What the first channel also needs, only when it is that channel:**
 
 - **X:** the **X app-only bearer token** (**Paste a key**). It is the signed-out check that a post is public; without it each X post ends unverified, with that reason under **Activity → Not delivered**.
+- **Images and videos in Legiit's look:** **Accounts, permissions and connections → Setup settings → Legiit brand kit**. The form starts with the colours legiit.com uses; check them, add the logo and save. Until then images are drawn in neutral greys, and text posts are not affected.
 - **Cold outreach from a mailbox:** **Accounts, permissions and connections → Setup settings → Outreach sender identity** (name, postal address, reply address), and pages to pitch. An AI answer engine finds pages nobody listed: paste its key with the surface name (openai, anthropic or perplexity) as the account, bind and grant it, then name its search-capable model under **Setup settings → Answer-panel models** (`openai = <model id>`). Or staff list pages under **Watched pages**.
 
 **Staging first, if you want it:** outside production every provider host is an emulator. In the shell that runs the deploy, set `OV_HOST_<KEY>` to each emulator's https URL you use (for example `OV_HOST_X`, `OV_HOST_GMAIL`, `OV_HOST_GA4`; the deploy report lists every key still unset). Real provider and Legiit hosts are refused there, and a host left unset holds only its own operations, listed in the deploy report. Before its first write the deploy checks that it reaches the authorized database, by reading the database's system identifier, OID and name, and every later request is refused unless it reaches that same database. If it cannot, the deploy changes nothing and says so.
@@ -65,7 +66,7 @@ A successful install is not activation. **Status → Stages** shows *Installed* 
 | Reviewer | Decide review A and review B items |
 | Instruction editor | Record directions, shared instructions, the lists discovery reads, facts and events |
 | Purchase approver | State values for paid proposals, approve or reject purchases, revoke a purchase approval |
-| Operator | Connect, bind and grant accounts; revoke grants; record the setup settings (outreach sender identity, answer-panel models); pause and resume; release an isolated job class; replay a dead job |
+| Operator | Connect, bind and grant accounts; revoke grants; record the setup settings (outreach sender identity, answer-panel models, Legiit brand kit); pause and resume; release an isolated job class; replay a dead job |
 | Viewer | See everything, change nothing |
 
 Only the owner switches reviews A and B, decides rule C, edits priorities and operating choices, and grants or connects Chris's personal accounts.
@@ -82,7 +83,7 @@ Only the owner switches reviews A and B, decides rule C, edits priorities and op
 | **What it learned and what it will do next** | Lessons, playbook versions, trials, next actions, and every operating choice with its basis |
 | **Models, last 30 days** | Per model: what it is certified for (routine or demanding work) and any disqualification, calls and usable answers by capability, the model the provider says it served, cost (an estimate at the recorded rate, or unknown) and cost per usable answer with failed calls counted, how often it took over from another model or received escalated work, why demanding work went to it, and tasks where switching did not help |
 | **Usage and costs, last 30 days** | Cost by provider (provider report or labelled estimate), ad spend apart, approved purchases and managed campaigns, and how much the month needed people |
-| **Accounts, permissions and connections** | Setup settings (outreach sender identity, answer-panel models), connections, accounts found and not yet bound, grants, and the status of every granted operation with its fix |
+| **Accounts, permissions and connections** | Setup settings (outreach sender identity, answer-panel models, Legiit brand kit), connections, accounts found and not yet bound, grants, and the status of every granted operation with its fix |
 | **For Legiit's developers** | Tickets for Legiit-side work (page fixes, SEO defects), URL by URL |
 | **Controls** | Reviews A and B, scoped pauses, Chris's priorities |
 | **Direction and shared instructions** | Directions, shared instructions and the lists discovery reads |

@@ -12,12 +12,8 @@ import { mediaSpec, type VideoSpec } from "@/media/specs";
 import { clipCaptions, ffmpegAvailable, ffmpegFromEnv, mp4Boxes, probe, readingSeconds, renderTextVideo, renderVerticalClip, validateVideo, READING_WPM } from "@/media/video";
 
 const cfg = ffmpegFromEnv();
-let haveFfmpeg = false;
-try {
-  execFileSync(cfg.ffmpeg, ["-hide_banner", "-version"], { stdio: "ignore" });
-  execFileSync(cfg.ffprobe, ["-hide_banner", "-version"], { stdio: "ignore" });
-  haveFfmpeg = true;
-} catch {
+const haveFfmpeg = (await ffmpegAvailable(cfg)).ok;
+if (!haveFfmpeg) {
   console.warn(`[media] ffmpeg/ffprobe not found (${cfg.ffmpeg}, ${cfg.ffprobe}): video tests skipped (they fail instead when OV_REQUIRE_MEDIA_TOOLS is set, as in CI). Set OV_FFMPEG_PATH and OV_FFPROBE_PATH to run them.`);
 }
 

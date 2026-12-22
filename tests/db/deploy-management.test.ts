@@ -21,7 +21,7 @@ import { DB_ROLES } from "../../src/db/pool";
 import { MIGRATIONS_DIR } from "../../src/db/migrate";
 import { systemClock } from "../../src/core/types";
 import { FakeClock } from "../support/harness";
-import { emptyDb, hostDouble, installVaultDouble, withProcessEnv, type EmptyDb, type HostDouble } from "../support/commissioning";
+import { emptyDb, hostDouble, installStorageDouble, installVaultDouble, withProcessEnv, type EmptyDb, type HostDouble } from "../support/commissioning";
 import { GET as pulseRoute } from "../../src/app/api/tick/route";
 import { POST as recoverRoute } from "../../src/app/api/recover/route";
 
@@ -56,14 +56,14 @@ interface Api {
 }
 
 /** The Management API's database query endpoint over a local database, with the semantics observed in production. */
-function managementApi(db: EmptyDb): Api {
+function managementApi(db: EmptyDb, ref: string): Api {
   const api: Api = {
     db,
     requests: [],
     fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const req = new Request(input, init);
       const u = new URL(req.url);
-      if (req.method !== "POST" || u.pathname !== `/v1/projects/${REF}/database/query`) return Response.json({ message: "not found" }, { status: 404 });
+      if (req.method !== "POST" || u.pathname !== `/v1/projects/${ref}/database/query`) return Response.json({ message: "not found" }, { status: 404 });
       if (req.headers.get("authorization") !== `Bearer ${TOKEN}`) return Response.json({ message: "Unauthorized" }, { status: 401 });
       const body = (await req.json()) as { query: string; parameters?: unknown[] };
       api.requests.push(body);
@@ -108,11 +108,12 @@ interface Setup {
   run(o?: Partial<DeployInput>): Promise<DeployReport>;
 }
 
-async function setup(): Promise<Setup> {
+/** `ref`: the app keeps its connection per project, so tests that both run the pulse use different ones. */
+async function setup(ref = REF): Promise<Setup> {
   const db = await emptyDb();
   cleanup.push(() => db.drop());
   await installVaultDouble(db);
-  const api = managementApi(db);
+  const api = managementApi(db, ref);
   const host = hostDouble({ project, appUrl: APP, routes: routesFor(db) });
   const logs: string[] = [];
   return {
@@ -120,8 +121,8 @@ async function setup(): Promise<Setup> {
     run: (x = {}) =>
       deploy(
         {
-          env: "staging", authorized: target(REF), runtimeEnv: { OV_DB_POOL_MAX: "2" },
-          management: { ref: REF, open: () => new SupabaseSql({ ref: REF, token: TOKEN, fetch: api.fetch, api: "https://api.supabase.test" }), pooler: async () => POOLER },
+          env: "staging", authorized: target(ref), runtimeEnv: { OV_DB_POOL_MAX: "2" },
+          management: { ref, open: () => new SupabaseSql({ ref, token: TOKEN, fetch: api.fetch, api: "https://api.supabase.test" }), pooler: async () => POOLER },
           cronSecret: null, recoveryToken: null, alertUrl: null, ownerEmail: "owner@example.test", modelCandidates: null, costRates: RATES, revision: "rev-1", ...x,
         },
         { host, now: () => clock.now(), fetch: host.fetch, log: (l) => logs.push(l) },
@@ -140,6 +141,10 @@ describe("deploy through the Supabase Management API (D-052)", () => {
     const r = await s.run();
     expect(r.ok, s.logs.join("\n")).toBe(true);
     expect(outcomes(r)).toMatchObject({ preflight: "done", migrations: "done", install: "done", runtime: "done", secrets: "done", app: "done", proof: "done" });
+
+    // This database has no file storage: only media waits, and the app is not told of a bucket.
+    expect(outcomes(r).storage).toBe("pending");
+    expect(s.host.env.OV_MEDIA_BUCKET).toBeUndefined();
 
     // Every migration, each recorded with its file.
     const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort();
@@ -203,6 +208,26 @@ describe("deploy through the Supabase Management API (D-052)", () => {
     expect(s.host.deployments.length).toBe(deployments);
     const after = await counts(s.db);
     expect({ ...after, "ov.settings": before["ov.settings"] }).toEqual(before);
+  });
+
+  it("makes the media storage once, drafts private, and refuses to use an exposed one (D-063)", async () => {
+    const s = await setup("testprojectmedia");
+    await installStorageDouble(s.db);
+    const r = await s.run();
+    expect(r.ok, s.logs.join("\n")).toBe(true);
+    expect(outcomes(r).storage).toBe("done");
+    expect(await s.db.q(`select id, public from storage.buckets order by id`)).toEqual([{ id: "overvoid-media", public: true }, { id: "overvoid-media-drafts", public: false }]);
+    expect(s.host.env.OV_MEDIA_BUCKET).toBe("overvoid-media");
+    const again = await s.run();
+    expect(outcomes(again)).toMatchObject({ storage: "unchanged", app: "unchanged" });
+
+    await s.db.su.query(`update storage.buckets set public = true where id = 'overvoid-media-drafts'`);
+    const exposed = await s.run({ revision: "rev-2" });
+    expect(exposed.ok).toBe(false);
+    expect(exposed.steps.at(-1)).toMatchObject({ outcome: "refused" });
+    expect(exposed.steps.at(-1)!.detail).toMatch(/must be private/);
+    expect(s.host.deployments).toHaveLength(1);
+    expect((await s.db.q(`select public from storage.buckets where id = 'overvoid-media-drafts'`))[0].public).toBe(true); // reported, not changed
   });
 
   it("refuses a request that reaches another database after the preflight, before it writes anything", async () => {

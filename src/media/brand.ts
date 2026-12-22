@@ -10,6 +10,7 @@ import { z } from "zod";
 import type pg from "pg";
 import { one } from "../db/pool";
 import { contrastRatio, MIN_CONTRAST } from "./color";
+import { imageInfo } from "./validate";
 
 const Hex = z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
 export const BrandKitSchema = z.object({
@@ -47,6 +48,41 @@ export const NEUTRAL_KIT: BrandKit = {
   logo: null,
   wordmark: null,
 };
+
+/**
+ * What the dashboard's form starts with for Legiit: the colours legiit.com's own style sheets use for buttons, text and
+ * page (main and custom style sheets, read 2026-12-22). A suggestion only: a person looks at it and saves it.
+ */
+export const LEGIIT_SUGGESTION = { name: "Legiit", accent: "#8A12DC", text: "#18181B", background: "#FFFFFF" };
+
+/**
+ * A kit from what a person enters: three colours, the name and perhaps a logo. The other colours follow from them: the
+ * panel colour is the background with a little of the text in it, quieter text is the text with a little of the
+ * background, and text on the main colour is whichever of the two can be read there.
+ */
+export function brandKitFrom(input: { name: string; accent: string; text: string; background: string; logo: Buffer | BrandKit["logo"] }): BrandKit {
+  let logo = input.logo instanceof Uint8Array ? null : input.logo;
+  if (input.logo instanceof Uint8Array) {
+    const info = imageInfo(input.logo);
+    if (!info) throw new Error("the logo must be a PNG or JPEG image");
+    logo = { dataUri: `data:${info.contentType};base64,${input.logo.toString("base64")}`, width: info.width, height: info.height };
+  }
+  const { name, accent, text, background } = input;
+  const valid = [accent, text, background].every((x) => /^#[0-9a-fA-F]{6}$/.test(x));
+  return {
+    id: "legiit", label: `${name} brand kit`, neutralDefault: false, wordmark: name || null, logo,
+    colors: {
+      background, text, accent,
+      surface: valid ? mix(background, text, 0.05) : background,
+      mutedText: valid ? mix(text, background, 0.2) : text,
+      onAccent: valid && contrastRatio(text, accent) > contrastRatio(background, accent) ? text : background,
+    },
+  };
+}
+
+/** `share` of `b` mixed into `a`, both #rrggbb. */
+const mix = (a: string, b: string, share: number): string =>
+  `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - share) + parseInt(b.slice(i, i + 2), 16) * share).toString(16).padStart(2, "0")).join("")}`.toUpperCase();
 
 export type KitResult = { ok: true; kit: BrandKit } | { ok: false; detail: string };
 

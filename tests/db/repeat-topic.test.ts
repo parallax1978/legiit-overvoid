@@ -55,6 +55,21 @@ describe("repeat-topic cooldown", () => {
     expect(new Set(words).size).toBe(2);
   });
 
+  it("a repair keeps what an earlier one fixed: removing an unproven figure and finding new words both hold", async () => {
+    // Without the figure the two posts read the same, so the writer has to do both; it is told only what is on the list.
+    const w = await twoAccounts();
+    await w.choice("cooldown.repeat_topic_days", "account:x-legiit", 2);
+    const until = new Date(w.h.clock.now().getTime() + 5 * DAY_MS);
+    await w.ingest("02-research-listening", [finding("REPEAT-TOPIC Who can recommend an SEO agency for 41 dentists?", until)]);
+    await w.run(3);
+    await w.ingest("02-research-listening", [finding("REPEAT-TOPIC Who can recommend an SEO agency for 57 dentists?", until)]);
+    await w.run(60);
+    const texts = onAccount(w, "x-legiit").map((x) => String(x.payload.text).replace(/https?:\/\/\S+/g, ""));
+    expect(texts).toHaveLength(2);
+    expect(texts.join(" ")).not.toMatch(/41|57/);
+    expect(texts[1]).not.toBe(texts[0]);
+  });
+
   it("a repeat that cannot be written in new words is not sent", async () => {
     const w = await twoAccounts({ overrides: { copywriter: (i) => RESPONDERS.copywriter!({ ...i, repair: (i.repair ?? []).filter((d: { code: string }) => d.code !== "repeats_own_post") }) } });
     await w.choice("cooldown.repeat_topic_days", "account:x-legiit", 2);

@@ -67,7 +67,7 @@ export async function createLinkForWorkOrder(
 export async function attachQrToWorkOrder(
   c: pg.PoolClient,
   input: { workOrderId: string; now: Date },
-  deps: { base: string | null; store: { put(body: Buffer, contentType: string): Promise<{ key: string; url: string; sha256: string }> } | null },
+  deps: { base: string | null; store: { put(body: Buffer, contentType: string): Promise<{ key: string; url: string; sha256: string }>; publishIn?(message: unknown): Promise<string[]> } | null },
 ): Promise<{ made: true; code: string; shortUrl: string; targetUrl: string } | { made: false; reason: string }> {
   const record = async (qr: Record<string, unknown>) => {
     await c.query(`update ov.work_orders set meta = meta || $2, updated_at = $3 where id = $1`, [input.workOrderId, { qrCode: qr }, input.now]);
@@ -88,6 +88,8 @@ export async function attachQrToWorkOrder(
     const qr = await qrForLink(link.code, { env: { OV_SHORT_LINK_BASE: deps.base } });
     // The PNG is stored (the media store takes raster images); the SVG is made from the same code on demand.
     const png = await deps.store.put(qr.png, "image/png");
+    // A code holds only its public short link, and people place it themselves: its image is public from the start.
+    await deps.store.publishIn?.(png.url);
     await c.query("release savepoint ov_qr");
     await record({ code: link.code, shortUrl: link.url, targetUrl: link.targetUrl, linkId: link.id, png: { key: png.key, url: png.url, sha256: png.sha256 }, madeAt: input.now.toISOString() });
     return { made: true, code: link.code, shortUrl: link.url, targetUrl: link.targetUrl };

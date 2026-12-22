@@ -8,8 +8,8 @@
  * Captions are drawn with the same bundled font and renderer as the image layouts (as transparent PNG overlays), so
  * no system font, fontconfig or libass is involved and their contrast is validated like any other text.
  *
- * The binaries are read from OV_FFMPEG_PATH and OV_FFPROBE_PATH (defaults `ffmpeg` and `ffprobe` on PATH). When
- * they are missing, `ffmpegAvailable` says so and nothing is produced: no placeholder file is ever returned.
+ * The binaries are read from OV_FFMPEG_PATH and OV_FFPROBE_PATH, else the ones packed with the app (src/media/tools.ts),
+ * else `ffmpeg` and `ffprobe` on PATH. When they are missing, `ffmpegAvailable` says so and nothing is produced: no placeholder file is ever returned.
  */
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -19,16 +19,24 @@ import type { Defect } from "../families/types";
 import type { BrandKit } from "./brand";
 import { captionLayout, verticalLayout, type Design, type LayoutResult } from "./layouts";
 import { rasterize, sha256 } from "./render";
+import { packedTools, unpackTools } from "./tools";
 import type { VideoSpec } from "./specs";
 import { validateLayout } from "./validate";
 
 export interface FfmpegConfig {
   ffmpeg: string;
   ffprobe: string;
+  /** Folder of the packed binaries the two paths are unpacked from, when the app brings its own. */
+  packed?: string;
 }
 
 export function ffmpegFromEnv(env: Record<string, string | undefined> = process.env): FfmpegConfig {
-  return { ffmpeg: env.OV_FFMPEG_PATH?.trim() || "ffmpeg", ffprobe: env.OV_FFPROBE_PATH?.trim() || "ffprobe" };
+  const named = { ffmpeg: env.OV_FFMPEG_PATH?.trim(), ffprobe: env.OV_FFPROBE_PATH?.trim() };
+  if (!named.ffmpeg && !named.ffprobe) {
+    const packed = packedTools();
+    if (packed) return packed;
+  }
+  return { ffmpeg: named.ffmpeg || "ffmpeg", ffprobe: named.ffprobe || "ffprobe" };
 }
 
 export class FfmpegMissing extends Error {
@@ -53,6 +61,7 @@ function run(bin: string, args: string[], timeoutMs: number): Promise<{ stdout: 
 /** Both binaries answer `-version` (and the encoder we need is built in). */
 export async function ffmpegAvailable(cfg: FfmpegConfig): Promise<{ ok: true; version: string } | { ok: false; detail: string }> {
   try {
+    if (cfg.packed) await unpackTools(cfg.packed);
     const v = await run(cfg.ffmpeg, ["-hide_banner", "-version"], 15_000);
     await run(cfg.ffprobe, ["-hide_banner", "-version"], 15_000);
     const enc = await run(cfg.ffmpeg, ["-hide_banner", "-encoders"], 15_000);

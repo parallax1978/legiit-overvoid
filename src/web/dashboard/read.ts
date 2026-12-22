@@ -182,7 +182,9 @@ export async function previews(c: pg.PoolClient, limit = 12) {
     [limit],
   );
   const granted = new Set((await all(c, `select distinct a.channel from ov.grants g join ov.accounts a on a.id = g.account_id where g.revoked_at is null and (g.expires_at is null or g.expires_at > ov.now())`)).map((r) => String(r.channel)));
+  const media = await mediaOf(c, rows.map((r) => String(r.id)));
   return rows.map((r) => ({
+    media: media.get(String(r.id)) ?? [],
     id: String(r.id), channel: String(r.channel), channelName: CHANNEL_NAMES[r.channel] ?? String(r.channel), state: String(r.state), ready: r.state === "preview", family: r.family as string | null, angle: String(r.angle),
     text: r.content?.text ? String(r.content.text) : null, title: r.content?.title ? String(r.content.title) : null, destination: (r.destination_url as string | null) ?? null, products: (r.products ?? []) as string[],
     score: r.score_value === null || r.score_value === undefined ? null : Number(r.score_value), sourceUrl: (r.source_url as string | null) ?? null, quote: (r.quote as string | null) ?? null, need: (r.summary as string | null) ?? null,
@@ -455,10 +457,10 @@ export async function staffLists(c: pg.PoolClient) {
 export async function setupSettings(c: pg.PoolClient) {
   const rows = await all(c, `select key, value, updated_at from ov.settings where key = any($1)`, [SETUP_SETTINGS.map((d) => d.key)]);
   const by = await all(c, `select distinct on (a.subject) a.subject, u.display_name from ov.audit_log a left join ov.users u on u.id::text = a.actor where a.action = 'setup_setting.set' order by a.subject, a.id desc`);
-  const open = await all(c, `select kind, scope, summary from ov.exceptions where state = 'open' and (kind = 'outreach_sender_identity' or (kind = 'setup_setting' and scope like 'ai.panel.models:%')) order by created_at`);
+  const open = await all(c, `select kind, scope, summary from ov.exceptions where state = 'open' and (kind = 'outreach_sender_identity' or (kind = 'setup_setting' and scope like 'ai.panel.models:%') or (kind = 'media_setup' and scope = 'media:brand_kit')) order by created_at`);
   return SETUP_SETTINGS.map((d) => {
     const r = rows.find((x) => x.key === d.key);
-    const waiting = open.filter((e) => (d.key === "outreach.sender" ? e.kind === "outreach_sender_identity" : e.kind === "setup_setting")).map((e) => String(e.summary));
+    const waiting = open.filter((e) => e.kind === { "outreach.sender": "outreach_sender_identity", "ai.panel.models": "setup_setting", "brand.kit.legiit": "media_setup" }[d.key]).map((e) => String(e.summary));
     return { key: d.key, title: d.title, neededFor: d.neededFor, help: d.help, set: !!r, value: (r?.value ?? null) as unknown, at: r ? new Date(r.updated_at).toISOString() : null, by: (by.find((x) => x.subject === d.key)?.display_name as string | null) ?? null, waiting };
   });
 }
@@ -539,13 +541,50 @@ export async function workOrder(c: pg.PoolClient, id: string) {
   const actions = await all(c, `select id, channel, operation, kind, state, state_reason, public_url, external_id, submitted_at, verified_at, evidence_class from ov.actions where work_order_id = $1 order by created_at`, [id]);
   const receipts = actions.length ? await all(c, `select action_id, kind, evidence, external_id, evidence_class, observed_at from ov.receipts where action_id = any($1::uuid[]) order by observed_at`, [actions.map((a) => a.id)]) : [];
   const visits = await all(c, `select v.destination_group, v.visitor_status, count(*) filter (where v.filter_reason is null)::int as n, count(*) filter (where v.filter_reason is null and v.qualified)::int as q from ov.visits v join ov.actions a on a.id = v.action_id where a.work_order_id = $1 and v.counted group by 1, 2`, [id]);
-  return { workOrder: w, opportunity: opp, assets, actions, receipts, visits };
+  return { workOrder: w, opportunity: opp, assets, media: (await mediaOf(c, [id])).get(id) ?? [], actions, receipts, visits };
+}
+
+/** A rendered image or video of a work order, as shown to signed-in people through /media/<id>. */
+export interface MediaView {
+  id: string;
+  kind: "image" | "video";
+  width: number;
+  height: number;
+  /** The words drawn on it: the text alternative of an image. */
+  words: string;
+}
+
+/** The files these work orders carry now. Earlier renders of the same work are left out. */
+async function mediaOf(c: pg.PoolClient, workOrderIds: readonly string[]): Promise<Map<string, MediaView[]>> {
+  const out = new Map<string, MediaView[]>();
+  if (!workOrderIds.length) return out;
+  const rows = await all(
+    c,
+    `select distinct on (m.work_order_id, m.form) m.id, m.work_order_id, m.kind, m.width, m.height, m.image_text
+       from ov.media_assets m where m.work_order_id = any($1::uuid[]) order by m.work_order_id, m.form, m.created_at desc`,
+    [[...workOrderIds]],
+  );
+  for (const r of rows) {
+    const key = String(r.work_order_id);
+    out.set(key, [...(out.get(key) ?? []), { id: String(r.id), kind: r.kind as MediaView["kind"], width: Number(r.width), height: Number(r.height), words: (r.image_text as string[]).join(". ") }]);
+  }
+  return out;
+}
+
+/** Where a rendered file is stored, for the signed-in media route; null when there is none. */
+export async function mediaFile(c: pg.PoolClient, id: string) {
+  const r = await one(c, `select storage_key, content_type, sha256 from ov.media_assets where id = $1`, [id]);
+  return r ? { key: String(r.storage_key), contentType: String(r.content_type), sha256: String(r.sha256) } : null;
 }
 
 export async function decisionItem(c: pg.PoolClient, s: WebSession, id: string) {
   const list = await decisionsWaiting(c, s);
   const found = list.find((d) => d.id === id);
-  if (found) return { waiting: true as const, item: found, history: await decisionHistory(c, id) };
+  if (found) {
+    const wo = found.action ? await one(c, `select work_order_id from ov.actions where id = $1`, [found.action.id]) : null;
+    const media = wo?.work_order_id ? ((await mediaOf(c, [String(wo.work_order_id)])).get(String(wo.work_order_id)) ?? []) : [];
+    return { waiting: true as const, item: found, media, history: await decisionHistory(c, id) };
+  }
   const row = await one(c, `select id, title, summary, state, preview, requested_at, resolved_at from ov.decision_items where id = $1`, [id]);
   return row ? { waiting: false as const, row, history: await decisionHistory(c, id) } : null;
 }

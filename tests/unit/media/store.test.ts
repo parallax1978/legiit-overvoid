@@ -1,6 +1,6 @@
 /**
  * Media stores: content-addressed keys, the in-memory and local-directory stores, and the Supabase Storage adapter
- * against a fake fetch (no network): upload path and headers, public URL read back, errors that never echo the key.
+ * against a fake of its object routes (no network): drafts private, a sent file public, errors that never echo the key.
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +11,32 @@ import { LocalDirMediaStore, MemoryMediaStore, MEDIA_STORE_ENV, mediaKey, mediaS
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 // Built at run time so no key-shaped literal sits in the repository (it is not a key).
 const SECRET = ["sb", "secret", "test-only-not-a-key"].join("_");
+
+const BASE = "https://proj.supabase.example/storage/v1";
+
+/** Supabase Storage's object routes over two buckets: a public address answers only for a public bucket. */
+function storage(open: Record<string, boolean> = {}) {
+  const isPublic: Record<string, boolean> = { "overvoid-media": true, "overvoid-media-drafts": false, ...open };
+  const objects = new Map<string, Buffer>();
+  const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = [];
+  const api = (async (input: string | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    const method = init.method ?? "GET";
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    calls.push({ method, url, headers });
+    const m = /^\/object\/(public\/)?([^/]+)\/(.+)$/.exec(url.slice(BASE.length))!;
+    const id = `${m[2]}/${m[3]}`;
+    if (method === "POST") {
+      objects.set(id, Buffer.from(init.body as Uint8Array));
+      return new Response("{}", { status: 200 });
+    }
+    const body = objects.get(id);
+    if (!body || (m[1] ? !isPublic[m[2]!] : !headers.apikey)) return new Response(method === "HEAD" ? null : "{}", { status: 400 });
+    return new Response(method === "HEAD" ? null : new Uint8Array(body), { status: 200, headers: { "content-length": String(body.length) } });
+  }) as typeof fetch;
+  return { api, calls, objects };
+}
+const supabase = (api: typeof fetch) => new SupabaseMediaStore({ url: "https://proj.supabase.example", secretKey: SECRET, bucket: "overvoid-media", fetch: api });
 
 describe("media stores", () => {
   it("keys are content-addressed by sha256 with the type's extension", () => {
@@ -43,42 +69,58 @@ describe("media stores", () => {
     }
   });
 
-  it("Supabase Storage: POST to /storage/v1/object/{bucket}/{key} with apikey, upsert and type; HEAD the public URL", async () => {
-    const calls: Array<{ url: string; init: RequestInit }> = [];
-    const fetchFake = (async (url: string | URL, init: RequestInit = {}) => {
-      calls.push({ url: String(url), init });
-      if (init.method === "POST") return new Response(JSON.stringify({ Key: "k", Id: "i" }), { status: 200 });
-      if (init.method === "HEAD") return new Response(null, { status: 200, headers: { "content-length": String(PNG.length), "content-type": "image/png" } });
-      return new Response(PNG, { status: 200 });
-    }) as typeof fetch;
-    const s = new SupabaseMediaStore({ url: "https://proj.supabase.example", secretKey: SECRET, bucket: "overvoid-media", fetch: fetchFake });
+  it("Supabase Storage: a rendered file goes to the private bucket and is read back; nobody can open it yet", async () => {
+    const { api, calls } = storage();
+    const s = supabase(api);
     const r = await s.put(PNG, "image/png");
     const key = mediaKey(PNG, "image/png").key;
-    expect(calls[0]!.url).toBe(`https://proj.supabase.example/storage/v1/object/overvoid-media/${key}`);
-    const h = calls[0]!.init.headers as Record<string, string>;
-    expect(h).toMatchObject({ apikey: SECRET, "content-type": "image/png", "x-upsert": "true" });
-    expect(h.authorization).toBeUndefined(); // a secret key is not a JWT: apikey header only
-    expect(calls[1]).toMatchObject({ url: `https://proj.supabase.example/storage/v1/object/public/overvoid-media/${key}`, init: { method: "HEAD" } });
-    expect(r).toMatchObject({ key, url: calls[1]!.url, contentType: "image/png", bytes: PNG.length });
+    expect(calls[0]).toMatchObject({ method: "POST", url: `${BASE}/object/overvoid-media-drafts/${key}` });
+    expect(calls[0]!.headers).toMatchObject({ apikey: SECRET, "content-type": "image/png", "x-upsert": "true" });
+    expect(calls[0]!.headers.authorization).toBeUndefined(); // a secret key is not a JWT: apikey header only
+    // The address it will have once public, which does not answer yet.
+    expect(r).toMatchObject({ key, url: `${BASE}/object/public/overvoid-media/${key}`, contentType: "image/png", bytes: PNG.length });
+    expect((await api(r.url, { method: "HEAD" })).ok).toBe(false);
     expect(calls.every((c) => !c.url.includes(SECRET))).toBe(true);
+    // Requests without the key never carry it, and the app itself can read the draft.
+    for (const c of calls.filter((x) => x.url.includes("/object/public/"))) expect(c.headers.apikey).toBeUndefined();
     expect(await s.get(key)).toEqual(PNG);
   });
 
-  it("a legacy JWT key is also sent as a Bearer token", async () => {
-    let seen: Record<string, string> = {};
-    const jwt = [Buffer.from('{"alg":"none"}').toString("base64url"), Buffer.from('{"role":"test"}').toString("base64url"), "x"].join(".");
-    const s = new SupabaseMediaStore({ url: "https://proj.supabase.example", secretKey: jwt, bucket: "b", fetch: (async (_u: string, init: RequestInit = {}) => {
-      if (init.method === "POST") seen = init.headers as Record<string, string>;
-      return new Response(null, { status: 200 });
-    }) as typeof fetch });
-    await s.put(PNG, "image/png");
-    expect(seen.authorization).toBe(`Bearer ${jwt}`);
+  it("a file becomes public only when a message that carries it is sent, once, and only the bytes that were checked", async () => {
+    const { api, calls, objects } = storage();
+    const s = supabase(api);
+    const sent = await s.put(PNG, "image/png");
+    const other = await s.put(Buffer.concat([PNG, PNG]), "image/png");
+    expect(await s.publishIn({ text: "hello", media: [{ url: sent.url }], html: `<img src="${sent.url}">` })).toEqual([sent.key]);
+    expect((await api(sent.url, { method: "HEAD" })).ok).toBe(true);
+    expect((await api(other.url, { method: "HEAD" })).ok).toBe(false);
+    // A retry finds it public and uploads nothing.
+    const uploads = calls.filter((c) => c.method === "POST").length;
+    expect(await s.publishIn({ url: sent.url })).toEqual([sent.key]);
+    expect(calls.filter((c) => c.method === "POST").length).toBe(uploads);
+    expect(await s.publishIn({ text: "no files" })).toEqual([]);
+    // Changed or missing bytes are never published.
+    objects.set(`overvoid-media-drafts/${other.key}`, Buffer.from("something else"));
+    await expect(s.publishIn({ url: other.url })).rejects.toThrow(/not the one that was checked/);
+    objects.delete(`overvoid-media-drafts/${other.key}`);
+    await expect(s.publishIn({ url: other.url })).rejects.toThrow(/missing/);
+    expect((await api(other.url, { method: "HEAD" })).ok).toBe(false);
   });
 
-  it("a private bucket or a failed upload is an error naming the status, never the key", async () => {
-    const privateBucket = new SupabaseMediaStore({ url: "https://proj.supabase.example", secretKey: SECRET, bucket: "b", fetch: (async (_u: string, init: RequestInit = {}) => new Response("{}", { status: init.method === "HEAD" ? 400 : 200 })) as typeof fetch });
-    await expect(privateBucket.put(PNG, "image/png")).rejects.toThrow(/not public.*HTTP 400/);
-    const denied = new SupabaseMediaStore({ url: "https://proj.supabase.example", secretKey: SECRET, bucket: "b", fetch: (async () => new Response('{"error":"Unauthorized"}', { status: 403 })) as typeof fetch });
+  it("a legacy JWT key is also sent as a Bearer token", async () => {
+    const jwt = [Buffer.from('{"alg":"none"}').toString("base64url"), Buffer.from('{"role":"test"}').toString("base64url"), "x"].join(".");
+    const { api, calls } = storage();
+    await new SupabaseMediaStore({ url: "https://proj.supabase.example", secretKey: jwt, bucket: "overvoid-media", fetch: api }).put(PNG, "image/png");
+    expect(calls[0]!.headers.authorization).toBe(`Bearer ${jwt}`);
+  });
+
+  it("buckets with the wrong visibility and a failed upload are errors that never name the key", async () => {
+    const openDrafts = supabase(storage({ "overvoid-media-drafts": true }).api);
+    await expect(openDrafts.put(PNG, "image/png")).rejects.toThrow(/must be private/);
+    const closed = supabase(storage({ "overvoid-media": false }).api);
+    const r = await closed.put(PNG, "image/png");
+    await expect(closed.publishIn({ url: r.url })).rejects.toThrow(/must be public/);
+    const denied = supabase((async () => new Response('{"error":"Unauthorized"}', { status: 403 })) as typeof fetch);
     const err = await denied.put(PNG, "image/png").catch((e) => e as Error);
     expect(String(err)).toMatch(/HTTP 403/);
     expect(String(err)).not.toContain(SECRET);

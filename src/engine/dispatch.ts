@@ -207,7 +207,10 @@ export const dispatchHandler: Handler = async (ctx) => {
   }
   ctx.usage.providerCalls++;
   const acct = await deps.db.tx("ov_app", (c) => one(c, `select external_id from ov.accounts where id = $1`, [a.account_id]));
-  const raw = await reg.adapter.execute(deps.providerCtx, { operation: a.operation, accountId: a.account_id ?? "", externalAccountId: acct?.external_id ?? "", actionKey: a.action_key, payload: request });
+  // Rendered files are private until here: the ones this message carries become public now, because the provider fetches
+  // them by address. A file that cannot be published means nothing was sent, so this is an ordinary retry.
+  const unpublished = await Promise.resolve(deps.media?.store?.publishIn?.(request)).then(() => null, (e: unknown) => redact(e instanceof Error ? e.message : String(e)));
+  const raw = unpublished !== null ? { outcome: "failed" as const, failure: { class: "transient" as const, message: `media: ${unpublished}` } } : await reg.adapter.execute(deps.providerCtx, { operation: a.operation, accountId: a.account_id ?? "", externalAccountId: acct?.external_id ?? "", actionKey: a.action_key, payload: request });
   // What a provider said is stored and shown only with credentials removed, whichever adapter reported it.
   const result: typeof raw = raw.outcome === "failed" ? { ...raw, failure: { ...raw.failure, message: redact(raw.failure.message) } } : raw.outcome === "unknown" ? { ...raw, reason: redact(raw.reason) } : raw;
 

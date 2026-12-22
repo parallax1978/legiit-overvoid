@@ -9,7 +9,7 @@ import { plain, when } from "../../_ui/format";
 import type { SitePreview } from "../../../site/preview";
 import { describeRedirect } from "../../../site/render";
 import { PurchaseTerms } from "../../_ui/purchase";
-import { PitchChanges, RequestedItems } from "../../_ui/sections";
+import { MediaFiles, PitchChanges, RequestedItems } from "../../_ui/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -128,6 +128,7 @@ export default async function Item({ params, searchParams }: { params: Promise<{
               <blockquote className="preview full">{d.item.preview.text}</blockquote>
             </>
           )}
+          <MediaFiles list={d.media} />
           {d.item.purchase && <PurchaseTerms t={d.item.purchase} />}
           {d.item.preview.items.length > 0 && (
             <>

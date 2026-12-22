@@ -40,6 +40,7 @@ import { DeployRefused, type AuthorizedTarget, type DeployEnv, type DeployReport
 import type { SupabaseSql } from "./management-sql";
 import { SENSITIVE_RUNTIME } from "./runtime-env";
 import { scramVerifier } from "./scram";
+import { draftBucketOf } from "../media/store";
 
 /** Schemas that belong to Postgres or the database platform (Supabase's managed schemas) or to Overvoid itself. */
 const PLATFORM_SCHEMAS = new Set(["information_schema", "auth", "storage", "realtime", "_realtime", "_analytics", "extensions", "graphql", "graphql_public", "vault", "pgbouncer", "pgsodium", "pgsodium_masks", "supabase_functions", "supabase_migrations", "net", "cron"]);
@@ -222,6 +223,24 @@ export async function foreignObjects(c: pg.Client): Promise<string[]> {
       const schema = n.split(".")[0]!;
       return !PLATFORM_SCHEMAS.has(schema) && !OURS.has(schema) && n !== "public.overvoid_migrations";
     });
+}
+
+/** The public bucket's name; the private one beside it follows from it. */
+const MEDIA_BUCKET = "overvoid-media";
+
+/**
+ * Make the two storage buckets once (https://supabase.com/docs/guides/storage/buckets/creating-buckets shows the same
+ * insert). A bucket of that name with the other visibility is never changed: drafts in a public one would be exposed.
+ */
+async function ensureMediaStorage(c: pg.Client, bucket: string): Promise<"absent" | "done" | "unchanged"> {
+  if (!(await c.query(`select to_regclass('storage.buckets') is not null as ok`)).rows[0].ok) return "absent";
+  let made = 0;
+  for (const [name, open] of [[draftBucketOf(bucket), false], [bucket, true]] as const) {
+    made += (await c.query(`insert into storage.buckets (id, name, public, allowed_mime_types) values ($1, $1, $2, array['image/png', 'image/jpeg', 'video/mp4', 'audio/mpeg', 'audio/mp4']) on conflict (id) do nothing returning id`, [name, open])).rows.length;
+    const now = (await c.query(`select public from storage.buckets where id = $1`, [name])).rows[0];
+    if (now?.public !== open) throw new DeployRefused(`the storage bucket ${name} is ${now?.public ? "public" : "private"} and must be ${open ? "public" : "private"}; nothing more was changed`);
+  }
+  return made ? "done" : "unchanged";
 }
 
 async function hasVault(c: pg.Client): Promise<boolean> {
@@ -440,6 +459,13 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
         step({ step: "runtime", outcome: role.changed ? "done" : "unchanged", detail: `the app connects as ${RUNTIME_ROLE} (login, no rights of its own, may switch into ${DB_ROLES.length} runtime roles) through ${pool.host}:${pool.port}; password in the vault and the host's sensitive settings` });
       }
 
+      // ---- File storage for rendered images and videos (src/media/store.ts): drafts are private, a file becomes public
+      // when its message is sent. Without storage only the work that needs a rendered file waits.
+      const mediaBucket = input.runtimeEnv.OV_MEDIA_BUCKET ?? MEDIA_BUCKET;
+      const storage = await ensureMediaStorage(c, mediaBucket);
+      if (storage === "absent") pending.push("this database has no file storage: posts that need an image or a video wait, all others run");
+      step({ step: "storage", outcome: storage === "absent" ? "pending" : storage, detail: storage === "absent" ? "no file storage on this database" : `${draftBucketOf(mediaBucket)} is private, ${mediaBucket} is public` });
+
       // ---- Secrets: the database vault keeps what the monitor needs; the host keeps what the app needs.
       let cronSecret = input.cronSecret;
       let recoveryToken = input.recoveryToken;
@@ -489,7 +515,7 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
 
       // ---- Host settings and the app, with the pulse. Skipped when this exact revision and settings are already live.
       const hostEnv: Record<string, string> = {
-        ...input.runtimeEnv, OV_DATABASE_URL: runtimeUrl, OV_ENV: input.env, OV_PROJECT_REF: t.databaseRef,
+        ...input.runtimeEnv, ...(storage === "absent" ? {} : { OV_MEDIA_BUCKET: mediaBucket }), OV_DATABASE_URL: runtimeUrl, OV_ENV: input.env, OV_PROJECT_REF: t.databaseRef,
         CRON_SECRET: cronSecret, OV_RECOVERY_TOKEN: recoveryToken, OV_PULSE_SECONDS: String(registered), ...(input.alertUrl ? { OV_ALERT_URL: input.alertUrl } : {}),
       };
       const fingerprint = fingerprintOf([input.revision, Object.entries(hostEnv).sort(([a], [b]) => a.localeCompare(b)), pulseCron, t.project.id]);

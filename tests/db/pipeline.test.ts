@@ -34,6 +34,8 @@ async function fixtureChoice(key: ChoiceKey, scope: string, value: unknown) {
   );
 }
 
+const BUSINESSES = ["bakery", "dental practice", "law firm", "gym", "florist", "roofing company", "bike shop", "hotel", "music school", "brewery", "vet clinic", "garden centre", "car wash", "tailor", "bookshop", "travel agency", "yoga studio"];
+
 let serial = 0;
 function buyerPost(w: SimWorld, at: Date, text: string): void {
   serial++;
@@ -84,11 +86,11 @@ describe("pipeline (plan sections 5, 6, 10 and 17)", () => {
 
   it("discovers, selects, produces, sends, verifies, measures, learns and applies the lesson to later work", async () => {
     const w = await setup();
-    const topics = ["Need to hire an SEO freelancer for backlinks, any good recommendations?", "Looking for someone to outsource SEO audits for my clients. Recommend anyone?", "Any good freelancer for local SEO? Need to hire this week."];
+    const topics = [(b: string) => `Need to hire an SEO freelancer for backlinks to my ${b}, any good recommendations?`, (b: string) => `Can anyone recommend someone to outsource an SEO audit of a ${b} to?`, (b: string) => `Any good freelancer to hire this week for local SEO of a ${b}?`];
     for (let hour = 0; hour < 24 * 5; hour++) {
-      // Each buyer's question is its own conversation, its serial part of the question, as in the simulated world (the
-      // same question asked again is a repeat topic and waits for the account's recorded cooldown).
-      if (hour % 3 === 0) buyerPost(w, h!.clock.now(), `${topics[hour % topics.length]!.replace(/\?$/, "")} (${hour})?`);
+      // Each buyer's question is its own conversation about their own business, as in the simulated world (the same
+      // question asked again is a repeat topic, and an account never posts the same words twice).
+      if (hour % 3 === 0) buyerPost(w, h!.clock.now(), topics[(hour / 3) % topics.length]!(BUSINESSES[(hour / 3) % BUSINESSES.length]!));
       await h!.tick();
       h!.clock.advance(HOUR);
     }

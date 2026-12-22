@@ -73,6 +73,11 @@ export async function installVaultDouble(db: EmptyDb): Promise<void> {
   `);
 }
 
+/** The part of Supabase Storage's schema the deploy writes: its buckets (Supabase Storage docs, read 2026-12-22). */
+export async function installStorageDouble(db: EmptyDb): Promise<void> {
+  await db.su.query(`create schema storage; create table storage.buckets (id text primary key, name text not null unique, public boolean default false, allowed_mime_types text[], file_size_limit bigint)`);
+}
+
 export type AppHandler = (req: Request, env: Record<string, string>) => Promise<Response>;
 
 export interface HostDouble extends HostPort {

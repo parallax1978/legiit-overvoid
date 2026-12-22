@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { ANSWER_SURFACES, SETUP_SETTINGS, parsePanelModelLines, parseSetupSetting, recordedPanelModels } from "./setup-settings";
 import { SURFACES } from "../providers/ai-answers";
+import { brandKitFrom, NEUTRAL_KIT } from "../media/brand";
 
 describe("setup settings", () => {
-  it("covers exactly the two settings the engine reads, and the panel's surfaces are the adapter's", () => {
-    expect(SETUP_SETTINGS.map((d) => d.key)).toEqual(["outreach.sender", "ai.panel.models"]);
+  it("covers exactly the settings the engine reads, and the panel's surfaces are the adapter's", () => {
+    expect(SETUP_SETTINGS.map((d) => d.key)).toEqual(["outreach.sender", "ai.panel.models", "brand.kit.legiit"]);
     expect([...SURFACES]).toEqual([...ANSWER_SURFACES]);
   });
 
@@ -12,6 +13,16 @@ describe("setup settings", () => {
     expect(parseSetupSetting("outreach.sender", { name: " Legiit ", postalAddress: "100 Example Avenue, Springfield, IL 62701, USA", replyAddress: "" })).toEqual({ ok: true, value: { name: "Legiit", postalAddress: "100 Example Avenue, Springfield, IL 62701, USA", replyAddress: null } });
     expect(parseSetupSetting("outreach.sender", { name: "" })).toMatchObject({ ok: false, errors: [expect.stringMatching(/name/)] });
     expect(parseSetupSetting("outreach.sender", { name: "Legiit", replyAddress: "not an address" })).toMatchObject({ ok: false, errors: [expect.stringMatching(/replyAddress: .*email/)] });
+  });
+
+  it("a brand kit is built from three colours, a name and a logo, and unreadable text is refused", () => {
+    const png = Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.from([0, 0, 1, 54, 0, 0, 0, 155])]);
+    const kit = brandKitFrom({ name: "Legiit", accent: "#8A12DC", text: "#1B1A1E", background: "#FFFFFF", logo: png });
+    expect(parseSetupSetting("brand.kit.legiit", kit)).toMatchObject({ ok: true, value: { neutralDefault: false, wordmark: "Legiit", colors: { accent: "#8A12DC", onAccent: "#FFFFFF" }, logo: { width: 310, height: 155 } } });
+    expect(parseSetupSetting("brand.kit.legiit", brandKitFrom({ name: "Legiit", accent: "#FFE600", text: "#111111", background: "#FFFFFF", logo: null }))).toMatchObject({ ok: true, value: { colors: { onAccent: "#111111" } } });
+    expect(parseSetupSetting("brand.kit.legiit", brandKitFrom({ name: "Legiit", accent: "#8A12DC", text: "#DDDDDD", background: "#FFFFFF", logo: null }))).toMatchObject({ ok: false, errors: expect.arrayContaining([expect.stringMatching(/text on background is too faint/)]) });
+    expect(() => brandKitFrom({ name: "Legiit", accent: "#8A12DC", text: "#111111", background: "#FFFFFF", logo: Buffer.from("<svg/>") })).toThrow(/PNG or JPEG/);
+    expect(parseSetupSetting("brand.kit.legiit", NEUTRAL_KIT)).toMatchObject({ ok: false });
   });
 
   it("panel models name known surfaces with a model id, never a key", () => {

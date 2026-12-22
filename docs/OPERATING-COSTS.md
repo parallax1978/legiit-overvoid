@@ -76,6 +76,36 @@ month ≈ Σ job classes [ runs × events per run × $0.00002 ]
 
 A call whose input reaches a tier is priced entirely at that tier: the catalog does not say whether the tier applies to the whole request or only to the tokens past the threshold, and pricing the whole call cannot understate. Regional, fast, priority and flex prices are listed in the catalog but not used: Overvoid pins no region and requests no service tier. The local evaluation install now loads these rates into the database as an installation does (`pnpm db:migrate --install`).
 
+**Model per task, 2026-12-22.** Calculated from production's own certificates and its 756 qualification calls: the expected cost of one usable answer on test cases. The order can change with real prompt sizes (D-062). "Rehearsal" is real calls on a private copy with real search and pages; production itself has made only the qualification calls ($3.21) so far. Every rehearsal call was served by the model that was asked for.
+
+| Task | Difficulty | First choice | Qualified fallbacks | Rehearsal calls |
+|---|---|---|---|---|
+| Read a page and extract what a buyer asked | routine | Haiku $0.0002 | Sol $0.0019, Opus $0.0079 | Haiku: 29 calls, 2 repaired, $0.030 |
+| Read a page and extract what a buyer asked | demanding | Haiku $0.0002 | Sol $0.0019, Opus $0.0079 | as above |
+| Recruitment check | routine | Sol $0.0010 | Opus $0.0045 | Sol: 14 calls, 0 failed, $0.016 |
+| Recruitment check | demanding | Sol $0.0010 | Opus $0.0045 | as above |
+| Choose angle and form | routine | Sol $0.0038 | Gemini $0.0046, Opus $0.0177 | Gemini: 13 calls, $0.081; Sol: 4 calls, $0.110 |
+| Choose angle and form | demanding | Sol $0.0041 | Gemini $0.0050, Opus $0.0193 | as above |
+| Write | routine | Sol $0.0027 | Gemini $0.0036, Opus $0.0154 | Sol: 24 calls, 8 repaired, $0.237 |
+| Write | demanding | Sol $0.0029 | Opus $0.0164 | as above |
+| Independent review | routine | Sol $0.0022 | Opus $0.0094 | Sol: 18 calls, 0 failed, $0.173 |
+| Independent review | demanding | Sol $0.0022 | Opus $0.0094 | as above |
+| Classify a reply | routine | Sol $0.0016 | Opus $0.0063 | none yet |
+| Classify a reply | demanding | Sol $0.0017 | Opus $0.0064 | none yet |
+| Draft a reply (held for review A) | routine | Sol $0.0022 | Gemini $0.0031, Opus $0.0108 | none yet |
+| Draft a reply (held for review A) | demanding | Sol $0.0022 | Opus $0.0109 | none yet |
+| Design text and layout (images are rendered by code) | routine | Sol $0.0017 | Gemini $0.0032, Opus $0.0076 | none yet |
+| Design text and layout (images are rendered by code) | demanding | Sol $0.0029 | Opus $0.0133 | none yet |
+| Localise | routine | Sol $0.0008 | Gemini $0.0011, Opus $0.0036 | none yet |
+| Localise | demanding | Sol $0.0009 | Opus $0.0041 | none yet |
+| Analyse results | routine | Haiku $0.0003 | Sol $0.0020, Gemini $0.0028, Opus $0.0134 | none yet |
+| Analyse results | demanding | Sol $0.0021 | Opus $0.0142 | none yet |
+| General web search (Perplexity search through AI Gateway) | any | no language model | none: a failed search waits and runs again | about 27 searches at $0.005, $0.13 |
+| Ask the CMO | any | `openai/gpt-6.2-sol` (`OV_CMO_MODEL`) | none | evaluation: 36 of 36 passed, judged by Opus |
+| Page checks, scoring, priorities, scheduling, link and claim checks, sending, measuring, learning, image and video rendering | any | no AI | not applicable | no model cost |
+
+**A day without an account, estimated.** About 32 searches ($0.16), up to 96 page readings ($0.10) and three private drafts at about $0.025 each ($0.08): $0.25 to $0.35 a day, plus about $0.03 for each post once an account is granted.
+
 **Model cost at the simulated workload, measured (D-046).** The simulated month (`docs/autonomy/sim-20270118.json`) made 698 model calls. Each role's runs are priced at what each route actually spent per task of that role in `pnpm eval:models`, retries and failed calls included. The gate's cases stand in for live inputs and the simulated volume is a fixture, not a forecast, so these are estimates.
 
 | Role | Runs a month | Automatic route | Opus 5.5 for everything |

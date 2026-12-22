@@ -7,8 +7,11 @@
  * - ai.panel.models: the model each answer surface is asked with for the AI answer panel (family 05), whose cited and
  *   consulted pages feed page discovery. Needed only where an answer engine is connected; a surface without one asks
  *   nothing.
+ * - brand.kit.legiit: the colours, name and logo Legiit's images and videos are drawn with (src/media/brand.ts). Until
+ *   it is recorded they are drawn in neutral greys without a name.
  */
 import { z } from "zod";
+import { BrandKitSchema, kitContrast } from "../media/brand";
 
 /** The answer surfaces the ai_answers adapter can ask (its account's external id names the surface). */
 export const ANSWER_SURFACES = ["openai", "anthropic", "perplexity"] as const;
@@ -17,7 +20,7 @@ export type AnswerSurface = (typeof ANSWER_SURFACES)[number];
 /** Where an owner records these, as the dashboard names it. Exceptions and adapter failures point here. */
 export const SETUP_PATH = "Accounts, permissions and connections → Setup settings";
 
-export type SetupSettingKey = "outreach.sender" | "ai.panel.models";
+export type SetupSettingKey = "outreach.sender" | "ai.panel.models" | "brand.kit.legiit";
 
 const optional = (max: number) =>
   z
@@ -54,6 +57,12 @@ export const PanelModelsZ = z
   });
 export type PanelModelsSetting = Partial<Record<AnswerSurface, string>>;
 
+/** A person's kit is never the placeholder, and every text on it must be readable. */
+export const LegiitKitZ = BrandKitSchema.superRefine((k, ctx) => {
+  if (k.neutralDefault) ctx.addIssue({ code: "custom", message: "this is the placeholder, not a brand kit" });
+  for (const p of kitContrast(k)) if (!p.passes) ctx.addIssue({ code: "custom", message: `${p.pair} is too faint to read (${p.ratio.toFixed(1)}:1)` });
+});
+
 export interface SetupSettingDef {
   key: SetupSettingKey;
   title: string;
@@ -77,6 +86,13 @@ export const SETUP_SETTINGS: ReadonlyArray<SetupSettingDef> = [
     neededFor: "the AI answer panel and the pages it finds (optional: only where an answer engine is connected and granted)",
     help: "One line per answer surface: surface = model id, for a model of that surface that answers with its web search tool. The surface's API key goes under Paste a key (provider AI answer engine, account = the surface name).",
     schema: PanelModelsZ,
+  },
+  {
+    key: "brand.kit.legiit",
+    title: "Legiit brand kit",
+    neededFor: "images and videos in Legiit's own look (without it they are drawn in neutral greys with no name or logo; text posts do not use it)",
+    help: "The boxes start with the colours legiit.com itself uses; change what is wrong and save. The logo is a PNG or JPEG. Nothing is used until you save.",
+    schema: LegiitKitZ,
   },
 ];
 

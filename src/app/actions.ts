@@ -16,6 +16,7 @@ import { API_KEY_PROVIDERS, APP_KEYS } from "../connections/catalog";
 import { parseExclusionLines } from "../core/policy/exclusions";
 import { parseAudienceLines } from "../core/email-audience";
 import { parsePanelModelLines } from "../core/setup-settings";
+import { brandKitFrom } from "../media/brand";
 
 type Done = { notice: string; anchor?: string };
 const label = (k: string) => ({ review_a: "review A", review_b: "review B", rule_c: "Chris (rule C)", purchase: "a purchase approval" })[k] ?? k;
@@ -138,7 +139,7 @@ export async function staffListAction(form: FormData) {
   });
 }
 
-/** Setup settings: the outreach sender identity, or the answer-panel models as "surface = model id" lines. */
+/** Setup settings: the outreach sender identity, the answer-panel models as "surface = model id" lines, or the brand kit. */
 export async function setupSettingAction(form: FormData) {
   return run(form, async ({ db, now, s }) => {
     const key = str(form, "key");
@@ -147,6 +148,17 @@ export async function setupSettingAction(form: FormData) {
       const lines = parsePanelModelLines(typeof form.get("models") === "string" ? String(form.get("models")) : "");
       if (!lines.ok) throw new w.InvalidInput(`Answer-panel models: ${lines.errors.join(" ")}`);
       value = lines.value;
+    } else if (key === "brand.kit.legiit") {
+      const file = form.get("logo");
+      const sent = file instanceof File && file.size > 0;
+      if (sent && file.size > 750_000) throw new w.InvalidInput("Legiit brand kit: the logo file is larger than 750 KB; a smaller PNG or JPEG is enough");
+      // Without a new file the recorded logo stays.
+      const logo = sent ? Buffer.from(await file.arrayBuffer()) : await w.recordedLogo(db, s);
+      try {
+        value = brandKitFrom({ name: str(form, "name"), accent: str(form, "accent"), text: str(form, "text"), background: str(form, "background"), logo });
+      } catch (e) {
+        throw new w.InvalidInput(`Legiit brand kit: ${(e as Error).message}`);
+      }
     } else {
       value = { name: str(form, "name"), postalAddress: str(form, "postalAddress") || null, replyAddress: str(form, "replyAddress") || null };
     }

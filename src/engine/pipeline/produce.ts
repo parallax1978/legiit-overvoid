@@ -308,14 +308,15 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         };
         idef = itemDefects(itemRun.output, itemRun.defects);
         let itemEscalated = false;
+        const itemLog = repairLog();
         for (let n = 0; idef.length && n < maxRepairs; n++) {
-          const before = idef.length;
+          const ask = itemLog.ask(idef);
           for (const d of idef) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: `item: ${d.detail}` });
-          const next = await runRole(deps, "copywriter", { brief: itemBrief, repair: idef }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: itemEscalated }).catch(unlessNoDemanding(itemEscalated));
+          const next = await runRole(deps, "copywriter", { brief: itemBrief, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: itemEscalated }).catch(unlessNoDemanding(itemEscalated));
           if (!next) break;
           itemRun = next;
           idef = itemDefects(itemRun.output, itemRun.defects);
-          if (idef.length >= before) {
+          if (!itemLog.progressed(idef)) {
             if (!itemEscalated && itemRun.tier === "routine") {
               itemEscalated = true;
               continue;
@@ -360,8 +361,9 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // a defect and the reply is blocked. Seller recruitment is never repaired into eligibility.
       let built = replyOf(resp);
       let respEscalated = false;
-      const noProgress = (after: number, before: number): "retry" | "stop" | "go" => {
-        if (after < before) return "go";
+      const log = repairLog();
+      const noProgress = (left: Defect[]): "retry" | "stop" | "go" => {
+        if (log.progressed(left)) return "go";
         if (!respEscalated && resp.tier === "routine") {
           respEscalated = true;
           return "retry";
@@ -369,28 +371,28 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         return "stop";
       };
       while (built.defects.length && repairs < maxRepairs && !resp.output.acceptsFee) {
-        const before = built.defects.length;
+        const ask = log.ask(built.defects);
         for (const d of built.defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        const next = await runRole(deps, "responder", { ...respIn, repair: built.defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: respEscalated }).catch(unlessNoDemanding(respEscalated));
+        const next = await runRole(deps, "responder", { ...respIn, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: respEscalated }).catch(unlessNoDemanding(respEscalated));
         if (!next) break;
         resp = withItem(next);
         built = replyOf(resp);
         repairs++;
-        const step = noProgress(built.defects.length, before);
+        const step = noProgress(built.defects);
         if (step === "stop") break;
       }
       let rv = await reviewOf(built.cnt, strat.output.angle, strat.output.cta);
       while (!rv.output.pass && repairs < maxRepairs && !resp.output.acceptsFee && !rv.output.defects.some((d) => d.code === "seller_recruitment")) {
         const asked = [...built.defects, ...rv.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` }))];
-        const before = asked.length;
+        const ask = log.ask(asked);
         for (const d of asked) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        const next = await runRole(deps, "responder", { ...respIn, repair: asked }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: respEscalated }).catch(unlessNoDemanding(respEscalated));
+        const next = await runRole(deps, "responder", { ...respIn, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: respEscalated }).catch(unlessNoDemanding(respEscalated));
         if (!next) break;
         resp = withItem(next);
         built = replyOf(resp);
         repairs++;
         rv = await reviewOf(built.cnt, strat.output.angle, strat.output.cta);
-        const step = noProgress(built.defects.length + (rv.output.pass ? 0 : rv.output.defects.length), before);
+        const step = noProgress([...built.defects, ...(rv.output.pass ? [] : rv.output.defects)]);
         if (step === "stop") break;
       }
       content = built.cnt;
@@ -454,16 +456,17 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       const checked = (): Defect[] => [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now), ...repeatDefects(content.text, said)];
       defects = checked();
       let escalated = false;
+      const log = repairLog();
       while (defects.length && repairs < maxRepairs) {
-        const before = defects.length;
+        const ask = log.ask(defects);
         for (const d of defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        const next = await runRole(deps, "copywriter", { brief, repair: defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
+        const next = await runRole(deps, "copywriter", { brief, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
         if (!next) break;
         copy = next;
         content = toContent(wo, copy.output, destination);
         defects = checked();
         repairs++;
-        if (defects.length >= before) {
+        if (!log.progressed(defects)) {
           // No progress: once on a demanding-tier model when the routine one could not fix it, then stop repairing.
           if (!escalated && copy.tier === "routine") {
             escalated = true;
@@ -476,17 +479,17 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // repairs make progress. Seller recruitment is never repaired into eligibility: it blocks the item.
       let rv = await reviewOf(content, s1.output.angle, strat.output.cta);
       while (!rv.output.pass && repairs < maxRepairs && !rv.output.defects.some((d) => d.code === "seller_recruitment")) {
-        const before = defects.length + rv.output.defects.length;
         const asked = [...defects, ...rv.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` }))];
+        const ask = log.ask(asked);
         for (const d of asked) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        const next = await runRole(deps, "copywriter", { brief, repair: asked }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
+        const next = await runRole(deps, "copywriter", { brief, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
         if (!next) break;
         copy = next;
         content = toContent(wo, copy.output, destination);
         defects = checked();
         repairs++;
         rv = await reviewOf(content, s1.output.angle, strat.output.cta);
-        if (defects.length + rv.output.defects.length >= before) {
+        if (!log.progressed([...defects, ...(rv.output.pass ? [] : rv.output.defects)])) {
           if (!escalated && copy.tier === "routine") {
             escalated = true;
             continue;
@@ -761,6 +764,28 @@ const unlessNoDemanding = (escalated: boolean) => (e: unknown): null => {
   if (escalated && e instanceof RoleRefused && e.code === "no_qualified_model") return null;
   throw e;
 };
+
+/**
+ * What one repair loop has asked for so far. A writer gets only the brief and the list of defects, never its earlier
+ * draft, so a list naming just the newest one lets the next version bring back what an earlier one fixed: every
+ * repair is therefore given everything asked until then, the newest first. A repair made progress when fewer defects
+ * are left, or when all that is left is of a kind nobody had asked about: it fixed what it was given and showed
+ * something new. Each kind counts as new once, so a loop always ends.
+ */
+function repairLog(): { ask(defects: readonly Defect[]): Defect[]; progressed(left: readonly Defect[]): boolean } {
+  const asked: Defect[] = [];
+  let latest = 0;
+  return {
+    ask(defects) {
+      latest = defects.length;
+      const same = (a: Defect, b: Defect) => a.code === b.code && a.detail === b.detail;
+      const earlier = asked.filter((e) => !defects.some((d) => same(d, e)));
+      for (const d of defects) if (!asked.some((e) => same(d, e))) asked.push({ code: d.code, detail: d.detail });
+      return [...defects.map((d) => ({ code: d.code, detail: d.detail })), ...earlier];
+    },
+    progressed: (left) => left.length < latest || left.every((d) => !asked.some((e) => e.code === d.code)),
+  };
+}
 
 /** What a piece of work is about, as the words its subcategories are matched against. */
 const topicWords = (texts: unknown[]): string[] => [...new Set(texts.flatMap((t) => String(t ?? "").toLowerCase().split(/[^a-z0-9]+/)).filter((w) => w.length > 2 && !GENERIC_WORDS.has(w)))];

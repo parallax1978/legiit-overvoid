@@ -4,6 +4,7 @@ import { currentSession } from "../../../web/current";
 import { runtime } from "../../../runtime/wiring";
 import { webTx } from "../../../web/session";
 import { workOrder } from "../../../web/dashboard/read";
+import { MediaFiles } from "../../_ui/sections";
 import { DESTINATION_LABEL, EVIDENCE_LABEL, plain, when } from "../../_ui/format";
 
 export const dynamic = "force-dynamic";
@@ -64,6 +65,7 @@ export default async function Work({ params }: { params: Promise<{ id: string }>
           </li>
         ))}
       </ul>
+      <MediaFiles list={w.media} />
       <h2>Actions and evidence</h2>
       <ul>
         {w.actions.map((a) => (

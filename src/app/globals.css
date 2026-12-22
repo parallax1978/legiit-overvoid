@@ -157,6 +157,15 @@ ol {
 .preview.full {
   max-height: none;
 }
+.media {
+  display: block;
+  margin: 0.5rem 0;
+  max-width: min(100%, 24rem);
+  max-height: 24rem;
+  width: auto;
+  height: auto;
+  border: 1px solid var(--line);
+}
 .reqs {
   list-style: none;
   padding: 0;

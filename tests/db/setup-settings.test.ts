@@ -52,7 +52,7 @@ describe("setup settings (owner-facing path)", () => {
 
     // Nothing recorded: each setting says what reads it and that it is not set.
     const before = (await view(owner)).setup;
-    expect(before.map((x) => [x.key, x.set])).toEqual([["outreach.sender", false], ["ai.panel.models", false]]);
+    expect(before.map((x) => [x.key, x.set])).toEqual([["outreach.sender", false], ["ai.panel.models", false], ["brand.kit.legiit", false]]);
 
     expect(await write.setSetupSetting(h.t.db, owner, "outreach.sender", SENDER, now)).toMatchObject({ changed: true });
     expect(await write.setSetupSetting(h.t.db, owner, "outreach.sender", SENDER, now)).toMatchObject({ changed: false });

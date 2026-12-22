@@ -19,7 +19,7 @@ import { writeChoiceVersion } from "../../src/engine/choices";
 import { enqueue } from "../../src/engine/jobs";
 import type { ChoiceKey } from "../../src/core/operating-choices";
 import { MemoryMediaStore } from "../../src/media/store";
-import { ffmpegFromEnv } from "../../src/media/video";
+import { ffmpegAvailable, ffmpegFromEnv } from "../../src/media/video";
 import { imageInfo } from "../../src/media/validate";
 import { sha256 } from "../../src/media/render";
 
@@ -36,12 +36,8 @@ afterEach(async () => {
 });
 
 const ffmpeg = ffmpegFromEnv();
-let haveFfmpeg = false;
-try {
-  execFileSync(ffmpeg.ffmpeg, ["-hide_banner", "-version"], { stdio: "ignore" });
-  execFileSync(ffmpeg.ffprobe, ["-hide_banner", "-version"], { stdio: "ignore" });
-  haveFfmpeg = true;
-} catch {
+const haveFfmpeg = (await ffmpegAvailable(ffmpeg)).ok;
+if (!haveFfmpeg) {
   console.warn(`[media] ffmpeg/ffprobe not found (${ffmpeg.ffmpeg}): the video pipeline tests are skipped.`);
 }
 
@@ -123,6 +119,29 @@ describe("media in the pipeline", () => {
     const containers = [...ig.containers.values()];
     expect(containers).toHaveLength(1);
     expect(containers[0]).toMatchObject({ mediaType: "IMAGE", url: m.url, statusCode: "PUBLISHED" });
+  }, 300_000);
+
+  it("a private file becomes public only when its post is sent; if that fails nothing is sent and the send is retried (D-063)", async () => {
+    await setup();
+    const asked: Array<{ url: string; containers: number; state: string }> = [];
+    let failures = 1;
+    Object.assign(store, {
+      publishIn: async (message: any) => {
+        const [row] = await h!.su(`select state from ov.actions where payload->'request'->'media'->0->>'url' = $1`, [message.media[0].url]);
+        asked.push({ url: message.media[0].url, containers: ig.containers.size, state: row.state });
+        if (failures-- > 0) throw new Error("storage is unavailable");
+        return [];
+      },
+    });
+    const wo = await workOrder({});
+    await runHours(48);
+    const actions = await h!.su(`select state, attempts, payload from ov.actions where work_order_id = $1`, [wo]);
+    expect(actions).toHaveLength(1);
+    expect(["submitted", "verified", "measured"]).toContain(actions[0].state);
+    // Asked once per attempt, always before the provider was, and never while the work was still being made or checked.
+    const url = actions[0].payload.media[0].url;
+    expect(asked).toEqual([{ url, containers: 0, state: "dispatching" }, { url, containers: 0, state: "dispatching" }]);
+    expect(ig.containers.size).toBe(1);
   }, 300_000);
 
   it("without a media store the work order waits with one exception; nothing is published without its image", async () => {

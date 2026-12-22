@@ -13,6 +13,7 @@
 .turbo/
 .claude/worktrees/
 dist/
+media-tools/
 coverage-report/
 test-results/
 playwright-report/

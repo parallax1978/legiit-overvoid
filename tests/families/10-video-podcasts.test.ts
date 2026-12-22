@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { expectRecruitmentStopped, familyWorld, sentWith, type FamilyWorld } from "./kit";
 import { YOUTUBE_OWN, PODCAST_SHOWS } from "../../src/families/sources";
-import { ffmpegFromEnv, probe } from "../../src/media/video";
+import { ffmpegAvailable, ffmpegFromEnv, probe } from "../../src/media/video";
 import { writeFileSync } from "node:fs";
 import type { DiscoveryItem } from "../../src/providers/types";
 import { RESPONDERS } from "../../packages/emulators/src/model-double";
@@ -25,14 +25,7 @@ const SEO = "https://legiit.com/categories/seo";
 const WATCH = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const SAME_AGE = [1000, 1100, 900, 1050, 980, 1020];
 const ffmpeg = ffmpegFromEnv();
-const haveFfmpeg = (() => {
-  try {
-    execFileSync(ffmpeg.ffmpeg, ["-hide_banner", "-version"], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-})();
+const haveFfmpeg = (await ffmpegAvailable(ffmpeg)).ok;
 
 /** An owned source video (synthetic test footage), recorded with its rights and transcript. */
 async function recordSource(w: FamilyWorld, ref: string) {

@@ -124,7 +124,8 @@ async function holdForSetup(ctx: JobCtx, wo: WoLike | null, e: { scope: string; 
   return { kind: "defer", dueAt: new Date(now.getTime() + (await pulseWait(ctx)) * 1000), wake: "setup", reason: e.summary };
 }
 
-const STORE_FIX = `Set ${MEDIA_STORE_ENV.url}, ${MEDIA_STORE_ENV.secretKey} and ${MEDIA_STORE_ENV.bucket} (a public bucket) in the host's secret store.`;
+const TOOLS_FIX = "Deploy again: the build packs ffmpeg and ffprobe with the app (scripts/pack-media-tools.ts). On another host, point OV_FFMPEG_PATH and OV_FFPROBE_PATH at an ffmpeg with libx264 and aac and its ffprobe.";
+const STORE_FIX = `Set ${MEDIA_STORE_ENV.url}, ${MEDIA_STORE_ENV.secretKey} and ${MEDIA_STORE_ENV.bucket} on the host; the deploy command makes the storage and sets the last one.`;
 
 async function kitFor(c: pg.PoolClient, wo: WoLike): Promise<{ ok: true; kit: BrandKit } | { ok: false; detail: string }> {
   const acct = wo.account_id ? await one(c, `select identity from ov.accounts where id = $1`, [wo.account_id]) : null;
@@ -144,7 +145,7 @@ export async function mediaPreflight(ctx: JobCtx, wo: WoLike): Promise<JobOutcom
   const kit = await ctx.tx("ov_app", (c) => kitFor(c, wo));
   if (!kit.ok) return holdForSetup(ctx, wo, { scope: "media:brand_kit", summary: `Media waits: ${kit.detail}`, smallestFix: "Correct the brand kit setting (colours as #rrggbb, logo as a PNG or JPEG data URI)." });
   if (plan.kind === "image") return null;
-  if (!m.ffmpeg) return holdForSetup(ctx, wo, { scope: "media:ffmpeg", summary: `Video waits: no ffmpeg is configured for ${plan.formId}.`, smallestFix: "Run media_render jobs on a runner with ffmpeg and ffprobe (OV_FFMPEG_PATH, OV_FFPROBE_PATH)." });
+  if (!m.ffmpeg) return holdForSetup(ctx, wo, { scope: "media:ffmpeg", summary: `Video waits: no ffmpeg is configured for ${plan.formId}.`, smallestFix: TOOLS_FIX });
   const now = ctx.deps.clock.now();
   const key = `media_render:${wo.id}:${plan.formId}`;
   const job = await ctx.tx("ov_app", (c) => one(c, `select state, last_error from ov.jobs where key = $1`, [key]));
@@ -372,9 +373,9 @@ export const mediaRenderHandler: Handler = async (ctx) => {
   if (readyEntry(wo, plan)) return { kind: "done", result: { skipped: "already rendered" } };
   const m = mediaDeps(ctx);
   if (!m.store) return holdForSetup(ctx, null, { scope: "media:store", summary: `Media waits: no media store is configured, and ${formId} needs a public URL.`, smallestFix: STORE_FIX });
-  if (!m.ffmpeg) return holdForSetup(ctx, null, { scope: "media:ffmpeg", summary: `Video waits: no ffmpeg is configured for ${formId}.`, smallestFix: "Run media_render jobs on a runner with ffmpeg and ffprobe (OV_FFMPEG_PATH, OV_FFPROBE_PATH)." });
+  if (!m.ffmpeg) return holdForSetup(ctx, null, { scope: "media:ffmpeg", summary: `Video waits: no ffmpeg is configured for ${formId}.`, smallestFix: TOOLS_FIX });
   const avail = await ffmpegAvailable(m.ffmpeg);
-  if (!avail.ok) return holdForSetup(ctx, null, { scope: "media:ffmpeg", summary: `Video waits: ffmpeg is not usable on this runner (${avail.detail}).`, smallestFix: "Install ffmpeg with libx264 and aac on the media runner, or point OV_FFMPEG_PATH and OV_FFPROBE_PATH at it." });
+  if (!avail.ok) return holdForSetup(ctx, null, { scope: "media:ffmpeg", summary: `Video waits: ffmpeg is not usable on this runner (${avail.detail}).`, smallestFix: TOOLS_FIX });
   const kitR = await ctx.tx("ov_app", (c) => kitFor(c, wo));
   if (!kitR.ok) return holdForSetup(ctx, null, { scope: "media:brand_kit", summary: `Media waits: ${kitR.detail}`, smallestFix: "Correct the brand kit setting." });
   const kit = kitR.kit;

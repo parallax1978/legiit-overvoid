@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "next dev",
-    "build": "eve build && next build",
+    "build": "tsx scripts/pack-media-tools.ts && eve build && next build",
     "start": "next start",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint .",
@@ -75,5 +75,9 @@
     "vercel": "69.6.0",
     "vite": "8.4.4",
     "vitest": "5.1.2"
+  },
+  "optionalDependencies": {
+    "@ffmpeg-installer/linux-x64": "4.1.0",
+    "@ffprobe-installer/linux-x64": "5.2.0"
   }
 }
