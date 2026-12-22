@@ -1,7 +1,9 @@
 /**
  * X API v2 emulator, built from the documented request and response shapes on docs.x.com (read 2026-12-19; see
  * src/providers/x/adapter.ts SOURCES). It implements only what the documentation states:
- * - POST /2/tweets: text required unless media, at most 280 characters (non-Premium); reply.in_reply_to_tweet_id;
+ * - POST /2/tweets: text required unless media, at most 280 characters (non-Premium) counted as X counts them
+ *   (docs.x.com/fundamentals/counting-characters and twitter-text config/v3.json, read 2026-12-22: NFC; every URL 23;
+ *   U+0000–U+10FF, U+2000–U+200D, U+2010–U+201F and U+2032–U+2037 weigh 1, everything else 2); reply.in_reply_to_tweet_id;
  *   201 {data:{id,text,edit_history_post_ids}}; optional Idempotency-Key replayed within 24 hours.
  * - GET /2/tweets/search/recent (last 7 days, max_results 10–100, since_id, next_token).
  * - GET /2/users/{id}/tweets and /2/users/{id}/mentions (max_results 5–100, since_id, pagination_token).
@@ -14,6 +16,21 @@
  */
 import { bearer, json, type EmulatedRequest, type EmulatedResponse } from "./router";
 
+
+/** X's weighted length: every http(s) URL counts 23, light code points 1, all others 2 (the documented rule). */
+function weightedLength(text: string): number {
+  const light = [[0x0000, 0x10ff], [0x2000, 0x200d], [0x2010, 0x201f], [0x2032, 0x2037]];
+  let n = 0;
+  const rest = text.normalize("NFC").replace(/https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'}]/gi, () => {
+    n += 23;
+    return "";
+  });
+  for (const ch of rest) {
+    const cp = ch.codePointAt(0)!;
+    n += light.some(([a, b]) => cp >= a! && cp <= b!) ? 1 : 2;
+  }
+  return n;
+}
 export interface XPostRecord {
   id: string;
   text: string;
@@ -199,7 +216,7 @@ export function createXEmulator(opts: { now: () => Date; host?: string }): XEmul
       const extra = Object.keys(b).filter((k) => !allowed.has(k));
       if (extra.length) return problem(400, "invalid-request", "Invalid Request", `Unknown field(s): ${extra.join(", ")}`);
       if (typeof b.text !== "string" || !b.text.length) return problem(400, "invalid-request", "Invalid Request", "text is required unless media is provided");
-      if ([...b.text].length > 280) return problem(400, "invalid-request", "Invalid Request", "Text exceeds 280 characters");
+      if (weightedLength(b.text) > 280) return problem(400, "invalid-request", "Invalid Request", "Text exceeds 280 characters");
       if (b.quote_tweet_id) return problem(403, "client-forbidden", "Client Forbidden", "Quote-posting requires an Enterprise plan", { reason: "client-not-enrolled" });
       let inReplyToUserId: string | null = null;
       let conversationId: string | null = null;

@@ -26,6 +26,15 @@ function fam(m: Omit<FamilyModule, "validate"> & { validate?: FamilyModule["vali
   return { validate, ...m };
 }
 
+/**
+ * The angle a follow-on builds on: the work's own angle, without the result summary's prefix and without the
+ * follow-on prefix of earlier generations. A follow-on of a follow-on keeps the original angle (and the conversation
+ * it answers) instead of stacking prefixes until the summary's length cuts the original off.
+ */
+export function followOnAngle(summary: string): string {
+  return summary.replace(/^Worked on [a-z_]+: /, "").replace(/^(?:Build on what worked: )+/, "");
+}
+
 // 01 ---------------------------------------------------------------------------------------------
 const F01 = fam({
   id: "01-virtual-cmo", name: "Virtual CMO",
@@ -34,7 +43,7 @@ const F01 = fam({
   successEvent: "qualifying work is verified as delivered, held work sits in the right list, and an empty stretch has a recorded reason and a next search",
   fromFindings: (ctx, fs) =>
     by(fs, "result_above_baseline").map((f) => ({
-      ...opportunityFromFinding(ctx, f, { family: "01-virtual-cmo", origin: "results", channel: f.meta.channel, accountId: f.meta.accountId, angle: (x) => `Build on what worked: ${x.summary.replace(/^Worked on [a-z_]+: /, "")}`, windowHours: 72 }),
+      ...opportunityFromFinding(ctx, f, { family: "01-virtual-cmo", origin: "results", channel: f.meta.channel, accountId: f.meta.accountId, angle: (x) => `Build on what worked: ${followOnAngle(x.summary)}`, windowHours: 72 }),
       destinationUrl: f.meta.destination ?? destinationFor(ctx, productsFrom(f), null),
       meta: { followOn: f.meta.actionId, basedOn: f.baseline },
     })),

@@ -700,12 +700,14 @@
         "src/engine/pipeline/learn.ts",
         "src/engine/work-orders.ts",
         "supabase/migrations/0002_work.sql",
-        "src/providers/link-delivery.ts"
+        "src/providers/link-delivery.ts",
+        "src/providers/text-length.ts"
       ],
       "tests": [
         "tests/scenarios/s1-unattended.test.ts",
         "tests/db/pipeline.test.ts",
-        "tests/unit/providers/link-delivery.test.ts"
+        "tests/unit/providers/link-delivery.test.ts",
+        "tests/unit/providers/text-length.test.ts"
       ],
       "status": "tested"
     },
@@ -848,7 +850,8 @@
         "packages/emulators/src/index.ts",
         "src/connections/service.ts",
         "src/providers/placements",
-        "src/providers/link-delivery.ts"
+        "src/providers/link-delivery.ts",
+        "src/providers/text-length.ts"
       ],
       "tests": [
         "tests/unit/providers/contract.test.ts",
@@ -857,6 +860,7 @@
         "tests/db/connections.test.ts",
         "tests/unit/deploy-workflow-hosts.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
+        "tests/unit/providers/text-length.test.ts",
         "tests/families/09-organic-social.test.ts"
       ],
       "status": "tested",

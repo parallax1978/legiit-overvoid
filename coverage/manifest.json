@@ -6299,6 +6299,7 @@
         "tests/unit/engine/exploration-size.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
+        "tests/unit/providers/text-length.test.ts",
         "tests/unit/providers/x.test.ts",
         "tests/unit/sim-judge.test.ts",
         "src/core/core.test.ts",
@@ -6390,6 +6391,7 @@
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
+        "tests/unit/providers/text-length.test.ts",
         "tests/unit/providers/x.test.ts"
       ]
     },

@@ -8,6 +8,7 @@
 import { spacingScopes } from "./newsletter-spacing";
 import { linkField, promiseDefects, reachDefects, textWithDestination } from "../../providers/link-delivery";
 import { evidenceStateSql } from "./exploration";
+import { textLength, type LengthRule } from "../../providers/text-length";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
@@ -226,6 +227,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     const reg = deps.providers.op(wo.operation);
     // A length bound only where the provider publishes one (recorded with its source); otherwise the form decides.
     const maxChars = reg?.spec.textLimit?.maxChars ?? null;
+    // How the provider counts toward that limit (X counts every URL as 23 characters, D-049).
+    const lengthRule = reg?.spec.textLimit?.rule ?? "chars";
     const adLimits = reg?.spec.creativeLimits ? { headlines: reg.spec.creativeLimits.headlines, descriptions: reg.spec.creativeLimits.descriptions } : null;
     const maxRepairs = numOrNull(choices, "jobs.max_attempts", ["job_class:produce"], now, env) ?? 0;
     const voice = account?.identity === "chris_personal" ? ("chris_personal" as const) : ("legiit_brand" as const);
@@ -325,7 +328,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         const linked = base && !r.output.text.includes(base) ? `${r.output.text}\n\n${destination}` : r.output.text;
         const replyText = disclosure ? `${linked}\n\n${disclosure}` : linked;
         const cnt: AssetDraftContent = { channel: wo.channel, form: wo.form, title: null, text: replyText, links: (replyText.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
-        return { cnt, defects: [...r.defects, ...family.validate(cnt, draft, factValues), ...channelValidators(cnt, maxChars, adLimits, deliveryOf(wo, destination)), ...offerDefects(creativeFields(cnt), factValues, now)] };
+        return { cnt, defects: [...r.defects, ...family.validate(cnt, draft, factValues), ...channelValidators(cnt, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(cnt), factValues, now)] };
       };
       // Targeted repair, as for original work and inside the same repair limit, only while repairs make progress:
       // first the reply's own defects and the channel's checks (an invented number, a reply over the platform's
@@ -383,7 +386,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       strat = { output: { angle: wo.angle, objective: wo.objective ?? "awareness", cta: "reply" }, runId: null, certHash: null };
       copy = { runId: null, certHash: null, defects: [], output: { title: null, text: reminder, altText: null, factIds: [] } } as unknown as RoleRun<any>;
       content = { channel: wo.channel, form: wo.form, title: null, text: reminder, links: [] };
-      defects = [...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination)), ...offerDefects(creativeFields(content), factValues, now)];
+      defects = [...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now)];
       content = { ...content, text: [reminder, quoted.join("\n"), ...(footer.length ? [footer.join("\n")] : [])].join("\n\n") };
       codeLines = [reminder, ...quoted, ...footer];
     } else {
@@ -411,6 +414,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         pageUrl: draft.liveTarget?.url ?? null,
         cta: s1.output.cta,
         maxChars,
+        lengthRule,
         ad: adLimits,
         voice,
         recipientName: (draft.recipients?.[0] as any)?.name ?? null,
@@ -422,7 +426,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       content = toContent(wo, copy.output, destination);
       // Validated against the variant actually chosen (a link-free arm carries no destination by design).
       const chosenDraft: WorkOrderDraft = { ...draft, variant: variant as WorkOrderDraft["variant"] };
-      defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination)), ...offerDefects(creativeFields(content), factValues, now)];
+      defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now)];
       let escalated = false;
       while (defects.length && repairs < maxRepairs) {
         const before = defects.length;
@@ -431,7 +435,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         if (!next) break;
         copy = next;
         content = toContent(wo, copy.output, destination);
-        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination)), ...offerDefects(creativeFields(content), factValues, now)];
+        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now)];
         repairs++;
         if (defects.length >= before) {
           // No progress: once on a demanding-tier model when the routine one could not fix it, then stop repairing.
@@ -453,7 +457,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         if (!next) break;
         copy = next;
         content = toContent(wo, copy.output, destination);
-        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination)), ...offerDefects(creativeFields(content), factValues, now)];
+        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now)];
         repairs++;
         rv = await reviewOf(content, s1.output.angle, s1.output.cta);
         if (defects.length + rv.output.defects.length >= before) {
@@ -776,12 +780,13 @@ function deliveryOf(wo: any, destination: string | null): { operation: string | 
   return { operation: wo.operation ?? null, tracked: destination, url: destination ? (wo.destination_url ?? null) : null };
 }
 
-function channelValidators(c: AssetDraftContent, maxChars: number | null, ad: Parameters<typeof adCreativeDefects>[1] | null, delivery?: ReturnType<typeof deliveryOf>): Defect[] {
+function channelValidators(c: AssetDraftContent, maxChars: number | null, ad: Parameters<typeof adCreativeDefects>[1] | null, delivery?: ReturnType<typeof deliveryOf>, lengthRule: LengthRule = "chars"): Defect[] {
   const d: Defect[] = [];
   if (!c.text.trim()) d.push({ code: "empty", detail: "no text" });
   // What the copy promises against where its link leads, on the operation that sends it (D-049).
   if (delivery) d.push(...promiseDefects(delivery.operation, c.text, delivery));
-  if (maxChars !== null && c.text.length > maxChars) d.push({ code: "too_long", detail: `${c.text.length} > ${maxChars}` });
+  const length = textLength(c.text, lengthRule);
+  if (maxChars !== null && length > maxChars) d.push({ code: "too_long", detail: `${length} > ${maxChars}${lengthRule === "chars" ? "" : ` (${lengthRule})`}` });
   // Ad creative the platform requires: checked in code, never truncated (the approved creative is what launches).
   if (ad) d.push(...adCreativeDefects({ headlines: c.headlines ?? [], descriptions: c.descriptions ?? [] }, ad));
   return d;

@@ -4,6 +4,7 @@
  * network. Every operation declares its spend effect and the kinds of action it can carry; an untagged operation
  * fails CI and is treated as the most restricted.
  */
+import type { LengthRule } from "./text-length";
 import type { ActionKind, ChannelId, SpendEffect } from "../core/types";
 import type { FailureInfo } from "../core/recovery";
 
@@ -39,7 +40,7 @@ export interface OperationSpec {
   /** Provider-published limits for this operation, with source and date (inputs to operating choices, not choices). */
   limits?: OperationLimits;
   /** Text limits the platform enforces for this operation (a provider fact, used by validators). */
-  textLimit?: { maxChars: number; source: { url: string; readAt: string } };
+  textLimit?: { maxChars: number; source: { url: string; readAt: string }; rule?: LengthRule; ruleSource?: { url: string; readAt: string } };
   /** For reads: what the read is for. Discovery feeds findings; inbound feeds conversations; history feeds
    * calibration of operating choices; metrics feed measurement; visits feed the visit ledger. */
   readKind?: "discovery" | "inbound" | "history" | "metrics" | "visits" | "contacts";

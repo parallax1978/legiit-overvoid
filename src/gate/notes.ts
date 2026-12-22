@@ -40,7 +40,7 @@ export const REPAIR_NOTES: Readonly<Record<string, Partial<Record<RoleId, string
   foreign_url: { copywriter: "Include no URL other than the destination URL given.", responder: "Include no URL other than the destination URL given." },
   unrequested_link: { copywriter: "When no destination URL is given, include no link.", responder: "When no destination URL is given, include no link." },
   repair_ignored: { copywriter: "When repair defects are given, remove exactly what they name.", designer: "When a repair gives a character budget for a field, keep that field within the budget." },
-  too_long: { copywriter: "Stay within maxChars, counting the destination URL." },
+  too_long: { copywriter: "Stay within maxChars, counting the destination URL (as 23 characters, and each CJK character or emoji as 2, when lengthRule is x_weighted)." },
   no_title: { copywriter: "Every form that needs a title gets one." },
   title_too_long: { copywriter: "Keep titles within the length the form allows." },
   american_spelling: { localiser: "For en-GB, en-AU, en-NZ and en-IE use British spellings throughout (optimise, organise, colour, analyse, centre).", copywriter: "When a locale is given, write in its spelling." },

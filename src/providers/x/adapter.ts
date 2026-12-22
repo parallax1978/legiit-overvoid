@@ -26,6 +26,7 @@ export const SOURCES = {
   pricing: "https://docs.x.com/x-api/getting-started/pricing.md",
   errors: "https://docs.x.com/x-api/fundamentals/response-codes-and-errors.md",
   guidelines: "https://docs.x.com/developer-guidelines.md",
+  counting: "https://docs.x.com/fundamentals/counting-characters",
 } as const;
 const src = (url: string) => ({ url, readAt: READ_AT });
 
@@ -64,14 +65,14 @@ export const X_OPERATIONS: OperationSpec[] = [
     restriction: R_POST,
     endpoint: { method: "POST", url: "https://api.x.com/2/tweets", docs: SOURCES.createPost },
     limits: { per15Min: 100, perDay: 10_000, note: "Per user 100 per 15 minutes; per app 10,000 per 24 hours. Metered: $0.015 per post, $0.200 per post with a URL.", source: src(SOURCES.rateLimits) },
-    textLimit: { maxChars: 280, source: src(SOURCES.createPost) },
+    textLimit: { maxChars: 280, source: src(SOURCES.createPost), rule: "x_weighted", ruleSource: { url: SOURCES.counting, readAt: "2026-12-22" } },
   },
   {
     id: "x.posts.reply", provider: "x", channel: "x", title: "Reply to a post (held for review A)", spendEffect: "none", actionKinds: ["reply", "requested_item"], verification: "provider_read", isRead: false,
     restriction: R_REPLY,
     endpoint: { method: "POST", url: "https://api.x.com/2/tweets", docs: SOURCES.createPost },
     limits: { per15Min: 100, perDay: 10_000, note: "Shares the create-post limits.", source: src(SOURCES.rateLimits) },
-    textLimit: { maxChars: 280, source: src(SOURCES.createPost) },
+    textLimit: { maxChars: 280, source: src(SOURCES.createPost), rule: "x_weighted", ruleSource: { url: SOURCES.counting, readAt: "2026-12-22" } },
   },
   {
     id: "x.search.recent", provider: "x", channel: "x", title: "Listen: recent search (last 7 days)", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "discovery",

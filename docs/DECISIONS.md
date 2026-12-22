@@ -1061,3 +1061,21 @@ Work that ended without a usable result (failed, unverified, declined, expired, 
 - `tests/scenarios/s7-learning.test.ts` (late visits reclassified as bots) now asserts `invalidated`; `tests/db/audience-fit.test.ts` (the gap closes) asserts a fit cleared on contradiction.
 
 **Trigger to revisit.** Lessons that keep reading "inconclusive" on a busy account (the effect may be smaller than learned without being significantly so: a larger recorded sample would decide it), or invalidations caused by a measurement source's routine corrections.
+
+## D-051 Post length counted as the provider counts it; a follow-on keeps the angle it builds on (2026-12-22)
+
+**Context.** CI on the D-049/D-050 commit failed scenario 1 on one X post: "Build on what worked: Build on what worked: Build on what worked: Omaha PPC agency here, l…", which the independent judge could not trace to a buyer conversation. Two causes:
+- **Length.** X counts every URL as 23 characters whatever its length, because it wraps links with t.co (https://docs.x.com/fundamentals/counting-characters and the twitter-text configuration it names, config/v3.json, both read 2026-12-22). Overvoid counted the tracked URL at its full length, about 130 characters, so a linked X post left the writer about 150 characters of copy instead of about 256, and the copy was cut short.
+- **Stacked follow-ons.** Family 01 builds on work that did well by taking that work's angle. A follow-on of a follow-on prefixed the angle again each time, and the result summary keeps 140 characters, so by the third generation the prefixes had pushed most of the original conversation out of the angle.
+
+**Decision.**
+- `src/providers/text-length.ts` counts text by the provider's rule. `x_weighted` follows X's documentation: NFC; each http(s) URL 23; code points in U+0000–U+10FF, U+2000–U+200D, U+2010–U+201F and U+2032–U+2037 count 1 and all others 2 (CJK, emoji). It never counts less than X: an emoji sequence counts 2 per code point outside those ranges where X counts 2 for the whole sequence, and a bare domain counts at least 23 because X may link it. Every other operation keeps the plain character count.
+- The X operations declare `rule: "x_weighted"` with its source beside the 280 limit. Produce's channel check, the copywriter's brief (`lengthRule`) and its validator use it. The X emulator now refuses text by the same documented rule, written independently.
+- The copywriter validator version moves to `copywriter/7`, so a copywriter certificate is bound to the new check. The production gate certifies at deploy, so no evaluation is repeated for this. The repair note for `too_long` names the rule.
+- `followOnAngle` drops the follow-on prefix of earlier generations, so a follow-on carries the original angle once.
+
+**Not changed.** The 280 limit, every other provider's count, the judge, scenario 1's checks and seed.
+
+**Tests.** `tests/unit/providers/text-length.test.ts`: X's weights; the X operations declare the rule; a linked post at 274 by X's count (about 380 characters long) passes the copywriter's check and the X emulator accepts it, one at 284 is refused by both, and counted as plain characters the first would have been refused; three generations of follow-on carry the original angle once.
+
+**Trigger to revisit.** A change to X's counting rule or limit, or another provider documenting a weighted count.

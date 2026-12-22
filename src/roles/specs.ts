@@ -7,6 +7,7 @@
  * extraction and classifier roles, whose output is schema data. Roles that could act receive typed fields only.
  */
 import { z } from "zod";
+import { textLength } from "../providers/text-length";
 import { americanSpellings, BRITISH_LOCALES, britishForm } from "../core/spelling";
 import { CTA_TYPES, OBJECTIVES } from "../core/policy/seller-rule";
 
@@ -113,6 +114,8 @@ const CopyIn = z.object({
     cta: z.enum(CTA_TYPES),
     /** The provider's published text limit for the operation; null where none is recorded. */
     maxChars: z.number().int().positive().nullable(),
+    /** How the provider counts toward maxChars: "x_weighted" counts every URL as 23 characters (X); absent, characters. */
+    lengthRule: z.enum(["chars", "x_weighted"]).optional(),
     voice: z.enum(["legiit_brand", "chris_personal"]),
     recipientName: z.string().nullable(),
     requestedItem: z.string().nullable(),
@@ -298,10 +301,11 @@ export const ROLE_SPECS = {
       "When the brief gives ad limits, also write headlines and descriptions within exactly those counts and lengths; each must stand on its own.",
       "Link only the destination URL where it helps, the page URL when one is given, and URLs stated in the facts; include no other URL. With none of these, include no URL.",
     ].join("\n"),
-    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/6", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
+    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/7", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
     validate: (o: z.infer<typeof CopyOut>, i: z.infer<typeof CopyIn>) => {
       const d: Array<{ code: string; detail: string }> = [];
-      if (i.brief.maxChars !== null && o.text.length > i.brief.maxChars) d.push({ code: "too_long", detail: `${o.text.length} > ${i.brief.maxChars}` });
+      const length = textLength(o.text, i.brief.lengthRule ?? "chars");
+      if (i.brief.maxChars !== null && length > i.brief.maxChars) d.push({ code: "too_long", detail: `${length} > ${i.brief.maxChars}` });
       if (TITLED_FORMS.includes(i.brief.form) && !o.title?.trim()) d.push({ code: "no_title", detail: `a ${i.brief.form} needs a title` });
       const titleMax = TITLE_MAX[i.brief.form];
       if (titleMax && (o.title?.trim().length ?? 0) > titleMax) d.push({ code: "title_too_long", detail: `${o.title!.trim().length} characters; a ${i.brief.form} title is at most ${titleMax}` });
