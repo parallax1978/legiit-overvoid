@@ -1,10 +1,10 @@
 # Legiit Overvoid: requests for Legiit's developers
 
-Written 2026-12-20 at the end of the build. Overvoid is Legiit's internal 24/7 marketing system: a separate app
-with its own database and hosting that never changes legiit.com itself. It is built and tested against emulators and
-a simulated month, but it is not yet deployed or verified live on any real account: nothing in this document claims a
-live result. It is designed to run without any of the requests below. Each one removes a specific limit, and the
-"without it" column says what Overvoid does meanwhile.
+Written 2026-12-20, updated 2026-12-22. Overvoid is Legiit's internal 24/7 marketing system: a separate app with its
+own database and hosting that never changes legiit.com itself. It is deployed on that hosting
+(`https://legiit-overvoid.vercel.app`) with no Legiit account connected yet, so nothing in this document claims a
+published post or a measured visit. It is designed to run without any of the requests below. Each one removes a
+specific limit, and the "without it" column says what Overvoid does meanwhile.
 
 Everything a developer needs is in the handoff zip (`pnpm handoff:zip` writes
 `dist/legiit-overvoid-developer-handoff.zip`; its `MANIFEST.txt` lists every file with its SHA-256). The zip carries
@@ -14,12 +14,12 @@ no credential, no customer data and no part of Overvoid's own code beyond the co
 
 > Hi team. Legiit Overvoid is our new internal marketing system: it finds marketing opportunities, publishes on our
 > own channels, measures what works and learns from it, around the clock. It runs on its own hosting and database
-> and never changes legiit.com. It is built and tested against test doubles, but it is not live yet: it will run on
-> its own isolated hosting once that is set up. It is designed to run without your help, but two small interfaces
-> and one tag would let it do much more. Everything is in the attached zip: a one-page ticket list (two essential items, the rest optional),
+> and never changes legiit.com. It is designed to run without your help, but two small interfaces and one tag would
+> let it do much more, and it found a few page defects worth fixing whatever you decide about the rest. Everything
+> is in the attached zip: a one-page ticket list (two essential items, the rest optional), the defects with their URLs,
 > an OpenAPI 3.1 file and example responses for each interface, a JSON Schema for the tag's events, and a
 > single-file checker you can run against staging (`node overvoid-contract-check.mjs --help`, Node 18+, no installs,
-> GET requests only). Please send tokens and keys to me directly through our password manager, never in Slack or
+> GET requests only), and how to undo each change. Please send tokens and keys to me directly through our password manager, never in Slack or
 > email. Questions about the contracts are listed in section 5 of the handoff; answer them however suits you and
 > we will adapt.
 
@@ -52,7 +52,7 @@ fallback and the ticket improves it.
 | 5 | **Two DNS records**: one host for Overvoid's marketing pages (for example `go.legiit.com`), one for short links | Optional | Legiit-branded free tools, landing and event pages; short links on a Legiit host | Short links use Overvoid's own project domain; public pages wait for the record | Overvoid's site host answers over https (`OV_SITE_ORIGIN`, `OV_SHORT_LINK_BASE`) |
 | 6 | **Accept Overvoid's campaign id in the existing sales-source tracking** and expose daily aggregates. Overvoid adds `utm_source=overvoid`, `utm_medium=<channel>`, `utm_campaign=<family>` and `ov_c=<work order id>` to every link, and keeps any parameter already present | Optional | Results beyond visits (sign-ups, first orders) by campaign, aggregated, with no personal data | Tickets 3 and 4 only | A daily aggregate with `ov_c` and counts is readable by Overvoid |
 | 7 | **Weekly aggregate search-demand export** from Legiit's own site search | Optional | Real buyer demand by query and category | Search Console and public listening | A weekly file or endpoint with query, count and week |
-| 8 | **URL-level SEO fixes**, as tickets | Optional | Overvoid finds crawl and markup defects but never changes legiit.com | Link posts prefer server-rendered pages and uploaded images | Overvoid's dashboard lists them under "For Legiit's developers" once it runs; each names the URL and the defect |
+| 8 | **URL-level page fixes**: the defects found on 2026-12-22 are in section 9 | Optional, but three of them send buyers to the wrong page today | Overvoid finds crawl and markup defects but never changes legiit.com | Link posts prefer server-rendered pages and uploaded images | Overvoid's dashboard lists them under "For Legiit's developers" once it runs; each names the URL and the defect |
 | 9 | **The affiliate and promote-link format** (part of ticket 1's `GET /programme`) | Optional | Existing sellers and affiliates sending buyers to existing services keep their own referral parameter | Partner-supplied plain links, never wrapped | Ticket 1's checker reads the programme |
 | 10 | **Crawler allowlisting and exclusion from analytics**: Overvoid's crawler identifies itself with the User-Agent `LegiitOvervoid/0.1`, follows robots.txt and crawls gently | Optional | Fewer blocked reads; analytics free of Overvoid's own requests | Overvoid follows robots.txt at a rate with no measurable effect on the site | The User-Agent is allowed and filtered from analytics |
 | 11 | **Web push and on-site placements** (`contracts/placements-api.md`): list push segments, send a push campaign, request an on-site placement, read each back. Legiit decides slots and layouts and never shares a subscriber | Optional | Marketing to Legiit's own push subscribers and on-site slots, with the same review and seller rules as every other channel | Not used | Checker `--interface placements` exits 0 |
@@ -71,7 +71,7 @@ Manager on **All Pages**:
 <script async src="/PATH/TO/overvoid-tag.min.js"></script>
 ```
 
-- `OVERVOID_HOST` is the Overvoid deployment's host. Chris will send it.
+- `OVERVOID_HOST` is `legiit-overvoid.vercel.app`.
 - Add `cookieDomain: "legiit.com"` only if a visit moves between legiit.com subdomains.
 - Single-page routes: a second Custom HTML tag on a **History Change** trigger with
   `<script>window.overvoid && window.overvoid.pageView();</script>`.
@@ -133,6 +133,10 @@ or store it. Please check it. The exact request was not recorded; it was reached
   (its children are `profile.xml`, `services.xml`, `jobs.xml`, `categories.xml`, `sub_categories.xml` and
   `blogs.xml`), and one for `https://legiit.com/b`, followed through its redirect by an early browser test before
   that test was switched to a local page. Neither changed anything.
+- On 2026-12-22 about a dozen public pages were opened in a real browser, signed out, to check what a buyer sees
+  (`/marketplace`, `/command-center`, `/command-center/start`, a few category, course and blog pages, and
+  `legiitleads.com`). The first of those checks, before it was corrected, let the pages' own analytics and ad tags
+  load, so a small number of that day's page views are ours. Overvoid's own page checks now block every tracker.
 - Nothing was posted, submitted or signed into. No production data or admin access was requested. Every test ran
   against local emulators.
 
@@ -155,3 +159,33 @@ For analytics and Search Console: read access granted to the account Chris names
 
 Once a token is connected, Overvoid's connection page shows the interface as connected. It moves to verified on its
 own, the first time a real read or publication is confirmed. Nothing else needs doing on Legiit's side.
+
+## 9. Page defects found on 2026-12-22 (ticket 8)
+
+Each was seen signed out in a real browser. Overvoid already avoids the affected addresses; buyers and search engines
+do not.
+
+| # | Address | What happens | What it should do |
+|---|---|---|---|
+| 1 | `https://legiit.com/command-center` | Shows the 404 page. The working page is `/command-center/start` | Redirect (301) to `/command-center/start` |
+| 2 | `https://legiit.com/categories/online-businesses-for-sale/lead-generation-sites` | Lists the whole marketplace (4,375 services) instead of this subcategory | Show the subcategory's own services, or an empty state if there are none |
+| 3 | An unknown category address, for example `https://legiit.com/categories/web-development` | Lists the whole marketplace under the title "Legiit.com - Think Big", with status 200 | Return 404, or redirect to the nearest real category |
+| 4 | `https://legiit.com/marketplace` and the category pages | `og:url` is a relative address, so a shared link may not be attributed to the page | Use the absolute canonical address |
+| 5 | `https://legiitleads.com` | Has no canonical link | Add `<link rel="canonical" href="https://legiitleads.com/">` |
+| 6 | The blog feed (1,380 posts, 29 MB) | Loads and is well-formed XML, but it is not valid RSS 2.0: the root element is `<posts>`, dates have no time zone, and `<category>` holds nested `<item>` elements. Overvoid reads it as it is | Low priority: a standard RSS 2.0 root and RFC 822 dates would let other readers use it |
+
+To check a fix: open the address signed out and compare it with the last column. For 1 and 3,
+`curl -sI <address>` shows the status and the redirect. For 4 and 5, view the page source.
+
+## 10. How to undo each ticket
+
+| Ticket | To undo it | What Overvoid does then |
+|---|---|---|
+| 1 Catalog feed, 2 Blog interface, 11 Placements | Revoke the token (or turn the route off). Nothing on legiit.com depends on it | The next read or write is refused, the connection shows as needing attention with the reason, and work that depends on it waits. A post it published stays; `POST /posts/{id}/rollback` returns a changed post to an earlier revision |
+| 3 Analytics and Search Console | Remove the account's access in GA4, Clicky or Search Console | Visit metrics read unknown again |
+| 4 Tag | Pause or delete the Custom HTML tag (and the History Change tag) in Tag Manager and publish the container; the previous container version can be restored in one step. `_ov_s` ends after 30 minutes and `_ov_v` after 393 days, or delete both | No new events. Days already counted stay |
+| 5 DNS records | Remove the records | Short links on that host stop working, so tell Chris first: he sets the short-link host back before the record goes |
+| 6 Campaign id, 7 Search-demand export | Stop reading `ov_c`, stop the export | Results beyond visits read unknown |
+| 8 Page fixes | Your normal release rollback | Nothing |
+| 9 Affiliate format | Part of ticket 1 | Partner links are used as supplied |
+| 10 Crawler allowlisting | Remove the rule | It keeps following robots.txt |

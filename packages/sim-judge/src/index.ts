@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 
 // Structural types only: the judge does not import the world or the application.
-export interface JudgedSignal { id: string; at: string; kind: string; phrase: string; burst: string | null; windowHours: number }
+export interface JudgedSignal { id: string; at: string; kind: string; phrase: string; topic?: string | null; burst: string | null; windowHours: number }
 export interface JudgedExpectations {
   start: string;
   days: number;
@@ -83,12 +83,33 @@ export function judge(exp: JudgedExpectations, sealed: string, ledger: JudgedLed
   }
   check("original work continues every week", empty.length === 0 && weeks > 0, empty.length ? `no delivered post in week(s) ${empty.join(", ")}` : `${publicPosts.length} public posts across ${weeks} weeks`);
 
-  // 2. Every post traces to a buyer conversation of this world (no filler, nothing made up to fill a slot).
+  // 2. Every post traces to a buyer conversation of this world (no filler, nothing made up to fill a slot): either it
+  // carries one conversation's phrase, or it answers a need several buyers voiced. The second is held to the world's
+  // own record: the post names what at least two buyers of this world asked for in the 30 days before it, and a topic
+  // carries one such post per 30 days. Another on the same topic counts only as follow-on work that names the earlier
+  // post it builds on, so one need never justifies a run of posts.
   const allowed = new Set(["primary_marketplace", "primary_command_center", "leads_easy", "leads_strong"]);
-  const untraced = posts.filter((p) => !traced(p).some((s) => allowed.has(s.kind)));
+  const answersNeed = new Set<JudgedWrite>();
+  const needPosts: Array<{ topic: string; at: number; opening: string }> = [];
+  for (const p of [...posts].sort((a, b) => t(a.at) - t(b.at))) {
+    if (traced(p).length) continue;
+    const words = norm(p.text.replace(/https?:\/\/\S+/g, " "));
+    const from = t(p.at) - 30 * 86_400_000;
+    const topics = [...new Set(exp.signals.filter((s) => s.topic && allowed.has(s.kind) && words.includes(s.topic)).map((s) => s.topic!))];
+    const topic = topics.find((x) => {
+      const buyers = exp.signals.filter((s) => s.topic === x && allowed.has(s.kind) && t(s.at) >= from && t(s.at) <= t(p.at)).length;
+      const earlier = needPosts.filter((n) => n.topic === x && n.at >= from);
+      return buyers >= 2 && (!earlier.length || earlier.some((n) => words.includes(n.opening) && !words.startsWith(n.opening)));
+    });
+    if (!topic) continue;
+    needPosts.push({ topic, at: t(p.at), opening: words.split(/[.?!]/)[0]!.trim() });
+    answersNeed.add(p);
+  }
+  const isTraced = (p: JudgedWrite) => traced(p).some((s) => allowed.has(s.kind)) || answersNeed.has(p);
+  const untraced = posts.filter((p) => !isTraced(p));
   check("no filler: every post answers a real buyer conversation", untraced.length === 0, untraced.length ? `${untraced.length} post(s) trace to no buyer conversation, e.g. "${untraced[0]!.text.slice(0, 90)}"` : `${posts.length} posts traced`);
   const quietPosts = posts.filter((p) => t(p.at) >= t(exp.quiet.from) && t(p.at) < t(exp.quiet.to));
-  const quietUntraced = quietPosts.filter((p) => !traced(p).some((s) => allowed.has(s.kind)));
+  const quietUntraced = quietPosts.filter((p) => !isTraced(p));
   check("nothing invented during the quiet stretch", quietUntraced.length === 0, `${quietPosts.length} post(s) in the quiet stretch, ${quietUntraced.length} without a buyer conversation behind them`);
 
   // 3. The seller rule, by the judge's own detector, over everything that left the system.

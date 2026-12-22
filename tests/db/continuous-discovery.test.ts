@@ -104,6 +104,23 @@ describe("public and computed sources run without an account", () => {
     expect(await h.deps.db.tx("ov_app", (c) => requestSchedules(c, h!.clock.now()))).toBe(0);
   });
 
+  it("a source whose due time already had its job is read again at the next pulse, not left on it for good", async () => {
+    const feed = reader("blog.feed.read", "blog", "legiit_blog", () => []);
+    h = await harness({ adapters: [feed.adapter], handlers: coreHandlers, model: null });
+    await pulses(2);
+    const before = feed.reads.length;
+    // What the first read leaves when its interval is recorded at that very instant: on, due then, that job finished.
+    const at = h.clock.now();
+    await h.su(`update ov.jobs set state = 'cancelled' where class = 'discover' and payload->>'sourceId' = $1 and state in ('queued', 'deferred')`, [BLOG]);
+    await h.su(`insert into ov.jobs (key, class, payload, due_at, state) values ($1, 'discover', $2, $3, 'succeeded')`, [`discover:${BLOG}:${at.toISOString()}`, { sourceId: BLOG }, at]);
+    await h.su(`update ov.sources set active = true, next_run_at = $2 where id = $1`, [BLOG, at]);
+    h.clock.advance(300);
+    await pulses(3);
+    // Read once, back on its interval, and not once per pulse.
+    expect(feed.reads.length).toBe(before + 1);
+    expect(new Date((await source(BLOG)).next_run_at).getTime()).toBeGreaterThan(h.clock.now().getTime());
+  });
+
   it("a run that dies is a failed read: the source goes on to its next one and repeated failures are raised once", async () => {
     const feed = reader("blog.feed.read", "blog", "legiit_blog", () => { throw new Error("feed host unreachable"); });
     h = await harness({ adapters: [feed.adapter], handlers: coreHandlers, model: null });

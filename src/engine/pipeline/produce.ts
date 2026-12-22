@@ -450,7 +450,9 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       content = toContent(wo, copy.output, destination);
       // Validated against the variant actually chosen (a link-free arm carries no destination by design).
       const chosenDraft: WorkOrderDraft = { ...draft, variant: variant as WorkOrderDraft["variant"] };
-      defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now)];
+      const said = wo.action_kind === "original" && wo.account_id ? await ctx.tx("ov_app", (c) => saidBefore(c, wo.account_id, wo.id)) : new Map<string, Date>();
+      const checked = (): Defect[] => [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now), ...repeatDefects(content.text, said)];
+      defects = checked();
       let escalated = false;
       while (defects.length && repairs < maxRepairs) {
         const before = defects.length;
@@ -459,7 +461,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         if (!next) break;
         copy = next;
         content = toContent(wo, copy.output, destination);
-        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now)];
+        defects = checked();
         repairs++;
         if (defects.length >= before) {
           // No progress: once on a demanding-tier model when the routine one could not fix it, then stop repairing.
@@ -481,7 +483,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         if (!next) break;
         copy = next;
         content = toContent(wo, copy.output, destination);
-        defects = [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now)];
+        defects = checked();
         repairs++;
         rv = await reviewOf(content, s1.output.angle, s1.output.cta);
         if (defects.length + rv.output.defects.length >= before) {
@@ -799,6 +801,32 @@ function outgoingOf(wo: any, content: AssetDraftContent, draft: WorkOrderDraft, 
     destinations: wo.destination_url && chosen.destination ? [wo.destination_url] : [],
     request: { ...providerRequest(wo, content, draft, chosen), ...email },
   };
+}
+
+/** A text as its reader sees it repeated: without links, case, spacing or punctuation. */
+const wordsOnly = (text: string) => text.replace(/\bhttps?:\/\/\S+/gi, " ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** Every original post this account has out, scheduled or in flight, by its words, with the day it was made. */
+async function saidBefore(c: pg.PoolClient, accountId: string, workOrderId: string): Promise<Map<string, Date>> {
+  const rows = await all(
+    c,
+    `select v.content->>'text' as text, a.created_at from ov.actions a join ov.asset_versions v on v.id = a.asset_version_id
+      where a.account_id = $1 and a.kind = 'original' and a.work_order_id is distinct from $2 and a.state not in ('declined', 'expired', 'voided', 'retired', 'skipped', 'failed')
+      order by a.created_at`,
+    [accountId, workOrderId],
+  );
+  return new Map(rows.map((r) => [wordsOnly(String(r.text ?? "")), new Date(r.created_at)]));
+}
+
+/**
+ * Follow-on work builds on a topic that did well; it never posts the same words again. Platforms treat that as
+ * duplicate content, and its readers have seen it. The writer is asked for something new; what cannot be made new is
+ * not sent.
+ */
+function repeatDefects(text: string, said: ReadonlyMap<string, Date>): Defect[] {
+  const words = wordsOnly(text);
+  const at = words ? said.get(words) : undefined;
+  return at ? [{ code: "repeats_own_post", detail: `this account already posted these words on ${at.toISOString().slice(0, 10)}: say something new that builds on them` }] : [];
 }
 
 function toContent(wo: any, out: { title: string | null; text: string; altText: string | null; headlines?: string[]; descriptions?: string[] }, destination: string | null): AssetDraftContent {

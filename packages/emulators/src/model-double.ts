@@ -179,7 +179,9 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     const facts = (b.facts as Array<{ id: string; statement: string }>).slice(0, 2);
     const lines: string[] = [];
     if (b.form === "email_pitch" || b.form === "email_reply") lines.push(`Hi ${b.recipientName ?? "there"},`);
-    const topic = b.angle.replace(/: what a buyer should know$/, "");
+    let topic = b.angle.replace(/: what a buyer should know$/, "");
+    // Asked for new words on a topic already posted, it opens another way.
+    if (((i.repair ?? []) as Array<{ code: string }>).some((d) => d.code === "repeats_own_post")) topic = `A second look at this one: ${topic.replace(/^Build on what worked: /, "")}`;
     lines.push(b.hook === "question" ? `${topic.replace(/[.?!]+$/, "")}?` : `${topic}.`);
     for (const f of facts) lines.push(f.statement);
     if (b.requestedItem) lines.push(`As requested, the ${b.requestedItem} is below.`);

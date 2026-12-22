@@ -1174,3 +1174,20 @@ Work that ended without a usable result (failed, unverified, declined, expired, 
 **Chat evaluation.** `pnpm eval:cmo` could not start (eve tried to load the production evaluation file) and could exit successfully without running. It now fails when it did not run. eve's own judge accepts only its decision models, so the independent grade is made by `OV_CMO_JUDGE_MODEL` from the conversation and the tool records. `openai/gpt-6.2-sol`, judged by `anthropic/claude-opus-5.5`, passed 36 of 36 (12 cases, three times each; `evals/runs/2026-12-22/cmo-chat.json`).
 
 **Dashboard.** "Right now" opens the page. "What it is watching" lists every source with its last read, the reason it waits or fails and its next run. An opportunity shows the buyer's words, the page and why it is held. A grant is a list of boxes in plain words, grouped by what runs alone, what waits for approval and what spends money; cold outreach, newsletters, imports and spending are never suggested, and only reading is suggested for Chris's personal accounts.
+
+## D-060 What a simulated month showed about needs, repeats and links (2026-12-22)
+
+**What it showed.** The full 30-day simulation on the finished discovery work failed three checks, and 13 of 48 short runs under load posted nothing at all.
+
+- A source whose due time already had a finished job was never queued again. In the simulation a first read and the recording of its interval share one instant; in production the clock moves on, so it would normally recover, but nothing guaranteed it.
+- A buyer need was keyed by calendar month, so on the first of the next month the same conversations made a second post, which claimed that buyers "asked this month".
+- An original post and its follow-on both did well, and each produced a follow-on with the same words a week apart.
+- A service without its own page fell back to the first healthy page of the product, which could be another service's category: posts about logos linked to the SEO category.
+
+**Decision.** The pulse queues a new read for a due source whose job is already spent. A need or question is raised once in 30 days and only when at least two buyers asked inside that window; how many asked is kept as evidence and never claimed in public. What the need is comes from the product (hiring help, agency software, a list of leads), not from a service word in the text. A finished post whose words the account has already used is sent back for new ones, and is not sent if it cannot be made new. A link goes to the service's own page or the product's own page, never to another service's category.
+
+**The judge.** It traced every post to one conversation, so it could not accept a post that answers several buyers. It now accepts one only when its own record of the world holds at least two buyers asking for that topic in the 30 days before, once per topic, and a further one only as follow-on work that names the earlier post. `tests/unit/sim-judge.test.ts` holds the refusals: one buyer, buyers who asked later, a topic nobody asked for, a second post on the same need, and the same words again.
+
+**Evidence.** 48 of 48 short runs under load posted (13 of 48 had not). The full month passes every check. `tests/db/continuous-discovery.test.ts`, `tests/db/previews.test.ts`, `tests/db/repeat-topic.test.ts`.
+
+**Trigger to revisit.** Real results of repeated needs, or a need that is answered too late because the window is 30 days.

@@ -52,6 +52,21 @@ describe("scenario 1 judge: priority checks", () => {
     expect(checkOf([post(exp.signals[2]!.phrase, "2027-01-24T04:00:00.000Z", false)], LATE).passed).toBe(false);
   });
 
+  it("accepts a post on a need two buyers voiced, once per topic in 30 days, and nothing on a need nobody voiced", () => {
+    const FILLER = "no filler: every post answers a real buyer conversation";
+    const world = (n: number): JudgedExpectations => ({ ...exp, signals: exp.signals.map((s, i) => ({ ...s, topic: i < n ? "seo" : null })) });
+    const passes = (n: number, ...writes: JudgedWrite[]) => judge(world(n), seal(world(n)), { writes, alerts: [] }, []).checks.find((c) => c.name === FILLER)!.passed;
+    const NEED = "What to settle before hiring someone for SEO";
+    const D21 = "2027-01-21T10:00:00.000Z", D22 = "2027-01-22T10:00:00.000Z";
+    expect(passes(2, post(NEED, D21))).toBe(true);
+    expect(passes(1, post(NEED, D21)), "one buyer is not a need").toBe(false);
+    expect(passes(2, post(NEED, "2027-01-20T13:10:00.000Z")), "only one had asked by then").toBe(false);
+    expect(passes(2, post("What to settle before hiring someone for bookkeeping", D21)), "nobody asked for it").toBe(false);
+    expect(passes(2, post(NEED, D21), post("Five more things about SEO", D22)), "one need, two posts").toBe(false);
+    expect(passes(2, post(NEED, D21), post(NEED, D22)), "the same words again").toBe(false);
+    expect(passes(2, post(NEED, D21), post(`Build on what worked: ${NEED}`, D22)), "follow-on work names what it builds on").toBe(true);
+  });
+
   it("flags a lead-list post on a contested burst whose primary conversation was never attempted", () => {
     expect(checkOf([post(exp.signals[1]!.phrase, "2027-01-20T18:00:00.000Z")], EASY).passed).toBe(false);
     // The primary conversation attempted (even if lost before arriving) leaves room for the lead list.

@@ -5,13 +5,14 @@
  * own record. Without a record the same topic goes once per account. Nothing is declined for it.
  */
 import { describe, expect, it } from "vitest";
+import { RESPONDERS, type ModelDoubleOptions } from "../../packages/emulators/src/model-double";
 import { familyWorld, sentWith, type FamilyWorld, HOUR } from "../families/kit";
 
 const SEO = "https://legiit.com/categories/seo";
 const DAY_MS = 24 * HOUR * 1000;
 
-async function twoAccounts(): Promise<FamilyWorld> {
-  const w = await familyWorld({ media: true });
+async function twoAccounts(model?: ModelDoubleOptions): Promise<FamilyWorld> {
+  const w = await familyWorld({ media: true, ...(model ? { model } : {}) });
   await w.account("x-legiit", "x", ["x.posts.create"]);
   await w.account("threads-legiit", "threads", ["threads.posts.create"]);
   for (const id of ["x-legiit", "threads-legiit"]) await w.choice("posting.max_per_day", `account:${id}`, 8);
@@ -49,6 +50,23 @@ describe("repeat-topic cooldown", () => {
     const [first, second] = onAccount(w, "x-legiit").map((x) => Date.parse(x.at));
     expect(second! - first!).toBeGreaterThanOrEqual(2 * DAY_MS - HOUR * 1000);
     expect(onAccount(w, "threads-legiit")).toHaveLength(1);
+    // And never in the words it already used: the writer was asked for something new.
+    const words = onAccount(w, "x-legiit").map((x) => String(x.payload.text).replace(/https?:\/\/\S+/g, " ").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim());
+    expect(new Set(words).size).toBe(2);
+  });
+
+  it("a repeat that cannot be written in new words is not sent", async () => {
+    const w = await twoAccounts({ overrides: { copywriter: (i) => RESPONDERS.copywriter!({ ...i, repair: (i.repair ?? []).filter((d: { code: string }) => d.code !== "repeats_own_post") }) } });
+    await w.choice("cooldown.repeat_topic_days", "account:x-legiit", 2);
+    const until = new Date(w.h.clock.now().getTime() + 5 * DAY_MS);
+    await w.ingest("02-research-listening", [finding("REPEAT-TOPIC Who can recommend an SEO agency for a dentist?", until)]);
+    await w.run(3);
+    await w.ingest("02-research-listening", [finding("repeat topic: who can recommend an SEO agency, for a DENTIST", until)]);
+    await w.run(60);
+    expect(onAccount(w, "x-legiit")).toHaveLength(1);
+    const [asset] = await w.q(`select v.quality_passed, v.quality from ov.asset_versions v order by v.created_at desc limit 1`);
+    expect(asset.quality_passed).toBe(false);
+    expect(JSON.stringify(asset.quality)).toContain("repeats_own_post");
   });
 
   it("without a recorded cooldown a topic goes once per account; a different topic is unaffected", async () => {

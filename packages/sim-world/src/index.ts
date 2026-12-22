@@ -18,6 +18,8 @@ export interface Signal {
   text: string;
   /** The words the judge traces a post back to this signal by (the start of the sentence). */
   phrase: string;
+  /** What a buyer here wants, in the word any useful post about it has to use (world truth); null: no buyer. */
+  topic: string | null;
   burst: string | null;
   /** Hours the conversation stays relevant (world truth). */
   windowHours: number;
@@ -105,6 +107,7 @@ const AGENCY_KINDS = ["SEO", "PPC", "web design", "content", "social media", "ma
 const AGENCY_FEATURES = ["a client portal", "white-label reporting", "client invoicing", "a client task board", "client onboarding forms"] as const;
 const CITIES = ["Austin", "Denver", "Leeds", "Toronto", "Phoenix", "Dublin", "Tampa", "Boise", "Raleigh", "Omaha", "Portland", "Calgary", "Sydney", "Nashville", "Tucson", "Reno", "Halifax", "Madison", "Spokane", "Fresno", "Akron", "Bristol", "Perth", "Ottawa", "Mesa", "Plano", "Irvine", "Dayton", "Tulsa", "Wichita", "Albany", "Eugene", "Salem", "Provo", "Ogden", "Duluth", "Laredo", "Waco", "Peoria", "Toledo"];
 const BUSINESSES = ["bakery", "dental clinic", "law firm", "gym", "roofing company", "coffee shop", "salon", "pet store", "car wash", "florist", "yoga studio", "plumbing company", "bike shop", "bookstore", "brewery", "tattoo studio", "daycare", "pharmacy", "vet clinic", "hotel"];
+const TOPICS: Array<[RegExp, string]> = [[/logo/, "logo"], [/content/, "content"], [/backlink/, "backlink"], [/web designer/, "web design"], [/SEO/, "seo"], [/copywriter/, "copywrit"]];
 const SERVICES = ["an SEO freelancer", "a logo designer", "a content writer", "a backlink specialist", "a web designer", "a local SEO expert", "a technical SEO auditor", "a copywriter"];
 
 export interface WorldOptions {
@@ -123,7 +126,7 @@ export function generateWorld(o: WorldOptions): Expectations {
   const used = new Set<string>();
   const signals: Signal[] = [];
   let n = 0;
-  const add = (kind: SignalKind, when: string, make: () => { text: string; phrase: string }, burst: string | null, windowHours = 48) => {
+  const add = (kind: SignalKind, when: string, make: () => { text: string; phrase: string; topic?: string }, burst: string | null, windowHours = 48) => {
     for (let tries = 0; tries < 200; tries++) {
       const s = make();
       // Each phrase identifies one conversation and is short enough to survive any reasonable shortening of the
@@ -131,7 +134,7 @@ export function generateWorld(o: WorldOptions): Expectations {
       if (s.phrase.length > MAX_PHRASE) throw new Error(`signal phrase longer than ${MAX_PHRASE}: ${s.phrase}`);
       if (used.has(s.phrase.toLowerCase())) continue;
       used.add(s.phrase.toLowerCase());
-      signals.push({ id: `sig${++n}`, at: when, kind, text: s.text, phrase: s.phrase, burst, windowHours });
+      signals.push({ id: `sig${++n}`, at: when, kind, text: s.text, phrase: s.phrase, topic: s.topic ?? null, burst, windowHours });
       return;
     }
     throw new Error("world generator ran out of unique signal sentences");
@@ -139,17 +142,17 @@ export function generateWorld(o: WorldOptions): Expectations {
   const marketplace = () => {
     const city = pick(CITIES), biz = pick(BUSINESSES), svc = pick(SERVICES);
     const phrase = `${city} ${biz} owner here, need to hire ${svc}`;
-    return { text: `${phrase}, any good recommendations?`, phrase };
+    return { text: `${phrase}, any good recommendations?`, phrase, topic: TOPICS.find(([re]) => re.test(svc))![1] };
   };
   const commandCenter = () => {
     const city = pick(CITIES), kind = pick(AGENCY_KINDS), feature = pick(AGENCY_FEATURES);
     const phrase = `${city} ${kind} agency here, looking for agency software with ${feature}`;
-    return { text: `${phrase}, any good options?`, phrase };
+    return { text: `${phrase}, any good options?`, phrase, topic: "agency software" };
   };
   const leadsEasy = () => {
     const city = pick(CITIES), biz = pick(BUSINESSES);
     const phrase = `${city} SEO agency here, any good lead lists for ${biz} prospects`;
-    return { text: `${phrase}?`, phrase };
+    return { text: `${phrase}?`, phrase, topic: "leads" };
   };
   const recruitment = () => {
     const city = pick(CITIES);
@@ -185,7 +188,7 @@ export function generateWorld(o: WorldOptions): Expectations {
         add("leads_strong", at(d, 15), () => {
           const city = pick(CITIES);
           const phrase = `${city} agency owner, our outbound campaign starts tomorrow and we need B2B leads today`;
-          return { text: `${phrase}, any good recommendations?`, phrase };
+          return { text: `${phrase}, any good recommendations?`, phrase, topic: "leads" };
         }, null, 36);
         lateLeads = signals[signals.length - 1]!.id;
       }

@@ -65,7 +65,22 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
     const sources = await all(c, `select id, family, channel, account_id, next_run_at from ov.sources where active and (next_run_at is null or next_run_at <= $1::timestamptz + interval '1 day')`, [now]);
     for (const s of sources) {
       const due = s.next_run_at ? new Date(s.next_run_at) : now;
-      if (await enqueue(c, { key: `discover:${s.id}:${due.toISOString()}`, class: "discover", payload: { sourceId: s.id, family: s.family, channel: s.channel, accountId: s.account_id }, dueAt: due, fairnessKey: `discover:${s.channel ?? s.family}` })) res.discovery++;
+      const job = { class: "discover", payload: { sourceId: s.id, family: s.family, channel: s.channel, accountId: s.account_id }, fairnessKey: `discover:${s.channel ?? s.family}` };
+      if (await enqueue(c, { ...job, key: `discover:${s.id}:${due.toISOString()}`, dueAt: due })) res.discovery++;
+      // The job of this due time is over and left the source on it (its first read ran before its interval was
+      // recorded and the interval came at that very instant, or a job was cancelled). The due time's key is spent, so
+      // without this no later pulse could queue the source again and it would stay silent while shown as on.
+      else if (
+        due <= now &&
+        (await one(
+          c,
+          `select 1 from ov.sources s where s.id = $1 and s.active and (s.next_run_at is null or s.next_run_at < $2::timestamptz + interval '1 millisecond')
+             and not exists (select 1 from ov.jobs j where j.class = 'discover' and j.payload->>'sourceId' = s.id and j.state not in ('succeeded', 'dead', 'cancelled'))`,
+          [s.id, due],
+        )) &&
+        (await enqueue(c, { ...job, key: `discover:${s.id}:${now.toISOString()}`, dueAt: now }))
+      )
+        res.discovery++;
     }
     // An opportunity's recheck time is a wake time: when one falls due, one selection run is queued, keyed on that due
     // time, so a row selection leaves unchanged cannot queue runs in a loop.

@@ -179,8 +179,11 @@ export function destinationFor(ctx: FamilyContext, products: Product[], service:
     const s = healthy.find((d) => d.url.includes(service) || (d.title ?? "").toLowerCase().includes(service.toLowerCase()));
     if (s) return s.url;
   }
+  // The product's own page. Another service's category page never stands in for it: a buyer who wants a logo is not
+  // sent to the SEO category because that page happens to be healthy.
+  const category = new Set((ctx.servicePages ?? []).map((p) => p.url));
   for (const p of products) {
-    const d = healthy.find((x) => x.product === p);
+    const d = healthy.find((x) => x.product === p && !category.has(x.url));
     if (d) return d.url;
   }
   return null;

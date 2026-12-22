@@ -9,9 +9,9 @@ import { harness, fixtureAccount, type Harness } from "../support/harness";
 import { simAdapters, simWorld } from "../support/sim-adapters";
 import { coreHandlers } from "../../src/engine/handlers";
 import { createModelDouble } from "../../packages/emulators/src/model-double";
-import { planPreview, servicePageFor } from "../../src/families/kit";
+import { destinationFor, planPreview, servicePageFor } from "../../src/families/kit";
 import { familyById } from "../../src/families/registry";
-import { SOCIAL_NEEDS } from "../../src/families/sources";
+import { needOf, SOCIAL_NEEDS } from "../../src/families/sources";
 import { previews } from "../../src/web/dashboard/read";
 import { insertOpportunity } from "../../src/engine/pipeline/discover";
 import type { FamilyContext, OpportunityRow } from "../../src/families/types";
@@ -154,6 +154,8 @@ describe("demand reaches original posts without an earlier campaign (family 09)"
       expect(out.map((f) => f.kind)).toEqual(["recurring_need"]);
       expect(out[0]!.meta).toMatchObject({ service: "wordpress maintenance", buyerIntent: "buyer" });
       expect((out[0]!.meta!.sources as string[]).length).toBe(2);
+      // The public angle claims nothing about how many asked or when.
+      expect(out[0]!.summary).toBe("What to settle before hiring someone for wordpress maintenance");
       const ctx: FamilyContext = { now: h!.clock.now(), granted: [{ accountId: "b", identity: "legiit", channel: "bluesky", operation: "bluesky.posts.create", status: "verified_live" }], destinations: [{ url: DEST, product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title: "SEO" }] };
       const fam = familyById("09-organic-social")!;
       const opps = fam.fromFindings(ctx, [{ id: "00000000-0000-0000-0000-000000000001", kind: out[0]!.kind, summary: out[0]!.summary, quote: out[0]!.quote, url: out[0]!.url, observed_at: out[0]!.observedAt, products: out[0]!.products, evidence_strength: out[0]!.evidenceStrength, meta: out[0]!.meta ?? {}, fresh_until: null } as never]);
@@ -166,6 +168,44 @@ describe("demand reaches original posts without an earlier campaign (family 09)"
   });
 });
 
+describe("one need is raised once, with what was really asked for (family 09)", () => {
+  it("comes back only after 30 days and only when at least two buyers asked since", async () => {
+    await start();
+    const c = await h!.t.su.connect();
+    const compute = () => SOCIAL_NEEDS.compute!(c, { id: "s", config: {} } as never, h!.clock.now(), {} as never);
+    const record = async () => {
+      const out = await compute();
+      for (const f of out) await h!.su(`insert into ov.findings (signal_ids, source_id, family, kind, summary, quote, url, observed_at, products, evidence_strength, fresh_until, meta, dedupe_key) values ('{}', '02-research-listening:web.demand', '09-organic-social', $1, $2, $3, $4, $5, '{marketplace}', 0.9, $5, $6, $7)`, [f.kind, f.summary, f.quote, f.url, f.observedAt, f.meta, f.dedupeKey]);
+      return out.map((f) => f.meta!.need);
+    };
+    try {
+      await need("bookkeeping", "Can anyone recommend a bookkeeper for a small shop?");
+      await need("bookkeeping", "We need to hire bookkeeping help before the tax year ends.");
+      expect(await record()).toEqual(["service:bookkeeping"]);
+      // The turn of a month changes nothing: the same two buyers never make a second post.
+      h!.clock.advance(9 * 86400);
+      expect(await record()).toEqual([]);
+      await need("bookkeeping", "Who does bookkeeping for restaurants?");
+      expect(await record()).toEqual([]);
+      // Thirty-one days on, one buyer asked inside the window: not a need. A second one makes it one again.
+      h!.clock.advance(22 * 86400);
+      expect(await record()).toEqual([]);
+      await need("bookkeeping", "Looking for bookkeeping help with invoices.");
+      expect(await record()).toEqual(["service:bookkeeping"]);
+    } finally {
+      c.release();
+    }
+  });
+
+  it("an agency that wants software is not told how to hire for a service its text mentions", () => {
+    const row = (products: string[], service: string | null) => ({ products, quote: "", summary: "", meta: { service } }) as never;
+    expect(needOf(row(["command_center"], "web design"))).toMatchObject({ key: "agency_software", service: null });
+    expect(needOf(row(["legiit_leads"], "seo"))).toMatchObject({ key: "leads", service: null });
+    expect(needOf(row(["marketplace"], "Web Design"))).toMatchObject({ key: "service:web design", angle: "What to settle before hiring someone for web design" });
+    expect(needOf(row(["marketplace"], null))).toBeNull();
+  });
+});
+
 describe("a buyer who names a service is sent to that service's page", () => {
   const pages = { servicePages: [{ name: "seo", url: "/seo", level: "category" }, { name: "local seo", url: "/seo/local-seo", level: "subcategory" }, { name: "logo design", url: "/design/logo-design", level: "subcategory" }, { name: "design", url: "/design", level: "category" }, { name: "writing", url: "/writing", level: "category" }] };
   it("takes the most specific category whose every word was asked for, else none", () => {
@@ -175,5 +215,14 @@ describe("a buyer who names a service is sent to that service's page", () => {
     expect(servicePageFor(pages, "blog writer")).toBe("/writing");
     expect(servicePageFor(pages, "wedding photography")).toBeNull();
     expect(servicePageFor(pages, null)).toBeNull();
+  });
+  it("without a page of its own, links the product's page and never another service's category", () => {
+    const at = (url: string, title: string) => ({ url, product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title });
+    const ctx = (d: unknown[]) => ({ now: new Date(), granted: [], destinations: d, ...pages }) as unknown as FamilyContext;
+    const seo = at("/seo", "SEO services"), general = at("/marketplace", "Marketplace");
+    expect(destinationFor(ctx([seo, general]), ["marketplace"], "wedding photography")).toBe("/marketplace");
+    expect(destinationFor(ctx([seo, general]), ["marketplace"], null)).toBe("/marketplace");
+    expect(destinationFor(ctx([seo]), ["marketplace"], "wedding photography")).toBeNull();
+    expect(destinationFor(ctx([seo, general]), ["marketplace"], "seo")).toBe("/seo");
   });
 });

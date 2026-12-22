@@ -10,7 +10,8 @@ import { evaluateContact, firstPartyEligibility } from "../core/policy/contact-e
 import { findRecruitmentWording } from "../core/policy/seller-rule";
 import type pg from "pg";
 import type { DiscoveryItem } from "../providers/types";
-import type { FindingDraft, SourceKindDef } from "./types";
+import type { FindingDraft, FindingRow, SourceKindDef } from "./types";
+import { productsFrom } from "./kit";
 import { eventSummary } from "./claims";
 import { LANES, type SearchLane } from "./search-plan";
 import { applyCategoryListing } from "../legiit/categories";
@@ -987,34 +988,62 @@ export const EDITORIAL_GAPS: SourceKindDef = {
 };
 
 /**
- * Family 09's own evidence for an original post: a service at least two different buyers asked for help with in the
- * last 30 days (each at its own address), or a buyer question an answer engine answered with competitors and without
- * Legiit. One finding per service and month, and per question; what sellers ask or offer is never counted (OD-09).
+ * What a buyer's finding asks for, as the topic of an original post: help with a service (the marketplace), software
+ * to run an agency (Command Center) or a list of leads (Legiit Leads). The product decides, never a word in the text:
+ * a web design agency that wants agency software is not hiring for web design. Null: no single need is named.
+ */
+export function needOf(r: Pick<FindingRow, "products" | "quote" | "summary" | "meta">): { key: string; angle: string; service: string | null } | null {
+  const products = productsFrom(r);
+  const service = String(r.meta?.service ?? "").trim().toLowerCase();
+  if (products.includes("marketplace")) return service ? { key: `service:${service}`, angle: `What to settle before hiring someone for ${service}`, service } : null;
+  if (products.includes("command_center")) return { key: "agency_software", angle: "What to check before choosing agency software", service: null };
+  if (products.includes("legiit_leads")) return { key: "leads", angle: "What to check before buying a list of leads", service: null };
+  return !products.length && service ? { key: `service:${service}`, angle: `What to settle before hiring someone for ${service}`, service } : null;
+}
+
+/** The evidence window of a need: what buyers asked in this long, and how long one need is not raised again. */
+const NEED_DAYS = 30;
+
+/**
+ * Family 09's own evidence for an original post: a need at least two different buyers voiced in the last 30 days (each
+ * at its own address), or a buyer question an answer engine answered with competitors and without Legiit. A need or
+ * question is raised once per window, so the same conversations never justify a second post. How many buyers asked is
+ * evidence (meta), never part of the public angle; what sellers ask or offer is never counted (OD-09).
  */
 export const SOCIAL_NEEDS: SourceKindDef = {
   id: "social.needs", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, _src, now) => {
-    const since = new Date(now.getTime() - 30 * DAY);
+    const since = new Date(now.getTime() - NEED_DAYS * DAY);
     const rows = (await c.query(
-      `select lower(trim(meta->>'service')) as service, summary, quote, url, products, evidence_strength::float as strength, observed_at
+      `select summary, quote, url, products, meta, evidence_strength::float as strength
          from ov.findings
-        where kind in ('question', 'demand', 'complaint', 'request') and meta->>'buyerIntent' = 'buyer' and coalesce(trim(meta->>'service'), '') <> '' and observed_at > $1
-        order by evidence_strength desc, observed_at desc`,
+        where kind in ('question', 'demand', 'complaint', 'request') and meta->>'buyerIntent' = 'buyer' and observed_at > $1
+        order by evidence_strength desc, observed_at desc, id`,
       [since],
     )).rows.filter((r) => findRecruitmentWording({ summary: r.summary, quote: r.quote }).length === 0);
-    const month = now.toISOString().slice(0, 7);
-    const out: FindingDraft[] = [];
-    for (const service of new Set(rows.map((r) => String(r.service)))) {
-      const asked = rows.filter((r) => r.service === service);
-      const urls = [...new Set(asked.map((r) => String(r.url)))];
-      if (urls.length < 2) continue;
-      const best = asked[0]!;
-      out.push(f({ kind: "recurring_need", summary: `What to settle before hiring someone for ${service}, as ${urls.length} buyers asked this month`, quote: String(best.quote).slice(0, 300), url: String(best.url), observedAt: now, products: [...new Set(asked.flatMap((r) => (r.products ?? []) as string[]))], evidenceStrength: Math.min(0.95, Number(best.strength) + 0.1 * (urls.length - 1)), freshHours: 24 * 14, meta: { buyerIntent: "buyer", service, sources: urls.slice(0, 5) }, dedupeKey: `need:${service}:${month}` }));
+    const raised = new Set<string>((await c.query(`select meta->>'need' as need from ov.findings where kind in ('recurring_need', 'unanswered_question') and observed_at > $1`, [since])).rows.map((r) => String(r.need)));
+    const day = now.toISOString().slice(0, 10);
+    const needs = new Map<string, { angle: string; service: string | null; asked: typeof rows }>();
+    for (const r of rows) {
+      const n = needOf(r as FindingRow);
+      if (!n) continue;
+      const known = needs.get(n.key);
+      if (known) known.asked.push(r);
+      else needs.set(n.key, { angle: n.angle, service: n.service, asked: [r] });
     }
-    for (const q of (await c.query(`select id, quote, url, products, evidence_strength::float as strength, meta from ov.findings where kind = 'ai_competitor_only' and observed_at > $1`, [since])).rows) {
+    const out: FindingDraft[] = [];
+    for (const [key, { angle, service, asked }] of needs) {
+      const urls = [...new Set(asked.map((r) => String(r.url)))];
+      if (urls.length < 2 || raised.has(key)) continue;
+      const best = asked[0]!;
+      out.push(f({ kind: "recurring_need", summary: angle, quote: String(best.quote).slice(0, 300), url: String(best.url), observedAt: now, products: [...new Set(asked.flatMap((r) => (r.products ?? []) as string[]))], evidenceStrength: Math.min(0.95, Number(best.strength) + 0.1 * (urls.length - 1)), freshHours: 24 * 14, meta: { buyerIntent: "buyer", need: key, service, buyers: urls.length, sources: urls.slice(0, 5) }, dedupeKey: `need:${key}:${day}` }));
+    }
+    for (const q of (await c.query(`select id, quote, url, products, evidence_strength::float as strength, meta from ov.findings where kind = 'ai_competitor_only' and observed_at > $1 order by observed_at, id`, [since])).rows) {
       const question = String(q.meta?.question ?? "").trim();
-      if (!question || findRecruitmentWording({ question }).length) continue;
-      out.push(f({ kind: "unanswered_question", summary: `Answer a question buyers put to AI assistants: ${question}`, quote: String(q.quote).slice(0, 300), url: String(q.url ?? ""), observedAt: now, products: (q.products ?? []) as string[], evidenceStrength: Number(q.strength), freshHours: 24 * 14, meta: { buyerIntent: q.meta?.buyerIntent ?? "buyer", service: q.meta?.service ?? null, question }, dedupeKey: `question:${question.toLowerCase()}:${month}` }));
+      const key = `question:${question.toLowerCase()}`;
+      if (!question || raised.has(key) || findRecruitmentWording({ question }).length) continue;
+      raised.add(key);
+      out.push(f({ kind: "unanswered_question", summary: `Answer a question buyers put to AI assistants: ${question}`, quote: String(q.quote).slice(0, 300), url: String(q.url ?? ""), observedAt: now, products: (q.products ?? []) as string[], evidenceStrength: Number(q.strength), freshHours: 24 * 14, meta: { buyerIntent: q.meta?.buyerIntent ?? "buyer", need: key, service: q.meta?.service ?? null, question }, dedupeKey: `${key}:${day}` }));
     }
     return out;
   },
