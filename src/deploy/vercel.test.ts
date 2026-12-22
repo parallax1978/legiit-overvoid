@@ -92,7 +92,7 @@ describe("Vercel host adapter", () => {
     const host = new VercelHost({ token: "tok", projectId: "prj_1", accountId: "team_abc", root, run, fetch: (async () => new Response("{}")) as typeof fetch });
     expect(await host.deploy({ pulseCron: "* * * * *", pulsePath: "/api/tick" })).toEqual({ reference: "https://legiit-overvoid-9xk2.vercel.app" });
     expect(JSON.parse(readFileSync(path.join(root, "vercel.json"), "utf8"))).toEqual({ $schema: "https://openapi.vercel.sh/vercel.json", crons: [{ path: "/api/tick", schedule: "* * * * *" }] });
-    expect(runs).toEqual([{ cmd: "pnpm", args: ["exec", "vercel", "deploy", "--prod", "--yes"], cwd: root, env: { VERCEL_TOKEN: "tok", VERCEL_ORG_ID: "team_abc", VERCEL_PROJECT_ID: "prj_1" } }]);
+    expect(runs).toEqual([{ cmd: "pnpm", args: ["exec", "vercel", "deploy", "--prod", "--yes", "--archive=tgz"], cwd: root, env: { VERCEL_TOKEN: "tok", VERCEL_ORG_ID: "team_abc", VERCEL_PROJECT_ID: "prj_1" } }]);
   });
 
   it("a failed deployment reports the CLI's last lines and no reference", async () => {

@@ -132,7 +132,11 @@ export interface SupabaseSqlOptions {
   token: string;
   fetch?: typeof fetch;
   api?: string;
+  /** Waits between throttled attempts (tests pass a no-op). */
+  sleep?: (ms: number) => Promise<void>;
 }
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export class SupabaseSql implements SqlClient {
   private readonly f: typeof fetch;
@@ -209,11 +213,21 @@ export class SupabaseSql implements SqlClient {
   private async send(body: string, parameters: unknown[] = [], guarded = true): Promise<any[]> {
     const query = guarded && this.guard ? guardSql(this.guard) + body : body;
     this.requests++;
-    const res = await this.f(`${this.o.api ?? SUPABASE_API}/v1/projects/${encodeURIComponent(this.o.ref)}/database/query`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${this.o.token}`, "content-type": "application/json" },
-      body: JSON.stringify(parameters.length ? { query, parameters: parameters.map(bindValue) } : { query }),
-    });
+    const send = () =>
+      this.f(`${this.o.api ?? SUPABASE_API}/v1/projects/${encodeURIComponent(this.o.ref)}/database/query`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${this.o.token}`, "content-type": "application/json" },
+        body: JSON.stringify(parameters.length ? { query, parameters: parameters.map(bindValue) } : { query }),
+      });
+    // The API limits requests per minute and answers 429 before the request reaches the database, so a throttled
+    // request is sent again after the wait the API names (Retry-After), else after a growing wait, for up to ~4 minutes.
+    let res = await send();
+    for (let attempt = 0; res.status === 429 && attempt < 8; attempt++) {
+      await res.body?.cancel().catch(() => undefined);
+      const after = Number(res.headers.get("retry-after"));
+      await (this.o.sleep ?? sleep)(Number.isFinite(after) && after > 0 ? Math.min(after, 60) * 1000 : Math.min(2 ** attempt * 2000, 60_000));
+      res = await send();
+    }
     const textBody = await res.text();
     if (!res.ok) {
       let message = `status ${res.status}`;
@@ -237,10 +251,18 @@ function bindValue(v: unknown): unknown {
   return Buffer.isBuffer(p) ? `\\x${p.toString("hex")}` : p;
 }
 
-const TIMESTAMPTZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}(:\d{2})?)$/;
+/** Postgres's text form ("2026-12-22 09:18:40.137+00", as the API answers) or ISO 8601 ("…T…Z"). */
+const TIMESTAMPTZ = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}(?::?\d{2})?)$/;
+export function timestampOf(v: string): Date | null {
+  const m = TIMESTAMPTZ.exec(v);
+  if (!m) return null;
+  const zone = m[3] === "Z" ? "Z" : /^[+-]\d{2}$/.test(m[3]!) ? `${m[3]}:00` : m[3]!.replace(/^([+-]\d{2})(\d{2})$/, "$1:$2");
+  const d = new Date(`${m[1]}T${m[2]}${zone}`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
 function shapeRow(row: unknown): unknown {
   if (!row || typeof row !== "object" || Array.isArray(row)) return row;
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(row)) out[k] = typeof v === "string" && TIMESTAMPTZ.test(v) ? new Date(v) : v;
+  for (const [k, v] of Object.entries(row)) out[k] = typeof v === "string" ? (timestampOf(v) ?? v) : v;
   return out;
 }

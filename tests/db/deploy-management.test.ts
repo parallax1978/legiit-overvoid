@@ -1,8 +1,8 @@
 /**
  * The deploy command through the Supabase Management API (D-052), against a stand-in for the API that answers as the
  * production project was observed to on 2026-12-22: each request is one transaction (a request whose last statement
- * fails leaves nothing), a request of several statements answers with the last one's rows, and a single statement may
- * carry bind parameters. The app's routes run as the host runs them, connected as the least-privilege login role the
+ * fails leaves nothing), a request of several statements answers with the last one's rows, a single statement may
+ * carry bind parameters, timestamps come back in Postgres's text form, and more than 120 requests a minute are throttled. The app's routes run as the host runs them, connected as the least-privilege login role the
  * command provisions (here through the local database in place of the project's pooler).
  * - A fresh installation is installed, deployed and proven exactly as with a direct connection: the same migrations,
  *   installed records and stages; the app runs as ov_runtime, which can log in and switch into the runtime roles but
@@ -67,7 +67,8 @@ function managementApi(db: EmptyDb): Api {
       if (req.headers.get("authorization") !== `Bearer ${TOKEN}`) return Response.json({ message: "Unauthorized" }, { status: 401 });
       const body = (await req.json()) as { query: string; parameters?: unknown[] };
       api.requests.push(body);
-      const c = new pg.Client({ connectionString: api.db.url });
+      // Timestamps answer in Postgres's text form, as the API does ("2026-12-22 09:18:40.137+00"), not as Dates.
+      const c = new pg.Client({ connectionString: api.db.url, types: { getTypeParser: ((oid: number, format?: "text" | "binary") => (oid === 1184 || oid === 1114 ? (v: string) => v : pg.types.getTypeParser(oid, format))) as typeof pg.types.getTypeParser } });
       await c.connect();
       try {
         // Without parameters node-postgres uses the simple query protocol: several statements, one implicit transaction.
