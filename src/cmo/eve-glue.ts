@@ -13,6 +13,7 @@ import { localAuthAllowed, readLocalSession, LOCAL_SESSION_COOKIE } from "../web
 import { supabaseAuthPort, supabaseServerClient } from "../web/auth-supabase";
 import type { EnvironmentName } from "../core/policy/engine";
 import type { Db } from "../db/pool";
+import { jsonLog, recordCharge } from "../runtime/production";
 import { CHAT_AUTHENTICATOR, chatSession, type ChatPrincipal } from "./service";
 
 function parseCookies(header: string | null): Array<{ name: string; value: string }> {
@@ -59,6 +60,28 @@ export function dashboardChatAuth(getDb: () => Promise<Db> = async () => (await 
     if (!s) return null;
     return { authenticator: CHAT_AUTHENTICATOR, principalId: s.userId, principalType: "user", attributes: { email: s.email, authUserId: identity.authUserId } };
   };
+}
+
+/**
+ * Record one chat answer's charge (agent/hooks/charges.ts). The reference is eve's key for the event, so a repeated
+ * delivery is recorded once. A failure is logged and never disturbs the conversation.
+ */
+export async function recordChatCharge(
+  e: { principal: { authenticator?: string } | null; usage: { inputTokens?: number; outputTokens?: number; costUsd?: number }; reference: string },
+  getDb: () => Promise<Db> = async () => (await runtime()).db,
+  env: Record<string, string | undefined> = process.env,
+): Promise<boolean> {
+  if (e.principal?.authenticator !== CHAT_AUTHENTICATOR) return false; // a development or evaluation session
+  try {
+    await recordCharge(await getDb(), {
+      provider: "ai_gateway", kind: "chat", modelId: env.OV_CMO_MODEL ?? "unnamed", reference: e.reference, costUsd: e.usage.costUsd ?? null, ok: true,
+      usage: { inputTokens: e.usage.inputTokens ?? null, outputTokens: e.usage.outputTokens ?? null },
+    });
+    return true;
+  } catch (err) {
+    jsonLog("chat_charge_not_recorded", { error: (err as Error).name });
+    return false;
+  }
 }
 
 /** The minimum of eve's tool context this glue reads. */

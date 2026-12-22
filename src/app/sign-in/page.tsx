@@ -25,7 +25,16 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<R
     <main className="narrow">
       <h1>Legiit Overvoid</h1>
       <p className="muted">Private. Access is by invitation.</p>
-      {q.sent && <p role="status" className="notice">If that address is invited, a sign-in link is on its way.</p>}
+      {q.sent && (
+        <p role="status" className="notice">
+          If that address is invited, a sign-in link is on its way. Open it in this same browser. It can take a few minutes, works once, and only two an hour can be sent.
+        </p>
+      )}
+      {q.failed && (
+        <p role="alert" className="error">
+          That sign-in link did not work. A link works once, for an hour, and only in the browser that asked for it. Ask for a new one here, then open it in this browser.
+        </p>
+      )}
       {local ? (
         <form action="/auth/local" method="post" className="stack">
           <p className="muted">Local sign-in for tests and simulation only.</p>

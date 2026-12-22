@@ -273,7 +273,8 @@ export async function grantAction(form: FormData) {
       await w.revokeGrant(db, s, accountId, now);
       return { notice: "Grant revoked. Queued work for this account stops at once.", anchor: "connections" };
     }
-    const operations = str(form, "operations").split(/[\s,]+/).filter(Boolean);
+    const operations = list(form, "operations").flatMap((x) => x.split(/[\s,]+/)).filter(Boolean);
+    if (!operations.length) throw new w.InvalidInput("Tick at least one thing this account may do, or press Revoke to stop it.");
     const ex = parseExclusionLines(str(form, "exclusions"));
     if (ex.errors.length) throw new w.InvalidInput(`Exclusions not recorded: ${ex.errors.join("; ")}`);
     // Email accounts carry their audiences (lists, intents, first-party records); other accounts have no such field.
@@ -315,7 +316,7 @@ export async function storeKeyAction(form: FormData) {
 export async function bindAction(form: FormData) {
   return run(form, async ({ s }) => {
     const r = await bindCandidate(await connectContext(), s, { candidateId: str(form, "candidateId"), identity: str(form, "identity") });
-    return { notice: `Bound ${r.accountId}. Nothing runs on it until it is granted.`, anchor: "connections" };
+    return { notice: `Bound ${r.accountId}. Tick what it may do below and press Grant; until then nothing runs on it.`, anchor: `account-${r.accountId}` };
   });
 }
 

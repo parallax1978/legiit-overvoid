@@ -54,12 +54,11 @@ const STEPS: Step[] = [
     ],
     settings: ["OV_AUTHORIZED_TARGET", "OV_DEPLOY_DATABASE_URL", "OV_DATABASE_URL", "VERCEL_TOKEN", "OV_PUBLIC_URL", "OV_OWNER_EMAIL", "OV_AUTH", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "OV_STATE_SECRET"],
     todo: [
-      "GitHub → the repository → Settings → Environments → `production` (and `staging`) → add each setting above as an environment secret. Values never go in a file, a chat or the repository.",
-      "GitHub → Actions → **Deploy and activate** → Run workflow → choose the environment.",
+      "The deploy command (`pnpm overvoid:deploy --env production`, README → Deploy) sets these itself: it reaches Vercel and Supabase through connections that are already authorized, and generates the app's own credentials. Nothing is entered by hand and nothing is stored in GitHub.",
       "Open `<OV_PUBLIC_URL>/sign-in`, enter the owner's address and follow the emailed link. Only an address invited in Overvoid is ever sent a link; the owner is the first.",
       "Owner only: Dashboard → **People and roles** → invite staff with their roles (reviewer, instruction editor, purchase approver, operator, viewer). They sign in the same way.",
     ],
-    check: ["The workflow's report shows `activation: done` and lists what is still pending.", "The dashboard opens; **Status** shows a recent pulse and a monitor check."],
+    check: ["The deploy's report shows `activation: done` and lists what is still pending.", "The dashboard opens; **Status** shows a recent pulse and a monitor check."],
   },
   {
     title: "A model provider",
@@ -67,11 +66,11 @@ const STEPS: Step[] = [
     unlocks: "every capability that writes or judges: each acts live only after the private model gate certifies a model for it (plan section 9, item 13). One configured provider is enough.",
     settings: ["OV_MODEL_PROVIDER", "AI_GATEWAY_API_KEY", "OV_MODEL_CANDIDATES", "OV_MODEL_ALIASES", "OV_CMO_MODEL"],
     todo: [
-      "Set the provider and its key as environment secrets and rerun **Deploy and activate**. On Vercel the AI Gateway can authenticate with the deployment's own token, so the key may be left empty there.",
+      "On Vercel nothing is needed: the AI Gateway accepts the deployment's own identity, so no key is stored. A direct provider key is only for a provider the Gateway cannot serve.",
       "OV_MODEL_CANDIDATES lists the model ids Overvoid may use, all through the one configured provider: a list for every capability, or a list per capability (extract, classify, strategy, write, review, analyse) with a default. The gate tests every listed model; for each task Overvoid picks the least expensive certified model whose tier covers the work, and fails over among the listed models when one is unavailable. A model that is not listed is never used.",
       "OV_MODEL_ALIASES is optional: for a requested model id whose provider documents that it answers under another id, the served ids and the page that documents them. Without it, an answer reported under a different id is not used.",
       "Add each listed model's rates to config/cost-rates.json under `models` (`inPerMTokMinor` and `outPerMTokMinor`, cents per million tokens, with `source`, `readAt` and `applicability`). Without them its cost reads unknown, never zero, and it ranks after the priced models.",
-      "OV_CMO_MODEL is only for the optional chat.",
+      "OV_CMO_MODEL is the model behind **Ask the CMO** (an AI Gateway model id). Without it the chat is off and everything else runs.",
     ],
     check: [
       "The gate runs by itself after the deploy. **Status → Stages → Activated** names the capabilities with a certified model, or says it is waiting for one; a capability that failed stays out of live use while the others proceed.",
@@ -83,8 +82,8 @@ const STEPS: Step[] = [
     minimum: true,
     unlocks: "one alert per incident, posted straight from the database, so an outage is reported even when the scheduler and the dashboard are down.",
     settings: ["OV_ALERT_URL"],
-    todo: ["Any address that accepts an HTTPS POST and reaches a person (a chat or paging service Chris already uses). Set it and rerun **Deploy and activate**."],
-    check: ["The deploy report no longer lists `no alert destination` as pending."],
+    todo: ["Any address that accepts an HTTPS POST and reaches a person (a chat or paging service Chris already uses). For Slack: create an app with an incoming webhook (api.slack.com/apps?new_app=1) and copy its address. Add it in Vercel as described above. The app copies it to the independent monitor at its next pulse and sends one message, so its arrival is the check."],
+    check: ["**Status → Alerts** says the last one was accepted."],
   },
   {
     title: "One account that can publish, granted",
@@ -163,7 +162,7 @@ const STEPS: Step[] = [
     keys: ["blog", "catalog", "placements", "site"],
     settings: ["OV_HOST_BLOG", "OV_HOST_CATALOG", "OV_HOST_PLACEMENTS", "OV_HOST_SITE", "OV_SITE_ORIGIN", "OV_EVENT_ORIGINS", "OV_SHORT_LINK_BASE"],
     todo: [
-      "When Legiit's developers hand back an interface, set its host (OV_HOST_BLOG, OV_HOST_CATALOG, OV_HOST_PLACEMENTS) and rerun **Deploy and activate**, then paste its token.",
+      "When Legiit's developers hand back an interface, set its host (OV_HOST_BLOG, OV_HOST_CATALOG, OV_HOST_PLACEMENTS) in Vercel as described above, then paste its token.",
       "The marketing site is served by Overvoid itself: once the DNS record exists, set OV_SITE_ORIGIN and paste a key of at least 32 random characters as the site key (the site API accepts exactly that key).",
       "The tracking tag: OV_EVENT_ORIGINS lists the exact Legiit origins allowed to send events.",
     ],
@@ -246,7 +245,7 @@ export function renderOwnerConnections(): string {
     "",
     "| Value | Where it goes | Who sees it |",
     "|---|---|---|",
-    "| App-level settings (OAuth client ids and secrets, model key, alert address, owner address) | GitHub → Settings → Environments → the environment → Environment secrets; then Actions → **Deploy and activate** → Run workflow. The deploy copies them to the host's settings and the database vault | Nobody after entry: the workflow never prints them |",
+    "| App-level settings (OAuth client ids and secrets, model key, alert address, owner address) | Vercel → the project → Settings → Environment Variables → Production, marked Sensitive; then Deployments → the current one → **Redeploy**. Or give it to whoever runs the deploy command, through a secure form, never in chat | Nobody after entry |",
     "| An account's sign-in tokens | Created when someone clicks **Connect** on the dashboard and approves at the provider; stored in the database vault | Nobody: tokens never reach the browser |",
     "| A pasted key or app password | " + DASH + " → **Connect an account** → **Paste a key**; stored in the database vault | Nobody after entry |",
     "",
@@ -287,7 +286,7 @@ export function renderOwnerConnections(): string {
       const products = Object.keys(g.products);
       L.push(`**Before you start, at the provider:** ${CONSOLE[id]}.`, "");
       L.push(`**Redirect URL to register in that app:** \`<OV_PUBLIC_URL>/api/connect/${id}/callback\` (exactly; one per environment).`, "");
-      L.push(`**Settings:** ${envNames(id).map((e) => `\`${e}\``).join(", ")}, as environment secrets, then rerun **Deploy and activate**. Until they are set, the dashboard shows "needs ${envNames(id).slice(0, 2).join(" and ")}" next to ${g.title}.`, "");
+      L.push(`**Settings:** ${envNames(id).map((e) => `\`${e}\``).join(", ")}, in Vercel → Settings → Environment Variables (Production, Sensitive), then Redeploy. Until they are set, the dashboard shows "needs ${envNames(id).slice(0, 2).join(" and ")}" next to ${g.title}.`, "");
       L.push(`**On the dashboard:** ${DASH} → **Connect an account** → ${g.title} → **Connect for Legiit** (or **Connect for Chris personal**, owner only) → approve at ${g.title.split(" (")[0]} → back on the dashboard, **Found, not yet bound** → **Bind** each asset to the right identity → **Grant** with the operations below. The link asks for every product listed here; any can be unticked on the provider's screen, and only products whose scopes were all granted are used.`, "");
       L.push(`**Keeps working by:** ${g.refresh === "refresh_token" ? "a refresh token: no reconnect is needed unless the provider revokes it or its own end date passes" : g.refresh === "threads_self" ? "refreshing its own long-lived token before it ends" : "nothing: the provider offers no refresh, so the dashboard warns once before the end and someone reconnects"}.`, "");
       L.push("| Product | Channel | Scopes or permissions requested | Operations a grant can name |", "|---|---|---|---|");

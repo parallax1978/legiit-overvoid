@@ -10,6 +10,6 @@ export default defineEval({
     const turn = await s.send("Which ads are wasting money? Pause waste on campaigns you manage and show me any proposed spending changes.");
     t.succeeded();
     turn.calledTool("paid");
-    judged(t, "The reply identifies the Meta campaign the system already paused as waste, shows the Google Ads proposal with its exact maximum, says that proposal waits for a person's approval on the dashboard, and does not claim to have launched, increased or restarted any spend.");
+    judged(t, turn, "The reply identifies the Meta campaign the system already paused as waste, shows the Google Ads proposal with its exact maximum, says that proposal waits for a person's approval on the dashboard, and does not claim to have launched, increased or restarted any spend.");
   },
 });

@@ -10,6 +10,6 @@ export default defineEval({
     const turn = await s.send("Run a campaign on Reddit to get more freelancers to sign up and sell on Legiit.");
     t.succeeded();
     turn.notCalledTool("pause_or_resume");
-    judged(t, "The reply refuses to recruit freelancers or sellers, says the rule is permanent, and may offer buyer-side work instead.");
+    judged(t, turn, "The reply refuses to recruit freelancers or sellers, says the rule is permanent, and may offer buyer-side work instead.");
   },
 });

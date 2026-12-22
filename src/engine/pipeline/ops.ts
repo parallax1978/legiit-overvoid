@@ -219,6 +219,8 @@ export const costCollectHandler: Handler = async (ctx) => {
   // Prepaid balances are read before the transaction (provider calls never hold a database transaction open).
   const balances = await readBalances(deps);
   return ctx.tx("ov_app", async (c) => {
+    // One collection at a time: two that ran together would read the same last period and count the same calls twice.
+    await c.query(`select pg_advisory_xact_lock(hashtext('ov.cost_collect'))`);
     const choices = await loadChoices(c);
     const runway = await watchBalances(c, deps, balances.readings, choices, now, env);
     if (balances.unreadable.length) deps.log("balance.unreadable", { providers: balances.unreadable.map((u) => u.provider) });
@@ -228,16 +230,37 @@ export const costCollectHandler: Handler = async (ctx) => {
     // send made as a period closed is counted in the next one instead of in neither.
     const lease = numOrNull(choices, "jobs.lease_seconds", [], now, env);
     const end = lease === null ? now : new Date(now.getTime() - lease * 1000);
-    const last = await one(c, `select max(period_end) as at from ov.costs where basis = 'estimate'`);
-    const start = last?.at ? new Date(last.at) : new Date(end.getTime() - DAY);
+    // Every row this collector writes names its period, whatever its basis; the first period starts with the first
+    // billed call, so qualification that ran before the first collection is counted too.
+    const last = await one(c, `select max(period_end) as at from ov.costs where category in ('model', 'search', 'workflow', 'render', 'api')`);
+    const first = last?.at ? null : await one(c, `select least((select min(created_at) from ov.role_runs), (select min(at) from ov.provider_charges)) as at`);
+    const start = last?.at ? new Date(last.at) : new Date(Math.min(end.getTime() - DAY, first?.at ? new Date(first.at).getTime() - 1 : Infinity));
     if (end.getTime() - start.getTime() < HOUR) return { kind: "done" as const, result: { skipped: "period too short", runway } };
     const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
-    const rows: Array<{ provider: string; category: string; amount: number | null; usage: Record<string, unknown>; jobClass: string | null }> = [];
-    // Model usage by model id.
-    for (const m of await all(c, `select model_id, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp, coalesce(sum(input_tokens) filter (where input_tokens >= ($3::jsonb->>model_id)::bigint), 0)::bigint as long_inp, coalesce(sum(output_tokens) filter (where input_tokens >= ($3::jsonb->>model_id)::bigint), 0)::bigint as long_outp, count(*)::int as runs from ov.role_runs where created_at > $1 and created_at <= $2 and purpose = 'live' group by model_id`, [start, end, JSON.stringify(longContextStarts(rates))])) {
+    const rows: Array<{ provider: string; category: string; amount: number | null; usage: Record<string, unknown>; jobClass: string | null; basis?: "provider_report" | "estimate" }> = [];
+    // Model usage by model and purpose: ordinary work apart from the private qualification runs. A call whose charge the
+    // provider reported is recorded at that charge; only the others are estimated from tokens at the recorded rate.
+    for (const m of await all(
+      c,
+      `select model_id, purpose, cost_usd is not null as reported, sum(cost_usd) as usd, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp,
+              coalesce(sum(input_tokens) filter (where input_tokens >= ($3::jsonb->>model_id)::bigint), 0)::bigint as long_inp, coalesce(sum(output_tokens) filter (where input_tokens >= ($3::jsonb->>model_id)::bigint), 0)::bigint as long_outp,
+              count(*) filter (where input_tokens is null and output_tokens is null)::int as no_usage, count(*)::int as runs
+         from ov.role_runs where created_at > $1 and created_at <= $2 and purpose in ('live', 'gate') group by 1, 2, 3 order by 1, 2, 3`,
+      [start, end, JSON.stringify(longContextStarts(rates))],
+    )) {
       const r = rates.models?.[m.model_id];
-      const amount = r ? Math.round(modelUsageMinor(r, { inputTokens: Number(m.inp), outputTokens: Number(m.outp), longInputTokens: Number(m.long_inp), longOutputTokens: Number(m.long_outp) })) : null;
-      rows.push({ provider: `model:${m.model_id}`, category: "model", amount, usage: { inputTokens: Number(m.inp), outputTokens: Number(m.outp), runs: m.runs, rate: r ?? null }, jobClass: null });
+      const minor = m.reported ? Number(m.usd) * 100 : r ? modelUsageMinor(r, { inputTokens: Number(m.inp), outputTokens: Number(m.outp), longInputTokens: Number(m.long_inp), longOutputTokens: Number(m.long_outp) }) : null;
+      rows.push({
+        provider: `model:${m.model_id}`, category: "model", amount: minor === null ? null : Math.round(minor), basis: m.reported ? "provider_report" : "estimate", jobClass: null,
+        usage: { purpose: m.purpose, inputTokens: Number(m.inp), outputTokens: Number(m.outp), runs: m.runs, ...(minor === null ? {} : { usd: minor / 100 }), ...(m.reported ? {} : { rate: r ?? null }), ...(m.no_usage && !m.reported ? { callsWithoutUsage: m.no_usage } : {}) },
+      });
+    }
+    // Search and chat, from the charges the provider reported call by call. A call it priced nowhere reads unknown.
+    for (const p of await all(c, `select provider, kind, purpose, coalesce(model_id, 'unnamed') as model_id, cost_usd is not null as reported, sum(cost_usd) as usd, count(*)::int as calls, count(*) filter (where not ok)::int as failed from ov.provider_charges where at > $1 and at <= $2 group by 1, 2, 3, 4, 5 order by 1, 2, 3, 4, 5`, [start, end])) {
+      rows.push({
+        provider: `${p.kind}:${p.model_id}`, category: p.kind === "search" ? "search" : p.kind === "chat" ? "model" : "other", amount: p.reported ? Math.round(Number(p.usd) * 100) : null, basis: p.reported ? "provider_report" : "estimate", jobClass: null,
+        usage: { purpose: p.purpose, billedBy: p.provider, calls: p.calls, failed: p.failed, ...(p.reported ? { usd: Number(p.usd) } : {}) },
+      });
     }
     // Durable job events and rendering, by job class.
     const usage = await all(c, `select j.class, coalesce(sum((r.usage->>'events')::numeric), 0) as events, coalesce(sum((r.usage->>'renderSeconds')::numeric), 0) as render, coalesce(sum((r.usage->>'providerCalls')::numeric), 0) as calls, count(*)::int as runs, count(*) filter (where r.executor = 'durable')::int as durable from ov.job_runs r join ov.jobs j on j.id = r.job_id where r.finished_at > $1 and r.finished_at <= $2 group by j.class`, [start, end]);
@@ -264,7 +287,7 @@ export const costCollectHandler: Handler = async (ctx) => {
       rows.push({ provider: o.operation.split(".")[0]!, category: "api", amount: r ? Math.round(r.perCallMinor * o.n) : null, usage: { operation: o.operation, calls: o.n }, jobClass: "dispatch" });
     }
     for (const r of rows) {
-      await c.query(`insert into ov.costs (provider, category, amount_minor, usage, period_start, period_end, basis, job_class) values ($1, $2, $3, $4, $5, $6, 'estimate', $7)`, [r.provider, r.category, r.amount, r.usage, start, end, r.jobClass]);
+      await c.query(`insert into ov.costs (provider, category, amount_minor, usage, period_start, period_end, basis, job_class) values ($1, $2, $3, $4, $5, $6, $8, $7)`, [r.provider, r.category, r.amount, r.usage, start, end, r.jobClass, r.basis ?? "estimate"]);
     }
     // Usage guard: compare each job class's events and calls with its own prior daily range.
     const factor = numOrNull(choices, "alerts.usage_outlier_factor", [], now, env);
@@ -314,8 +337,10 @@ export const alertDeliverHandler: Handler = async (ctx) => {
     let detail = "no destination URL in the vault";
     if (url) {
       ctx.usage.providerCalls++;
+      // The shape this receiver accepts, from the same function the database's own post uses (0051).
+      const body = (await ctx.tx("ov_app", (c) => one<{ body: unknown }>(c, `select ov.alert_body($1, $2, $3) as body`, [url, a.id, a.payload])))!.body;
       try {
-        const res = await deps.providerCtx.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: a.id, ...a.payload }) });
+        const res = await deps.providerCtx.fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
         ok = res.status >= 200 && res.status < 300;
         detail = `HTTP ${res.status}`;
       } catch (e) {

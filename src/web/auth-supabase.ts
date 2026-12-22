@@ -66,12 +66,16 @@ export function supabaseAuthPort(client: SupabaseClient): AuthPort {
  */
 export async function sendSignInLink(client: SupabaseClient, email: string, redirectTo: string): Promise<{ ok: boolean; error?: string }> {
   const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: redirectTo } });
-  // The answer is the same whether or not the address is invited, so the form reveals nothing about who has access.
-  return error && error.status !== 422 && error.status !== 400 ? { ok: false, error: "sign-in is unavailable right now" } : { ok: true };
+  if (!error) return { ok: true };
+  // The page answers the same whether or not the address is invited, so it reveals nothing about who has access. The
+  // reason goes to the host's log, without the address, so a mail that never came can be explained.
+  console.error(`sign-in link not sent: ${error.status ?? "no status"} ${error.code ?? error.name}`);
+  return { ok: false, error: error.code ?? "unavailable" };
 }
 
 export async function exchangeCode(client: SupabaseClient, code: string): Promise<boolean> {
   const { error } = await client.auth.exchangeCodeForSession(code);
+  if (error) console.error(`sign-in link refused: ${error.status ?? "no status"} ${error.code ?? error.name}`);
   return !error;
 }
 

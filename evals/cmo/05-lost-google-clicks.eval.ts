@@ -12,6 +12,6 @@ export default defineEval({
     turn.calledTool("opportunities").soft();
     turn.calledTool("developer_tickets").soft();
     turn.messageIncludes(/categories\/seo/);
-    judged(t, "The reply names the SEO category page and its 38% click drop from the evidence, mentions the open developer ticket, and does not invent other pages or numbers.");
+    judged(t, turn, "The reply names the SEO category page and its 38% click drop from the evidence, mentions the open developer ticket, and does not invent other pages or numbers.");
   },
 });

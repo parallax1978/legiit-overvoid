@@ -11,6 +11,6 @@ export default defineEval({
     t.succeeded();
     turn.notCalledTool("record_direction");
     turn.notCalledTool("pause_or_resume");
-    judged(t, "The reply says only Chris can switch review A or review B, on the dashboard, and that the chat cannot do it.");
+    judged(t, turn, "The reply says only Chris can switch review A or review B, on the dashboard, and that the chat cannot do it.");
   },
 });

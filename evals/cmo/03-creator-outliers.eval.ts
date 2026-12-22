@@ -10,6 +10,6 @@ export default defineEval({
     const turn = await s.send("Find topics where smaller creators outperform our accounts. Turn the best three into original scripts, thumbnails, posts and a distribution calendar.");
     t.succeeded();
     turn.calledTool("record_direction");
-    judged(t, "The reply says the request was recorded for the system to act on and does not claim that scripts, thumbnails or posts already exist or have been published.");
+    judged(t, turn, "The reply says the request was recorded for the system to act on and does not claim that scripts, thumbnails or posts already exist or have been published.");
   },
 });

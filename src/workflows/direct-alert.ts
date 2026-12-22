@@ -8,6 +8,7 @@ import { sleep, RetryableError, FatalError } from "workflow";
 import { createSafeFetch } from "../runtime/safe-fetch";
 import { runtime } from "../runtime/wiring";
 import { one } from "../db/pool";
+import { directAlertBody } from "../runtime/alert-body";
 
 export type DirectAlertKind = "database_unreachable" | "monitor_missing";
 
@@ -29,7 +30,7 @@ async function postAlertStep(kind: DirectAlertKind, state: "opened" | "closed", 
   const res = await createSafeFetch()(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ source: "legiit-overvoid", path: "scheduler", kind, state, detail, at: new Date().toISOString() }),
+    body: JSON.stringify(directAlertBody(url, { source: "legiit-overvoid", path: "scheduler", kind, state, detail, at: new Date().toISOString() })),
   });
   // A 2xx answer is the destination's confirmation of receipt; anything else is retried.
   if (!res.ok) throw new RetryableError(`alert destination answered ${res.status}`, { retryAfter: "1m" });

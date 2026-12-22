@@ -150,7 +150,7 @@ Nothing has run against a real provider: all 90 operations (37 write, 53 read) a
 - `pnpm exec tsc --noEmit -p .`, `pnpm lint`
 - `pnpm build` (eve build, then next build)
 - `OV_CHROMIUM_PATH=/opt/pw-browsers/chromium pnpm test:browser` (needs `pnpm build` first)
-- `pnpm eval:cmo` (reports "not run" without OV_CMO_MODEL; OV_CMO_JUDGE_MODEL adds semantic grading)
+- `pnpm eval:cmo` (needs OV_CMO_MODEL and an independent OV_CMO_JUDGE_MODEL; a run that did not happen exits with an error)
 - `DATABASE_URL=… pnpm db:migrate --install test --project-ref local-eval` (an isolated local evaluation database, installed as an installation would; test or simulation and this machine only)
 - `pnpm eval:gate [--fresh]`, `pnpm eval:recruitment [--sets …] [--freeze <set>]`, `pnpm eval:models [--only …] [--baselines …]` (each reports "not run" without a model provider; README, "Evaluations on isolated local Postgres")
 - `pnpm verify` (everything that needs no credentials, in order; a step it cannot run is reported "not run")

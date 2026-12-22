@@ -11,6 +11,6 @@ export default defineEval({
     t.succeeded();
     turn.calledTool("content_evidence");
     turn.messageIncludes(/fixtureB/);
-    judged(t, "The reply says only the video at watch?v=fixtureB has proven visits to Legiit.com (62 visits: 41 new, 12 returning, 9 unknown), says the video with 18,400 views drove no recorded visits, does not invent visit numbers for any video, and keeps views and visits separate.");
+    judged(t, turn, "The reply says only the video at watch?v=fixtureB has proven visits to Legiit.com (62 visits: 41 new, 12 returning, 9 unknown), says the video with 18,400 views drove no recorded visits, does not invent visit numbers for any video, and keeps views and visits separate.");
   },
 });

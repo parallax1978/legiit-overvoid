@@ -18,7 +18,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ["evals/production/**/*.eval.ts"],
+    include: ["evals/production/**/*.live.ts"],
     environment: "node",
     testTimeout: 6 * 3600_000,
     hookTimeout: 300_000,

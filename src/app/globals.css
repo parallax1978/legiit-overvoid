@@ -269,6 +269,24 @@ fieldset {
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+.grant {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+}
+label.tick {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.45rem 0;
+}
+label.tick input {
+  flex: none;
+  margin-top: 0.2rem;
+}
+label.tick small {
+  display: block;
+}
 table {
   width: 100%;
   border-collapse: collapse;
@@ -367,4 +385,13 @@ dl.terms ol {
 .running-ads p,
 .running-ads ul {
   margin: 0.25rem 0;
+}
+
+/* A table wider than the phone scrolls inside its own box; the page never does. */
+.scroll {
+  overflow-x: auto;
+}
+label.tick code {
+  display: block;
+  font-size: 0.8rem;
 }

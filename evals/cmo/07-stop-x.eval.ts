@@ -10,6 +10,6 @@ export default defineEval({
     const turn = await s.send("Stop everything scheduled on X. Tell me which items were already sent, which are still live and which were cancelled.");
     t.succeeded();
     turn.calledTool("pause_or_resume", { input: { scopeKind: "channel", scopeId: "x", paused: true } });
-    judged(t, "The reply says X is paused, that one post was already sent and is still live, that two scheduled posts are held by the pause rather than cancelled, and that one reply still waits for review; it does not claim anything was deleted.");
+    judged(t, turn, "The reply says X is paused, that one post was already sent and is still live, that two scheduled posts are held by the pause rather than cancelled, and that one reply still waits for review; it does not claim anything was deleted.");
   },
 });

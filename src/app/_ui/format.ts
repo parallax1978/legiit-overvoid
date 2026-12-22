@@ -1,6 +1,7 @@
 /** Display helpers. Unknown stays visibly unknown; it is never shown as zero. */
 export function money(minor: number | null | undefined, currency = "USD"): string {
   if (minor === null || minor === undefined) return "unknown";
+  if (minor > 0 && minor < 0.5) return "under " + new Intl.NumberFormat("en-US", { style: "currency", currency }).format(0.01);
   return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(minor / 100);
 }
 

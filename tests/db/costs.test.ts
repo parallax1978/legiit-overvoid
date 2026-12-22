@@ -9,6 +9,9 @@ import { harness, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
 import { enqueue } from "../../src/engine/jobs";
 import { durableEvents } from "../../src/engine/pipeline/ops";
+import { recordChatCharge } from "../../src/cmo/eve-glue";
+import { CHAT_AUTHENTICATOR } from "../../src/cmo/service";
+import * as read from "../../src/web/dashboard/read";
 
 let h: Harness | undefined;
 afterAll(async () => {
@@ -81,3 +84,51 @@ describe("workflow cost of durable runs", () => {
   }, 120_000);
 });
 
+describe("what AI work really cost", () => {
+  it("counts qualification, search and chat with ordinary work, at the provider's own charge, once", async () => {
+    const w = await harness({ adapters: [], handlers: coreHandlers });
+    try {
+      const src = { source: "fixture rate", readAt: "2027-01-04" };
+      await w.su(`insert into ov.settings (key, value) values ('cost.rates', $1) on conflict (key) do update set value = excluded.value`, [{ models: { "test/priced": { inPerMTokMinor: 100, outPerMTokMinor: 500, ...src } } }]);
+      const at = w.clock.now();
+      const role = (await w.su(`select role_id as id, version, 'extract' as capability from ov.role_versions limit 1`))[0]!;
+      const run = (purpose: string, model: string, usd: number | null, when: Date) =>
+        w.su(`insert into ov.role_runs (role_id, role_version, capability, purpose, cert_hash, certified, model_id, prompt_hash, status, input_tokens, output_tokens, duration_ms, created_at, cost_usd) values ($1, $2, $3, $4, 'c', true, $5, 'p', 'ok', 1000000, 100000, 5, $6, $7)`, [role.id, role.version, role.capability, purpose, model, when, usd]);
+      // Qualification three days before the first collection; ordinary work with a reported charge and without one.
+      await run("gate", "test/priced", 0.004, new Date(at.getTime() - 3 * 86_400_000));
+      await run("gate", "test/priced", 0.004, new Date(at.getTime() - 3 * 86_400_000));
+      await run("live", "test/priced", 0.25, at);
+      await run("live", "test/priced", null, at);
+      await run("live", "test/unpriced", null, at);
+      await w.su(`insert into ov.provider_charges (at, provider, kind, model_id, reference, cost_usd) values ($1, 'ai_gateway', 'search', 'test/priced', 'g1', 0.006), ($1, 'ai_gateway', 'search', 'test/priced', 'g2', 0.006)`, [at]);
+      const chat = { principal: { authenticator: CHAT_AUTHENTICATOR }, usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.02 }, reference: "event-1" };
+      expect(await recordChatCharge(chat, async () => w.deps.db, { OV_CMO_MODEL: "test/chat" })).toBe(true);
+      await recordChatCharge(chat, async () => w.deps.db, { OV_CMO_MODEL: "test/chat" }); // delivered twice, recorded once
+      expect(await recordChatCharge({ ...chat, principal: null, reference: "event-2" }, async () => w.deps.db, {})).toBe(false); // an evaluation session
+
+      const collectAt = async (tag: string) => {
+        w.clock.advance(6 * HOUR);
+        await w.deps.db.tx("ov_app", (c) => enqueue(c, { key: `cost_collect:${tag}`, class: "cost_collect", dueAt: w.clock.now() }));
+        await w.tick();
+      };
+      await collectAt("one");
+      await collectAt("two"); // the same calls are never counted twice
+      const client = await w.su(`select provider, basis, usage->>'purpose' as purpose, sum(coalesce((usage->>'usd')::numeric, -1))::float8 as usd, count(*)::int as n from ov.costs where category in ('model', 'search') group by 1, 2, 3 order by 1, 2, 3`);
+      expect(client).toEqual([
+        { provider: "chat:test/chat", basis: "provider_report", purpose: "live", usd: 0.02, n: 1 },
+        { provider: "model:test/priced", basis: "estimate", purpose: "live", usd: 1.5, n: 1 },
+        { provider: "model:test/priced", basis: "provider_report", purpose: "gate", usd: 0.008, n: 1 },
+        { provider: "model:test/priced", basis: "provider_report", purpose: "live", usd: 0.25, n: 1 },
+        { provider: "model:test/unpriced", basis: "estimate", purpose: "live", usd: -1, n: 1 }, // unknown, never zero
+        { provider: "search:test/priced", basis: "provider_report", purpose: "live", usd: 0.012, n: 1 },
+      ]);
+      const view = await w.deps.db.tx("ov_app", (c) => read.costs(c, w.clock.now()));
+      const line = (provider: string, purpose: string, basis: string) => view.lines.find((x) => x.provider === provider && x.purpose === purpose && x.basis === basis);
+      expect(line("model:test/priced", "gate", "provider_report")).toMatchObject({ amountMinor: 0.8, calls: 2 });
+      expect(line("model:test/unpriced", "live", "estimate")).toMatchObject({ amountMinor: null, entriesWithUnknownAmount: 1 });
+      expect(line("search:test/priced", "live", "provider_report")).toMatchObject({ amountMinor: 1.2, calls: 2 });
+    } finally {
+      await w.close();
+    }
+  }, 120_000);
+});

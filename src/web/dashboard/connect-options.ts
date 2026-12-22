@@ -6,7 +6,6 @@
 import { API_KEY_PROVIDERS, APP_KEYS, SIGN_INS, SIGN_IN_IDS, UNVERIFIED } from "../../connections/catalog";
 import { oauthClientFromEnv, type Env } from "../../connections/config";
 import { listCandidates, type CandidateView, type ConnectContext } from "../../connections/service";
-import { ADAPTERS } from "../../providers/registry";
 import type { WebSession } from "../session";
 
 export interface ConnectOptions {
@@ -15,15 +14,6 @@ export interface ConnectOptions {
   appKeys: Array<{ key: string; title: string; usedBy: string }>;
   unverified: Array<{ id: string; why: string }>;
   unbound: CandidateView[];
-  /** Channel → the operation names a grant on an account of that channel can name (writes first, then reads). */
-  operations: Record<string, string[]>;
-}
-
-/** The operations each channel has, from the provider adapters: what a grant on an account of that channel can name. */
-export function operationsByChannel(adapters = ADAPTERS): Record<string, string[]> {
-  const out: Record<string, { write: string[]; read: string[] }> = {};
-  for (const a of adapters) for (const o of a.operations) (out[o.channel] ??= { write: [], read: [] })[o.isRead ? "read" : "write"].push(o.id);
-  return Object.fromEntries(Object.entries(out).map(([ch, v]) => [ch, [...v.write.sort(), ...v.read.sort()]]));
 }
 
 export async function connectOptions(x: Pick<ConnectContext, "db">, s: WebSession, env: Env): Promise<ConnectOptions> {
@@ -34,6 +24,5 @@ export async function connectOptions(x: Pick<ConnectContext, "db">, s: WebSessio
     appKeys: Object.entries(APP_KEYS).filter(([, k]) => !k.derivedFrom).map(([key, k]) => ({ key, title: k.title, usedBy: k.usedBy })),
     unverified: Object.entries(UNVERIFIED).map(([id, why]) => ({ id, why })),
     unbound: staff ? (await listCandidates(x, s)).filter((k) => !k.boundAccountId) : [],
-    operations: operationsByChannel(),
   };
 }

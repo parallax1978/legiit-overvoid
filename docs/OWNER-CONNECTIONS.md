@@ -17,7 +17,7 @@ This is for a person who does not write code. Do the **minimum launch set** firs
 
 | Value | Where it goes | Who sees it |
 |---|---|---|
-| App-level settings (OAuth client ids and secrets, model key, alert address, owner address) | GitHub → Settings → Environments → the environment → Environment secrets; then Actions → **Deploy and activate** → Run workflow. The deploy copies them to the host's settings and the database vault | Nobody after entry: the workflow never prints them |
+| App-level settings (OAuth client ids and secrets, model key, alert address, owner address) | Vercel → the project → Settings → Environment Variables → Production, marked Sensitive; then Deployments → the current one → **Redeploy**. Or give it to whoever runs the deploy command, through a secure form, never in chat | Nobody after entry |
 | An account's sign-in tokens | Created when someone clicks **Connect** on the dashboard and approves at the provider; stored in the database vault | Nobody: tokens never reach the browser |
 | A pasted key or app password | Dashboard → **Accounts, permissions and connections** → **Connect an account** → **Paste a key**; stored in the database vault | Nobody after entry |
 
@@ -40,12 +40,11 @@ On these providers, the writes for work that runs without review (original posts
 
 **Settings:** `OV_AUTHORIZED_TARGET`, `OV_DEPLOY_DATABASE_URL`, `OV_DATABASE_URL`, `VERCEL_TOKEN`, `OV_PUBLIC_URL`, `OV_OWNER_EMAIL`, `OV_AUTH`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `OV_STATE_SECRET`.
 
-- GitHub → the repository → Settings → Environments → `production` (and `staging`) → add each setting above as an environment secret. Values never go in a file, a chat or the repository.
-- GitHub → Actions → **Deploy and activate** → Run workflow → choose the environment.
+- The deploy command (`pnpm overvoid:deploy --env production`, README → Deploy) sets these itself: it reaches Vercel and Supabase through connections that are already authorized, and generates the app's own credentials. Nothing is entered by hand and nothing is stored in GitHub.
 - Open `<OV_PUBLIC_URL>/sign-in`, enter the owner's address and follow the emailed link. Only an address invited in Overvoid is ever sent a link; the owner is the first.
 - Owner only: Dashboard → **People and roles** → invite staff with their roles (reviewer, instruction editor, purchase approver, operator, viewer). They sign in the same way.
 
-- **Check:** The workflow's report shows `activation: done` and lists what is still pending.
+- **Check:** The deploy's report shows `activation: done` and lists what is still pending.
 - **Check:** The dashboard opens; **Status** shows a recent pulse and a monitor check.
 
 ### 2. A model provider
@@ -54,11 +53,11 @@ On these providers, the writes for work that runs without review (original posts
 
 **Settings:** `OV_MODEL_PROVIDER`, `AI_GATEWAY_API_KEY`, `OV_MODEL_CANDIDATES`, `OV_MODEL_ALIASES`, `OV_CMO_MODEL`.
 
-- Set the provider and its key as environment secrets and rerun **Deploy and activate**. On Vercel the AI Gateway can authenticate with the deployment's own token, so the key may be left empty there.
+- On Vercel nothing is needed: the AI Gateway accepts the deployment's own identity, so no key is stored. A direct provider key is only for a provider the Gateway cannot serve.
 - OV_MODEL_CANDIDATES lists the model ids Overvoid may use, all through the one configured provider: a list for every capability, or a list per capability (extract, classify, strategy, write, review, analyse) with a default. The gate tests every listed model; for each task Overvoid picks the least expensive certified model whose tier covers the work, and fails over among the listed models when one is unavailable. A model that is not listed is never used.
 - OV_MODEL_ALIASES is optional: for a requested model id whose provider documents that it answers under another id, the served ids and the page that documents them. Without it, an answer reported under a different id is not used.
 - Add each listed model's rates to config/cost-rates.json under `models` (`inPerMTokMinor` and `outPerMTokMinor`, cents per million tokens, with `source`, `readAt` and `applicability`). Without them its cost reads unknown, never zero, and it ranks after the priced models.
-- OV_CMO_MODEL is only for the optional chat.
+- OV_CMO_MODEL is the model behind **Ask the CMO** (an AI Gateway model id). Without it the chat is off and everything else runs.
 
 - **Check:** The gate runs by itself after the deploy. **Status → Stages → Activated** names the capabilities with a certified model, or says it is waiting for one; a capability that failed stays out of live use while the others proceed.
 - **Check:** Without OV_MODEL_CANDIDATES the deploy report lists it as pending and **Needs attention** names each waiting capability with that deploy setting as the fix; the next deploy with it set lets the gate certify them.
@@ -69,9 +68,9 @@ On these providers, the writes for work that runs without review (original posts
 
 **Settings:** `OV_ALERT_URL`.
 
-- Any address that accepts an HTTPS POST and reaches a person (a chat or paging service Chris already uses). Set it and rerun **Deploy and activate**.
+- Any address that accepts an HTTPS POST and reaches a person (a chat or paging service Chris already uses). For Slack: create an app with an incoming webhook (api.slack.com/apps?new_app=1) and copy its address. Add it in Vercel as described above. The app copies it to the independent monitor at its next pulse and sends one message, so its arrival is the check.
 
-- **Check:** The deploy report no longer lists `no alert destination` as pending.
+- **Check:** **Status → Alerts** says the last one was accepted.
 
 ### 4. One account that can publish, granted
 
@@ -98,7 +97,7 @@ On these providers, the writes for work that runs without review (original posts
 
 **Redirect URL to register in that app:** `<OV_PUBLIC_URL>/api/connect/google/callback` (exactly; one per environment).
 
-**Settings:** `OV_OAUTH_GOOGLE_CLIENT_ID`, `OV_OAUTH_GOOGLE_CLIENT_SECRET`, as environment secrets, then rerun **Deploy and activate**. Until they are set, the dashboard shows "needs OV_OAUTH_GOOGLE_CLIENT_ID and OV_OAUTH_GOOGLE_CLIENT_SECRET" next to Google.
+**Settings:** `OV_OAUTH_GOOGLE_CLIENT_ID`, `OV_OAUTH_GOOGLE_CLIENT_SECRET`, in Vercel → Settings → Environment Variables (Production, Sensitive), then Redeploy. Until they are set, the dashboard shows "needs OV_OAUTH_GOOGLE_CLIENT_ID and OV_OAUTH_GOOGLE_CLIENT_SECRET" next to Google.
 
 **On the dashboard:** Dashboard → **Accounts, permissions and connections** → **Connect an account** → Google → **Connect for Legiit** (or **Connect for Chris personal**, owner only) → approve at Google → back on the dashboard, **Found, not yet bound** → **Bind** each asset to the right identity → **Grant** with the operations below. The link asks for every product listed here; any can be unticked on the provider's screen, and only products whose scopes were all granted are used.
 
@@ -238,7 +237,7 @@ Sources (read 2026-12-19): [Using OAuth 2.0 for Web Server Applications](https:/
 
 **Redirect URL to register in that app:** `<OV_PUBLIC_URL>/api/connect/meta/callback` (exactly; one per environment).
 
-**Settings:** `OV_OAUTH_META_CLIENT_ID`, `OV_OAUTH_META_CLIENT_SECRET`, `OV_OAUTH_META_CONFIG_ID`, as environment secrets, then rerun **Deploy and activate**. Until they are set, the dashboard shows "needs OV_OAUTH_META_CLIENT_ID and OV_OAUTH_META_CLIENT_SECRET" next to Meta (Facebook Login for Business).
+**Settings:** `OV_OAUTH_META_CLIENT_ID`, `OV_OAUTH_META_CLIENT_SECRET`, `OV_OAUTH_META_CONFIG_ID`, in Vercel → Settings → Environment Variables (Production, Sensitive), then Redeploy. Until they are set, the dashboard shows "needs OV_OAUTH_META_CLIENT_ID and OV_OAUTH_META_CLIENT_SECRET" next to Meta (Facebook Login for Business).
 
 **On the dashboard:** Dashboard → **Accounts, permissions and connections** → **Connect an account** → Meta (Facebook Login for Business) → **Connect for Legiit** (or **Connect for Chris personal**, owner only) → approve at Meta → back on the dashboard, **Found, not yet bound** → **Bind** each asset to the right identity → **Grant** with the operations below. The link asks for every product listed here; any can be unticked on the provider's screen, and only products whose scopes were all granted are used.
 
@@ -332,7 +331,7 @@ Sources (read 2026-12-19): [Manually Build a Login Flow](https://developers.face
 
 **Redirect URL to register in that app:** `<OV_PUBLIC_URL>/api/connect/x/callback` (exactly; one per environment).
 
-**Settings:** `OV_OAUTH_X_CLIENT_ID`, `OV_OAUTH_X_CLIENT_SECRET`, as environment secrets, then rerun **Deploy and activate**. Until they are set, the dashboard shows "needs OV_OAUTH_X_CLIENT_ID and OV_OAUTH_X_CLIENT_SECRET" next to X.
+**Settings:** `OV_OAUTH_X_CLIENT_ID`, `OV_OAUTH_X_CLIENT_SECRET`, in Vercel → Settings → Environment Variables (Production, Sensitive), then Redeploy. Until they are set, the dashboard shows "needs OV_OAUTH_X_CLIENT_ID and OV_OAUTH_X_CLIENT_SECRET" next to X.
 
 **On the dashboard:** Dashboard → **Accounts, permissions and connections** → **Connect an account** → X → **Connect for Legiit** (or **Connect for Chris personal**, owner only) → approve at X → back on the dashboard, **Found, not yet bound** → **Bind** each asset to the right identity → **Grant** with the operations below. The link asks for every product listed here; any can be unticked on the provider's screen, and only products whose scopes were all granted are used.
 
@@ -385,7 +384,7 @@ Sources (read 2026-12-19): [X: OAuth 2.0 Authorization Code Flow with PKCE](http
 
 **Redirect URL to register in that app:** `<OV_PUBLIC_URL>/api/connect/threads/callback` (exactly; one per environment).
 
-**Settings:** `OV_OAUTH_THREADS_CLIENT_ID`, `OV_OAUTH_THREADS_CLIENT_SECRET`, as environment secrets, then rerun **Deploy and activate**. Until they are set, the dashboard shows "needs OV_OAUTH_THREADS_CLIENT_ID and OV_OAUTH_THREADS_CLIENT_SECRET" next to Threads.
+**Settings:** `OV_OAUTH_THREADS_CLIENT_ID`, `OV_OAUTH_THREADS_CLIENT_SECRET`, in Vercel → Settings → Environment Variables (Production, Sensitive), then Redeploy. Until they are set, the dashboard shows "needs OV_OAUTH_THREADS_CLIENT_ID and OV_OAUTH_THREADS_CLIENT_SECRET" next to Threads.
 
 **On the dashboard:** Dashboard → **Accounts, permissions and connections** → **Connect an account** → Threads → **Connect for Legiit** (or **Connect for Chris personal**, owner only) → approve at Threads → back on the dashboard, **Found, not yet bound** → **Bind** each asset to the right identity → **Grant** with the operations below. The link asks for every product listed here; any can be unticked on the provider's screen, and only products whose scopes were all granted are used.
 
@@ -523,7 +522,7 @@ Sources (read 2026-12-19): [Threads: Get access tokens and permissions](https://
 
 **Redirect URL to register in that app:** `<OV_PUBLIC_URL>/api/connect/linkedin/callback` (exactly; one per environment).
 
-**Settings:** `OV_OAUTH_LINKEDIN_CLIENT_ID`, `OV_OAUTH_LINKEDIN_CLIENT_SECRET`, as environment secrets, then rerun **Deploy and activate**. Until they are set, the dashboard shows "needs OV_OAUTH_LINKEDIN_CLIENT_ID and OV_OAUTH_LINKEDIN_CLIENT_SECRET" next to LinkedIn.
+**Settings:** `OV_OAUTH_LINKEDIN_CLIENT_ID`, `OV_OAUTH_LINKEDIN_CLIENT_SECRET`, in Vercel → Settings → Environment Variables (Production, Sensitive), then Redeploy. Until they are set, the dashboard shows "needs OV_OAUTH_LINKEDIN_CLIENT_ID and OV_OAUTH_LINKEDIN_CLIENT_SECRET" next to LinkedIn.
 
 **On the dashboard:** Dashboard → **Accounts, permissions and connections** → **Connect an account** → LinkedIn → **Connect for Legiit** (or **Connect for Chris personal**, owner only) → approve at LinkedIn → back on the dashboard, **Found, not yet bound** → **Bind** each asset to the right identity → **Grant** with the operations below. The link asks for every product listed here; any can be unticked on the provider's screen, and only products whose scopes were all granted are used.
 
@@ -579,7 +578,7 @@ Sources (read 2026-12-19): [LinkedIn: Authorization Code Flow](https://learn.mic
 
 **Redirect URL to register in that app:** `<OV_PUBLIC_URL>/api/connect/tiktok/callback` (exactly; one per environment).
 
-**Settings:** `OV_OAUTH_TIKTOK_CLIENT_ID`, `OV_OAUTH_TIKTOK_CLIENT_SECRET`, as environment secrets, then rerun **Deploy and activate**. Until they are set, the dashboard shows "needs OV_OAUTH_TIKTOK_CLIENT_ID and OV_OAUTH_TIKTOK_CLIENT_SECRET" next to TikTok (Login Kit).
+**Settings:** `OV_OAUTH_TIKTOK_CLIENT_ID`, `OV_OAUTH_TIKTOK_CLIENT_SECRET`, in Vercel → Settings → Environment Variables (Production, Sensitive), then Redeploy. Until they are set, the dashboard shows "needs OV_OAUTH_TIKTOK_CLIENT_ID and OV_OAUTH_TIKTOK_CLIENT_SECRET" next to TikTok (Login Kit).
 
 **On the dashboard:** Dashboard → **Accounts, permissions and connections** → **Connect an account** → TikTok (Login Kit) → **Connect for Legiit** (or **Connect for Chris personal**, owner only) → approve at TikTok → back on the dashboard, **Found, not yet bound** → **Bind** each asset to the right identity → **Grant** with the operations below. The link asks for every product listed here; any can be unticked on the provider's screen, and only products whose scopes were all granted are used.
 
@@ -614,7 +613,7 @@ Sources (read 2026-12-19): [TikTok Login Kit for Web](https://developers.tiktok.
 
 **Redirect URL to register in that app:** `<OV_PUBLIC_URL>/api/connect/pinterest/callback` (exactly; one per environment).
 
-**Settings:** `OV_OAUTH_PINTEREST_CLIENT_ID`, `OV_OAUTH_PINTEREST_CLIENT_SECRET`, as environment secrets, then rerun **Deploy and activate**. Until they are set, the dashboard shows "needs OV_OAUTH_PINTEREST_CLIENT_ID and OV_OAUTH_PINTEREST_CLIENT_SECRET" next to Pinterest.
+**Settings:** `OV_OAUTH_PINTEREST_CLIENT_ID`, `OV_OAUTH_PINTEREST_CLIENT_SECRET`, in Vercel → Settings → Environment Variables (Production, Sensitive), then Redeploy. Until they are set, the dashboard shows "needs OV_OAUTH_PINTEREST_CLIENT_ID and OV_OAUTH_PINTEREST_CLIENT_SECRET" next to Pinterest.
 
 **On the dashboard:** Dashboard → **Accounts, permissions and connections** → **Connect an account** → Pinterest → **Connect for Legiit** (or **Connect for Chris personal**, owner only) → approve at Pinterest → back on the dashboard, **Found, not yet bound** → **Bind** each asset to the right identity → **Grant** with the operations below. The link asks for every product listed here; any can be unticked on the provider's screen, and only products whose scopes were all granted are used.
 
@@ -653,7 +652,7 @@ Sources (read 2026-12-19): [Pinterest: Set up authentication and authorization](
 
 **Redirect URL to register in that app:** `<OV_PUBLIC_URL>/api/connect/microsoft/callback` (exactly; one per environment).
 
-**Settings:** `OV_OAUTH_MICROSOFT_CLIENT_ID`, `OV_OAUTH_MICROSOFT_CLIENT_SECRET`, as environment secrets, then rerun **Deploy and activate**. Until they are set, the dashboard shows "needs OV_OAUTH_MICROSOFT_CLIENT_ID and OV_OAUTH_MICROSOFT_CLIENT_SECRET" next to Microsoft Advertising.
+**Settings:** `OV_OAUTH_MICROSOFT_CLIENT_ID`, `OV_OAUTH_MICROSOFT_CLIENT_SECRET`, in Vercel → Settings → Environment Variables (Production, Sensitive), then Redeploy. Until they are set, the dashboard shows "needs OV_OAUTH_MICROSOFT_CLIENT_ID and OV_OAUTH_MICROSOFT_CLIENT_SECRET" next to Microsoft Advertising.
 
 **On the dashboard:** Dashboard → **Accounts, permissions and connections** → **Connect an account** → Microsoft Advertising → **Connect for Legiit** (or **Connect for Chris personal**, owner only) → approve at Microsoft Advertising → back on the dashboard, **Found, not yet bound** → **Bind** each asset to the right identity → **Grant** with the operations below. The link asks for every product listed here; any can be unticked on the provider's screen, and only products whose scopes were all granted are used.
 
@@ -786,7 +785,7 @@ Sources (read 2026-12-19): [Microsoft Advertising: Request user consent](https:/
 
 **Settings:** `OV_HOST_BLOG`, `OV_HOST_CATALOG`, `OV_HOST_PLACEMENTS`, `OV_HOST_SITE`, `OV_SITE_ORIGIN`, `OV_EVENT_ORIGINS`, `OV_SHORT_LINK_BASE`.
 
-- When Legiit's developers hand back an interface, set its host (OV_HOST_BLOG, OV_HOST_CATALOG, OV_HOST_PLACEMENTS) and rerun **Deploy and activate**, then paste its token.
+- When Legiit's developers hand back an interface, set its host (OV_HOST_BLOG, OV_HOST_CATALOG, OV_HOST_PLACEMENTS) in Vercel as described above, then paste its token.
 - The marketing site is served by Overvoid itself: once the DNS record exists, set OV_SITE_ORIGIN and paste a key of at least 32 random characters as the site key (the site API accepts exactly that key).
 - The tracking tag: OV_EVENT_ORIGINS lists the exact Legiit origins allowed to send events.
 

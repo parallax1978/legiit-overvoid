@@ -459,7 +459,7 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
         pending.push("the database has no vault, so the independent monitor cannot call the recovery route or post alerts from the database; the host scheduler's own alert path still works");
       }
       if (cronSecret.length < 32 || recoveryToken.length < 32) throw new DeployRefused("CRON_SECRET and OV_RECOVERY_TOKEN must be at least 32 characters");
-      if (!input.alertUrl) pending.push("no alert destination (OV_ALERT_URL): an outage would raise no alert until one is set");
+      if (!input.alertUrl && !(await c.query(`select 1 from ov.alert_destinations where active`)).rowCount) pending.push("no alert destination (OV_ALERT_URL in the host's settings): an outage would raise no alert until one is set");
       secretsChanged = (await putSetting(c, "recovery_url", `${t.appUrl}/api/recover`)) || secretsChanged;
       if (input.modelCandidates?.trim()) {
         const value = parseCandidates(input.modelCandidates);

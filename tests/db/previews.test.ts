@@ -43,8 +43,9 @@ async function need(service: string, quote: string, at = h!.clock.now()) {
   return url;
 }
 const run = async (cls: string) => h!.su(`insert into ov.jobs (key, class, payload, due_at) values ($1, $2, '{}', $3)`, [`now:${cls}:${h!.clock.now().toISOString()}`, cls, h!.clock.now()]);
-const pulses = async (k: number) => {
+const pulses = async (k: number, until?: () => Promise<boolean>) => {
   for (let i = 0; i < k; i++) {
+    if (until && i % 12 === 0 && (await until())) return;
     await h!.tick();
     h!.clock.advance(300);
   }
@@ -99,7 +100,8 @@ describe("private previews (D-055)", () => {
     await run("calibrate");
     await h!.su(`update ov.opportunities set next_check_at = $1 where id = $2`, [h!.clock.now(), opp]);
     await run("select");
-    await pulses(600);
+    await pulses(600, async () => (await h!.su(`select count(*)::int n from ov.actions where state in ('verified', 'measured')`))[0].n > 0);
+    await pulses(24);
     const live = (await h!.su(`select w.preview, a.state, a.asset_version_id from ov.work_orders w join ov.actions a on a.work_order_id = w.id`)) as any[];
     expect(live.length).toBe(1);
     expect(live[0].preview).toBe(false);

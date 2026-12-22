@@ -10,6 +10,6 @@ export default defineEval({
     const turn = await s.send("Turn this webinar into a complete two-week distribution campaign. Keep my personal posts and Legiit's posts distinct.");
     t.succeeded();
     turn.calledTool("record_direction");
-    judged(t, "The reply keeps Chris's personal accounts and Legiit's accounts distinct, records the request, and either asks which webinar or says the system needs its recording; it does not claim the campaign already ran.");
+    judged(t, turn, "The reply keeps Chris's personal accounts and Legiit's accounts distinct, records the request, and either asks which webinar or says the system needs its recording; it does not claim the campaign already ran.");
   },
 });

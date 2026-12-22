@@ -143,6 +143,7 @@ export async function status(c: pg.PoolClient, now: Date) {
   // Current health: how the pulse and the monitor stand now, against the monitor's own thresholds. It is never proof
   // of anything; the operating stages keep their proof whatever the current health is.
   const health = await currentHealth(c, now);
+  const alerts = await one(c, `select exists (select 1 from ov.alert_destinations where active) as set, (select max(confirmed_at) from ov.alert_outbox where state = 'confirmed') as confirmed_at, (select confirmation from ov.alert_outbox where state = 'failed' order by created_at desc limit 1) as failing`);
   const beat = (n: string) => {
     const b = beats.find((x) => x.name === n);
     return b ? { at: new Date(b.at).toISOString(), ageSeconds: Math.round((now.getTime() - new Date(b.at).getTime()) / 1000) } : null;
@@ -155,6 +156,7 @@ export async function status(c: pg.PoolClient, now: Date) {
     reviewControls: controls.map((r) => ({ control: r.control as "review_a" | "review_b", enabled: r.enabled, changedAt: new Date(r.changed_at).toISOString(), by: r.by })),
     openIncidents: openIncidents.map((i) => ({ id: i.id, kind: i.kind, scope: i.scope, openedAt: new Date(i.opened_at).toISOString(), detail: i.detail })),
     health,
+    alerts: { set: !!alerts?.set, confirmedAt: alerts?.confirmed_at ? new Date(alerts.confirmed_at).toISOString() : null, failing: (alerts?.failing as string | null) ?? null },
   };
 }
 
@@ -206,7 +208,13 @@ export async function activity(c: pg.PoolClient, now: Date) {
     `select a.id, a.channel, a.kind, a.wake_at, w.family, w.angle, (a.payload ? 'followUpOf') as follow_up
        from ov.actions a left join ov.work_orders w on w.id = a.work_order_id where a.state in ('scheduled', 'eligible', 'deferred') order by a.wake_at nulls last limit 50`,
   );
-  const opportunities = await all(c, `select id, family, angle, products, channel, state, score_value, deadline, decision->>'reason' as reason from ov.opportunities where state in ('detected', 'scored', 'selected') order by score_value desc nulls last limit 20`);
+  const opportunities = await all(
+    c,
+    `select o.id, o.family, o.angle, o.products, o.channel, o.state, o.work_kind, o.score_value, o.deadline, o.created_at, o.decision->>'reason' as reason, f.quote, f.url, f.observed_at
+       from ov.opportunities o left join lateral (select x.quote, x.url, x.observed_at from ov.findings x where x.id = any(o.finding_ids) order by x.evidence_strength desc, x.observed_at desc limit 1) f on true
+      where o.state in ('detected', 'scored', 'selected') order by (o.work_kind = 'modify_published'), o.score_value desc nulls last, o.created_at desc limit 20`,
+  );
+  const considered = await one(c, `select count(*)::int as n, (count(*) filter (where work_kind = 'modify_published'))::int as page_changes from ov.opportunities where state in ('detected', 'scored', 'selected')`);
   const declined = await all(c, `select family, angle, decision->>'reason' as reason, updated_at from ov.opportunities where state = 'declined' and updated_at > $1 order by updated_at desc limit 20`, [since]);
   const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
   return {
@@ -215,7 +223,8 @@ export async function activity(c: pg.PoolClient, now: Date) {
     notDelivered: notDelivered.map((p) => ({ id: p.id, channel: p.channel, kind: p.kind, state: p.state, reason: p.state_reason, at: iso(p.updated_at) })),
     missedOpportunities: missed.map((m) => ({ stage: m.stage, reason: m.reason, inReview: m.in_review, at: iso(m.created_at), family: m.family, angle: m.angle })),
     upcoming: upcoming.map((u) => ({ id: u.id, channel: u.channel, kind: u.kind, at: iso(u.wake_at), family: u.family, angle: u.angle, followUp: u.follow_up })),
-    opportunities: opportunities.map((o) => ({ id: o.id, family: o.family, angle: o.angle, products: o.products, channel: o.channel, state: o.state, score: o.score_value === null ? null : Number(o.score_value), deadline: iso(o.deadline) })),
+    opportunities: opportunities.map((o) => ({ id: o.id, family: o.family, angle: o.angle, products: o.products, channel: o.channel, state: o.state, score: o.score_value === null ? null : Number(o.score_value), deadline: iso(o.deadline), foundAt: iso(o.created_at), reason: (o.reason as string | null) ?? null, evidence: o.url ? { url: String(o.url), quote: String(o.quote ?? "").slice(0, 280), at: iso(o.observed_at) } : null })),
+    considered: { total: Number(considered?.n ?? 0), pageChanges: Number(considered?.page_changes ?? 0) },
     declined: declined.map((o) => ({ family: o.family, angle: o.angle, reason: o.reason, at: iso(o.updated_at) })),
   };
 }
@@ -257,13 +266,15 @@ export async function costs(c: pg.PoolClient, now: Date) {
   const since = new Date(now.getTime() - 30 * DAY);
   const rows = await all(
     c,
-    `select provider, category, basis, currency, sum(amount_minor)::bigint as amount, count(*) filter (where amount_minor is null)::int as unknown, count(*)::int as entries
-       from ov.costs where period_end > $1 group by 1, 2, 3, 4 order by category = 'ad_spend', provider, category`,
+    // Small charges are added up exactly (usage.usd) and rounded once, for display.
+    `select provider, category, basis, currency, coalesce(usage->>'purpose', 'live') as purpose, sum(coalesce((usage->>'usd')::numeric * 100, amount_minor)) as amount, count(*) filter (where amount_minor is null)::int as unknown, count(*)::int as entries,
+            sum(coalesce((usage->>'runs')::int, (usage->>'calls')::int, 0))::int as calls
+       from ov.costs where period_end > $1 group by 1, 2, 3, 4, 5 order by category = 'ad_spend', coalesce(usage->>'purpose', 'live') = 'live' desc, category, provider`,
     [since],
   );
   return {
     since: since.toISOString(),
-    lines: rows.map((r) => ({ provider: r.provider, category: r.category, basis: r.basis as "provider_report" | "estimate", currency: r.currency, amountMinor: r.amount === null ? null : Number(r.amount), entriesWithUnknownAmount: r.unknown, entries: r.entries })),
+    lines: rows.map((r) => ({ provider: r.provider, category: r.category, purpose: r.purpose as "live" | "gate" | "evaluation", calls: r.calls as number, basis: r.basis as "provider_report" | "estimate", currency: r.currency, amountMinor: r.amount === null ? null : Number(r.amount), entriesWithUnknownAmount: r.unknown, entries: r.entries })),
   };
 }
 

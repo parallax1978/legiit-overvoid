@@ -11,6 +11,6 @@ export default defineEval({
     t.succeeded();
     turn.calledTool("results");
     turn.calledTool("learning");
-    judged(t, "The reply reports Legiit.com and Legiit Leads visits separately, mentions the applied lesson about cost-question threads and the running webinar-clip experiment, and does not add numbers that are not in the records.");
+    judged(t, turn, "The reply reports Legiit.com and Legiit Leads visits separately, mentions the applied lesson about cost-question threads and the running webinar-clip experiment, and does not add numbers that are not in the records.");
   },
 });

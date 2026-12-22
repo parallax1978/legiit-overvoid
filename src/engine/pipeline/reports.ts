@@ -83,8 +83,9 @@ export async function humanTouch(c: pg.PoolClient, start: Date, end: Date) {
   ))!;
   const cost = (await one(
     c,
-    `select sum(amount_minor) filter (where category <> 'ad_spend')::bigint as known, count(*) filter (where amount_minor is null and category <> 'ad_spend')::int unknown
-       from ov.costs where period_end > $1 and period_end <= $2`,
+    // Ongoing work only: the private qualification runs are one-off and are reported on their own line.
+    `select sum(coalesce((usage->>'usd')::numeric * 100, amount_minor)) filter (where category <> 'ad_spend') as known, count(*) filter (where amount_minor is null and category <> 'ad_spend')::int unknown
+       from ov.costs where period_end > $1 and period_end <= $2 and coalesce(usage->>'purpose', 'live') = 'live'`,
     [start, end],
   ))!;
   const reasons = await all(c, `select kind, count(*)::int n from ov.exceptions where created_at > $1 and created_at <= $2 group by kind order by 2 desc limit 5`, [start, end]);
@@ -123,7 +124,7 @@ async function common(c: pg.PoolClient, start: Date, end: Date) {
   // each with its reason in the lesson's history. Re-evaluations that left a lesson unchanged are not changes.
   const changed = await all(c, `select kind, count(*)::int n from ov.lesson_events where at > $1 and at <= $2 and kind in ('promoted', 'rolled_back', 'withdrawn', 'replaced', 'reversed', 'fit_cleared', 'reinstated') group by kind`, [start, end]);
   const choices = await all(c, `select key, scope, version, value, status from ov.operating_choices where created_at > $1 and created_at <= $2 and version > 1 order by created_at`, [start, end]);
-  const costs = await all(c, `select provider, category, sum(amount_minor)::bigint as amount, count(*) filter (where amount_minor is null)::int as unknown from ov.costs where period_end > $1 and period_end <= $2 group by 1, 2 order by 1`, [start, end]);
+  const costs = await all(c, `select provider, category, coalesce(usage->>'purpose', 'live') as purpose, sum(coalesce((usage->>'usd')::numeric * 100, amount_minor)) as amount, count(*) filter (where amount_minor is null)::int as unknown from ov.costs where period_end > $1 and period_end <= $2 group by 1, 2, 3 order by 1, 3`, [start, end]);
   const incidents = await all(c, `select kind, scope, opened_at, closed_at from ov.incidents where (opened_at > $1 and opened_at <= $2) or (closed_at > $1 and closed_at <= $2)`, [start, end]);
   const exceptions = await all(c, `select kind, scope, summary from ov.exceptions where created_at > $1 and created_at <= $2`, [start, end]);
   return {

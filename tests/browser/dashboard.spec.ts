@@ -117,7 +117,7 @@ test("an operator binds an account a sign-in found; Chris's personal accounts an
   await acc.getByRole("button", { name: "Store in the vault" }).click();
   await expect(page.locator("p.error")).toContainText("no vault");
   await legiit.getByRole("button", { name: "Bind for Legiit" }).click();
-  await expect(page.getByRole("status")).toContainText("Bound youtube:UC-legiit. Nothing runs on it until it is granted.");
+  await expect(page.getByRole("status")).toContainText("Bound youtube:UC-legiit. Tick what it may do below and press Grant; until then nothing runs on it.");
   await expect(acc.locator("li.item", { hasText: "Legiit on YouTube" }).getByText("Not granted: nothing runs on this account.")).toBeVisible();
   expect(await noHorizontalScroll(page)).toBe(true);
   const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();

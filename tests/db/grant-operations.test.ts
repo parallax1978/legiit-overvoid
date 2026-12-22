@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { fixtureAccount, harness, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
-import { operationsByChannel } from "../../src/web/dashboard/connect-options";
+import { grantOptions } from "../../src/web/dashboard/grant-options";
 import { ADAPTERS } from "../../src/providers/registry";
 import type { ProviderAdapter } from "../../src/providers/types";
 
@@ -34,12 +34,29 @@ describe("operations named in a grant", () => {
     expect(caps.find((c) => c.operation === "demo.posts.create")!.status).not.toBe("unsupported");
   });
 
-  it("lists, per channel, the operations a grant can name: writes first, then reads", () => {
-    expect(operationsByChannel([demo])).toEqual({ bluesky: ["demo.posts.create", "demo.search.posts"] });
-    const all = operationsByChannel();
-    // Every production operation appears exactly once, under its own channel.
-    const ids = ADAPTERS.flatMap((a) => a.operations.map((o) => o.id));
-    expect(Object.values(all).flat().sort()).toEqual([...ids].sort());
-    expect(all.x).toContain("x.posts.create");
+  it("offers each account its own provider's operations, grouped by what waits for a person", () => {
+    const of = (channel: string, provider: string, identity = "legiit") => grantOptions({ channel, provider, identity });
+    const by = (list: ReturnType<typeof grantOptions>, id: string) => list.find((o) => o.id === id)!;
+    const bluesky = of("bluesky", "bluesky");
+    expect(by(bluesky, "bluesky.posts.create")).toMatchObject({ group: "automatic", suggested: true });
+    expect(by(bluesky, "bluesky.posts.reply")).toMatchObject({ group: "review", suggested: true });
+    expect(by(bluesky, "bluesky.search.posts")).toMatchObject({ group: "read", suggested: true });
+    // Chris's own account starts with reading only.
+    expect(of("bluesky", "bluesky", "chris_personal").filter((o) => o.suggested).every((o) => o.group === "read")).toBe(true);
+    // Analytics accounts are offered their own provider's read, not every analytics tool's.
+    expect(of("analytics", "clicky").map((o) => o.id)).toEqual(["clicky.visitors.read"]);
+    // First emails to strangers, newsletters, imports and spending are never suggested, and say what they are.
+    const mail = by(of("outreach", "gmail"), "gmail.messages.send");
+    expect(mail).toMatchObject({ group: "automatic", suggested: false });
+    expect(mail.note).toMatch(/people who have never written to us, and follow-ups/);
+    expect(mail.note).toMatch(/Replies still wait/);
+    for (const [channel, provider] of [["email", "getresponse"], ["google_ads", "googleads"], ["meta_ads", "metaads"], ["tiktok", "tiktok"], ["legiit_blog", "blog"]] as const) {
+      for (const o of of(channel, provider)) if (o.group !== "read") expect(o.suggested, o.id).toBe(false);
+    }
+    expect(by(of("google_ads", "googleads"), "googleads.campaigns.create").group).toBe("purchase");
+    expect(by(of("legiit_blog", "blog"), "blog.posts.update").group).toBe("review");
+    // Every operation of every provider is offered on its own channel.
+    const all = ADAPTERS.flatMap((a) => a.operations.map((o) => ({ a: a.id, channel: o.channel, id: o.id })));
+    for (const x of all) expect(of(x.channel, x.a).some((o) => o.id === x.id), x.id).toBe(true);
   });
 });

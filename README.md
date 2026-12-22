@@ -59,7 +59,7 @@ Other commands:
 | `pnpm eval:gate` | The private real-model gate on the configured model provider; reports "not run" without one (`--fresh` reruns every candidate even where a certificate exists) |
 | `pnpm eval:models` | The same workload through the automatic model selector and fixed-model baselines: quality, failures, escalations, latency and cost per successful result, with one selection trace per behaviour |
 | `pnpm eval:recruitment` | The recruitment test sets and payload cases through the code rule, the seller-rule classifier, the independent reviewer and the combined workflow; disqualifies any route that lets recruitment through (`--freeze <set>` freezes a fresh set before its first run) |
-| `pnpm eval:cmo` | The CMO chat's conversation tests; "not run" without `OV_CMO_MODEL` |
+| `pnpm eval:cmo` | The CMO chat's conversation tests, on `OV_CMO_MODEL` graded by `OV_CMO_JUDGE_MODEL`; exits with an error when either is missing |
 | `pnpm coverage:manifest` | Regenerates `coverage/manifest.json`, its schema, `docs/COVERAGE.md` and `docs/OWNER-CONNECTIONS.md` (`--check` in CI) |
 | `pnpm contracts:build`, `pnpm contract:bundle` | Regenerate the machine-readable Legiit-side contracts (OpenAPI, the tag event schema, fixtures) and the standalone checker `docs/contracts/tools/overvoid-contract-check.mjs` (`--check` in CI) |
 | `pnpm handoff:zip` | Writes `dist/legiit-overvoid-developer-handoff.zip` for Legiit's developers: the handoff document, the contracts, fixtures, checker and tracking tag, with a SHA-256 manifest (`--check` in `pnpm verify`) |

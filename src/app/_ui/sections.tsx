@@ -1,8 +1,10 @@
 import Link from "next/link";
 import type * as read from "../../web/dashboard/read";
+import { familyName, type watching as readWatching } from "../../web/dashboard/watching";
 import type { WebSession } from "../../web/session";
 import { bindAction, choiceAction, decideAction, directionAction, disconnectAction, factAction, grantAction, importContactsAction, instructionAction, paidValuesAction, pauseAction, personAction, prioritiesAction, rediscoverAction, releaseJobClassAction, replayJobAction, reviewControlAction, setupSettingAction, staffListAction, storeKeyAction, visitOutageAction } from "../actions";
 import type { ConnectOptions } from "../../web/dashboard/connect-options";
+import { GRANT_GROUPS, grantOptions, type GrantGroup } from "../../web/dashboard/grant-options";
 import { CHOICE_KEYS } from "../../core/operating-choices";
 import { CHOICE_STATUS_LABEL, DESTINATION_LABEL, EVIDENCE_LABEL, duration, measured, money, pct, pct1, perVisit, plain, when, type Measured } from "./format";
 import { PurchaseTerms, RevokeForm, RunningAds } from "./purchase";
@@ -27,6 +29,16 @@ export function Status({ st, stages, isolated, dead, running, s, now }: { st: R<
         <li>
           Independent monitor: {st.monitor ? `last check ${when(st.monitor.at, now)}` : "no check recorded yet"}
           {st.health.monitor.state === "unconfigured" ? " · unconfigured: no recorded thresholds" : st.health.monitor.state === "stale" ? " · stale now" : ""}
+        </li>
+        <li>
+          Alerts:{" "}
+          {!st.alerts.set
+            ? "no destination yet, so an outage is shown only here. Add OV_ALERT_URL in the host's settings (a Slack incoming webhook works) and redeploy."
+            : st.alerts.failing
+              ? `the destination is not accepting them (${st.alerts.failing})`
+              : st.alerts.confirmedAt
+                ? `last one accepted ${when(st.alerts.confirmedAt, now)}`
+                : "destination set, nothing sent yet"}
         </li>
         {st.reviewControls.map((r) => (
           <li key={r.control}>
@@ -162,7 +174,7 @@ export function PitchChanges({ changes }: { changes: Array<{ part: string; befor
   return (
     <div className="pitch-changes">
       <p>
-        <strong>Changed from the pitch you approved:</strong>
+        <strong>Differs from the recorded pitch:</strong>
       </p>
       <ul>
         {changes.map((x, n) => (
@@ -331,6 +343,68 @@ export function Exceptions({ list, now }: { list: R<typeof read.exceptions>; now
   );
 }
 
+/** The first thing on the page: what happened in the last day and what runs next. */
+export function RightNow({ w, a, previews, paused, now }: { w: R<typeof readWatching>; a: R<typeof read.activity>; previews: R<typeof read.previews>; paused: boolean; now: Date }) {
+  const next = [...w.working, ...w.waiting, ...w.failing].filter((s) => s.nextRunAt).sort((x, y) => x.nextRunAt!.localeCompare(y.nextRunAt!))[0];
+  const send = a.upcoming.find((u) => u.at);
+  const day = a.delivered.filter((d) => d.verifiedAt && now.getTime() - Date.parse(d.verifiedAt) < 86_400_000).length;
+  const ready = previews.filter((p) => p.ready).length;
+  const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+  return (
+    <section id="now" aria-labelledby="h-now" className="card">
+      <h2 id="h-now">Right now</h2>
+      <ul className="facts">
+        <li>
+          Last 24 hours: <a href="#watching">{n(w.day.reads, "source read")}</a>, {n(w.day.findings, "finding")}, <a href="#considered">{n(w.day.opportunities, "new opportunity", "new opportunities")}</a>, {n(day, "verified delivery", "verified deliveries")}
+        </li>
+        <li>
+          Finished work to look at: <a href="#previews">{n(ready, "private preview")}</a>
+        </li>
+        <li>
+          Next: {paused ? "nothing, because everything is paused" : next ? `${next.title}, ${when(next.nextRunAt, now)}` : "no source is scheduled yet"}
+          {!paused && send ? ` · next send on ${send.channel}, ${when(send.at, now)}` : ""}
+        </li>
+      </ul>
+    </section>
+  );
+}
+
+/** Every source, what its last read did and when it runs next (D-053). */
+export function Watching({ w, now }: { w: R<typeof readWatching>; now: Date }) {
+  const row = (s: (typeof w.working)[number]) => (
+    <li key={s.id}>
+      <strong>{s.title}</strong>
+      {s.account ? ` · ${s.account}` : ""} <span className="muted">({s.family})</span>
+      <br />
+      {s.outcome === "failed" ? `Failed ${when(s.lastRunAt, now)}${s.failures > 1 ? `, ${s.failures} times in a row` : ""}: ${s.detail ?? "no reason given"}. Last good read: ${s.lastSuccessAt ? when(s.lastSuccessAt, now) : "never"}` : s.outcome === null ? "Not run yet" : s.outcome === "held" ? `Waiting: ${s.detail ?? "no reason recorded"}` : `${s.outcome === "read" ? "Read" : "Read, nothing new"} ${when(s.lastRunAt, now)}`}
+      {s.day.newItems > 0 ? ` · last 24 hours: ${s.day.newItems} new, ${s.day.findings} findings, ${s.day.opportunities} opportunities` : ""}
+      {s.active ? ` · next ${s.nextRunAt ? when(s.nextRunAt, now) : "not scheduled"}` : ""}
+    </li>
+  );
+  const group = (title: string, list: typeof w.working, open: boolean) =>
+    list.length > 0 && (
+      <details open={open}>
+        <summary>
+          {title} ({list.length})
+        </summary>
+        <ul>{list.map(row)}</ul>
+      </details>
+    );
+  return (
+    <section id="watching" aria-labelledby="h-watching" className="card">
+      <h2 id="h-watching">What it is watching</h2>
+      <p>
+        In the last 24 hours: reads {w.day.reads}, new items {w.day.newItems}, findings {w.day.findings}, opportunities {w.day.opportunities}.
+      </p>
+      {group("Failing now", w.failing, true)}
+      {group("Working", w.working, false)}
+      {group("Waiting for something", w.waiting, false)}
+      {group("Off", w.off, false)}
+      {w.working.length + w.waiting.length + w.failing.length + w.off.length === 0 && <p className="muted">No sources yet: they are set up at the first pulse.</p>}
+    </section>
+  );
+}
+
 /** Finished work nobody outside the team has seen, with what is missing before work like it can go out (D-055). */
 export function Previews({ list, now }: { list: R<typeof read.previews>; now: Date }) {
   const ready = list.filter((p) => p.ready);
@@ -469,12 +543,29 @@ export function Activity({ a, now }: { a: R<typeof read.activity>; now: Date }) 
           </li>
         ))}
       </ul>
-      <h3>Being considered</h3>
-      <ul>
+      <h3 id="considered">Being considered ({a.considered.total})</h3>
+      <p className="muted">
+        The strongest first{a.considered.pageChanges > 0 ? `. ${a.considered.pageChanges} of them are changes to published pages, listed last` : ""}.
+      </p>
+      <ul className="items">
         {a.opportunities.map((o) => (
-          <li key={o.id}>
-            {o.family} · {o.angle} · {(o.products ?? []).join(", ")} · score {o.score === null ? "unknown" : o.score.toFixed(2)}
-            {o.deadline ? ` · window closes ${when(o.deadline, now)}` : ""}
+          <li key={o.id} className="item">
+            <strong>{o.angle}</strong>
+            {o.evidence && (
+              <p>
+                {o.evidence.quote ? `“${o.evidence.quote}” ` : ""}
+                <a href={o.evidence.url} rel="noreferrer nofollow">
+                  source
+                </a>
+                {o.evidence.at ? ` · seen ${when(o.evidence.at, now)}` : ""}
+              </p>
+            )}
+            <p className="muted">
+              {familyName(o.family)}
+              {o.products?.length ? ` · ${o.products.map((p: string) => p.replace(/_/g, " ")).join(", ")}` : ""} · score {o.score === null ? "not scored yet" : o.score.toFixed(2)}
+              {o.deadline ? ` · window closes ${when(o.deadline, now)}` : ""}
+            </p>
+            {o.reason && <p>{o.state === "selected" ? "Chosen" : "Not started"}: {o.reason}</p>}
           </li>
         ))}
       </ul>
@@ -946,40 +1037,73 @@ export function Models({ m }: { m: R<typeof read.models> }) {
   );
 }
 
+function costLabel(provider: string, category: string): string {
+  const [head, ...rest] = provider.split(":");
+  const model = rest.join(":");
+  if (head === "model") return model;
+  if (head === "search") return `Web search (${model})`;
+  if (head === "chat") return `Ask the CMO (${model})`;
+  if (head === "workflow") return "Background jobs (Vercel Workflow)";
+  if (head === "render") return "Video and image rendering";
+  return `${provider} ${category}`;
+}
+
 export function Costs({ c, t, p, l, s, now }: { c: R<typeof read.costs>; t: R<typeof read.touches>; p: R<typeof read.purchases>; l: R<typeof read.approvedLaunches>; s: WebSession; now: Date }) {
   const canRevoke = s.isOwner || s.roles.includes("purchase_approver");
-  const ops = c.lines.filter((x) => x.category !== "ad_spend");
   const ads = c.lines.filter((x) => x.category === "ad_spend");
+  const ops = c.lines.filter((x) => x.category !== "ad_spend" && x.purpose === "live");
+  const checks = c.lines.filter((x) => x.category !== "ad_spend" && x.purpose !== "live");
+  const total = (list: typeof ops) => {
+    const known = list.reduce((n, x) => n + (x.amountMinor ?? 0), 0);
+    const unknown = list.reduce((n, x) => n + x.entriesWithUnknownAmount, 0);
+    return `${money(known)}${unknown ? `, plus ${unknown} entr${unknown === 1 ? "y" : "ies"} with no known price` : ""}`;
+  };
+  const table = (list: typeof ops, label: string) => (
+    <div className="scroll">
+      <table aria-label={label}>
+        <thead>
+          <tr>
+            <th scope="col">What</th>
+            <th scope="col">Calls</th>
+            <th scope="col">Amount</th>
+            <th scope="col">Source</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((x) => (
+            <tr key={`${x.provider}:${x.category}:${x.basis}:${x.purpose}`}>
+              <th scope="row">{costLabel(x.provider, x.category)}</th>
+              <td>{x.calls || "—"}</td>
+              <td>
+                {money(x.amountMinor, x.currency)}
+                {x.entriesWithUnknownAmount ? ` (+${x.entriesWithUnknownAmount} unknown)` : ""}
+              </td>
+              <td>{x.basis === "provider_report" ? "charged, as the provider reported" : "estimate"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
   return (
     <section id="costs" aria-labelledby="h-costs" className="card">
       <h2 id="h-costs">Usage and costs, last 30 days</h2>
       {ops.length === 0 ? (
-        <p className="muted">No usage recorded yet.</p>
+        <p className="muted">No ongoing usage collected yet.</p>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Provider</th>
-              <th scope="col">Category</th>
-              <th scope="col">Amount</th>
-              <th scope="col">Source</th>
-            </tr>
-          </thead>
-          <tbody>
-            {ops.map((x) => (
-              <tr key={`${x.provider}:${x.category}:${x.basis}`}>
-                <th scope="row">{x.provider}</th>
-                <td>{x.category}</td>
-                <td>
-                  {money(x.amountMinor, x.currency)}
-                  {x.entriesWithUnknownAmount ? ` (+${x.entriesWithUnknownAmount} unknown)` : ""}
-                </td>
-                <td>{x.basis === "provider_report" ? "provider report" : "estimate"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <>
+          <p>Ongoing work: {total(ops)}.</p>
+          {table(ops, "Ongoing work")}
+        </>
       )}
+      {checks.length > 0 && (
+        <details>
+          <summary>One-off model checks: {total(checks)}</summary>
+          <p className="muted">Each model is tested privately before it may work, and again only when a model or its instructions change.</p>
+          {table(checks, "One-off model checks")}
+        </details>
+      )}
+      <p className="muted">Hosting and database plans are billed by Vercel and Supabase directly and are not in these figures.</p>
       <p>Ad spend: {ads.length ? ads.map((x) => `${x.provider} ${money(x.amountMinor, x.currency)}`).join(" · ") : "none (every campaign needs its own approval)"}</p>
       {(p.length > 0 || l.length > 0) && (
         <>
@@ -1037,6 +1161,39 @@ function setupValueLine(key: string, v: unknown): string {
   return [senderField(v, "name"), postal, reply ? `replies to ${reply}` : ""].filter(Boolean).join(" · ");
 }
 
+/** What this account may do, as tick boxes in plain words. Ticking grants nothing; the button does. */
+function GrantOptions({ account }: { account: { channel: string; provider: string; identity: string; name: string; grant: { operations: string[] } | null } }) {
+  const options = grantOptions(account);
+  const granted = account.grant?.operations ?? null;
+  const unknown = (granted ?? []).filter((id) => !options.some((o) => o.id === id));
+  if (!options.length) return <p className="muted">Overvoid has nothing it can do on this kind of account.</p>;
+  return (
+    <div className="grant">
+      {!granted && <p className="muted">The ticks are a suggestion. Untick anything you do not want, then press Grant. Nothing runs before that.</p>}
+      {(Object.keys(GRANT_GROUPS) as GrantGroup[]).map((g) => {
+        const list = options.filter((o) => o.group === g);
+        return (
+          list.length > 0 && (
+            <fieldset key={g}>
+              <legend>{GRANT_GROUPS[g]}</legend>
+              {list.map((o) => (
+                <label key={o.id} className="tick">
+                  <input type="checkbox" name="operations" value={o.id} defaultChecked={granted ? granted.includes(o.id) : o.suggested} />
+                  <span>
+                    {o.title} <code className="muted">{o.id}</code>
+                    {o.note && <small className="muted">{o.note}</small>}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )
+        );
+      })}
+      {unknown.length > 0 && <p className="muted">Granted before but not available here any more, so it runs nothing: {unknown.join(", ")}. Updating the grant drops it.</p>}
+    </div>
+  );
+}
+
 export function Connections({ c, s, now, connect, setup }: { c: R<typeof read.connections>; s: WebSession; now: Date; connect: ConnectOptions; setup: R<typeof read.setupSettings> }) {
   const mayChange = (identity: string) => can(s, "operator") && (identity !== "chris_personal" || s.isOwner);
   const who = (identity: string) => (identity === "chris_personal" ? "Chris personal" : "Legiit");
@@ -1046,7 +1203,7 @@ export function Connections({ c, s, now, connect, setup }: { c: R<typeof read.co
       {c.accounts.length === 0 && <p className="muted">No accounts connected yet. Connecting grants nothing by itself; a person grants each account.</p>}
       <ul className="items">
         {c.accounts.map((a) => (
-          <li key={a.id} className="item">
+          <li key={a.id} id={`account-${a.id}`} className="item">
             <strong>{a.name}</strong> · {a.channel} · {a.identity === "chris_personal" ? "Chris personal" : "Legiit"}
             <p>{a.grant ? `Granted: ${a.grant.operations.join(", ")} (by ${a.grant.by ?? "unknown"}, ${when(a.grant.grantedAt, now)})` : "Not granted: nothing runs on this account."}</p>
             {a.grant && <p className="muted">{a.grant.exclusions.length ? `Excluded on this account: ${a.grant.exclusions.join("; ")}` : "Nothing excluded on this account beyond each platform's own rules."}</p>}
@@ -1055,8 +1212,7 @@ export function Connections({ c, s, now, connect, setup }: { c: R<typeof read.co
             {can(s, "operator") && (a.identity !== "chris_personal" || s.isOwner) && (
               <form action={grantAction} className="row">
                 <input type="hidden" name="accountId" value={a.id} />
-                <input name="operations" defaultValue={a.grant?.operations.join(" ") ?? ""} aria-label={`Operations granted for ${a.name}`} placeholder={`operations, e.g. ${connect.operations[a.channel]?.[0] ?? "none on this channel"}`} />
-                <p className="muted">Operations on a {a.channel} account: {connect.operations[a.channel]?.join(", ") || "none"}. A name that is not on this list runs nothing and is shown as unsupported below.</p>
+                <GrantOptions account={a} />
                 <textarea name="exclusions" rows={2} defaultValue={a.grant?.exclusions.join("\n") ?? ""} aria-label={`Exclusions for ${a.name}, one per line`} placeholder={"exclusions, one per line: topic: …, destination: https://…, country: DE, product: legiit_leads"} />
                 {a.channel === "email" && (
                   <textarea name="audiences" rows={3} defaultValue={a.grant?.audiences.join("\n") ?? ""} aria-label={`Audiences for ${a.name}, one per line`} placeholder={"audiences, one per line: customers: name Customers; lists campaign:abc; intents existing_customers; record customer; complete yes"} />
