@@ -11,11 +11,20 @@
  * is recorded here, so a successful installation reports activation as pending until a person grants an account, its
  * operation passes its check and the models the work needs are certified (plan section 19). The command's own pulse is
  * a manual call: it proves the route answers, never a scheduled cycle.
+ *
+ * Database access (D-052). With a direct connection (OV_DEPLOY_DATABASE_URL) the command works as above. Without one, it
+ * uses the Supabase Management API of the authorized project (management-sql.ts): each transaction is one atomic
+ * request, every request after the preflight is refused unless it reaches the verified database, and secrets travel
+ * only as bind parameters. The app's own connection is then a least-privilege login role the command provisions
+ * (RUNTIME_ROLE, password in the database vault and in the host's sensitive settings, never printed), through the
+ * project's transaction pooler; since that connection cannot be opened from where the command runs, it is proven after
+ * deployment instead: the app's authorized pulse must record a fresh heartbeat in the verified database.
  */
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
 import { bootstrap, databaseFingerprint, sameDatabase, type DatabaseFingerprint } from "../db/bootstrap";
 import { migrate } from "../db/migrate";
+import { DB_ROLES } from "../db/pool";
 import { loadChoices, writeChoiceVersion } from "../engine/choices";
 import { evidenceClassOfEnv } from "../core/types";
 import { parseCandidates } from "../gate/candidates";
@@ -28,23 +37,43 @@ import { parseCostRates, type CostRates } from "../core/cost-rates";
 import { MANUAL_PULSE_HEADER } from "../engine/operating-proof";
 import { stages as readStages } from "../web/dashboard/read";
 import { DeployRefused, type AuthorizedTarget, type DeployEnv, type DeployReport, type HostPort, type StepResult } from "./types";
+import type { SupabaseSql } from "./management-sql";
+import { SENSITIVE_RUNTIME } from "./runtime-env";
+import { scramVerifier } from "./scram";
 
 /** Schemas that belong to Postgres or the database platform (Supabase's managed schemas) or to Overvoid itself. */
 const PLATFORM_SCHEMAS = new Set(["information_schema", "auth", "storage", "realtime", "_realtime", "_analytics", "extensions", "graphql", "graphql_public", "vault", "pgbouncer", "pgsodium", "pgsodium_masks", "supabase_functions", "supabase_migrations", "net", "cron"]);
 const OURS = new Set(["ov", "ov_contacts"]);
 export const PULSE_PATH = "/api/tick";
-const VAULT = { recovery: "overvoid_recovery_token", cron: "overvoid_cron_secret", alert: "overvoid_alert_url" } as const;
+const VAULT = { recovery: "overvoid_recovery_token", cron: "overvoid_cron_secret", alert: "overvoid_alert_url", runtime: "overvoid_runtime_db_password" } as const;
+/**
+ * The app's login role on a database the command reaches through the Management API: it can log in and switch into the
+ * runtime roles (SET without INHERIT), and holds no right of its own, so every transaction runs as the role it names.
+ */
+export const RUNTIME_ROLE = "ov_runtime";
 /** Settings the deploy sets on the host itself; a value for one of these in the forwarded settings is refused. */
 const OWN_KEYS = new Set(["OV_DATABASE_URL", "OV_ENV", "OV_PROJECT_REF", "CRON_SECRET", "OV_RECOVERY_TOKEN", "OV_PULSE_SECONDS", "OV_ALERT_URL"]);
 const SENSITIVE = new Set(["OV_DATABASE_URL", "CRON_SECRET", "OV_RECOVERY_TOKEN", "OV_ALERT_URL"]);
+
+/** The Supabase Management API of the authorized project, in place of a direct connection (D-052). */
+export interface ManagementAccess {
+  /** The project the API addresses; must be the authorized database. */
+  ref: string;
+  /** A new client for the project's database (one per step, like a connection). */
+  open(): SupabaseSql;
+  /** The project's transaction pooler, as the API reports it, for the app's connection. */
+  pooler(): Promise<{ host: string; port: number; database: string }>;
+}
 
 export interface DeployInput {
   env: DeployEnv;
   authorized: AuthorizedTarget | null;
   /** Direct database connection for migrations and installation (Supabase recommends it for migrations). */
-  adminDatabaseUrl: string;
-  /** The connection the app uses (for serverless functions, the transaction pooler). */
-  runtimeDatabaseUrl: string;
+  adminDatabaseUrl?: string;
+  /** The connection the app uses (for serverless functions, the transaction pooler). Absent with `management`. */
+  runtimeDatabaseUrl?: string;
+  /** Install through the Supabase Management API; the app then connects as RUNTIME_ROLE (D-052). */
+  management?: ManagementAccess;
   /** Other runtime settings forwarded to the host as they are (provider keys, OAuth clients, OV_* options). */
   runtimeEnv: Record<string, string>;
   /** Supplied tokens; when absent they are taken from the database vault, or generated once and kept there. */
@@ -79,10 +108,12 @@ export async function provisionOwner(c: pg.Client, email: string | null): Promis
   if (current) return email && current.toLowerCase() !== email.trim().toLowerCase() ? "different" : "present";
   if (!email?.trim()) return "missing";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw new DeployRefused("OV_OWNER_EMAIL is not an email address");
-  await tx(c, async () => {
-    const u = (await c.query(`insert into ov.users (email, display_name, is_owner) values ($1, 'Owner', true) on conflict (email) do update set is_owner = true, active = true returning id`, [email.trim()])).rows[0];
-    await c.query(`insert into ov.user_roles (user_id, role) values ($1, 'owner') on conflict do nothing`, [u.id]);
-  });
+  // One statement, so the person and the owner role are recorded together on any client (D-052).
+  await c.query(
+    `with u as (insert into ov.users (email, display_name, is_owner) values ($1, 'Owner', true) on conflict (email) do update set is_owner = true, active = true returning id)
+     insert into ov.user_roles (user_id, role) select id, 'owner' from u on conflict do nothing`,
+    [email.trim()],
+  );
   return "added";
 }
 
@@ -117,7 +148,7 @@ export function parseAuthorizedTarget(raw: string | undefined | null): Authorize
 /**
  * The database a connection reaches, named as the authorized record names it. Supabase's documented connection strings
  * carry the project reference in the host (direct, db.<ref>.supabase.co, and the dedicated pooler on the same host) or
- * in the user (the shared pooler, postgres.<ref> on *.pooler.supabase.com), while the database itself is always called
+ * in the user (the shared pooler, <role>.<ref> on *.pooler.supabase.com), while the database itself is always called
  * postgres there. Elsewhere it is the name the server reports for the database, never what the URL says.
  */
 export function databaseRefOf(url: string, currentDatabase: string): string {
@@ -130,22 +161,24 @@ export function databaseRefOf(url: string, currentDatabase: string): string {
   const host = u.hostname.toLowerCase();
   const direct = /^db\.([a-z0-9]+)\.supabase\.co$/.exec(host);
   if (direct) return direct[1]!;
-  const pooled = /^postgres\.([a-z0-9]+)$/.exec(decodeURIComponent(u.username).toLowerCase());
+  const pooled = /^[a-z_][a-z0-9_]*\.([a-z0-9]+)$/.exec(decodeURIComponent(u.username).toLowerCase());
   if (pooled && host.endsWith(".pooler.supabase.com")) return pooled[1]!;
   return currentDatabase;
 }
 
 /** What one connection reaches: the authorized record's name for it and the server's own fingerprint. */
 async function reachedDatabase(url: string, which: string): Promise<{ ref: string; fingerprint: DatabaseFingerprint }> {
-  return withClient(url, async (c) => {
-    let fingerprint: DatabaseFingerprint;
-    try {
-      fingerprint = await databaseFingerprint(c);
-    } catch (e) {
-      throw new DeployRefused(`the ${which} cannot be checked against the authorized database (${e instanceof Error ? e.message : String(e)}); nothing was changed`);
-    }
-    return { ref: databaseRefOf(url, fingerprint.name), fingerprint };
-  });
+  return reachedThrough(() => withClient(url, databaseFingerprint), which, (name) => databaseRefOf(url, name));
+}
+
+async function reachedThrough(read: () => Promise<DatabaseFingerprint>, which: string, refOf: (name: string) => string): Promise<{ ref: string; fingerprint: DatabaseFingerprint }> {
+  let fingerprint: DatabaseFingerprint;
+  try {
+    fingerprint = await read();
+  } catch (e) {
+    throw new DeployRefused(`the ${which} cannot be checked against the authorized database (${e instanceof Error ? e.message : String(e)}); nothing was changed`);
+  }
+  return { ref: refOf(fingerprint.name), fingerprint };
 }
 
 async function withClient<T>(url: string, fn: (c: pg.Client) => Promise<T>): Promise<T> {
@@ -222,6 +255,42 @@ async function putSetting(c: pg.Client, key: string, value: unknown): Promise<bo
 
 const fingerprintOf = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
+/**
+ * The app's login role (Management API installs only): created once with a random password stored in the database
+ * vault, so a later run reuses it and changes nothing. The role's password is set from a SCRAM verifier computed here,
+ * so the password itself never reaches the database server's statements or logs; the vault receives it as a bind
+ * parameter. The role is set before the vault records the password, so a recorded password is always the role's: a run
+ * interrupted between the two finds no recorded password and sets a new one. Returns the password and whether it changed.
+ */
+async function ensureRuntimeRole(c: pg.Client): Promise<{ password: string; changed: boolean }> {
+  const exists = !!(await c.query(`select 1 from pg_roles where rolname = $1`, [RUNTIME_ROLE])).rowCount;
+  const stored = await vaultGet(c, VAULT.runtime);
+  let changed = false;
+  let password = stored?.value ?? null;
+  if (!exists || !password) {
+    password = randomBytes(32).toString("hex");
+    const verifier = pg.escapeLiteral(scramVerifier(password));
+    await c.query(`do $ov_runtime$ begin
+      if exists (select 1 from pg_roles where rolname = '${RUNTIME_ROLE}') then
+        alter role ${RUNTIME_ROLE} with login noinherit nocreatedb nocreaterole nobypassrls password ${verifier};
+      else
+        create role ${RUNTIME_ROLE} with login noinherit nocreatedb nocreaterole nobypassrls password ${verifier};
+      end if;
+    end $ov_runtime$`);
+    await vaultPut(c, VAULT.runtime, password, "Overvoid: the app's database password (login role ov_runtime)");
+    changed = true;
+  }
+  // What the role may do: switch into each runtime role, never hold one's rights implicitly (as grantRuntimeRoles).
+  for (const role of DB_ROLES) {
+    const ok = (await c.query(`select pg_has_role($1, $2, 'SET') ok`, [RUNTIME_ROLE, role])).rows[0]?.ok;
+    if (!ok) {
+      await c.query(`grant ${role} to ${RUNTIME_ROLE} with inherit false, set true`);
+      changed = true;
+    }
+  }
+  return { password, changed };
+}
+
 export async function deploy(input: DeployInput, deps: DeployDeps): Promise<DeployReport> {
   const steps: StepResult[] = [];
   const pending: string[] = [];
@@ -257,41 +326,60 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
     }
     // Both connections must reach the authorized database, read from what each server reports (an empty database
     // included): the migrations and installation go through the first, the app runs on the second. Neither is written
-    // to unless both pass.
-    const admin = await reachedDatabase(input.adminDatabaseUrl, "migration connection (OV_DEPLOY_DATABASE_URL)");
-    const db = await withClient(input.adminDatabaseUrl, async (c) => {
+    // to unless both pass. Through the Management API the first is the API's own (it addresses the project by its
+    // reference); the second is provisioned below and proven by the app's pulse once deployed.
+    const mgmt = input.management ?? null;
+    if (!mgmt && (!input.adminDatabaseUrl || !input.runtimeDatabaseUrl)) throw new DeployRefused("no database access: give OV_DEPLOY_DATABASE_URL and OV_DATABASE_URL, or install through the Supabase Management API");
+    let verified: DatabaseFingerprint | null = null;
+    const withAdmin = async <T>(fn: (c: pg.Client) => Promise<T>): Promise<T> => {
+      if (!mgmt) return withClient(input.adminDatabaseUrl!, fn);
+      const sql = mgmt.open();
+      if (verified) sql.verify(verified);
+      try {
+        return await fn(sql as unknown as pg.Client);
+      } finally {
+        await sql.end();
+      }
+    };
+    const adminWhich = mgmt ? `Supabase Management API (project ${mgmt.ref})` : "migration connection (OV_DEPLOY_DATABASE_URL)";
+    const admin = mgmt
+      ? await reachedThrough(() => withAdmin(databaseFingerprint), adminWhich, () => mgmt.ref)
+      : await reachedDatabase(input.adminDatabaseUrl!, adminWhich);
+    const db = await withAdmin(async (c) => {
       const installed = !!(await c.query(`select 1 from pg_class r join pg_namespace n on n.oid = r.relnamespace where n.nspname = 'ov' and r.relname = 'env_identity'`)).rowCount;
       if (installed) {
         const row = (await c.query(`select name, project_ref from ov.env_identity where id = 1`)).rows[0];
         if (row && (row.name !== input.env || row.project_ref !== t.databaseRef)) throw new DeployRefused(`the database belongs to ${row.name}/${row.project_ref}, not ${input.env}/${t.databaseRef}`);
       }
-      if (admin.ref !== t.databaseRef) throw new DeployRefused(`the migration connection (OV_DEPLOY_DATABASE_URL) reaches ${admin.ref}, not the authorized database ${t.databaseRef}`);
+      if (admin.ref !== t.databaseRef) throw new DeployRefused(`the ${adminWhich} reaches ${admin.ref}, not the authorized database ${t.databaseRef}`);
       return { installed };
     });
-    const runtimeDb = await reachedDatabase(input.runtimeDatabaseUrl, "runtime connection (OV_DATABASE_URL)");
-    if (runtimeDb.ref !== t.databaseRef) throw new DeployRefused(`the runtime connection (OV_DATABASE_URL) reaches ${runtimeDb.ref}, not the authorized database ${t.databaseRef}`);
-    if (!sameDatabase(admin.fingerprint, runtimeDb.fingerprint)) throw new DeployRefused(`the migration connection and the runtime connection (OV_DATABASE_URL) reach different databases, though both are named ${t.databaseRef}: the app would not run on the database the migrations install`);
-    const vault = await withClient(input.adminDatabaseUrl, async (c) => {
+    if (!mgmt) {
+      const runtimeDb = await reachedDatabase(input.runtimeDatabaseUrl!, "runtime connection (OV_DATABASE_URL)");
+      if (runtimeDb.ref !== t.databaseRef) throw new DeployRefused(`the runtime connection (OV_DATABASE_URL) reaches ${runtimeDb.ref}, not the authorized database ${t.databaseRef}`);
+      if (!sameDatabase(admin.fingerprint, runtimeDb.fingerprint)) throw new DeployRefused(`the migration connection and the runtime connection (OV_DATABASE_URL) reach different databases, though both are named ${t.databaseRef}: the app would not run on the database the migrations install`);
+    }
+    verified = admin.fingerprint;
+    const vault = await withAdmin(async (c) => {
       // The same connection, checked again: nothing is assumed about what a second connection to one URL reaches.
       if (!sameDatabase(await databaseFingerprint(c), admin.fingerprint)) throw new DeployRefused("the migration connection reached another database on a second connection");
       const foreign = await foreignObjects(c);
       if (foreign.length) throw new DeployRefused(`the database holds objects that are not Overvoid's (${foreign.slice(0, 5).join(", ")}${foreign.length > 5 ? `, and ${foreign.length - 5} more` : ""}): it is not an isolated target`);
       return hasVault(c);
     });
-    step({ step: "preflight", outcome: "done", detail: `${t.project.name} (${t.project.id}) on ${t.host} ${t.plan}, database ${t.databaseRef}${db.installed ? " (installed before)" : " (empty)"}; the migration and runtime connections both reach it` });
+    step({ step: "preflight", outcome: "done", detail: `${t.project.name} (${t.project.id}) on ${t.host} ${t.plan}, database ${t.databaseRef}${db.installed ? " (installed before)" : " (empty)"}; ${mgmt ? "the Management API reaches it; the app's connection is proven by its pulse after deployment" : "the migration and runtime connections both reach it"}` });
     // Provider hosts the app cannot reach yet: only their operations wait (each reports needs_connection with this fix).
     const hosts = hostIssues(input.runtimeEnv, input.env === "production" ? "real" : "emulator");
     if (hosts.length) pending.push(`provider hosts not set for this environment (${hosts.length}): ${hosts.map((h) => h.hostKey).join(", ")}. ${input.env === "production" ? "Each has no documented default; set OV_HOST_<KEY> when its interface exists." : "Outside production every provider host must be an emulator named in OV_HOST_<KEY>; real provider and Legiit hosts are refused."}`);
 
     // ---- Migrations.
-    const applied = await migrate(input.adminDatabaseUrl, {
-      before: async (c) => {
-        if (!sameDatabase(await databaseFingerprint(c), admin.fingerprint)) throw new DeployRefused("the migration connection reached another database than the one the preflight verified; nothing was migrated");
-      },
-    });
+    const sameAsVerified = async (c: pg.Client) => {
+      if (!sameDatabase(await databaseFingerprint(c), admin.fingerprint)) throw new DeployRefused("the migration connection reached another database than the one the preflight verified; nothing was migrated");
+    };
+    const applied = mgmt ? await withAdmin((c) => migrate(c, { before: sameAsVerified })) : await migrate(input.adminDatabaseUrl!, { before: sameAsVerified });
     step({ step: "migrations", outcome: applied.length ? "done" : "unchanged", detail: applied.length ? `applied ${applied.length}: ${applied[0]} … ${applied.at(-1)}` : "nothing to apply" });
 
-    return await withClient(input.adminDatabaseUrl, async (c) => {
+    return await withAdmin(async (c) => {
       if (!sameDatabase(await databaseFingerprint(c), admin.fingerprint)) throw new DeployRefused("the migration connection reached another database after the preflight; nothing more was changed");
       const now = deps.now();
       // ---- Installation: environment identity, operating choices with their basis, schedules. Starts no marketing.
@@ -332,6 +420,25 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
       const pulseCron = cronFor(registered);
       const regChanged = await putSetting(c, "scheduler.registered_pulse_seconds", registered);
       step({ step: "pulse", outcome: regChanged ? "done" : "unchanged", detail: `host scheduler every ${registered} s (${pulseCron}); recorded interval ${interval.value} s (version ${interval.version}, ${interval.status})` });
+
+      // ---- The app's connection. Through the Management API: the least-privilege login role, through the project's
+      // transaction pooler (Supabase's shared pooler names the project in the user, <role>.<ref>).
+      let runtimeUrl = input.runtimeDatabaseUrl ?? "";
+      if (mgmt) {
+        if (!vault) throw new DeployRefused("this database has no vault, so the app's database password cannot be kept; nothing more was changed");
+        const role = await ensureRuntimeRole(c);
+        const pool = await mgmt.pooler();
+        const u = new URL("postgresql://placeholder");
+        u.hostname = pool.host;
+        u.port = String(pool.port);
+        u.pathname = `/${pool.database}`;
+        u.username = `${RUNTIME_ROLE}.${mgmt.ref}`;
+        u.password = role.password;
+        u.search = "sslmode=require&uselibpqcompat=true";
+        runtimeUrl = u.toString();
+        if (databaseRefOf(runtimeUrl, "") !== t.databaseRef) throw new DeployRefused(`the pooler the API names (${pool.host}) does not carry the authorized database ${t.databaseRef}`);
+        step({ step: "runtime", outcome: role.changed ? "done" : "unchanged", detail: `the app connects as ${RUNTIME_ROLE} (login, no rights of its own, may switch into ${DB_ROLES.length} runtime roles) through ${pool.host}:${pool.port}; password in the vault and the host's sensitive settings` });
+      }
 
       // ---- Secrets: the database vault keeps what the monitor needs; the host keeps what the app needs.
       let cronSecret = input.cronSecret;
@@ -382,7 +489,7 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
 
       // ---- Host settings and the app, with the pulse. Skipped when this exact revision and settings are already live.
       const hostEnv: Record<string, string> = {
-        ...input.runtimeEnv, OV_DATABASE_URL: input.runtimeDatabaseUrl, OV_ENV: input.env, OV_PROJECT_REF: t.databaseRef,
+        ...input.runtimeEnv, OV_DATABASE_URL: runtimeUrl, OV_ENV: input.env, OV_PROJECT_REF: t.databaseRef,
         CRON_SECRET: cronSecret, OV_RECOVERY_TOKEN: recoveryToken, OV_PULSE_SECONDS: String(registered), ...(input.alertUrl ? { OV_ALERT_URL: input.alertUrl } : {}),
       };
       const fingerprint = fingerprintOf([input.revision, Object.entries(hostEnv).sort(([a], [b]) => a.localeCompare(b)), pulseCron, t.project.id]);
@@ -391,7 +498,7 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
       if (last?.fingerprint === fingerprint) {
         step({ step: "app", outcome: "unchanged", detail: `revision ${input.revision} with these settings is already deployed (${reference})` });
       } else {
-        await deps.host.setEnv(hostEnv, SENSITIVE);
+        await deps.host.setEnv(hostEnv, new Set([...SENSITIVE, ...SENSITIVE_RUNTIME]));
         reference = (await deps.host.deploy({ pulseCron, pulsePath: PULSE_PATH })).reference;
         // Recorded as soon as the host accepted it, so a run interrupted after this point does not deploy again.
         await putSetting(c, `deploy.last.${input.env}`, { fingerprint, reference, revision: input.revision, at: deps.now().toISOString() });
@@ -422,7 +529,7 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
       if (res.status !== 200 || !body?.ok) throw new Error(`the pulse answered ${res.status}${body?.reason ? ` (${body.reason})` : ""}`);
       const beat = (await c.query(`select at from ov.heartbeats where name = 'tick'`)).rows[0]?.at as Date | undefined;
       const fresh = beat && (body.skipped ? started.getTime() - beat.getTime() <= Number(interval.value) * 1000 + 60_000 : beat.getTime() >= started.getTime() - 5_000);
-      if (!fresh) throw new Error("the pulse answered but recorded no fresh heartbeat");
+      if (!fresh) throw new Error(mgmt ? "the pulse answered but recorded no fresh heartbeat in the verified database: the app's connection does not reach it" : "the pulse answered but recorded no fresh heartbeat");
       const mon = await tx(c, async () => {
         await c.query("set local role ov_monitor");
         return (await c.query(`select ov.monitor_check() as r`)).rows[0].r as Record<string, unknown>;

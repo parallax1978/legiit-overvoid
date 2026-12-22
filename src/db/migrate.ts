@@ -7,11 +7,14 @@ export const MIGRATIONS_DIR = path.resolve(import.meta.dirname, "../../supabase/
 
 /**
  * Apply migrations in order, once each. Idempotent: running twice changes nothing. `before` runs on the migration
- * connection before its first write (the deploy command checks there that it reaches the authorized database).
+ * connection before its first write (the deploy command checks there that it reaches the authorized database). Given a
+ * connection string, it opens and closes its own connection; given an open client (the deploy command's Management API
+ * client, D-052), it uses that one and leaves it open. Each file and its ledger row are one transaction either way.
  */
-export async function migrate(connectionString: string, opts: { before?: (c: pg.Client) => Promise<void> } = {}): Promise<string[]> {
-  const c = new pg.Client({ connectionString });
-  await c.connect();
+export async function migrate(target: string | pg.Client, opts: { before?: (c: pg.Client) => Promise<void> } = {}): Promise<string[]> {
+  const own = typeof target === "string";
+  const c = own ? new pg.Client({ connectionString: target }) : target;
+  if (own) await c.connect();
   try {
     await opts.before?.(c);
     await c.query("create table if not exists public.overvoid_migrations (name text primary key, applied_at timestamptz not null default now())");
@@ -35,7 +38,7 @@ export async function migrate(connectionString: string, opts: { before?: (c: pg.
     await grantRuntimeRoles(c);
     return applied;
   } finally {
-    await c.end();
+    if (own) await c.end();
   }
 }
 

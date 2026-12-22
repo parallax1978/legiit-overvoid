@@ -84,13 +84,17 @@ const DERIVED: Record<string, (env: Record<string, string | undefined>) => strin
   },
 };
 
-const DEFAULTS: Record<string, string> = Object.fromEntries(
-  Object.entries({
-    ...ACTIVECAMPAIGN, ...AI_ANSWERS, ...BING, ...BLUESKY, ...CLICKY, ...DISCOURSE, ...FACEBOOK, ...GA4, ...GETRESPONSE, ...GMAIL,
-    ...GOOGLE_ADS, ...GSC, ...INSTAGRAM, ...LEGIIT, ...LINKEDIN, ...LINKEDIN_ADS, ...META_ADS, ...MICROSOFT_ADS, ...PINTEREST,
-    ...PINTEREST_ADS, ...REDDIT, ...REDDIT_ADS, ...THREADS, ...TIKTOK, ...TIKTOK_ADS, ...X, ...X_ADS, ...YOUTUBE,
-  }).filter(([k, v]) => !(k in CONFIGURED_HOSTS) && !v.includes("{")),
-);
+const DOCUMENTED: Record<string, string> = {
+  ...ACTIVECAMPAIGN, ...AI_ANSWERS, ...BING, ...BLUESKY, ...CLICKY, ...DISCOURSE, ...FACEBOOK, ...GA4, ...GETRESPONSE, ...GMAIL,
+  ...GOOGLE_ADS, ...GSC, ...INSTAGRAM, ...LEGIIT, ...LINKEDIN, ...LINKEDIN_ADS, ...META_ADS, ...MICROSOFT_ADS, ...PINTEREST,
+  ...PINTEREST_ADS, ...REDDIT, ...REDDIT_ADS, ...THREADS, ...TIKTOK, ...TIKTOK_ADS, ...X, ...X_ADS, ...YOUTUBE,
+};
+const DEFAULTS: Record<string, string> = Object.fromEntries(Object.entries(DOCUMENTED).filter(([k, v]) => !(k in CONFIGURED_HOSTS) && !v.includes("{")));
+
+/** Every OV_HOST_<KEY> setting the app reads: one per provider host key (the deploy's runtime allowlist, D-052). */
+export function hostSettingNames(): string[] {
+  return [...new Set([...Object.keys(DOCUMENTED), ...Object.keys(CONFIGURED_HOSTS)])].map((k) => `OV_HOST_${envKey(k)}`).sort();
+}
 
 export class HostNotConfigured extends Error {
   constructor(readonly hostKey: string, reason?: string) {

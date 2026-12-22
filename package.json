@@ -26,7 +26,7 @@
     "eval:recruitment": "tsx scripts/eval-recruitment.ts",
     "eval:production": "vitest run --config evals/production/vitest.config.ts",
     "eval:cmo": "tsx scripts/eval-cmo.ts",
-    "overvoid:deploy": "tsx scripts/deploy.ts",
+    "overvoid:deploy": "NODE_USE_ENV_PROXY=1 tsx scripts/deploy.ts",
     "ledger": "tsx scripts/ledger.ts",
     "coverage:manifest": "tsx scripts/coverage-manifest.ts",
     "handoff:zip": "tsx scripts/handoff-zip.ts",

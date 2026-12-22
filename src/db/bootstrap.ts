@@ -2,7 +2,7 @@
  * Installation: environment identity, initial operating choices, Chris's priority record, scoring model,
  * products and schedules. Idempotent: running twice changes nothing. Starts no marketing: grants do that.
  */
-import type pg from "pg";
+import pg from "pg";
 import { seedChoices, type HostFacts } from "../core/choice-seed";
 import { INITIAL_PRIORITIES } from "../core/priority";
 import { INITIAL_SCORING } from "../core/scoring";
@@ -32,6 +32,8 @@ export async function databaseFingerprint(c: pg.PoolClient | pg.Client): Promise
 
 export const sameDatabase = (a: DatabaseFingerprint, b: DatabaseFingerprint) => a.systemId === b.systemId && a.oid === b.oid && a.name === b.name;
 
+const lit = (v: string) => pg.escapeLiteral(v);
+
 /**
  * `database`, when given, is the database the caller verified as the authorized one: installation writes nothing
  * through a connection that reaches any other. An installed database for another environment or project is refused
@@ -53,6 +55,15 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
     await c.query(`insert into ov.env_identity (id, name, target_kind, project_ref, created_at) values (1, $1, $2, $3, $4) on conflict (id) do nothing`, [input.env, targetKind, input.projectRef, input.now]);
     await identity(); // an installation that raced this one for another environment is refused all the same
   }
+  // The same check as a statement of the transaction itself, so it sees the transaction's own insert and holds at
+  // commit whatever the client: a direct connection runs it here, the deploy's Management API client runs it in the
+  // commit request after the insert (D-052). An identity another installation committed meanwhile fails the whole
+  // installation, which then writes nothing.
+  await c.query(`do $ov_identity$ begin
+    if not exists (select 1 from ov.env_identity where id = 1 and name = ${lit(input.env)} and project_ref = ${lit(input.projectRef)}) then
+      raise exception 'the database belongs to another environment or project than %/%', ${lit(input.env)}, ${lit(input.projectRef)};
+    end if;
+  end $ov_identity$`);
   const evidence: EvidenceClass = evidenceClassOfEnv(input.env);
   for (const ch of seedChoices(input.host, evidence, "install", input.now)) {
     await c.query(

@@ -131,7 +131,8 @@ export class VercelHost implements HostPort {
     // The pulse is part of the deployment: vercel.json is written for this deploy (it is not committed), so the
     // schedule always matches the period recorded as scheduler.registered_pulse_seconds.
     writeFileSync(path.join(this.o.root, "vercel.json"), `${JSON.stringify({ $schema: "https://openapi.vercel.sh/vercel.json", crons: [{ path: input.pulsePath, schedule: input.pulseCron }] }, null, 2)}\n`);
-    const r = await this.run("pnpm", ["exec", "vercel", "deploy", "--prod", "--yes"], {
+    // One compressed upload instead of one request per file (the CLI's --archive=tgz).
+    const r = await this.run("pnpm", ["exec", "vercel", "deploy", "--prod", "--yes", "--archive=tgz"], {
       cwd: this.o.root,
       env: { VERCEL_TOKEN: this.o.token, VERCEL_ORG_ID: this.o.accountId, VERCEL_PROJECT_ID: this.o.projectId },
     });
