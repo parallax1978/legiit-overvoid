@@ -132,4 +132,57 @@ describe("family 11: brand and creative", () => {
     expect(sentWith(w, "PALE-ELEVEN")).toEqual([]);
     expect(await w.q(`select m.id from ov.media_assets m join ov.work_orders wo on wo.id = m.work_order_id where wo.angle like '%PALE-ELEVEN%'`)).toEqual([]);
   });
+
+  it("sends the image back to the designer when the final review faults the words drawn on it, after the copy passed its own review (D-048)", async () => {
+    // The designer's first image asks readers to order while the brief's call to action is to browse; only a design
+    // asked for again from the review's finding drops it. The copy itself never carries the marker.
+    const reviews: Array<{ marked: boolean; pass: boolean }> = [];
+    const w = await familyWorld({
+      media: true,
+      model: {
+        overrides: {
+          designer: (i: any) => ((i.repair ?? []).some((d: any) => d.code === "cta_mismatch" && String(d.detail).startsWith("review: ")) ? RESPONDERS.designer!(i) : { ...(RESPONDERS.designer!(i) as any), sub: "IMAGE-CTA-ELEVEN Order one today" }),
+          reviewer: (i: any) => {
+            const r = RESPONDERS.reviewer!(i) as any;
+            const marked = JSON.stringify(i.asset).includes("IMAGE-CTA-ELEVEN");
+            const out: any = marked ? { pass: false, score: 0.4, defects: [...r.defects, { code: "cta_mismatch", detail: "the image asks readers to order; the brief asks them to browse" }] } : r;
+            reviews.push({ marked, pass: out.pass });
+            return out;
+          },
+        },
+      },
+    });
+    await w.account("facebook-legiit", "facebook", ["facebook.page.posts.create"]);
+    await w.choice("posting.max_per_day", "account:facebook-legiit", 8);
+    await w.lesson("account:facebook-legiit", "image", true, "On this Page, posts with an image drew more qualified visits than text-only posts.");
+    await w.destination({ url: SEO, product: "marketplace" });
+    await w.fact("orders.total", ORDERS);
+    await w.h.su(`insert into ov.settings (key, value) values ('brand.kit', $1) on conflict (key) do update set value = excluded.value`, [KIT]);
+    await w.ingest("09-organic-social", [
+      { kind: "new_long_form", summary: "REDESIGN-ELEVEN hire an SEO freelancer for a one-off technical audit", products: ["marketplace"], url: `${VIDEO}-4`, meta: { longFormUrl: `${VIDEO}-4`, destinationUrl: SEO, buyerIntent: "buyer" } },
+    ]);
+    const verified = async () => w.q(`select a.id, a.payload from ov.actions a join ov.work_orders wo on wo.id = a.work_order_id where wo.angle like '%REDESIGN-ELEVEN%' and a.state = 'verified'`);
+    for (let i = 0; i < 24 && (await verified()).length < 1; i++) await w.run(1);
+    if (process.env.OV_FAMILY_DEBUG) console.log(await dump(w), JSON.stringify(await w.q(`select kind, detail from ov.defects`)).slice(0, 3000));
+
+    const [sent] = await verified();
+    expect(sent).toBeDefined();
+    const pl = sent!.payload as { media: Array<{ imageText: string[] }>; altText?: string | null };
+    expect(JSON.stringify(pl)).not.toContain("IMAGE-CTA-ELEVEN");
+    expect(sentWith(w, "IMAGE-CTA-ELEVEN")).toEqual([]);
+    // The copy passed its own review unmarked; the first review of the image faulted it; the redesign passed.
+    expect(reviews[0]).toEqual({ marked: false, pass: true });
+    expect(reviews.some((r) => r.marked && !r.pass)).toBe(true);
+    expect(reviews[reviews.length - 1]).toEqual({ marked: false, pass: true });
+    const [v] = await w.q(`select v.quality, v.quality_passed from ov.asset_versions v join ov.assets a on a.id = v.asset_id join ov.work_orders wo on wo.id = a.work_order_id where wo.angle like '%REDESIGN-ELEVEN%'`);
+    expect(v.quality_passed).toBe(true);
+    expect(v.quality.repaired).toEqual(expect.arrayContaining([{ code: "cta_mismatch", detail: "review: the image asks readers to order; the brief asks them to browse" }]));
+    expect(v.quality.repairs).toBeGreaterThanOrEqual(1);
+    // Both designs were stored; the one sent is the redesign.
+    const images = await w.q(`select m.url, m.image_text from ov.media_assets m join ov.work_orders wo on wo.id = m.work_order_id where wo.angle like '%REDESIGN-ELEVEN%'`);
+    expect(images.length).toBeGreaterThanOrEqual(2);
+    expect(images.some((m) => JSON.stringify(m.image_text).includes("IMAGE-CTA-ELEVEN"))).toBe(true);
+    const sentImage = images.find((m) => m.url === (pl.media[0] as any).url);
+    expect(JSON.stringify(sentImage?.image_text)).not.toContain("IMAGE-CTA-ELEVEN");
+  });
 });

@@ -47,6 +47,23 @@ export const selectHandler: Handler = async (ctx) => {
     // Changes to published content are planned against the latest read of the page (its revision and content).
     const fctx = await familyContext(c, now, opps.filter((o) => o.work_kind === "modify_published").map((o) => String(o.meta?.liveUrl ?? "")), learnableClasses(env, deps.env.name));
     fctx.exploreShare = numOrNull(choices, "experiment.share", ["global"], now, env);
+    // A poor fit is explored only as far as its re-evaluation needs (D-048): the product's work on the account since
+    // the lesson, inside the results window learning compares (twice learning.horizon_days), against learning.min_sample.
+    const fitHorizon = numOrNull(choices, "learning.horizon_days", [], now, env);
+    if (fitHorizon !== null && fctx.poorFit?.length) {
+      const since = new Date(now.getTime() - fitHorizon * 2 * 86_400_000);
+      const rows = await all(
+        c,
+        `select l.id::text as id, count(w.id)::int as n
+           from ov.lessons l
+           left join ov.work_orders w on w.account_id = replace(l.scope, 'account:', '') and w.products @> array[l.prefer->>'product']
+                and w.created_at > greatest(l.created_at, $2) and w.state not in ('retired', 'blocked')
+          where l.id = any($1::uuid[]) group by l.id`,
+        [fctx.poorFit.map((x) => x.lessonId), since],
+      );
+      const n = new Map(rows.map((r) => [String(r.id), Number(r.n)]));
+      fctx.poorFit = fctx.poorFit.map((x) => ({ ...x, explored: n.get(x.lessonId) ?? 0, needed: numOrNull(choices, "learning.min_sample", [`account:${x.accountId}`], now, env) }));
+    }
 
     const candidates: Candidate[] = [];
     const plans = new Map<string, WorkOrderDraft[]>();

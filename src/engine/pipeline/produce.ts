@@ -180,12 +180,31 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
   // share, which keeps the arms it set aside under test (D-047); otherwise exploration. Chosen before the media
   // preflight, since an arm can decide whether the item needs an image. Replies carry no variant.
   const explore = numOrNull(choices, "experiment.share", [`account:${wo.account_id}`, `channel:${wo.channel}`, "global"], now, env);
+  // Exploration of an established lesson is sized to what its re-evaluation needs (D-048): the learning pass compares
+  // the results inside its window (twice learning.horizon_days) and needs learning.min_sample on each arm, so the
+  // explorations inside that window on work that was not blocked or retired count toward it. Without a recorded
+  // horizon nothing is judged, and the share alone bounds exploration.
+  const horizonDays = numOrNull(choices, "learning.horizon_days", [], now, env);
+  const sample = horizonDays === null ? null : numOrNull(choices, "learning.min_sample", [`account:${wo.account_id}`, `family:${wo.family}`], now, env);
+  const since = horizonDays === null ? null : new Date(now.getTime() - horizonDays * 2 * 86_400_000);
   const counted = lessons.filter((l) => l.dimension && !String(l.dimension).startsWith("fit:")).map((l) => String(l.id));
   const counts = new Map<string, { applied: number; explored: number }>();
   if (counted.length && wo.role !== "responder") {
-    for (const r of await ctx.tx("ov_app", (c) => all(c, `select l.id::text as id, (select count(*)::int from ov.lesson_applications a where a.lesson_id = l.id) as applied, (select count(*)::int from ov.lesson_explorations e where e.lesson_id = l.id) as explored from ov.lessons l where l.id = any($1::uuid[])`, [counted]))) counts.set(r.id, { applied: r.applied, explored: r.explored });
+    const rows = await ctx.tx("ov_app", (c) =>
+      all(
+        c,
+        `select l.id::text as id,
+                (select count(*)::int from ov.lesson_applications a join ov.work_orders w on w.id = a.work_order_id
+                  where a.lesson_id = l.id and ($2::timestamptz is null or a.applied_at > $2) and w.state not in ('retired', 'blocked')) as applied,
+                (select count(*)::int from ov.lesson_explorations e join ov.work_orders w on w.id = e.work_order_id
+                  where e.lesson_id = l.id and ($2::timestamptz is null or e.explored_at > $2) and w.state not in ('retired', 'blocked')) as explored
+           from ov.lessons l where l.id = any($1::uuid[])`,
+        [counted, since],
+      ),
+    );
+    for (const r of rows) counts.set(r.id, { applied: r.applied, explored: r.explored });
   }
-  const chosen = wo.role === "responder" ? null : chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random, explore, counts);
+  const chosen = wo.role === "responder" ? null : chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random, explore, counts, sample);
   const chosenVariant: Record<string, unknown> = chosen ? { ...chosen.variant, ...wo.variant } : { ...wo.variant };
   // Lessons this item tests an alternative to (an arm the plan fixed, such as a platform's link rule, is not one).
   const exploredIds = (chosen?.explored ?? []).filter((id) => {
@@ -217,6 +236,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     let attachments: Array<{ id: string; hash: string; kind: string; title: string; body?: string }> = [];
     let responderFlags = { proposesChris: false, acceptsFee: false };
     let media: Pick<ImageStepResult, "rights" | "designerRuns"> = { rights: [], designerRuns: [] };
+    // The image step's inputs, kept so a design the final review faults can be asked for again (below).
+    let mediaArgs: Parameters<typeof attachMedia>[1] | null = null;
     // Review in fresh context: the reviewer sees the asset, the brief, the verified facts and the channel's rules only.
     // Lines appended in code after the writers (an approved pitch quoted in a follow-up, the recipient's required
     // lines) are named to the reviewer so they are not read as claims.
@@ -287,34 +308,64 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         defects: [...r.defects, ...(item ? itemInMessageDefects(r.output.text, item) : wo.action_kind === "requested_item" ? [{ code: "item_not_prepared", detail: "the person asked for an item and none was prepared; a reply cannot deliver it" }] : [])],
       });
       resp = withItem(resp);
-      // Targeted repair of the reply's own defects (an invented number, for example) while repairs make progress.
-      // A drafted fee acceptance is not repaired away: it stays a defect and the reply is blocked.
-      let respEscalated = false;
-      for (let n = 0; resp.defects.length && n < maxRepairs && !resp.output.acceptsFee; n++) {
-        const before = resp.defects.length;
-        for (const d of resp.defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        const next = await runRole(deps, "responder", { ...respIn, repair: resp.defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: respEscalated }).catch(unlessNoDemanding(respEscalated));
-        if (!next) break;
-        resp = withItem(next);
-        if (resp.defects.length >= before) {
-          if (!respEscalated && resp.tier === "routine") {
-            respEscalated = true;
-            continue;
-          }
-          break;
-        }
-      }
-      if (item && idef.length) resp = { ...resp, defects: [...resp.defects, ...idef.map((d) => ({ code: d.code, detail: `item: ${d.detail}` }))] };
-      copy = resp;
-      responderFlags = { proposesChris: resp.output.proposesChris, acceptsFee: resp.output.acceptsFee };
       strat = { output: { angle: wo.angle, objective: wo.objective ?? "awareness", cta: destination ? "learn_more" : "reply" }, runId: null, certHash: null };
       // The planned destination is linked in code when the draft leaves it out; the affiliation disclosure of a
-      // community answer is written in code too (family 12).
+      // community answer is written in code too (family 12), and is named to the reviewer as a required line, so it
+      // is read as the disclosure it is and not as a claim the writer made.
       const base = destination ? destination.split("?")[0]! : null;
-      const linked = base && !resp.output.text.includes(base) ? `${resp.output.text}\n\n${destination}` : resp.output.text;
-      const replyText = wo.meta?.disclose === true ? `${linked}\n\n${disclosureLine(account?.identity)}` : linked;
-      content = { channel: wo.channel, form: wo.form, title: null, text: replyText, links: (replyText.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
-      defects = [...resp.defects, ...family.validate(content, draft, factValues), ...channelValidators(content, maxChars, adLimits), ...offerDefects(creativeFields(content), factValues, now)];
+      const disclosure = wo.meta?.disclose === true ? disclosureLine(account?.identity) : null;
+      if (disclosure) codeLines = [...codeLines, disclosure];
+      const replyOf = (r: typeof resp) => {
+        const linked = base && !r.output.text.includes(base) ? `${r.output.text}\n\n${destination}` : r.output.text;
+        const replyText = disclosure ? `${linked}\n\n${disclosure}` : linked;
+        const cnt: AssetDraftContent = { channel: wo.channel, form: wo.form, title: null, text: replyText, links: (replyText.match(/\bhttps?:\/\/[^\s)]+/g) ?? []) as string[], imageText: item ? [] : undefined };
+        return { cnt, defects: [...r.defects, ...family.validate(cnt, draft, factValues), ...channelValidators(cnt, maxChars, adLimits), ...offerDefects(creativeFields(cnt), factValues, now)] };
+      };
+      // Targeted repair, as for original work and inside the same repair limit, only while repairs make progress:
+      // first the reply's own defects and the channel's checks (an invented number, a reply over the platform's
+      // length), then the review's machine-readable defects. A drafted fee acceptance is not repaired away: it stays
+      // a defect and the reply is blocked. Seller recruitment is never repaired into eligibility.
+      let built = replyOf(resp);
+      let respEscalated = false;
+      const noProgress = (after: number, before: number): "retry" | "stop" | "go" => {
+        if (after < before) return "go";
+        if (!respEscalated && resp.tier === "routine") {
+          respEscalated = true;
+          return "retry";
+        }
+        return "stop";
+      };
+      while (built.defects.length && repairs < maxRepairs && !resp.output.acceptsFee) {
+        const before = built.defects.length;
+        for (const d of built.defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
+        const next = await runRole(deps, "responder", { ...respIn, repair: built.defects }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: respEscalated }).catch(unlessNoDemanding(respEscalated));
+        if (!next) break;
+        resp = withItem(next);
+        built = replyOf(resp);
+        repairs++;
+        const step = noProgress(built.defects.length, before);
+        if (step === "stop") break;
+      }
+      let rv = await reviewOf(built.cnt, strat.output.angle, strat.output.cta);
+      while (!rv.output.pass && repairs < maxRepairs && !resp.output.acceptsFee && !rv.output.defects.some((d) => d.code === "seller_recruitment")) {
+        const asked = [...built.defects, ...rv.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` }))];
+        const before = asked.length;
+        for (const d of asked) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
+        const next = await runRole(deps, "responder", { ...respIn, repair: asked }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: respEscalated }).catch(unlessNoDemanding(respEscalated));
+        if (!next) break;
+        resp = withItem(next);
+        built = replyOf(resp);
+        repairs++;
+        rv = await reviewOf(built.cnt, strat.output.angle, strat.output.cta);
+        const step = noProgress(built.defects.length + (rv.output.pass ? 0 : rv.output.defects.length), before);
+        if (step === "stop") break;
+      }
+      content = built.cnt;
+      reviewed = { title: content.title, text: content.text, other: shownBesides(content, strat.output.cta), run: rv };
+      copy = resp;
+      responderFlags = { proposesChris: resp.output.proposesChris, acceptsFee: resp.output.acceptsFee };
+      // What the requested item still lacks blocks the reply; a reply cannot repair the item (its own loop did).
+      defects = [...built.defects, ...(item && idef.length ? idef.map((d) => ({ code: d.code, detail: `item: ${d.detail}` })) : [])];
     } else if (ruleCFollowUp) {
       // A follow-up to a pitch proposing Chris is written in code, never by a model (OD-13, OD-17): a known neutral
       // reminder above the approved pitch quoted unchanged, then the sender's required lines. Made only of parts that
@@ -435,8 +486,10 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // Rendered media (src/media), attached before the quality passes so they read the text on it.
       const onImage = (fields: Record<string, string>) => claimDefects(fields, factValues);
       const layoutArm = typeof variant.layout === "string" ? (variant.layout as "list" | "checklist" | "title" | "stat") : undefined;
-      const m = await attachMedia(ctx, { wo: { ...wo, variant }, content, facts, voice, maxRepairs, textDefects: onImage, layout: layoutArm });
+      const args: Parameters<typeof attachMedia>[1] = { wo: { ...wo, variant }, content, facts, voice, maxRepairs, textDefects: onImage, layout: layoutArm };
+      const m = await attachMedia(ctx, args);
       media = m;
+      if (m.designerRuns.length && !m.defects.length) mediaArgs = args;
       // The claims checks also read what the media put on screen: a rendered image was already repaired against
       // them; captions and text burned into a video cannot be rewritten here, so a blocked claim there blocks it.
       const fromMedia = (m.content.media ?? []).flatMap((e) => [...e.imageText, ...(e.captions ?? []).map((x) => x.text)]);
@@ -461,11 +514,34 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     // The classifier reads every text the provider will receive, in the exact request as well as the draft (a subject
     // line, a button label, a caption field), so wording split across them is read together; its verdict and the
     // review's are recorded against the hash of that surface, which dispatch checks at the send and every retry (D-044).
-    const surface = outgoingSurface(outgoingOf(wo, content, draft, { destination, ctaType: strat.output.cta }, emailReq));
-    const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted(classifierText(surface), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+    let surface = outgoingSurface(outgoingOf(wo, content, draft, { destination, ctaType: strat.output.cta }, emailReq));
+    const classify = (sf: typeof surface) => runRole(deps, "seller_rule_classifier", { creative: untrusted(classifierText(sf), "own_draft"), ctaText: strat.output.cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+    let classifier = await classify(surface);
     // The final asset is reviewed; a review of exactly this title, text and other shown text inside the repair loop
     // stands for it.
-    const review = reviewed && reviewed.title === content.title && reviewed.text === content.text && JSON.stringify(reviewed.other) === JSON.stringify(shownBesides(content, strat.output.cta)) ? reviewed.run : await reviewOf(content, strat.output.angle, strat.output.cta);
+    let review = reviewed && reviewed.title === content.title && reviewed.text === content.text && JSON.stringify(reviewed.other) === JSON.stringify(shownBesides(content, strat.output.cta)) ? reviewed.run : await reviewOf(content, strat.output.angle, strat.output.cta);
+    // Words the image step put beside copy that passed its own review unchanged (the text drawn on the image, and alt
+    // text taken from it) are first read by this review. Its findings go back to the designer as a repair, inside the
+    // same repair limit and only while they make progress, when every check in code passes; each new design is checked
+    // in code, read by the classifier and reviewed again. Recruitment is never repaired into eligibility.
+    if (mediaArgs && reviewed?.run.output.pass && reviewed.title === content.title && reviewed.text === content.text) {
+      while (!review.output.pass && !defects.length && !classifier.output.recruits && repairs < maxRepairs && !review.output.defects.some((d) => d.code === "seller_recruitment")) {
+        const before = review.output.defects.length;
+        const asked = review.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` }));
+        for (const d of asked) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
+        const m = await attachMedia(ctx, { ...mediaArgs, repair: asked });
+        repairs++;
+        if (m.defects.length) break;
+        const drawn = (m.content.media ?? []).flatMap((e) => [...e.imageText, ...(e.captions ?? []).map((x) => x.text)]);
+        if (claimDefects(Object.fromEntries(drawn.map((t, i) => [`media.${i}`, t])), factValues).length) break;
+        content = m.content;
+        media = m;
+        surface = outgoingSurface(outgoingOf(wo, content, draft, { destination, ctaType: strat.output.cta }, emailReq));
+        classifier = await classify(surface);
+        review = await reviewOf(content, strat.output.angle, strat.output.cta);
+        if (review.output.defects.length >= before && !review.output.pass) break; // no progress
+      }
+    }
     const qualityPassed = defects.length === 0 && review.output.pass && !classifier.output.recruits;
 
     return await ctx.tx("ov_app", async (c) => {

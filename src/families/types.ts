@@ -168,9 +168,11 @@ export interface FamilyContext {
   directoryProducts?: string[];
   /** Accounts whose own verified results show a poor audience fit for a product (an active lesson, kept until evidence
    * changes it). */
-  poorFit?: Array<{ accountId: string; product: string; lessonId: string }>;
+  poorFit?: Array<{ accountId: string; product: string; lessonId: string; explored?: number; needed?: number | null }>;
   /** The recorded exploration share (experiment.share): the share of a product's work a poor-fit account still takes
-   * where other accounts fit, so the results that can change the lesson keep arriving. Null where none is recorded. */
+   * where other accounts fit, so the results that can change the lesson keep arriving. Null where none is recorded.
+   * On a poor-fit entry, `explored` is the product's work on that account since the lesson inside the results window
+   * learning compares, and `needed` what one re-evaluation needs (learning.min_sample, D-048): exploration stops at it. */
   exploreShare?: number | null;
   /** The latest read of each published asset a change is being planned for (by URL): its revision and what it shows.
    * A change to published content is prepared against this state, and its approval covers it. */

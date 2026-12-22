@@ -24,6 +24,7 @@
     "eval:gate": "tsx scripts/eval-gate.ts",
     "eval:models": "tsx scripts/eval-models.ts",
     "eval:recruitment": "tsx scripts/eval-recruitment.ts",
+    "eval:production": "vitest run --config evals/production/vitest.config.ts",
     "eval:cmo": "tsx scripts/eval-cmo.ts",
     "overvoid:deploy": "tsx scripts/deploy.ts",
     "ledger": "tsx scripts/ledger.ts",

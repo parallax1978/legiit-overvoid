@@ -64,7 +64,7 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
   await c.query(`insert into ov.priorities (version, record) select 1, $1 where not exists (select 1 from ov.priorities)`, [INITIAL_PRIORITIES]);
   await c.query(`insert into ov.scoring_models (version, model) values (1, $1) on conflict do nothing`, [INITIAL_SCORING]);
   const products: Array<[string, string, boolean, string]> = [
-    ["marketplace", "Legiit marketplace", false, "https://legiit.com"],
+    ["marketplace", "Legiit marketplace", false, "https://legiit.com/marketplace"],
     ["command_center", "Legiit Command Center", false, "https://legiit.com/command-center/start"],
     ["legiit_leads", "Legiit Leads", false, "https://legiitleads.com"],
     ["courses", "Legiit courses", false, "https://legiit.com/courses"],
@@ -93,10 +93,13 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
  * Each page is the one Legiit itself names for the product in https://legiit.com/llms.txt (last updated 2026-09-24),
  * read and rendered signed out on 2026-12-22. The earlier paths /command-center and /seller-plus now redirect to
  * Legiit's not-found page (final URL /404, "has been deleted or never even existed"), which the destination check
- * correctly refuses; seeded there, Command Center work had no healthy page to link to (D-048).
+ * correctly refuses; seeded there, Command Center work had no healthy page to link to. The marketplace was seeded at
+ * the home page, whose main content now carries two seller calls to action ("Become a Freelancer" to /sell and "I Want
+ * to Sell My Services" to /seller/onboarding) beside its buyer ones: the destination check marks it a seller
+ * recruitment page (OD-10), permanently, so marketplace work had no seeded page either. /marketplace carries none (D-048).
  */
 export const DIRECTORY_SEED: ReadonlyArray<{ url: string; product: string; destinationClass: "buyer" | "seller_only" }> = [
-  { url: "https://legiit.com", product: "marketplace", destinationClass: "buyer" },
+  { url: "https://legiit.com/marketplace", product: "marketplace", destinationClass: "buyer" },
   { url: "https://legiit.com/command-center/start", product: "command_center", destinationClass: "buyer" },
   { url: "https://legiitleads.com", product: "legiit_leads", destinationClass: "buyer" },
   { url: "https://legiit.com/courses", product: "courses", destinationClass: "buyer" },

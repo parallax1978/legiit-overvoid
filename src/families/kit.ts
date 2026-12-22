@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import type { ActionKind, ChannelId, Product } from "../core/types";
-import type { Objective } from "../core/policy/seller-rule";
+import type { AudienceIntent, Objective } from "../core/policy/seller-rule";
 import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
 import { statedDeadline } from "../core/stated-deadline";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyId, FindingRow, GrantedOperation, OpportunityDraft, OpportunityRow, WorkKind, WorkOrderDraft } from "./types";
@@ -57,6 +57,19 @@ export interface FindingOppOptions {
   mentionTarget?: string | null;
 }
 
+/**
+ * Whom work for a buyer finding addresses, by whom each product is sold to. Legiit Leads is a prospecting tool that
+ * agencies and freelancers buy to sell their own services to local businesses (legiit.com/about and legiitleads.com,
+ * read 2026-12-22): the closed list's software buyers, who are customers (OD-12), not buyers of freelance services.
+ * The other products' buyers are buyers of services. Seller-only products never reach here: their audience is set by
+ * the existing-seller rules alone.
+ */
+const PRODUCT_BUYERS: Partial<Record<Product, AudienceIntent>> = { legiit_leads: "software_buyers" };
+export function buyerAudience(products: ReadonlyArray<Product>): AudienceIntent[] {
+  const out = [...new Set(products.map((p) => PRODUCT_BUYERS[p] ?? "buyers_of_services"))];
+  return out.length ? out : ["buyers_of_services"];
+}
+
 export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: FindingOppOptions): OpportunityDraft {
   const products = productsFrom(f);
   const fresh = f.fresh_until ? new Date(f.fresh_until) : null;
@@ -77,7 +90,7 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
     objective: o.objective ?? objectiveFor(products, !!o.linkFree || (!dest && !awaiting)),
     // Targeting, not classification: the finding's buyer intent stays recorded (unknown stays unknown) while work
     // with no evidenced buyer intent is aimed at the account's own relevant audience.
-    audienceIntents: o.intents ?? (f.meta?.buyerIntent === "buyer" ? ["buyers_of_services"] : ["general_relevant"]),
+    audienceIntents: o.intents ?? (f.meta?.buyerIntent === "buyer" ? buyerAudience(products) : ["general_relevant"]),
     angle: o.angle ? o.angle(f) : f.summary,
     workKind: o.workKind ?? "original",
     channel: o.channel ?? null,
@@ -210,7 +223,8 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
   // no evidence of poor fit. A fit lesson lasts until those results change it (D-047), so where the work has other
   // accounts the poor-fit account still takes the recorded exploration share of it (experiment.share; a stable draw
   // per opportunity and account, fitExplored on the plan): its results for the product keep arriving, and the lesson
-  // can be confirmed or cleared on them instead of holding for want of evidence.
+  // can be confirmed or cleared on them instead of holding for want of evidence. It stops once that work reaches what
+  // one re-evaluation needs (`needed`, learning.min_sample) inside the results window (D-048), and resumes as it ages out.
   const products: string[] = opp.products ?? [];
   const unfit = spec.actionKind === "original" ? (ctx.poorFit ?? []).filter((x) => products.includes(x.product)) : [];
   // Restrictions Chris configured on a grant (OD-21): an account whose exclusions cover this work, or whose exclusions
@@ -225,7 +239,7 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
   const allowed = granted.filter((g) => !excluded.some((x) => x.accountId === g.accountId));
   const fitting = allowed.filter((g) => !unfit.some((x) => x.accountId === g.accountId));
   const share = ctx.exploreShare ?? null;
-  const fitExplored = fitting.length && share !== null && share > 0 ? unfit.filter((x) => allowed.some((g) => g.accountId === x.accountId) && stableDraw(`${opp.family}|${opp.angle}|${x.accountId}|${x.product}`) < share) : [];
+  const fitExplored = fitting.length && share !== null && share > 0 ? unfit.filter((x) => allowed.some((g) => g.accountId === x.accountId) && !(typeof x.needed === "number" && x.needed > 0 && (x.explored ?? 0) >= x.needed) && stableDraw(`${opp.family}|${opp.angle}|${x.accountId}|${x.product}`) < share) : [];
   const exploring = allowed.filter((g) => fitExplored.some((x) => x.accountId === g.accountId));
   const candidates = fitting.length ? [...exploring, ...fitting] : allowed;
   const fitSkipped = fitting.length ? unfit.filter((x) => granted.some((g) => g.accountId === x.accountId) && !fitExplored.some((e) => e.accountId === x.accountId)) : [];

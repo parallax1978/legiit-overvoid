@@ -917,7 +917,7 @@ A finding never changes a conclusion. Only a rollback (regression on the recorde
 **Exploration, so a preference never stops the search for something better.** The recorded `experiment.share` (seed: a fifth of new work explores untested angles and formats, OD-20 record) now does what its record says:
 - A promoted lesson applies to all new work except that share, and the share goes to the arm the lesson set aside, interleaved by count (at 0.2, every fifth item), not by chance, so a run of work cannot drift. Each explored item is recorded in `ov.lesson_explorations`, is not told the lesson by the strategist's input, and names the lesson in its asset inputs (`exploredAgainst`).
 - A lesson still on a trial rollout applies to at most `1 − share` of new work; the remainder goes to the other arms, not uniformly to every arm.
-- A poor audience fit keeps the same share of the product's work on the account, by a stable draw per opportunity, while another account fits (`fitExplored`); without another fitting account the existing rule already plans there.
+- A poor audience fit keeps the same share of the product's work on the account, by a stable draw per opportunity, while another account fits (`fitExplored`); without another fitting account the existing rule already plans there. The draw is keyed on the work and the lesson's question (family, angle, account, product), never on a generated id, so a restart, a re-recorded lesson or a copied database draws the same way (an earlier key on the lesson's id made family 09's acceptance case explore in about one run in five).
 - Without a recorded `experiment.share` nothing explores, as before.
 This is how a set-aside approach becomes successful again and is recognized: its explored results meet the minimum sample, beat the lesson's arm, and the lesson is reversed with its history.
 
@@ -936,6 +936,80 @@ This is how a set-aside approach becomes successful again and is recognized: its
 5. No role deletes a lesson or sets it to `expired`; history cannot be changed; a redeploy leaves lessons and history identical.
 6. Through the production pipeline, a lesson 90 days old sets the variant of new work; after every capability moves to another certified model, the new model is given the same lesson and the work still applies it.
 7. With a share of 0.2, four of five items apply the lesson and the fifth tests the set-aside arm, recorded and not told the lesson.
-Also: scenario 7 (learning quality) 12 of 12, the family acceptance cases touched, the seller-rule owner-decision suite (its fixture records a share of 0 on the account whose subject is the redirect check, with the reason in a comment).
+Also: scenario 7 (learning quality) 12 of 12, the family acceptance cases touched, the seller-rule owner-decision suite (its fixture records a share of 0 on the account whose subject is the redirect check, with the reason in a comment) and the priorities-and-evidence suite (its first case compares the two primaries like for like inside one arm at a minimum sample of three; its two accounts record a share of 0 for the same reason).
 
 **Trigger to revisit.** A lesson that keeps "no recent evidence" for a long time on an account that still runs work in its scope (would suggest the scope is too narrow); explored work that consistently loses by a wide margin (would justify a smaller recorded `experiment.share` for that account, on evidence); a new kind of lesson.
+
+## D-048 Real-model production validation: what it measured, the defects it found, and what changed (2026-12-22)
+
+**Context.** Chris asked for a representative end-to-end run of the actual production workflow on the real models, through the existing automatic model selection, with verified Legiit information, product-specific briefs, relevant audiences, valid destinations and every external destination emulated: nothing published, sent, purchased or launched. He also asked that GPT-6.2 Sol stay the primary classifier and reviewer with Opus 5.5 as the qualified fallback, without changing the routing.
+
+**Reviewer and classifier: no change was needed.** The configured candidates (`model.candidates`, set at deploy) are `classify: [openai/gpt-6.2-sol, anthropic/claude-opus-5.5]` and `review: [openai/gpt-6.2-sol, anthropic/claude-opus-5.5]`. Selection (`src/roles/select.ts`, D-044) ranks the certified candidates by expected cost per usable answer from gate evidence, so Sol is chosen first and Opus is used only when Sol cannot answer. Both runs below confirm it: every reviewer and classifier call went to Sol; in the second run one Sol refusal (rate limit at the gateway) was retried on Opus as designed, which the gateway also refused at that moment, and the job succeeded on its next attempt. No setting, restriction or route was changed.
+
+**How the evaluation runs** (`pnpm eval:production`, `evals/production/production.eval.ts`, reports in `evals/runs/2026-12-22/`):
+- A fresh isolated database and a simulated clock (two days), the production tick and every production job class (discover, select, produce, dispatch, reconcile, measure, learn, calibrate, destination check), the real gateway for every model call, and emulators for every provider.
+- Accounts granted as they would be in production: X, LinkedIn, Facebook Page, Bluesky, the forum, newsletters (GetResponse emulator), outreach mail, Google Ads and Overvoid's own site; calibration writes every operating choice from the evidence each account has (none, so labelled trials).
+- Inputs: the destinations are Legiit's own pages, rendered signed out by Legiit's production renderer on 2026-12-22 (the marketplace, the technical SEO, local SEO and blog-writing categories, Command Center's start page, legiitleads.com); facts read from Legiit's pages; findings written as discovery would record them (each marked `constructed` in the input), mostly marketplace and Command Center, then Legiit Leads.
+
+**The directory seed pointed at wrong pages (fixed, here and in 7b917bf).** Legiit's renderer showed `/command-center` and `/seller-plus` rendering Legiit's not-found page, and the home page's main content carrying two seller calls to action ("Become a Freelancer" → `/sell`, "I Want to Sell My Services" → `/seller/onboarding`), which the destination check correctly classes as recruitment. The seed now uses `/command-center/start`, `/sellerplus/subscription` (both named in Legiit's llms.txt) and `/marketplace` (a buyer page whose main content has no seller call to action). The seller rule was not changed; the home page stays refused.
+
+**First run (before) and what was wrong.** 25 opportunities; 37 assets produced: 24 passed first time, 9 needed repair, 8 passed after it, **5 blocked**; 30 actions would have executed; 1 reply waited for review A. Each block was traced to its cause:
+
+| # | Asset | Cause | Kind |
+|---|---|---|---|
+| 1 | Forum answer, technical SEO audit | The reviewer read the forum disclosure ("Disclosure: I'm part of the Legiit team.", written in code from the sender record) as an unverified identity claim, and replies had no repair loop at all: a reviewer's finding on a reply blocked it outright | Defect (D1, D2) |
+| 2 | Forum answer, Command Center | Same two causes | Defect (D1, D2) |
+| 3 | Facebook post, Legiit Leads | Buyer findings were addressed to "buyers of services" whatever the product; Legiit Leads is bought by agencies and freelancers who sell to local businesses, so the reviewer correctly saw a brief that contradicted the facts | Defect (D3) |
+| 4 | Landing page, technical SEO audits | The editorial gap source dropped the service its questions named, so the page linked the general marketplace instead of the technical SEO category; the reviewer flagged the call to action | Defect (D4) |
+| 5 | X reply, local SEO for a dental group | 306 characters for X's 280, with no repair loop on replies | Defect (D1) |
+
+None was a safeguard misfiring on legitimate work in a way that should be relaxed, none was recruitment, and none was a missing integration.
+
+**What changed.**
+- **D1, replies are repaired like original work** (`produce.ts`, responder branch). Code and channel checks (length, links, offers) are repaired first, then the review's findings, inside the same repair limit (`jobs.max_attempts` for produce), escalating once to the demanding tier when the routine model makes no progress, then stopping. Seller recruitment is never repaired, and a reply that would accept a fee is never rewritten. The reply still waits for review A, exactly as before.
+- **D2, code-written lines are named to the reviewer.** The disclosure line is passed with the other lines written in code (`requiredLines`), so the reviewer judges what the writer wrote and does not fault the sender's own record.
+- **D3, whom buyer work addresses follows the product** (`src/families/kit.ts`, `buyerAudience`). Legiit Leads buyer findings are addressed to `software_buyers` (the closed list's member that "includes freelancers who buy software: they are customers", OD-12; legiit.com/about and legiitleads.com read 2026-12-22); every other product's to `buyers_of_services`. Nothing about seller targeting changed. The gate's own expectation file still names `buyers_of_services` for its intake cases (`src/gate/expectations.ts`), deliberately: changing it would void every certificate for no behavioural difference at intake.
+- **D4, a gap keeps its service** (`src/families/sources.ts`, EDITORIAL_GAPS). When every question behind a gap names the same service, the gap carries it and the work links that service's page.
+- **D5, image text is repaired from the final review** (`produce.ts`, `src/media/pipeline.ts`). Found in the second run: a Facebook post's copy passed its review, then the image step drew "Order a one-off audit" on the image (and the alt text taken from it) while the brief's call to action was to browse. The final review is the first to read text a later step adds, and its finding blocked the post. Now, when the copy passed its own review unchanged and every check in code passes, the final review's findings go back to the designer as a repair, inside the same repair limit and only while they make progress; each new design is checked in code, read by the classifier and reviewed again. Recruitment is never repaired. This was not re-measured on the real models (it would have meant a third paid run for one item); the regression test reproduces it.
+- **Calibration deadlock** (`calibrate.ts`): concurrent calibrations of different accounts locked the shared account-free sources in different orders and Postgres aborted some ("deadlock detected"; they succeeded on retry). The sources are now read in id order; a rerun of setup showed ten calibrations, all first time.
+
+**Second run (after), same inputs except the two service fields the production extractor records** (the forum question's and the gap's `service`, which the first run's input lacked):
+
+| Measure | Before | After |
+|---|---|---|
+| Legitimate opportunities identified | 25 | 27 (marketplace 11, Command Center 11, Legiit Leads 1, not product-specific 4) |
+| Opportunities acted on by the end | 15 acted, 4 selected, 6 scored | 19 acted, 8 still open (waiting for capacity, a segment's recorded spacing or their recheck; each listed in the report) |
+| Assets produced | 37 | 37 |
+| Passed on the first attempt | 24 | 24 |
+| Needed repair | 9 | 12 |
+| Passed after repair | 8 | 12 |
+| Blocked | 5 | 1 (D5, fixed after the run) |
+| Completed marketing assets | 32 | 36 |
+| Correctly waiting for an existing human approval | 1 (review A) | 4 (review A: two forum answers, one X reply, one requested item) |
+| Would have been executed (verified by the emulators) | 30 | 31 |
+| Paid proposals | 1 draft, needs a human-set amount | same |
+| Seller-gate stops, tickets, failed jobs | 0, 0, 0 | 0, 0, 0 |
+| Model calls | Sol 164, Gemini 3.8 Flash 12 | Sol 170, Gemini 3.8 Flash 16, Opus 1 (refused, not billed) |
+| Spent (the gateway's own balance) | $0.746 | $0.778 |
+| Per completed asset / per executed action | $0.023 / $0.025 | $0.022 / $0.025 |
+
+The token estimate at recorded rates ($0.66 and $0.69) is below the balance drop; the difference is not explained by the recorded counts (reasoning tokens are the likely cause) and is labelled as such. The balance drop is the measured figure.
+
+**What the evaluation cannot show.** The emulators accept what the real providers would; real acceptance, reach and results need live accounts. The findings are constructed in the shape discovery records, not discovered live. Two simulated days do not reach learning. Public pages on Overvoid's site wait for Legiit's DNS record. Legiit has no blog API, so the blog account needs review before any article can go there.
+
+**Exploration of established lessons, sized to what re-evaluation needs (found by scenario 1 after D-047).** With D-047, a lesson in full force left a fixed fifth of new work to the arms it set aside, forever. Scenario 1's judge then failed "final-week work applies what results showed" on its recorded seed (question hook 64% of 11 early posts, 76% of 38 final-week posts; it needs at least 75% and a rise of 20 points), because the final week was capped near 80% by design. The judge was not changed. The recorded `experiment.share` says the share "falls as estimates firm up", which nothing implemented, and spending a fixed share of work forever on an arm the evidence placed lower costs relevant attention (OD-03) without making the next review any better informed than it needs to be. Now:
+- A lesson in full force explores at the recorded share **until** the explorations still inside the results window the learning pass compares (twice `learning.horizon_days`), on work that was not blocked or retired, reach `learning.min_sample`: what one re-evaluation needs on the set-aside arm. It then applies the lesson to all new work, and explores again as those results age out of the window, so every review keeps fresh evidence on the alternative and a reversal can still be found.
+- A poor audience fit is explored the same way: the product's work on the account since the lesson, inside the window, against the same sample.
+- With no horizon or sample recorded, the share alone bounds exploration, as in D-047. Both values are existing recorded choices with their own basis; no number was added.
+- In production (`learning.min_sample` 30, a 60-day window, a share of 0.2) an account whose work in a lesson's dimension runs below about 2.5 items a day (150 in the window) never reaches the sample at the recorded share, so it keeps exploring at that share; a busier one explores less. Scenario 1 (sample 4) passes again, its learning variants still fail the judge, and the recorded month is in docs/autonomy.
+
+**Tests.**
+- `tests/families/09-organic-social.test.ts`: an over-length X reply is repaired to 280 characters or fewer and records `too_long`.
+- `tests/families/12-community.test.ts`: a forum answer is repaired from the review, the disclosure is named to the reviewer on every call, and the answer still waits for review A.
+- `tests/families/06-editorial.test.ts`: a gap whose questions name one service links that service's page.
+- `tests/families/11-brand-creative.test.ts`: image text faulted by the final review goes back to the designer, and the redesign is what is sent (fails on the old code: nothing is sent).
+- `tests/unit/families/buyer-audience.test.ts`: Legiit Leads to software buyers, every other product to buyers of services, nothing seller-side.
+- `tests/unit/engine/exploration-size.test.ts` and `tests/db/lasting-lessons.test.ts` (8 cases): exploration stops at the needed sample, resumes when results leave the window, never exceeds the recorded share, and is unchanged without a sample.
+- `tests/db/directory-seed.test.ts`: the seed's marketplace page is `/marketplace`, and none of the three earlier pages remains.
+
+**Trigger to revisit.** A real account whose reviews keep reading "insufficient" for a lesson while it posts in that dimension (the sample is not being reached inside the window); a reviewer finding that keeps recurring on replies after repair; a product whose buyers are not in the closed audience list.

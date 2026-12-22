@@ -34,7 +34,10 @@ describe("directory seed", () => {
     expect(rows.find((r) => r.url === "https://legiit.com/sellerplus/subscription")).toMatchObject({ product: "seller_plus", destination_class: "seller_only" });
     // The pages Legiit names in its llms.txt; the old /command-center and /seller-plus paths render Legiit's not-found page.
     expect(rows.find((r) => r.url === "https://legiit.com/command-center/start")).toMatchObject({ product: "command_center", destination_class: "buyer" });
-    expect(rows.some((r) => r.url === "https://legiit.com/command-center" || r.url === "https://legiit.com/seller-plus")).toBe(false);
+    expect(rows.find((r) => r.url === "https://legiit.com/marketplace")).toMatchObject({ product: "marketplace", destination_class: "buyer" });
+    // Not the earlier pages: two now render Legiit's not-found page, and the home page's main content asks visitors to
+    // become sellers (D-048).
+    expect(rows.some((r) => ["https://legiit.com", "https://legiit.com/command-center", "https://legiit.com/seller-plus"].includes(r.url))).toBe(false);
     expect(rows.filter((r) => r.destination_class === "buyer").map((r) => r.product).sort()).toEqual(["command_center", "courses", "legiit_leads", "marketplace"]);
   });
   it("a test install starts with an empty directory", async () => {

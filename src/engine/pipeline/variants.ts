@@ -32,8 +32,12 @@ export interface LessonRef {
  * - A lesson still in its bounded rollout (share below 1) is applied at random to its share, as before; the rest of
  *   the work goes to the arms it did not choose, so a later regression shows against them.
  * - A lesson in full force (share 1) is applied to all new work but the exploration share, interleaved by count
- *   (`counts`: its applications and explorations so far): the first work after it applies it, and every later item
- *   that would put explorations below the recorded share tests an arm it set aside.
+ *   (`counts`: its applications and explorations inside the results window learning compares): the first work after
+ *   it applies it, and every later item that would put explorations below the recorded share tests an arm it set
+ *   aside, until those explorations reach `sample`, what one re-evaluation needs (learning.min_sample per arm, D-048).
+ *   Exploration beyond that buys nothing the next review can use and costs work on an arm the evidence placed lower;
+ *   it resumes as explorations age out of the window, so every review keeps fresh results on the arms set aside. With
+ *   no sample recorded the share alone bounds it.
  * Where no lesson holds, an arm is picked at random. Returns the lessons applied and those explored against.
  */
 export function chooseVariant(
@@ -43,6 +47,7 @@ export function chooseVariant(
   random: () => number,
   explore: number | null = null,
   counts: ReadonlyMap<string, { applied: number; explored: number }> = new Map(),
+  sample: number | null = null,
 ): { variant: Record<string, string | boolean>; applied: string[]; explored: string[] } {
   const variant: Record<string, string | boolean> = {};
   const applied: string[] = [];
@@ -61,7 +66,8 @@ export function chooseVariant(
         ? random() < Math.min(rollout, 1 - share)
         : (() => {
             const n = counts.get(lesson.id) ?? { applied: 0, explored: 0 };
-            return !(share > 0 && n.explored + 1 <= share * (n.applied + n.explored + 1));
+            const enough = sample !== null && sample > 0 && n.explored >= sample;
+            return !(share > 0 && !enough && n.explored + 1 <= share * (n.applied + n.explored + 1));
           })();
     if (apply) {
       variant[dim] = lesson.prefer.arm;

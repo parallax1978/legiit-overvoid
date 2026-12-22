@@ -891,7 +891,8 @@ export const EDITORIAL_GAPS: SourceKindDef = {
     const rows = (await c.query(
       `select lower(regexp_replace(f.summary, '[^a-zA-Z0-9 ]', '', 'g')) as topic, count(distinct coalesce(f.source_id, f.url))::int sources,
               coalesce(array_agg(distinct p) filter (where p is not null), '{}') prods, max(f.quote) quote, max(f.url) url,
-              coalesce(array_agg(distinct f.meta->>'buyerIntent') filter (where f.meta->>'buyerIntent' in ('buyer', 'not_buyer')), '{}') intents
+              coalesce(array_agg(distinct f.meta->>'buyerIntent') filter (where f.meta->>'buyerIntent' in ('buyer', 'not_buyer')), '{}') intents,
+              coalesce(array_agg(distinct f.meta->>'service') filter (where coalesce(f.meta->>'service', '') <> ''), '{}') services
          from ov.findings f left join lateral unnest(f.products) p on true
         where f.kind in ('question', 'demand', 'complaint', 'comparison') and f.observed_at > $1
         group by 1 having count(distinct coalesce(f.source_id, f.url)) >= 2`,
@@ -909,7 +910,11 @@ export const EDITORIAL_GAPS: SourceKindDef = {
       // unclassed) unknown, which stays unknown (OD-08).
       const intents = (r.intents ?? []) as string[];
       const buyerIntent = intents.length === 1 ? intents[0] : "unknown";
-      return f({ kind: match ? "refresh_candidate" : "content_gap", summary: match ? `Recurring question already covered by ${match.url}: ${r.topic}` : `Recurring question with no article: ${r.topic}`, quote: String(r.quote).slice(0, 300), url: match?.url ?? r.url, observedAt: now, products: (r.prods ?? []) as string[], evidenceStrength: Math.min(0.9, 0.5 + r.sources * 0.1), freshHours: 24 * 30, meta: { topic: r.topic, sources: r.sources, existingUrl: match?.url ?? null, existingTitle: match?.title ?? null, buyerIntent }, dedupeKey: `${src.id}:${r.topic.slice(0, 120)}` });
+      // The service the questions name, when they all name the same one, so the article links that service's page
+      // rather than the product's general page; questions naming different services (or none) name none.
+      const services = (r.services ?? []) as string[];
+      const service = services.length === 1 ? services[0] : null;
+      return f({ kind: match ? "refresh_candidate" : "content_gap", summary: match ? `Recurring question already covered by ${match.url}: ${r.topic}` : `Recurring question with no article: ${r.topic}`, quote: String(r.quote).slice(0, 300), url: match?.url ?? r.url, observedAt: now, products: (r.prods ?? []) as string[], evidenceStrength: Math.min(0.9, 0.5 + r.sources * 0.1), freshHours: 24 * 30, meta: { topic: r.topic, sources: r.sources, existingUrl: match?.url ?? null, existingTitle: match?.title ?? null, buyerIntent, service }, dedupeKey: `${src.id}:${r.topic.slice(0, 120)}` });
     });
   },
 };

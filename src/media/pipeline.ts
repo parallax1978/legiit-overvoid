@@ -167,12 +167,13 @@ export async function mediaPreflight(ctx: JobCtx, wo: WoLike): Promise<JobOutcom
 
 type DesignerInput = { headline: string; facts: Array<{ id: string; statement: string; source?: string }>; size: { w: number; h: number }; brand: "legiit_brand" | "chris_personal"; layout?: "list" | "checklist" | "title" | "stat" };
 
-async function designWithRepairs<T>(ctx: JobCtx, input: DesignerInput, render: (d: Design) => Promise<{ defects: Defect[]; value: T | null }>, maxRepairs: number): Promise<{ value: T | null; defects: Defect[]; design: Design; runIds: string[]; repairs: number; repaired: Defect[] }> {
+async function designWithRepairs<T>(ctx: JobCtx, input: DesignerInput, render: (d: Design) => Promise<{ defects: Defect[]; value: T | null }>, maxRepairs: number, firstRepair: Defect[] = []): Promise<{ value: T | null; defects: Defect[]; design: Design; runIds: string[]; repairs: number; repaired: Defect[] }> {
   const opts = { purpose: "live" as const, jobId: ctx.job.id, usage: ctx.usage };
   // The layout under test is the experiment's arm, decided in code: the design is rendered in it whatever the role
   // returned, so learning compares what was actually published.
   const arm = (d: Design): Design => (input.layout ? { ...d, layout: input.layout } : d);
-  let run = await runRole(ctx.deps, "designer", input, opts);
+  // A design asked for again after the asset's review read the earlier one starts from that review's findings.
+  let run = await runRole(ctx.deps, "designer", firstRepair.length ? { ...input, repair: firstRepair } : input, opts);
   const runIds = [run.runId];
   // The role's own output checks (an unverified number, say) and the render's checks together, so one repair round
   // sees every defect, as the copy loop does.
@@ -184,7 +185,7 @@ async function designWithRepairs<T>(ctx: JobCtx, input: DesignerInput, render: (
   let defects = r.defects;
   let repairs = 0;
   // What each repair round was asked to fix, recorded with the asset (overflow, a blocked claim on the image, …).
-  const repaired: Defect[] = [];
+  const repaired: Defect[] = [...firstRepair];
   while (defects.length && repairs < maxRepairs) {
     const before = defects.length;
     for (const x of defects) if (!repaired.some((y) => y.code === x.code && y.detail === x.detail)) repaired.push({ code: x.code, detail: x.detail });
@@ -291,7 +292,7 @@ export interface ImageStepResult {
  * `textDefects` checks each text the design draws on the image, by its field (claims, family 11), inside the design
  * repair loop, so a blocked claim on the image goes back to the designer as a targeted repair, like overflow.
  */
-export async function attachMedia(ctx: JobCtx, a: { wo: WoLike; content: AssetDraftContent; facts: DesignerInput["facts"]; voice: DesignerInput["brand"]; maxRepairs: number; textDefects?: (fields: Record<string, string>) => Defect[]; layout?: DesignerInput["layout"] }): Promise<ImageStepResult> {
+export async function attachMedia(ctx: JobCtx, a: { wo: WoLike; content: AssetDraftContent; facts: DesignerInput["facts"]; voice: DesignerInput["brand"]; maxRepairs: number; repair?: Defect[]; textDefects?: (fields: Record<string, string>) => Defect[]; layout?: DesignerInput["layout"] }): Promise<ImageStepResult> {
   const plan = mediaPlanFor(a.wo);
   if (!plan) return { content: a.content, defects: [], rights: [], designerRuns: [] };
   if (plan.kind === "video") {
@@ -313,7 +314,7 @@ export async function attachMedia(ctx: JobCtx, a: { wo: WoLike; content: AssetDr
     if (!r.ok) return { defects: [...r.defects, ...text], value: null };
     const seller = sellerRuleDefects(r.image.imageText, []);
     return seller.length || text.length ? { defects: [...seller, ...text], value: null } : { defects: [], value: r.image };
-  }, a.maxRepairs);
+  }, a.maxRepairs, a.repair ?? []);
   ctx.usage.renderSeconds += (Date.now() - t0) / 1000;
   if (!d.value) return { content: a.content, defects: d.defects.map((x) => ({ ...x, detail: `${plan.formId}: ${x.detail}` })), rights: [], designerRuns: d.runIds };
   const img = d.value;

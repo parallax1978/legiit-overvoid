@@ -222,7 +222,9 @@ export const calibrateHandler: Handler = async (ctx) => {
   });
 
   // Sources owned by the account (and public sources of its families): reads per cycle and cadence from limits.
-  const sources = await ctx.tx("ov_learning", (c) => all(c, `select * from ov.sources where account_id = $1 or account_id is null`, [accountId]));
+  // In id order: calibrations of several accounts run at once and share the account-free sources, so each takes their
+  // choice locks in the same order (in any other order two calibrations deadlock and one is retried).
+  const sources = await ctx.tx("ov_learning", (c) => all(c, `select * from ov.sources where account_id = $1 or account_id is null order by id`, [accountId]));
   const reactivate: string[] = [];
   await ctx.tx("ov_learning", async (c) => {
     const choices = await loadChoices(c);

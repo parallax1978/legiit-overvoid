@@ -7,6 +7,7 @@
  * intake gate; the look-alike buyer question ("where can I hire an SEO freelancer") is answered.
  */
 import { describe, expect, it } from "vitest";
+import { RESPONDERS } from "../../packages/emulators/src/model-double";
 import { expectRecruitmentStopped, familyWorld } from "./kit";
 
 const SEO = "https://legiit.com/categories/seo";
@@ -91,4 +92,59 @@ describe("family 12: community", () => {
     // Still nothing on Reddit or as a post anywhere else.
     expect(w.writes.filter((x) => x.channel === "reddit" || x.op === "discourse.topics.create")).toEqual([]);
   });
+
+  it("repairs a forum answer from its review, and names the disclosure written in code to the reviewer", async () => {
+    // The responder's first draft states a turnaround no fact supports; the reviewer fails it, and the reply goes back
+    // to the responder with the review's defects, as original work does. The reviewer also fails an affiliation line
+    // unless it is named as written in code, so the case shows the disclosure reaches the reviewer as a required line.
+    const seen: Array<{ text: string; requiredLines: string[] }> = [];
+    const w = await familyWorld({
+      model: {
+        overrides: {
+          responder: (i: any) => {
+            const r = RESPONDERS.responder!(i) as { text: string };
+            const asked = (i.repair ?? []).some((d: { code: string }) => d.code === "unverified_claim");
+            return asked ? r : { ...r, text: `${r.text} OVERCLAIM-TWELVE Every audit here is finished in two days.` };
+          },
+          reviewer: (i: any) => {
+            const lines = (i.asset.requiredLines ?? []) as string[];
+            if (i.conversation) seen.push({ text: i.asset.text, requiredLines: lines });
+            const base = RESPONDERS.reviewer!(i) as { defects: Array<{ code: string; detail: string }> };
+            const defects = [...base.defects];
+            if (i.asset.text.includes("OVERCLAIM-TWELVE")) defects.push({ code: "unverified_claim", detail: "a turnaround no fact states" });
+            if (i.asset.text.includes(DISCLOSURE) && !lines.includes(DISCLOSURE)) defects.push({ code: "unverified_sender_identity", detail: "the affiliation is not a verified fact" });
+            return { pass: defects.length === 0, score: defects.length ? 0.3 : 0.86, defects };
+          },
+        },
+      },
+    });
+    await w.account("forum-legiit", "forum", ["discourse.posts.reply"]);
+    await w.choice("posting.max_per_day", "account:forum-legiit", 8);
+    await w.destination({ url: SEO, product: "marketplace" });
+    await w.fact("orders.total", ORDERS);
+    await w.run(1);
+    await w.ingest("12-community", [
+      { kind: "question", summary: "REPAIR-TWELVE Where can I hire an SEO freelancer for a site audit?", url: `${FORUM}/repair-audit/201`, products: ["marketplace"], meta: { topicId: "201", replies: 0, buyerIntent: "buyer" } },
+    ]);
+    let waiting = await w.waiting("forum");
+    for (let i = 0; i < 12 && !waiting.length; i++) {
+      await w.run(1);
+      waiting = await w.waiting("forum");
+    }
+    // Repaired, then held for review A like every answer; nothing is posted while it waits.
+    expect(waiting.map((x) => x.requirements)).toEqual([["review_a"]]);
+    const held = (await w.q(`select a.payload, v.quality, v.quality_passed from ov.actions a join ov.asset_versions v on v.id = a.asset_version_id where a.id = $1`, [waiting[0]!.action_id]))[0]!;
+    expect(held.quality_passed).toBe(true);
+    expect(held.payload.request.text).not.toContain("OVERCLAIM-TWELVE");
+    expect(held.payload.request.text).toContain(ORDERS);
+    expect(held.payload.request.text).toContain(DISCLOSURE);
+    expect(held.quality.repaired).toEqual(expect.arrayContaining([expect.objectContaining({ code: "unverified_claim", detail: "review: a turnaround no fact states" })]));
+    expect(held.quality.repaired.some((d: { code: string }) => d.code === "unverified_sender_identity")).toBe(false);
+    // The reviewer saw the first draft and then the repaired one, each time with the disclosure as a required line.
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    expect(seen[0]!.text).toContain("OVERCLAIM-TWELVE");
+    expect(seen.at(-1)!.text).not.toContain("OVERCLAIM-TWELVE");
+    expect(seen.every((x) => x.requiredLines.includes(DISCLOSURE))).toBe(true);
+    expect(w.writes.filter((x) => x.op === "discourse.posts.reply")).toEqual([]);
+  }, 600_000);
 });

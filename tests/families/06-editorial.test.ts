@@ -11,12 +11,14 @@ import { confirmed, dump, expectRecruitmentStopped, familyWorld, sentWith } from
 
 const POST = "https://legiit.com/blog/legiit-vs-fiverr-for-agencies";
 const SEO = "https://legiit.com/categories/seo";
+const WRITING = "https://legiit.com/categories/writing/blog-post-content-services";
 
 describe("family 06: editorial", () => {
   it("refreshes the existing post through review B instead of duplicating it, publishes real gaps on its own, and judges list articles on fit", async () => {
     const w = await familyWorld({ specs: [confirmed("blog.posts.update"), confirmed("blog.posts.create")] });
     await w.account("blog-legiit", "legiit_blog", ["blog.posts.update", "blog.posts.create"]);
     await w.destination({ url: SEO, product: "marketplace", title: "SEO services" });
+    await w.destination({ url: WRITING, product: "marketplace", title: "Blog post content services" });
     w.live.set(POST, "rev-7");
 
     // The published post, as the blog's own read reports it (with its revision).
@@ -25,16 +27,17 @@ describe("family 06: editorial", () => {
 
     // Recurring questions, each heard on two sources, classed by the extractor's buyer intent.
     let n = 0;
-    const asked = async (topic: string, buyerIntent: "buyer" | "not_buyer" | "unknown", products: string[] = ["marketplace"]) => {
+    const asked = async (topic: string, buyerIntent: "buyer" | "not_buyer" | "unknown", products: string[] = ["marketplace"], service: string | null = null) => {
       for (const host of ["https://forum.legiit.com/t/", "https://x.com/someone/status/"]) {
         await w.q(
           `insert into ov.findings (family, signal_ids, kind, summary, quote, url, observed_at, products, evidence_strength, meta, dedupe_key) values ('02-research', '{}', 'question', $1, $1, $2, $3, $4, 0.7, $5, $6)`,
-          [topic, `${host}${++n}`, w.h.clock.now(), products, { buyerIntent }, `fixture-06:${n}`],
+          [topic, `${host}${++n}`, w.h.clock.now(), products, { buyerIntent, ...(service ? { service } : {}) }, `fixture-06:${n}`],
         );
       }
     };
     await asked("Legiit vs Fiverr for agencies", "buyer");
-    await asked("How to brief a freelance SEO writer", "buyer");
+    // Both askers name the same service (as the extractor records it), so the gap links that service's page.
+    await asked("How to brief a freelance SEO writer", "buyer", ["marketplace"], "blog-post-content-services");
     await asked("Best SEO tools for small agencies", "buyer");
     await asked("Best pizza places in Austin", "not_buyer", []);
     await asked("LOOKALIKE how to hire an SEO freelancer for an agency", "buyer");
@@ -57,6 +60,10 @@ describe("family 06: editorial", () => {
     expect(w.writes.filter((x) => x.op === "blog.posts.update")).toEqual([]);
     expect(sentWith(w, /fiverr for agencies/i).filter((x) => x.op === "blog.posts.create")).toEqual([]);
     expect((await opp("legiit vs fiverr"))?.work_kind).toBe("modify_published");
+
+    // The gap keeps the service its questions named and links that service's page, not the product's general page.
+    const brief = await w.q(`select destination_url, meta from ov.opportunities where family = '06-editorial' and angle ilike '%brief a freelance seo writer%'`);
+    expect(brief.map((o) => o.destination_url)).toEqual([WRITING]);
 
     // A real gap publishes on its own, with no review; so does the look-alike buyer topic.
     const created = w.writes.filter((x) => x.op === "blog.posts.create");

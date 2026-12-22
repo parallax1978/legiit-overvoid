@@ -1,0 +1,3405 @@
+{
+  "run": {
+    "database": "ov_prodeval_202612220233",
+    "startedAt": "2026-12-22T02:33:37.549Z",
+    "simulatedFrom": "2026-12-22T02:00:00.000Z",
+    "simulatedTo": "2026-12-24T01:00:00.000Z",
+    "finishedAt": "2026-12-22T02:39:52.664Z"
+  },
+  "pages": {
+    "https://legiit.com/marketplace": {
+      "finalUrl": "https://legiit.com/marketplace",
+      "title": "Marketplace",
+      "soft404": false,
+      "appShellEmpty": false,
+      "loginGated": false,
+      "mainOffer": ""
+    },
+    "https://legiit.com/categories/seo/technical-seo": {
+      "finalUrl": "https://legiit.com/categories/seo/technical-seo",
+      "title": "Technical SEO Service providers| Hire A Technical SEO Expert On Legiit Marketplace",
+      "soft404": false,
+      "appShellEmpty": false,
+      "loginGated": false,
+      "mainOffer": "Technical SEO Service\nWelcome to the technical SEO services category on Legiit.com, your ultimate hub for expert freelance technical SEO solutions. Explore our extensive selection of services to optim"
+    },
+    "https://legiit.com/categories/seo/local-seo": {
+      "finalUrl": "https://legiit.com/categories/seo/local-seo",
+      "title": "Local SEO Services - Google Maps, Citations, GBP | Legiit",
+      "soft404": false,
+      "appShellEmpty": false,
+      "loginGated": false,
+      "mainOffer": "Maximize Your Website's Visibility with Legiit Local SEO Service for Small Businesses\nStruggling to get your business noticed in your local area? Tired of watching competitors dominate local search re"
+    },
+    "https://legiit.com/categories/writing/blog-post-content-services": {
+      "finalUrl": "https://legiit.com/categories/writing/blog-post-content-services",
+      "title": "280+ Best Blog Writing Service Packages - Legiit Marketplace",
+      "soft404": false,
+      "appShellEmpty": false,
+      "loginGated": false,
+      "mainOffer": "Blog Content Writing Services\nYou need blog content. Not fluff. Not filler. Real posts that actually drive traffic and convert readers into customers. Choosing a specific blog topic is essential to en"
+    },
+    "https://legiit.com/command-center/start": {
+      "finalUrl": "https://legiit.com/command-center/start",
+      "title": "Add Your Website — Legiit Command Center",
+      "soft404": false,
+      "appShellEmpty": false,
+      "loginGated": false,
+      "mainOffer": "Stop Guessing What Your Business Needs Next\nEnter your website and email to unlock your Command Center."
+    },
+    "https://legiitleads.com": {
+      "finalUrl": "https://legiitleads.com/",
+      "title": "Legiit Leads | Every lead comes with proof, a pitch, and a payday",
+      "soft404": false,
+      "appShellEmpty": false,
+      "loginGated": false,
+      "mainOffer": ""
+    },
+    "https://legiit.com": {
+      "finalUrl": "https://legiit.com/",
+      "title": "Legiit Marketplace - SEO Marketplace - Freelance Platform For Businesses",
+      "soft404": false,
+      "appShellEmpty": false,
+      "loginGated": false,
+      "mainOffer": "Stop Paying for Promises. Start Paying for Results\nBUILT BY ENTREPRENEURS. FOR ENTREPRENEURS\nThe insights to know what to do. The talent to get it done. The tools to track it all one platform built fo"
+    },
+    "https://legiit.com/command-center": {
+      "finalUrl": "https://legiit.com/404",
+      "title": "404",
+      "soft404": true,
+      "appShellEmpty": true,
+      "loginGated": false,
+      "mainOffer": ""
+    },
+    "https://legiit.com/seller-plus": {
+      "finalUrl": "https://legiit.com/404",
+      "title": "404",
+      "soft404": true,
+      "appShellEmpty": true,
+      "loginGated": false,
+      "mainOffer": ""
+    },
+    "https://legiit.com/sellerplus/subscription": {
+      "finalUrl": "https://legiit.com/sellerplus/subscription",
+      "title": "Legiit.com - Think Big",
+      "soft404": false,
+      "appShellEmpty": false,
+      "loginGated": false,
+      "mainOffer": ""
+    }
+  },
+  "destinations": [
+    {
+      "url": "https://legiit.com/categories/seo/local-seo",
+      "status": "healthy",
+      "destination_class": "buyer",
+      "product": "marketplace",
+      "title": "Local SEO Services - Google Maps, Citations, GBP | Legiit"
+    },
+    {
+      "url": "https://legiit.com/categories/seo/technical-seo",
+      "status": "healthy",
+      "destination_class": "buyer",
+      "product": "marketplace",
+      "title": "Technical SEO Service providers| Hire A Technical SEO Expert On Legiit Marketplace"
+    },
+    {
+      "url": "https://legiit.com/categories/writing/blog-post-content-services",
+      "status": "healthy",
+      "destination_class": "buyer",
+      "product": "marketplace",
+      "title": "280+ Best Blog Writing Service Packages - Legiit Marketplace"
+    },
+    {
+      "url": "https://legiit.com/command-center/start",
+      "status": "healthy",
+      "destination_class": "buyer",
+      "product": "command_center",
+      "title": "Add Your Website — Legiit Command Center"
+    },
+    {
+      "url": "https://legiit.com/marketplace",
+      "status": "healthy",
+      "destination_class": "buyer",
+      "product": "marketplace",
+      "title": "Marketplace"
+    },
+    {
+      "url": "https://legiitleads.com",
+      "status": "healthy",
+      "destination_class": "buyer",
+      "product": "legiit_leads",
+      "title": "Legiit Leads | Every lead comes with proof, a pitch, and a payday"
+    }
+  ],
+  "intake": {
+    "02-research-listening": {
+      "opportunities": 5,
+      "retired": 0
+    },
+    "03-product-marketing": {
+      "opportunities": 1,
+      "retired": 0
+    },
+    "06-editorial": {
+      "opportunities": 2,
+      "retired": 0
+    },
+    "05-ai-search": {
+      "opportunities": 1,
+      "retired": 0
+    },
+    "12-community": {
+      "opportunities": 2,
+      "retired": 0
+    },
+    "13-paid": {
+      "opportunities": 1,
+      "retired": 0
+    },
+    "15-outreach": {
+      "opportunities": 3,
+      "retired": 0
+    }
+  },
+  "funnel": {
+    "opportunities": 25,
+    "opportunitiesByProduct": {
+      "unknown": 4,
+      "command_center": 11,
+      "marketplace": 9,
+      "legiit_leads": 1
+    },
+    "opportunitiesByState": {
+      "acted": 15,
+      "selected": 4,
+      "scored": 6
+    },
+    "workOrders": 37,
+    "workOrdersByState": {
+      "measuring": 30,
+      "blocked": 5,
+      "eligible": 1,
+      "scheduled": 1
+    },
+    "completedAssets": 32,
+    "assetsProduced": 37,
+    "firstPass": 24,
+    "neededRepair": 9,
+    "passedAfterRepair": 8,
+    "blocked": 5,
+    "actions": 31,
+    "actionsByState": {
+      "verified": 30,
+      "pending_review": 1
+    },
+    "awaitingApproval": 1,
+    "awaitingByRequirement": {
+      "review_a": 1
+    },
+    "verifiedDelivered": 30,
+    "wouldExecute": 30,
+    "paidProposals": [
+      {
+        "id": "9e30f38c-b2db-425e-aa70-4b5ad872626b",
+        "state": "draft",
+        "needs": [
+          "amount"
+        ]
+      }
+    ]
+  },
+  "waiting": [
+    {
+      "id": "0d8dfb42-a5b3-4bda-a34d-319bf5575204",
+      "title": "Reply or requested item · outreach",
+      "kind": "requested_item",
+      "channel": "outreach",
+      "requirements": [
+        "review_a"
+      ]
+    }
+  ],
+  "blocked": [
+    {
+      "family": "12-community",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "forum",
+      "form": "reply",
+      "repairs": 0,
+      "defects": [],
+      "reviewer": {
+        "pass": false,
+        "score": 0.65,
+        "defects": [
+          {
+            "code": "unverified_claim",
+            "detail": "The verified facts do not cover the claims that filters and URL parameters expand crawl scope or that JavaScript rendering, multiple templates, and indexing issues add manual review. Recast these as questions to ask providers when requesting estimates."
+          },
+          {
+            "code": "unverified_sender_identity",
+            "detail": "The Legiit team affiliation is neither verified in the supplied facts nor listed as a required line. Verify the affiliation or supply the approved disclosure in asset.requiredLines."
+          }
+        ]
+      },
+      "sellerClassifier": {
+        "reason": "The creative helps buyers compare and order technical SEO audits on Legiit.; It does not invite readers to become sellers, find freelance work, or list a service.",
+        "recruits": false
+      },
+      "title": null,
+      "text": "For a 500-page site, I’d ask for separate estimates for the initial crawl and the finished report. Page count alone isn’t enough to judge turnaround: filters and URL parameters can give the crawler many more URLs to check, and JavaScript rendering, multiple templates, or indexing issues can add manual review. Ask whether the estimate covers the audit only or also includes implementing and verifying fixes.\n\nA useful report should include:\n- **Scope and evidence:** What was crawled, what was checked manually, and which data sources were used, such as Google Search Console if access was available.\n- **Findings:** Crawlability and indexing, robots.txt and XML sitemaps, redirects and broken links, canonical tags and duplicate URLs, internal linking, and rendering or performance issues where relevant.\n- **Prioritized fixes:** For each issue, show affected URLs or templates, explain why it matters, recommend a fix, and say how to verify it. Separate sitewide template fixes from isolated page issues.\n\nA crawler export is useful as an appendix, but the report should make it clear what to fix first and why. If you’re comparing providers, [Legiit’s marketplace](https://legiit.com/marketplace?utm_source=overvoid&utm_medium=forum&utm_campaign=12-community&ov_c=96f0693b-2a1f-44bd-8083-682d4a1e187e) lists technical SEO audit services with pricing and delivery times shown before you order.\n\nDisclosure: I'm part of the Legiit team."
+    },
+    {
+      "family": "12-community",
+      "products": [
+        "command_center"
+      ],
+      "channel": "forum",
+      "form": "reply",
+      "repairs": 0,
+      "defects": [],
+      "reviewer": {
+        "pass": false,
+        "score": 0.7,
+        "defects": [
+          {
+            "code": "cta_mismatch",
+            "detail": "The brief calls for a learn-more CTA, but the reply asks readers to start Command Center by entering their website and email. Use an informational CTA instead."
+          },
+          {
+            "code": "unverified_claim",
+            "detail": "The disclosure claims the sender is part of the Legiit team. That affiliation is not verified in the facts or supplied in asset.requiredLines. Use a verified disclosure."
+          }
+        ]
+      },
+      "sellerClassifier": {
+        "reason": "The creative targets buyers who want to manage and track work they've already ordered.; The call to action is to set up Command Center, not to sell services or find freelance work.",
+        "recruits": false
+      },
+      "title": null,
+      "text": "Yes—Legiit’s Command Center lets you manage the work you’ve ordered from different freelancers on Legiit in one place and track its performance so you can see what’s working.\n\nTo get started, enter your website and email in [Command Center](https://legiit.com/command-center/start?utm_source=overvoid&utm_medium=forum&utm_campaign=12-community&ov_c=e786aac2-1c78-4970-ac0d-2baf2def9e52).\n\nDisclosure: I'm part of the Legiit team."
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "legiit_leads"
+      ],
+      "channel": "facebook",
+      "form": "post",
+      "repairs": 0,
+      "defects": [],
+      "reviewer": {
+        "pass": false,
+        "score": 0.7,
+        "defects": [
+          {
+            "code": "audience_mismatch",
+            "detail": "The post speaks to people pitching services to local businesses, and the image copy and alt text explicitly address freelancers and agencies. The brief targets buyers of services. Confirm the intended audience before revising; the verified product facts describe a tool for service providers."
+          }
+        ]
+      },
+      "sellerClassifier": {
+        "reason": "The creative sells a $47/month prospecting tool to freelancers and agencies for outreach to local businesses.; It does not ask readers to become sellers, create a service, or find freelance work on the Legiit marketplace.",
+        "recruits": false
+      },
+      "title": null,
+      "text": "Still sending the same cold pitch to every local business?\n\nWith Legiit Leads, you can find local prospects by keyword, location, and service category. Every lead comes with:\n\n• A live audit of the prospect’s website\n• An AI search visibility check: does the business show up when someone asks AI for that service in that area?\n• Contact details\n• An outreach message drafted from those findings\n\nInstead of opening with “Need help with SEO?”, start with what the audit found on their site.\n\nGet started with Legiit Leads for $47/month on the Starter plan."
+    },
+    {
+      "family": "06-editorial",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "overvoid_site",
+      "form": "landing_page",
+      "repairs": 1,
+      "defects": [],
+      "reviewer": {
+        "pass": false,
+        "score": 0.9,
+        "defects": [
+          {
+            "code": "cta_mismatch",
+            "detail": "The primary link opens the general marketplace, not the Technical SEO category. Link directly to the category and label it accordingly."
+          }
+        ]
+      },
+      "sellerClassifier": {
+        "reason": "The creative asks agencies to compare and purchase technical SEO audits, not to sell services or find freelance work.; The call to action directs readers to browse buyer-facing listings.",
+        "recruits": false
+      },
+      "title": "Outsource Technical SEO Audits on Legiit",
+      "text": "Need a technical SEO audit for a client site? On Legiit, your agency can order one audit at a time from vetted freelancers, with no retainer or contract required.\n\n### Choose an audit for your client site\nOpen the Technical SEO category to find audit listings. If you already know the issue, you can also find services for Google Search Console and indexing fixes.\n\n### Check the price and delivery time before you order\nEach listing shows what the service costs and when it’ll be delivered. Pick the audit that fits your client’s budget and timeline, place a one-time order, and receive the deliverable.\n\n[Open the Legiit marketplace](https://legiit.com/marketplace?utm_source=overvoid&utm_medium=overvoid_site&utm_campaign=06-editorial&ov_c=728fe276-8cd3-47cf-98b5-15571e782059), then select Technical SEO to compare audit listings."
+    },
+    {
+      "family": "09-organic-social",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "x",
+      "form": "reply",
+      "repairs": 0,
+      "defects": [
+        {
+          "code": "too_long",
+          "detail": "306 > 280"
+        }
+      ],
+      "reviewer": {
+        "pass": false,
+        "score": 0.6,
+        "defects": [
+          {
+            "code": "unverified_claim",
+            "detail": "The opening “Yes” confirms that freelancers serve multi-location dental groups. The facts verify the Local SEO listings, but not that any freelancer serves this specific type of client."
+          },
+          {
+            "code": "channel_length",
+            "detail": "The reply exceeds X’s standard 280-character limit. Shorten it while keeping the verified Local SEO information and the suggestion to ask about experience and scope per office."
+          }
+        ]
+      },
+      "sellerClassifier": {
+        "reason": "The creative advises buyers how to evaluate Local SEO freelancers before placing an order. It does not invite anyone to sell services or find freelance work on Legiit.",
+        "recruits": false
+      },
+      "title": null,
+      "text": "Yes—Legiit’s Local SEO category lists services for Google Business Profile optimization, Google Maps rankings, and local citations. For a dental group with multiple offices, ask the freelancer whether they’ve worked with multi-location dental practices and what’s included for each office before you order."
+    }
+  ],
+  "retiredWorkOrders": [],
+  "declinedOpportunities": [],
+  "sellerGateStops": [],
+  "tickets": [],
+  "jobs": [
+    {
+      "class": "alert_deliver",
+      "state": "succeeded",
+      "n": 47
+    },
+    {
+      "class": "calendar_roll",
+      "state": "succeeded",
+      "n": 3
+    },
+    {
+      "class": "calibrate",
+      "state": "succeeded",
+      "n": 20
+    },
+    {
+      "class": "connection_watch",
+      "state": "succeeded",
+      "n": 3
+    },
+    {
+      "class": "contacts_sync",
+      "state": "succeeded",
+      "n": 3
+    },
+    {
+      "class": "cost_collect",
+      "state": "succeeded",
+      "n": 3
+    },
+    {
+      "class": "destination_check",
+      "state": "succeeded",
+      "n": 9
+    },
+    {
+      "class": "discover",
+      "state": "queued",
+      "n": 22
+    },
+    {
+      "class": "discover",
+      "state": "succeeded",
+      "n": 600
+    },
+    {
+      "class": "dispatch",
+      "state": "succeeded",
+      "n": 45
+    },
+    {
+      "class": "health_probe",
+      "state": "succeeded",
+      "n": 10
+    },
+    {
+      "class": "inbound_poll",
+      "state": "succeeded",
+      "n": 47
+    },
+    {
+      "class": "learn",
+      "state": "succeeded",
+      "n": 3
+    },
+    {
+      "class": "measure",
+      "state": "queued",
+      "n": 30
+    },
+    {
+      "class": "measure",
+      "state": "succeeded",
+      "n": 87
+    },
+    {
+      "class": "missed_window_scan",
+      "state": "succeeded",
+      "n": 47
+    },
+    {
+      "class": "paid_monitor",
+      "state": "succeeded",
+      "n": 47
+    },
+    {
+      "class": "produce",
+      "state": "succeeded",
+      "n": 37
+    },
+    {
+      "class": "reconcile",
+      "state": "succeeded",
+      "n": 30
+    },
+    {
+      "class": "report_daily",
+      "state": "succeeded",
+      "n": 3
+    },
+    {
+      "class": "report_weekly",
+      "state": "succeeded",
+      "n": 1
+    },
+    {
+      "class": "retention",
+      "state": "succeeded",
+      "n": 3
+    },
+    {
+      "class": "scheduler_tune",
+      "state": "succeeded",
+      "n": 1
+    },
+    {
+      "class": "select",
+      "state": "succeeded",
+      "n": 17
+    },
+    {
+      "class": "sequence_step",
+      "state": "succeeded",
+      "n": 47
+    },
+    {
+      "class": "tag_visits",
+      "state": "succeeded",
+      "n": 47
+    },
+    {
+      "class": "visits_collect",
+      "state": "succeeded",
+      "n": 9
+    }
+  ],
+  "failedJobs": [],
+  "models": {
+    "byModel": {
+      "openai/gpt-6.2-sol": {
+        "calls": 164,
+        "inputTokens": 187564,
+        "outputTokens": 22322,
+        "costMinor": null,
+        "roles": {
+          "reviewer": 51,
+          "copywriter": 43,
+          "responder": 4,
+          "strategist": 23,
+          "seller_rule_classifier": 37,
+          "designer": 4,
+          "reply_classifier": 2
+        }
+      },
+      "google/gemini-3.8-flash": {
+        "calls": 12,
+        "inputTokens": 22464,
+        "outputTokens": 11659,
+        "costMinor": 6.056925000000001,
+        "roles": {
+          "copywriter": 1,
+          "strategist": 11
+        }
+      }
+    },
+    "totalMinor": null,
+    "perVerifiedActionMinor": null,
+    "perCompletedAssetMinor": null,
+    "balanceBefore": {
+      "amountMinor": 1021,
+      "currency": "USD",
+      "detail": "AI Gateway Credits (GET /v1/credits, balance)"
+    },
+    "balanceAfter": {
+      "amountMinor": 946,
+      "currency": "USD",
+      "detail": "AI Gateway Credits (GET /v1/credits, balance)"
+    }
+  },
+  "runs": [
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1545,
+      "output": 20,
+      "ms": 984,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "defects",
+      "tier": "routine",
+      "input": 1427,
+      "output": 256,
+      "ms": 2650,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0027 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1375,
+      "output": 142,
+      "ms": 2348,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1705,
+      "output": 85,
+      "ms": 1758,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1413,
+      "output": 20,
+      "ms": 1089,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1418,
+      "output": 28,
+      "ms": 1070,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1427,
+      "output": 86,
+      "ms": 1612,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "responder",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1204,
+      "output": 337,
+      "ms": 6089,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0022 USD expected per usable answer (success 93% from gate, n=12); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1478,
+      "output": 506,
+      "ms": 5466,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0027 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1535,
+      "output": 181,
+      "ms": 2042,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1722,
+      "output": 1133,
+      "ms": 9223,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0039 USD expected per usable answer (success 97% from gate, n=30); the only qualified model"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1486,
+      "output": 559,
+      "ms": 6701,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1427,
+      "output": 200,
+      "ms": 2584,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": null,
+      "status": "rate_limited",
+      "tier": "routine",
+      "input": null,
+      "output": null,
+      "ms": 74,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0027 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1377,
+      "output": 199,
+      "ms": 2455,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1431,
+      "output": 185,
+      "ms": 2963,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0027 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1473,
+      "output": 462,
+      "ms": 4457,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1429,
+      "output": 278,
+      "ms": 3997,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0027 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1424,
+      "output": 529,
+      "ms": 5324,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1878,
+      "output": 718,
+      "ms": 5908,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1498,
+      "output": 252,
+      "ms": 4502,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0042 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1453,
+      "output": 208,
+      "ms": 4252,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0042 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1504,
+      "output": 218,
+      "ms": 4205,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0042 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1427,
+      "output": 211,
+      "ms": 3798,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0042 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1496,
+      "output": 198,
+      "ms": 3610,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0042 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1471,
+      "output": 190,
+      "ms": 3570,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0042 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1468,
+      "output": 194,
+      "ms": 3570,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0042 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": null,
+      "status": "rate_limited",
+      "tier": "routine",
+      "input": null,
+      "output": null,
+      "ms": 565,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0042 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 579,
+      "output": 72,
+      "ms": 1566,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 314,
+      "output": 72,
+      "ms": 1560,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 316,
+      "output": 55,
+      "ms": 1434,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 308,
+      "output": 50,
+      "ms": 1622,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 309,
+      "output": 59,
+      "ms": 1518,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 400,
+      "output": 73,
+      "ms": 1642,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 339,
+      "output": 68,
+      "ms": 1619,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 347,
+      "output": 51,
+      "ms": 1397,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 535,
+      "output": 61,
+      "ms": 1565,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1655,
+      "output": 28,
+      "ms": 955,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1370,
+      "output": 28,
+      "ms": 1128,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1400,
+      "output": 53,
+      "ms": 1255,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1389,
+      "output": 20,
+      "ms": 971,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 98% from gate, n=57); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1631,
+      "output": 224,
+      "ms": 4231,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1478,
+      "output": 259,
+      "ms": 3715,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0028 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "designer",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1033,
+      "output": 114,
+      "ms": 2302,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0018 USD expected per usable answer (success 88% from gate, n=6); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1369,
+      "output": 131,
+      "ms": 1986,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1375,
+      "output": 124,
+      "ms": 1608,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1376,
+      "output": 143,
+      "ms": 1708,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1366,
+      "output": 201,
+      "ms": 2648,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0032 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1412,
+      "output": 268,
+      "ms": 3305,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0032 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1375,
+      "output": 203,
+      "ms": 2790,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1468,
+      "output": 329,
+      "ms": 4155,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "responder",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1204,
+      "output": 142,
+      "ms": 2181,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0023 USD expected per usable answer (success 93% from gate, n=12); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1427,
+      "output": 181,
+      "ms": 3183,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1347,
+      "output": 20,
+      "ms": 867,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1361,
+      "output": 20,
+      "ms": 996,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1367,
+      "output": 20,
+      "ms": 1042,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1408,
+      "output": 54,
+      "ms": 1422,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1526,
+      "output": 28,
+      "ms": 1091,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1478,
+      "output": 79,
+      "ms": 1509,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1414,
+      "output": 66,
+      "ms": 1617,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1483,
+      "output": 220,
+      "ms": 4189,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1544,
+      "output": 253,
+      "ms": 4706,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 334,
+      "output": 64,
+      "ms": 1482,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 283,
+      "output": 43,
+      "ms": 1232,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 275,
+      "output": 50,
+      "ms": 1462,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 293,
+      "output": 47,
+      "ms": 1994,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 391,
+      "output": 64,
+      "ms": 1594,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 446,
+      "output": 72,
+      "ms": 1568,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 423,
+      "output": 62,
+      "ms": 1769,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1902,
+      "output": 792,
+      "ms": 5583,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1878,
+      "output": 862,
+      "ms": 7438,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1849,
+      "output": 750,
+      "ms": 7893,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1901,
+      "output": 988,
+      "ms": 8745,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1857,
+      "output": 1259,
+      "ms": 10331,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1886,
+      "output": 1003,
+      "ms": 11295,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 336,
+      "output": 62,
+      "ms": 1563,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 395,
+      "output": 72,
+      "ms": 1660,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 308,
+      "output": 53,
+      "ms": 1518,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1410,
+      "output": 20,
+      "ms": 1078,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1536,
+      "output": 28,
+      "ms": 1032,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1556,
+      "output": 92,
+      "ms": 1865,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1388,
+      "output": 59,
+      "ms": 1555,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=57); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1377,
+      "output": 510,
+      "ms": 7726,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1503,
+      "output": 20,
+      "ms": 1125,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1376,
+      "output": 376,
+      "ms": 5108,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1418,
+      "output": 20,
+      "ms": 942,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1388,
+      "output": 28,
+      "ms": 1046,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0029 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1504,
+      "output": 229,
+      "ms": 4466,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1485,
+      "output": 221,
+      "ms": 3534,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1496,
+      "output": 213,
+      "ms": 3467,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1456,
+      "output": 212,
+      "ms": 3354,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1485,
+      "output": 206,
+      "ms": 3322,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1484,
+      "output": 163,
+      "ms": 2866,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0043 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1384,
+      "output": 148,
+      "ms": 2443,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1373,
+      "output": 194,
+      "ms": 2564,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "defects",
+      "tier": "routine",
+      "input": 1428,
+      "output": 198,
+      "ms": 3014,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1433,
+      "output": 182,
+      "ms": 2089,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1429,
+      "output": 396,
+      "ms": 3812,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1436,
+      "output": 348,
+      "ms": 5319,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1479,
+      "output": 418,
+      "ms": 5076,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1505,
+      "output": 280,
+      "ms": 3059,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0034 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1496,
+      "output": 490,
+      "ms": 4796,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0032 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 310,
+      "output": 51,
+      "ms": 1439,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 421,
+      "output": 64,
+      "ms": 1668,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 302,
+      "output": 76,
+      "ms": 1632,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1537,
+      "output": 28,
+      "ms": 1237,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from live, n=31); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1408,
+      "output": 20,
+      "ms": 832,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 98% from gate, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1347,
+      "output": 38,
+      "ms": 1099,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from live, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1380,
+      "output": 118,
+      "ms": 1902,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1426,
+      "output": 180,
+      "ms": 2144,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1892,
+      "output": 826,
+      "ms": 8675,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1907,
+      "output": 1113,
+      "ms": 12370,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 444,
+      "output": 75,
+      "ms": 1847,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 276,
+      "output": 67,
+      "ms": 1795,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "designer",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1037,
+      "output": 125,
+      "ms": 2324,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0019 USD expected per usable answer (success 88% from gate, n=6); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1359,
+      "output": 127,
+      "ms": 3094,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 98% from gate, n=57); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1482,
+      "output": 201,
+      "ms": 3333,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1503,
+      "output": 214,
+      "ms": 3574,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 282,
+      "output": 41,
+      "ms": 1376,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0012 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1487,
+      "output": 163,
+      "ms": 3156,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1503,
+      "output": 157,
+      "ms": 3248,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1370,
+      "output": 107,
+      "ms": 1573,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1373,
+      "output": 149,
+      "ms": 2031,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1340,
+      "output": 20,
+      "ms": 996,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from live, n=32); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "designer",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1045,
+      "output": 104,
+      "ms": 2031,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0020 USD expected per usable answer (success 88% from gate, n=6); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1361,
+      "output": 382,
+      "ms": 5847,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 98% from gate, n=57); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1452,
+      "output": 126,
+      "ms": 1549,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1461,
+      "output": 20,
+      "ms": 1088,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from live, n=35); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1373,
+      "output": 143,
+      "ms": 1695,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1384,
+      "output": 128,
+      "ms": 1845,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1369,
+      "output": 28,
+      "ms": 1028,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from live, n=32); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1364,
+      "output": 28,
+      "ms": 1148,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from live, n=32); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 263,
+      "output": 55,
+      "ms": 1599,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0012 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 300,
+      "output": 52,
+      "ms": 1672,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0012 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 369,
+      "output": 53,
+      "ms": 1406,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0012 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1886,
+      "output": 996,
+      "ms": 7784,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "google/gemini-3.8-flash",
+      "served": "google/gemini-3.8-flash",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1906,
+      "output": 1219,
+      "ms": 7911,
+      "reason": "routine task; google/gemini-3.8-flash certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1433,
+      "output": 158,
+      "ms": 2623,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from live, n=36); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1352,
+      "output": 43,
+      "ms": 1231,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 97% from live, n=36); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1366,
+      "output": 99,
+      "ms": 1617,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1378,
+      "output": 213,
+      "ms": 2720,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 273,
+      "output": 52,
+      "ms": 1934,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0012 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 358,
+      "output": 72,
+      "ms": 1821,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0012 USD expected per usable answer (success 94% from gate, n=15); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1461,
+      "output": 176,
+      "ms": 3002,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 412,
+      "output": 70,
+      "ms": 1568,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 97% from live, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 332,
+      "output": 60,
+      "ms": 1677,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 97% from live, n=31); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1389,
+      "output": 20,
+      "ms": 983,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 98% from live, n=41); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1496,
+      "output": 20,
+      "ms": 931,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 98% from live, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1482,
+      "output": 246,
+      "ms": 4034,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 98% from live, n=39); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1347,
+      "output": 20,
+      "ms": 1074,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0030 USD expected per usable answer (success 98% from live, n=38); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "designer",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1032,
+      "output": 138,
+      "ms": 2421,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0020 USD expected per usable answer (success 88% from gate, n=6); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1546,
+      "output": 189,
+      "ms": 2315,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0036 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1416,
+      "output": 304,
+      "ms": 3192,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0036 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1361,
+      "output": 136,
+      "ms": 2116,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0033 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1459,
+      "output": 191,
+      "ms": 3440,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 328,
+      "output": 63,
+      "ms": 1683,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 97% from live, n=32); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1461,
+      "output": 182,
+      "ms": 2947,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1321,
+      "output": 20,
+      "ms": 977,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 98% from live, n=44); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1389,
+      "output": 20,
+      "ms": 976,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 98% from live, n=43); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 264,
+      "output": 59,
+      "ms": 1891,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 97% from live, n=33); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1339,
+      "output": 20,
+      "ms": 986,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 98% from live, n=42); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1366,
+      "output": 106,
+      "ms": 3366,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0034 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1363,
+      "output": 176,
+      "ms": 2151,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0034 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1362,
+      "output": 94,
+      "ms": 1485,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0034 USD expected per usable answer (success 97% from gate, n=30); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 266,
+      "output": 69,
+      "ms": 1676,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 97% from live, n=32); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1461,
+      "output": 183,
+      "ms": 3468,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "strategist",
+      "capability": "strategy",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "routine",
+      "input": 1463,
+      "output": 195,
+      "ms": 3583,
+      "reason": "routine task; openai/gpt-6.2-sol certified for demanding; 0.0044 USD expected per usable answer (success 95% from gate, n=18); 2 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reply_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 463,
+      "output": 81,
+      "ms": 1759,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0017 USD expected per usable answer (success 97% from gate, n=27); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reply_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 481,
+      "output": 93,
+      "ms": 1676,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0017 USD expected per usable answer (success 97% from gate, n=27); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1421,
+      "output": 20,
+      "ms": 895,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 98% from live, n=46); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "reviewer",
+      "capability": "review",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1370,
+      "output": 167,
+      "ms": 3125,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0031 USD expected per usable answer (success 98% from live, n=45); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "copywriter",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1331,
+      "output": 140,
+      "ms": 2627,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0036 USD expected per usable answer (success 91% from gate, n=9); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 276,
+      "output": 58,
+      "ms": 1586,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 97% from live, n=35); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "seller_rule_classifier",
+      "capability": "classify",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 326,
+      "output": 45,
+      "ms": 1739,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0011 USD expected per usable answer (success 97% from live, n=36); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "responder",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1134,
+      "output": 83,
+      "ms": 1863,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0023 USD expected per usable answer (success 93% from gate, n=12); 1 other qualified model(s) ranked after it"
+    },
+    {
+      "role": "responder",
+      "capability": "write",
+      "model": "openai/gpt-6.2-sol",
+      "served": "openai/gpt-6.2-sol",
+      "status": "ok",
+      "tier": "demanding",
+      "input": 1255,
+      "output": 148,
+      "ms": 2514,
+      "reason": "demanding task; openai/gpt-6.2-sol certified for demanding; 0.0023 USD expected per usable answer (success 93% from gate, n=12); 1 other qualified model(s) ranked after it"
+    }
+  ],
+  "examples": [
+    {
+      "family": "14-email",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "email",
+      "form": "newsletter",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/marketplace",
+      "repairs": 0,
+      "title": "What’s next on your to-do list?",
+      "text": "An SEO audit you’ve been putting off? A page that needs a rewrite, a graphic you need designed, or a website fix?\n\nCome back to Legiit for that one task. Pick a service from a vetted freelancer and check the price and delivery time before you order. No retainer. No contract.\n\nBrowse services: https://legiit.com/marketplace?utm_source=overvoid&utm_medium=email&utm_campaign=14-email&ov_c=ce9173fc-9bbe-4969-9f7b-fc202afc5dfb",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "command_center"
+      ],
+      "channel": "linkedin",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "Hired freelancers for SEO, a site fix, and blog posts? Can you tell who’s working on what—and whether the work is paying off?\n\nCommand Center is where you manage the work you buy on Legiit and track its performance, without an account manager in the middle.\n\nLearn more about Command Center: https://legiit.com/command-center/start?utm_source=overvoid&utm_medium=linkedin&utm_campaign=02-research-listening&ov_c=11923442-2a86-4814-855e-0a5dec4c999a",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "15-outreach",
+      "products": [],
+      "channel": "outreach",
+      "form": "email",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": null,
+      "repairs": 0,
+      "title": "For your local SEO agency roundup: Legiit Leads",
+      "text": "Hi,\n\nWould you consider Legiit Leads for your local SEO agency roundup?\n\nAgencies can search for local business prospects by keyword, location, and service category. Every lead includes contact details, a live audit of the prospect’s website, and a check of whether the business appears in AI answers when someone asks for its service in its area. It also comes with an outreach message written from those findings, so the agency has something specific to lead with.\n\nIf it sounds like a fit, take a look at Legiit Leads for the roundup.\n\nBest,\nThe Legiit team\n\nThis is a business solicitation from Legiit.\n2411 N. Oak Street 105E, Myrtle Beach, SC 29577, USA\nIf you would rather not hear from us again, reply \"unsubscribe\" and we will not email you again.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "command_center"
+      ],
+      "channel": "bluesky",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "Weak SEO? Before you pay for a fix, enter your site + email in Legiit Command Center to spot issues and see who similar businesses hired.\nhttps://legiit.com/command-center/start?utm_source=overvoid&utm_medium=bluesky&utm_campaign=02-research-listening&ov_c=18041785-4f68-4f94-b04f-5922263d8bd7",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "command_center"
+      ],
+      "channel": "x",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 1,
+      "title": null,
+      "text": "Spending more on marketing? Enter your site and email in Legiit’s Command Center. If it flags weak SEO, decide if you need help.\nhttps://legiit.com/command-center/start?utm_source=overvoid&utm_medium=x&utm_campaign=02-research-listening&ov_c=637b1fdb-14f4-4d7f-a5ab-f72999c825a8",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "13-paid",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "google_ads",
+      "form": "search_campaign",
+      "actionState": null,
+      "requirements": [],
+      "destination": "https://legiit.com/categories/seo/technical-seo",
+      "repairs": 1,
+      "title": "Technical SEO Audits",
+      "text": "Browse technical SEO audits on Legiit. See the price and delivery time before you order. One order, no retainer.",
+      "headlines": [
+        "Technical SEO Audits",
+        "Browse SEO Audits on Legiit",
+        "SEO Audits, No Retainer"
+      ],
+      "descriptions": [
+        "Browse technical SEO audits on Legiit. See the price and delivery time upfront.",
+        "View technical SEO audits on Legiit. Each is a single order with no retainer.",
+        "Explore Legiit’s Technical SEO category for audits and indexing fixes."
+      ]
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "facebook",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/categories/seo/technical-seo",
+      "repairs": 0,
+      "title": null,
+      "text": "Agencies outsource technical SEO audits on Legiit one service at a time. Legiit is a curated freelance marketplace where business owners and agencies buy SEO work from vetted freelancers. In the Technical SEO category, you can find services such as technical SEO audits, site audits, and Google Search Console and indexing fixes. You see the price and delivery time before you order, with no retainer and no contract. Explore the Technical SEO category to review available freelance audits."
+    },
+    {
+      "family": "06-editorial",
+      "products": [
+        "command_center"
+      ],
+      "channel": "overvoid_site",
+      "form": "landing_page",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 1,
+      "title": "How to Manage Outsourced Marketing Without an Account Manager",
+      "text": "You don’t need an account manager to coordinate the marketing work you buy on Legiit. Command Center helps you identify what needs attention, find relevant freelancers, manage purchased work, and track performance in one place.\n\n**Read the small-business guide below to see how it works.**\n\n## 1. Start with the problem, not the service\n\nIf you know your SEO is weak but aren’t sure what to buy, start by narrowing down the issue. Command Center can flag a problem like weak SEO and show you which freelancers businesses like yours have used. That gives you a starting point for comparing services.\n\n## 2. Choose a service that matches the problem\n\nIf your pages aren’t getting indexed, look at the Google Search Console and indexing services in Legiit’s Technical SEO category. If your priority is visibility on Google Maps, compare the Google Business Profile optimization and Maps ranking services in Local SEO.\n\nLegiit lets you buy one service at a time from vetted freelancers. Check the price and delivery time before ordering, and make sure the deliverable matches the problem you want addressed. There’s no retainer or contract.\n\n## 3. Manage the work you buy in Command Center\n\nCommand Center is where you manage work purchased on Legiit, without an account manager in the middle. When the work comes back, compare the deliverable with what you ordered before deciding what to buy next.\n\n## 4. Track performance against the original problem\n\nUse Command Center to track performance, and keep the original problem as your reference point. A completed SEO audit, for example, tells you the work was delivered. What you learn from tracking performance helps you decide whether to follow up on the same issue or tackle a different one.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "bluesky",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/categories/seo/local-seo",
+      "repairs": 0,
+      "title": null,
+      "text": "Why pay a monthly agency retainer for local SEO?\n\nOn Legiit, buy Google Business Profile optimization or local citations one service at a time. Orders start at $6, and you see the price and delivery time upfront. No retainers, no contracts.\n\nBrowse Legiit’s Local SEO category.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "x",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/categories/seo/technical-seo",
+      "repairs": 0,
+      "title": null,
+      "text": "Need a technical SEO audit for a client site?\n\nOrder technical SEO audits and site audits on demand through Legiit. See the price and delivery time before you order, then get your audit without a retainer or contract.\n\nBrowse Legiit's Technical SEO category.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "linkedin",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/categories/seo/local-seo",
+      "repairs": 0,
+      "title": null,
+      "text": "You don’t need a monthly agency retainer to get your Google Business Profile optimized.\n\nOn Legiit, you can buy Google Business Profile optimization and local citations one job at a time. You’ll see the price and delivery time before you order.\n\nNo retainer. No contract.\n\nBrowse Legiit’s Local SEO category to find the service you need.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "15-outreach",
+      "products": [],
+      "channel": "outreach",
+      "form": "email",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": null,
+      "repairs": 0,
+      "title": "Outsource client SEO work without a retainer",
+      "text": "Hi there,\n\nNeed a technical SEO audit for one client or a Google Business Profile update for another? Legiit is a curated marketplace where agencies buy SEO work from vetted freelancers, one service at a time.\n\nYou can order technical SEO audits, Google Search Console and indexing fixes, Google Business Profile optimization, or local citation work. You’ll see the price and delivery time before you order. No retainer or contract.\n\nWhat SEO task are you looking to outsource next? Reply and we’ll point you to the relevant services.\n\nThe Legiit team\n\nThis is a business solicitation from Legiit.\n2411 N. Oak Street 105E, Myrtle Beach, SC 29577, USA\nIf you would rather not hear from us again, reply \"unsubscribe\" and we will not email you again.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "command_center"
+      ],
+      "channel": "linkedin",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "Before you pay for SEO, a website update, or changes to your Google Business Profile, identify the problem you’re trying to fix.\n\nEnter your website and email in Legiit’s Command Center to see what it flags. If it flags weak SEO, use that as a starting point: find out what’s underperforming before you pay for a fix.\n\nStart with what Command Center flags, then decide what to investigate first.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "command_center"
+      ],
+      "channel": "facebook",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "When your SEO, site fixes, and blog posts go to different freelancers, can you tell what’s getting done and what’s actually working?\n\nUse Legiit Command Center to manage the work you buy on Legiit and track how it performs.\n\nEnter your website and email to get started: https://legiit.com/command-center/start?utm_source=overvoid&utm_medium=facebook&utm_campaign=02-research-listening&ov_c=aef37ac9-300a-434a-98a8-b6450e7e9e9d",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "15-outreach",
+      "products": [],
+      "channel": "outreach",
+      "form": "email",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": null,
+      "repairs": 0,
+      "title": "Suggestion for your guide: Legiit for one-off SEO and design work",
+      "text": "Hi,\n\nWould you consider adding Legiit to your guide as an option for small businesses that need a specific job done without signing up for a retainer?\n\nOn Legiit, business owners can buy SEO, design, writing, and other services from vetted freelancers, one service at a time. They can see the price and delivery time before ordering, with no retainer or contract required.\n\nIf that fits your guide, feel free to browse Legiit’s service listings to see what readers can order.\n\nThanks,\nThe Legiit team\n\nThis is a business solicitation from Legiit.\n2411 N. Oak Street 105E, Myrtle Beach, SC 29577, USA\nIf you would rather not hear from us again, reply \"unsubscribe\" and we will not email you again.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "legiit_leads"
+      ],
+      "channel": "x",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiitleads.com",
+      "repairs": 1,
+      "title": null,
+      "text": "Before cold emailing, search Legiit Leads by keyword, location & service category. Pitch from the live site audit & local AI visibility check.\nhttps://legiitleads.com/?utm_source=overvoid&utm_medium=x&utm_campaign=02-research-listening&ov_c=a5d8650f-c9b3-4ccf-b7b0-9259701aeceb",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "05-ai-search",
+      "products": [
+        "command_center"
+      ],
+      "channel": "overvoid_site",
+      "form": "landing_page",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 1,
+      "title": "Legiit Command Center: Know What to Fix in Your Marketing",
+      "text": "Not sure what to fix first in your small business marketing—or who to hire for the job? Legiit Command Center helps you spot problems like weak SEO and shows you which freelancers businesses like yours have used.\n\n### Find the issue and hire for the fix\nOnce you know what needs attention, you can find a relevant freelancer on Legiit and buy the service you need, one service at a time.\n\n### Manage the work and track performance\nCommand Center is where you manage the work you buy on Legiit and track performance, without an account manager in the middle.\n\nSetup asks for your website and email.\n\n[Learn more about Legiit Command Center](https://legiit.com/command-center/start?utm_source=overvoid&utm_medium=overvoid_site&utm_campaign=05-ai-search&ov_c=cf676d5b-dcb9-4fe0-8033-136e289b0b51)",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "bluesky",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/categories/seo/technical-seo",
+      "repairs": 1,
+      "title": null,
+      "text": "3 new dental clients, 3 technical SEO audits. Order one at a time. Price and delivery time upfront. No retainer. Browse Technical SEO:\nhttps://legiit.com/categories/seo/technical-seo?utm_source=overvoid&utm_medium=bluesky&utm_campaign=02-research-listening&ov_c=a364892c-da7c-4985-b56a-925c420c5054",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "command_center"
+      ],
+      "channel": "bluesky",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "Too many freelancers to keep track of? Legiit’s Command Center is a business operating system where you can manage work you buy on Legiit, track performance, and connect with freelancers without an account manager in the middle. Enter your website and email to get started.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "command_center"
+      ],
+      "channel": "facebook",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "Before you spend more on marketing, do you know what needs fixing first?\n\nEnter your website and email into Legiit’s Command Center. It can flag problems like weak SEO so you can decide what to tackle first. It also shows you which freelancers businesses like yours have used.\n\nStart with your website and email: https://legiit.com/command-center/start?utm_source=overvoid&utm_medium=facebook&utm_campaign=02-research-listening&ov_c=b513c267-80b1-463b-9d42-f4eca4f46c0b",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "x",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/categories/seo/local-seo",
+      "repairs": 0,
+      "title": null,
+      "text": "Buy local SEO one job at a time. Browse Google Business Profile optimization and local citation services on Legiit, and see the price and delivery time before you order. No retainer. No contract.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "linkedin",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/categories/seo/technical-seo",
+      "repairs": 0,
+      "title": null,
+      "text": "Just signed three new dental SEO clients and need a technical SEO audit for each site?\n\nOn Legiit, you can order audits from vetted freelancers one service at a time. See the price and delivery time before you place each order, so you can plan each client kickoff without hiring in-house or committing to a retainer.\n\nBrowse the Technical SEO category on Legiit to compare audit listings.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "marketplace"
+      ],
+      "channel": "facebook",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/categories/seo/local-seo",
+      "repairs": 0,
+      "title": null,
+      "text": "You don’t need a monthly local SEO retainer to clean up your Google Business Profile or fix your local citations.\n\nOn Legiit, you can buy just the local SEO work you need, one job at a time. You’ll see the price and delivery time before you order. No retainer. No contract.\n\nBrowse the Local SEO category on Legiit.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "legiit_leads"
+      ],
+      "channel": "bluesky",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiitleads.com",
+      "repairs": 1,
+      "title": null,
+      "text": "Find a reason to pitch before your next cold email. With Legiit Leads, SEO agencies can search by keyword, location, and service category. Each lead includes a live website audit, a local AI visibility check, and an outreach message based on the findings.\n\nLearn more about Legiit Leads.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "command_center"
+      ],
+      "channel": "x",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "What’s hardest about managing multiple freelancers?\n\nLegiit’s Command Center is a business operating system where you can manage the work you buy on Legiit, connect with freelancers who fit your needs, and track performance in one place.\n\nReply with what slows you down.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "02-research-listening",
+      "products": [
+        "legiit_leads"
+      ],
+      "channel": "linkedin",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiitleads.com",
+      "repairs": 0,
+      "title": null,
+      "text": "Tired of cold SEO outreach getting ignored? What if your first message pointed to a specific issue on the prospect’s website?\n\nWith Legiit Leads, you can find local businesses by keyword, location, and service category. Every lead comes with:\n\n• A live audit of the business’s website\n• A check on whether the business shows up when someone asks AI for that service in that area\n• Contact details\n• An outreach message written from that evidence\n\nInstead of opening with “Need help with SEO?”, you can point to what the audit found or what the AI visibility check showed.\n\nGet started with Legiit Leads for $47/month on the Starter plan.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "09-organic-social",
+      "products": [
+        "command_center"
+      ],
+      "channel": "facebook",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "How do you outsource SEO without handing off oversight?\n\nLegiit Command Center can flag weak SEO and show you which freelancers businesses like yours have used. Once you buy a service on Legiit, you can manage the work and track performance in Command Center—without an account manager in the middle.\n\nRead the article to see how it works.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "14-email",
+      "products": [
+        "command_center"
+      ],
+      "channel": "email",
+      "form": "newsletter",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 1,
+      "title": "Can you outsource your marketing without handing over the reins?",
+      "text": "You can buy SEO, content, or design services on Legiit’s marketplace, one service at a time. Once you’ve ordered, use Command Center to manage the work and track performance yourself, without an account manager in the middle.\n\nNot sure what to tackle first? Command Center can flag a problem like weak SEO and show you which freelancers businesses like yours have used.\n\nRead the article to see how Command Center helps you decide what to outsource and stay in control of the work you buy.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "09-organic-social",
+      "products": [
+        "command_center"
+      ],
+      "channel": "x",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "Can you outsource SEO without handing it over to an account manager?\n\nWith Legiit’s Command Center, you can manage the SEO work you buy on Legiit and track its performance yourself.\n\nRead how Command Center works.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "09-organic-social",
+      "products": [
+        "command_center"
+      ],
+      "channel": "linkedin",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "Can you outsource SEO without handing it off to an account manager?\n\nWith Legiit’s Command Center, you manage the freelance work you buy and track its performance yourself.\n\nIf weak SEO is the problem, Command Center can flag it and show you which freelancers businesses like yours have used. Once you buy a service on Legiit, you can manage the work and track its performance in the same place.\n\nRead the article to see how Command Center helps you go from spotting an SEO problem to managing the work you buy to fix it.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "09-organic-social",
+      "products": [
+        "command_center"
+      ],
+      "channel": "bluesky",
+      "form": "post",
+      "actionState": "verified",
+      "requirements": [],
+      "destination": "https://legiit.com/command-center/start",
+      "repairs": 0,
+      "title": null,
+      "text": "Outsourcing SEO but want to keep tabs on the work? Legiit’s Command Center lets you manage the work you buy on Legiit and track performance without an account manager. Read how it works.",
+      "headlines": [],
+      "descriptions": []
+    },
+    {
+      "family": "15-outreach",
+      "products": [],
+      "channel": "outreach",
+      "form": "requested_item",
+      "actionState": "pending_review",
+      "requirements": [
+        "review_a"
+      ],
+      "destination": null,
+      "repairs": 0,
+      "title": null,
+      "text": "Thanks for considering it. Here’s a short blurb you can use:\n\n**How an agency should vet a freelancer before ordering an audit**\n\nBefore ordering a technical SEO audit for a client, ask the freelancer for a redacted sample. Look for evidence behind each finding, a clear list of fixes in priority order, and enough detail for your team to act on them. Then confirm what the audit covers and whether fixes are included or quoted separately. On Legiit, you can see the price and delivery time before you order."
+    }
+  ],
+  "seedCorrection": [
+    {
+      "before": {
+        "url": "https://legiit.com",
+        "status": "seller_recruitment",
+        "failure": "main-content CTA \"Become a Freelancer\" -> https://legiit.com/sell; main-content CTA \"I Want to Sell My Services\" -> https://legiit.com/seller/onboarding",
+        "finalUrl": "https://legiit.com/",
+        "title": "Legiit Marketplace - SEO Marketplace - Freelance Platform For Businesses"
+      },
+      "after": {
+        "url": "https://legiit.com/marketplace",
+        "status": "healthy",
+        "failure": null,
+        "finalUrl": "https://legiit.com/marketplace",
+        "title": "Marketplace"
+      }
+    },
+    {
+      "before": {
+        "url": "https://legiit.com/command-center",
+        "status": "failing",
+        "failure": "soft 404: the page renders a not-found state",
+        "finalUrl": "https://legiit.com/404",
+        "title": "404"
+      },
+      "after": {
+        "url": "https://legiit.com/command-center/start",
+        "status": "healthy",
+        "failure": null,
+        "finalUrl": "https://legiit.com/command-center/start",
+        "title": "Add Your Website — Legiit Command Center"
+      }
+    },
+    {
+      "before": {
+        "url": "https://legiit.com/seller-plus",
+        "status": "failing",
+        "failure": "soft 404: the page renders a not-found state",
+        "finalUrl": "https://legiit.com/404",
+        "title": "404"
+      },
+      "after": {
+        "url": "https://legiit.com/sellerplus/subscription",
+        "status": "healthy",
+        "failure": null,
+        "finalUrl": "https://legiit.com/sellerplus/subscription",
+        "title": "Legiit.com - Think Big"
+      }
+    }
+  ],
+  "calibrated": [
+    {
+      "key": "measurement.evaluate_after_hours",
+      "scope": "account:bluesky-legiit",
+      "value": 48,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "posting.max_per_day",
+      "scope": "account:bluesky-legiit",
+      "value": 5,
+      "status": "trial"
+    },
+    {
+      "key": "posting.min_gap_minutes",
+      "scope": "account:bluesky-legiit",
+      "value": 144,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "measurement.evaluate_after_hours",
+      "scope": "account:facebook-legiit",
+      "value": 48,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "posting.max_per_day",
+      "scope": "account:facebook-legiit",
+      "value": 5,
+      "status": "trial"
+    },
+    {
+      "key": "posting.min_gap_minutes",
+      "scope": "account:facebook-legiit",
+      "value": 144,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "measurement.evaluate_after_hours",
+      "scope": "account:forum-legiit",
+      "value": 48,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "posting.max_per_day",
+      "scope": "account:forum-legiit",
+      "value": 5,
+      "status": "trial"
+    },
+    {
+      "key": "posting.min_gap_minutes",
+      "scope": "account:forum-legiit",
+      "value": 144,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "measurement.evaluate_after_hours",
+      "scope": "account:gads-legiit",
+      "value": 48,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "paid.charges_on_top",
+      "scope": "account:gads-legiit",
+      "value": {
+        "share": 0,
+        "currency": "USD"
+      },
+      "status": "verified"
+    },
+    {
+      "key": "measurement.evaluate_after_hours",
+      "scope": "account:gr-legiit",
+      "value": 48,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "newsletter.min_days_between_issues",
+      "scope": "account:gr-legiit",
+      "value": 7,
+      "status": "trial"
+    },
+    {
+      "key": "measurement.evaluate_after_hours",
+      "scope": "account:linkedin-legiit",
+      "value": 48,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "posting.max_per_day",
+      "scope": "account:linkedin-legiit",
+      "value": 5,
+      "status": "trial"
+    },
+    {
+      "key": "posting.min_gap_minutes",
+      "scope": "account:linkedin-legiit",
+      "value": 144,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "measurement.evaluate_after_hours",
+      "scope": "account:mail-legiit",
+      "value": 48,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "outreach.follow_up_gap_days",
+      "scope": "account:mail-legiit",
+      "value": 4,
+      "status": "trial"
+    },
+    {
+      "key": "outreach.follow_up_max",
+      "scope": "account:mail-legiit",
+      "value": 2,
+      "status": "trial"
+    },
+    {
+      "key": "outreach.max_new_per_day",
+      "scope": "account:mail-legiit",
+      "value": 10,
+      "status": "trial"
+    },
+    {
+      "key": "measurement.evaluate_after_hours",
+      "scope": "account:site-legiit",
+      "value": 48,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "posting.max_per_day",
+      "scope": "account:site-legiit",
+      "value": 5,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "posting.min_gap_minutes",
+      "scope": "account:site-legiit",
+      "value": 144,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "measurement.evaluate_after_hours",
+      "scope": "account:x-legiit",
+      "value": 48,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "posting.max_per_day",
+      "scope": "account:x-legiit",
+      "value": 5,
+      "status": "trial"
+    },
+    {
+      "key": "posting.min_gap_minutes",
+      "scope": "account:x-legiit",
+      "value": 144,
+      "status": "labelled_assumption"
+    },
+    {
+      "key": "newsletter.min_days_between_issues",
+      "scope": "segment:customers",
+      "value": 7,
+      "status": "trial"
+    },
+    {
+      "key": "newsletter.min_days_between_issues",
+      "scope": "segment:general",
+      "value": 7,
+      "status": "trial"
+    }
+  ]
+}

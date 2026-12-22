@@ -6,6 +6,7 @@
  * video stops at the intake gate; the look-alike buyer video goes out.
  */
 import { describe, expect, it } from "vitest";
+import { RESPONDERS } from "../../packages/emulators/src/model-double";
 import { expectRecruitmentStopped, familyWorld, sentWith } from "./kit";
 
 const SEO = "https://legiit.com/categories/seo";
@@ -19,7 +20,21 @@ const SOCIAL_OPS: Record<string, [string, string[]]> = {
 
 describe("family 09: organic social", () => {
   it("adapts a long form only where the audience fits, in each network's form, and holds comment replies", async () => {
-    const w = await familyWorld({ media: true });
+    // The reply's first draft runs past X's 280-character limit: the channel's check sends it back to the responder,
+    // which shortens it, before review and before anything is held (a reply is repaired like original work).
+    const LONG = ` ${"Each provider lists what is included, the price and the delivery time before you order. ".repeat(4)}`;
+    const w = await familyWorld({
+      media: true,
+      model: {
+        overrides: {
+          responder: (i: any) => {
+            const r = RESPONDERS.responder!(i) as { text: string };
+            const tooLong = (i.repair ?? []).some((d: { code: string }) => d.code === "too_long");
+            return i.conversation?.channel === "x" && !tooLong ? { ...r, text: `${r.text}${LONG}` } : r;
+          },
+        },
+      },
+    });
     for (const [id, [channel, ops]] of Object.entries(SOCIAL_OPS)) {
       await w.account(id, channel, ops);
       await w.choice("posting.max_per_day", `account:${id}`, 8);
@@ -86,6 +101,10 @@ describe("family 09: organic social", () => {
     expect(w.writes.slice(before)).toEqual([]);
     expect(w.writes.filter((x) => x.op === "x.posts.reply")).toEqual([]);
     const held = (await w.q(`select payload from ov.actions where id = $1`, [waiting[0]!.action_id]))[0]!.payload.request;
+    // The held reply fits X's limit, and its record says what the repair fixed.
+    expect(String((held as { text: string }).text).length).toBeLessThanOrEqual(280);
+    const replyVersion = (await w.q(`select v.quality from ov.asset_versions v join ov.actions a on a.asset_version_id = v.id where a.id = $1`, [waiting[0]!.action_id]))[0]!;
+    expect(replyVersion.quality.repaired).toEqual(expect.arrayContaining([expect.objectContaining({ code: "too_long" })]));
 
     // Approved: exactly that reply goes out once, in the thread, and never as a post.
     await w.decide([waiting[0]!.id], "approve");

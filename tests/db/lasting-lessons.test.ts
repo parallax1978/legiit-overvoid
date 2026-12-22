@@ -406,4 +406,27 @@ describe("lasting lessons: the production pipeline", () => {
     // The lesson itself is untouched: still in force for the next work.
     expect((await w.q(`select status from ov.lessons where id = $1`, [lessonId]))[0].status).toBe("active");
   }, 600_000);
+
+  it("explores only as far as a re-evaluation needs, and explores again once those results leave the window learning compares (D-048)", async () => {
+    const { w, lessonId } = await xWorld();
+    // A high share and a sample of one make each step visible in a few items; the window is the seeded horizon's two.
+    await w.choice("experiment.share", "account:x-legiit", 0.5);
+    await w.choice("learning.min_sample", "account:x-legiit", 1);
+    const step = async (m: string) => {
+      const r = await sendOne(w, m);
+      return { id: r.wo.id as string, link: r.wo.variant.link, applied: await appliedTo(w, lessonId, r.wo.id), explored: (await w.q(`select 1 from ov.lesson_explorations where lesson_id = $1 and work_order_id = $2`, [lessonId, r.wo.id])).length === 1 };
+    };
+    const first = [await step("SIZE-A"), await step("SIZE-B"), await step("SIZE-C"), await step("SIZE-D")];
+    // At the share alone the fourth would test the arm again (2 of 4); one exploration in the window is what the next
+    // review needs, so the third and fourth apply the lesson.
+    expect(first.map((o) => [o.link, o.applied, o.explored])).toEqual([[true, true, false], [false, false, true], [true, true, false], [true, true, false]]);
+
+    // That exploration leaves the results window (twice learning.horizon_days): the next review would have nothing
+    // fresh on the arm set aside, so new work tests it again.
+    const [{ horizon }] = await w.q(`select (value #>> '{}')::numeric as horizon from ov.operating_choices where key = 'learning.horizon_days' and scope = 'global' and superseded_at is null`);
+    await w.h.su(`update ov.lesson_explorations set explored_at = $2 where lesson_id = $1`, [lessonId, new Date(w.h.clock.now().getTime() - (Number(horizon) * 2 + 1) * DAY)]);
+    const again = await step("SIZE-E");
+    expect([again.link, again.applied, again.explored]).toEqual([false, false, true]);
+    expect((await w.q(`select status from ov.lessons where id = $1`, [lessonId]))[0].status).toBe("active");
+  }, 600_000);
 });

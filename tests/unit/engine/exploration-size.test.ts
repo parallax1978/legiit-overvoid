@@ -1,0 +1,86 @@
+/**
+ * How much new work tests the arms an established lesson set aside (D-047, D-048). A lesson in full force is applied
+ * to all new work but the recorded exploration share, and exploration stops once the arms it set aside hold what one
+ * re-evaluation needs (learning.min_sample) inside the results window, resuming as those results age out of it. A
+ * poor audience fit is explored the same way. With no sample recorded, the share alone bounds exploration, as before.
+ */
+import { describe, expect, it } from "vitest";
+import { chooseVariant } from "../../../src/engine/pipeline/variants";
+import { planOn } from "../../../src/families/kit";
+import type { FamilyContext, OpportunityRow } from "../../../src/families/types";
+
+const lesson = { id: "L1", dimension: "hook", prefer: { arm: "question" }, baseline: { rolloutShare: 1 } };
+
+/** Runs n items of new work, counting as the window would: every application and exploration stays inside it. */
+function run(n: number, share: number, sample: number | null, start = { applied: 0, explored: 0 }) {
+  const counts = { ...start };
+  const arms: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const c = chooseVariant("x", "post", [lesson], () => 0.5, share, new Map([["L1", { ...counts }]]), sample);
+    arms.push(String(c.variant.hook));
+    if (c.applied.length) counts.applied++;
+    if (c.explored.length) counts.explored++;
+  }
+  return { arms, counts };
+}
+
+describe("exploration of an established lesson", () => {
+  it("tests the arms it set aside at the recorded share until they hold what a re-evaluation needs, then applies it", () => {
+    const { arms, counts } = run(100, 0.2, 4);
+    expect(counts.explored).toBe(4);
+    expect(arms.slice(0, 20).filter((a) => a === "statement")).toHaveLength(4); // the first four at the recorded share
+    expect(arms.slice(20).every((a) => a === "question")).toBe(true);
+  });
+
+  it("explores again when the results in the window fall below the sample (old explorations aged out of it)", () => {
+    const c = chooseVariant("x", "post", [lesson], () => 0.5, 0.2, new Map([["L1", { applied: 60, explored: 3 }]]), 4);
+    expect(c.explored).toEqual(["L1"]);
+  });
+
+  it("never explores beyond the recorded share, however far below the sample it is", () => {
+    const { counts } = run(50, 0.2, 30);
+    expect(counts.explored).toBe(10);
+  });
+
+  it("keeps the recorded share alone where no sample is recorded", () => {
+    const { counts } = run(100, 0.2, null);
+    expect(counts.explored).toBe(20);
+  });
+
+  it("leaves a lesson still in its bounded rollout and work with no lesson as they were", () => {
+    const rolling = { ...lesson, baseline: { rolloutShare: 0.25 } };
+    expect(chooseVariant("x", "post", [rolling], () => 0.1, 0.2, new Map([["L1", { applied: 0, explored: 50 }]]), 4).applied).toEqual(["L1"]);
+    expect(chooseVariant("x", "post", [rolling], () => 0.9, 0.2, new Map([["L1", { applied: 0, explored: 50 }]]), 4).explored).toEqual(["L1"]);
+    expect(chooseVariant("x", "post", [], () => 0.1, 0.2, new Map(), 4)).toMatchObject({ applied: [], explored: [] });
+  });
+});
+
+describe("exploration of a poor audience fit", () => {
+  const ctx = (explored: number | undefined, needed: number | null | undefined): FamilyContext => ({
+    now: new Date("2026-12-22T00:00:00Z"),
+    granted: [
+      { accountId: "fb-legiit", identity: "legiit", channel: "facebook", operation: "facebook.page.posts.create", status: "verified_live" } as any,
+      { accountId: "x-legiit", identity: "legiit", channel: "x", operation: "x.posts.create", status: "verified_live" } as any,
+    ],
+    destinations: [{ url: "https://legiit.com/categories/seo", product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title: "SEO" }],
+    poorFit: [{ accountId: "fb-legiit", product: "marketplace", lessonId: "F1", explored, needed }],
+    exploreShare: 0.2,
+  });
+  const opp = (i: number): OpportunityRow =>
+    ({ id: `o${i}`, family: "09-organic-social", origin: "listening", finding_ids: [], products: ["marketplace"], objective: "buyer_acquisition", audience_intents: ["buyers_of_services"], angle: `agencies hiring for audits ${i}`, destination_url: "https://legiit.com/categories/seo", mention_target: null, meta: {} }) as any;
+  const share = (c: FamilyContext) => {
+    const plans = Array.from({ length: 200 }, (_, i) => planOn(c, opp(i), { channels: ["facebook", "x"], actionKind: "original", metrics: ["engagements"] } as any));
+    return plans.filter((p) => p.some((d) => d.accountId === "fb-legiit")).length / plans.length;
+  };
+
+  it("takes the recorded share of the product's work while its results are short of a re-evaluation, and none once they reach it", () => {
+    const before = share(ctx(2, 4));
+    expect(before).toBeGreaterThan(0.1);
+    expect(before).toBeLessThan(0.3);
+    expect(share(ctx(undefined, undefined))).toBe(before);
+    expect(share(ctx(4, 4))).toBe(0);
+    // A skipped poor-fit account is still named on the plan with its lesson.
+    const p = planOn(ctx(4, 4), opp(1), { channels: ["facebook", "x"], actionKind: "original", metrics: ["engagements"] } as any);
+    expect(p[0]!.meta?.fitSkipped).toEqual([expect.objectContaining({ accountId: "fb-legiit", lessonId: "F1" })]);
+  });
+});
