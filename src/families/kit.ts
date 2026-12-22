@@ -20,10 +20,10 @@ export const SOCIAL: ChannelId[] = ["x", "linkedin", "facebook", "instagram", "t
 
 /**
  * What a private preview may be written for, in this order: networks whose finished form is text (no media to render),
- * the one with the shortest connection first (Bluesky needs one app password), then an article for the blog.
+ * then an article for the blog. Only networks Legiit is known to use are listed: a draft for a network nobody at Legiit
+ * has an account on shows nothing the team can use (Chris, 2026-12-22: Legiit has no Bluesky account).
  */
 const PREVIEW_OPERATIONS: Array<{ channel: ChannelId; operation: string }> = [
-  { channel: "bluesky", operation: "bluesky.posts.create" },
   { channel: "x", operation: "x.posts.create" },
   { channel: "linkedin", operation: "linkedin.org.posts.create" },
   { channel: "facebook", operation: "facebook.page.posts.create" },

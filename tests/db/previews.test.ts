@@ -72,7 +72,7 @@ describe("private previews (D-055)", () => {
     await run("select");
     await pulses(12);
     const wo = (await h!.su(`select id, preview, state, account_id, channel, audience_gate_id from ov.work_orders`)) as any[];
-    expect(wo).toMatchObject([{ preview: true, state: "preview", account_id: null, channel: "bluesky" }]);
+    expect(wo).toMatchObject([{ preview: true, state: "preview", account_id: null, channel: "x" }]);
     expect(wo[0].audience_gate_id).not.toBeNull();
     expect((await h!.su(`select state from ov.opportunities where id = $1`, [opp]))[0].state).toBe("scored");
     const av = (await h!.su(`select v.id, v.content, v.quality_passed from ov.asset_versions v`)) as any[];
@@ -86,7 +86,7 @@ describe("private previews (D-055)", () => {
     await expect(h!.su(`update ov.work_orders set account_id = 'x-legiit' where id = $1`, [wo[0].id])).rejects.toThrow();
     // What the team reads: the need in the buyer's words, its page, the text and what is missing.
     const seen = await h!.t.su.connect().then(async (c) => { try { return await previews(c); } finally { c.release(); } });
-    expect(seen[0]).toMatchObject({ ready: true, channelName: "Bluesky", sourceUrl: url, missing: "No Bluesky account is connected and granted." });
+    expect(seen[0]).toMatchObject({ ready: true, channelName: "X", sourceUrl: url, missing: "No X account is connected and granted." });
     expect(seen[0]!.quote).toContain("local SEO for our dental clinic");
     expect(seen[0]!.text!.length).toBeGreaterThan(20);
 
@@ -134,7 +134,7 @@ describe("private previews (D-055)", () => {
     const ctx: FamilyContext = { now: new Date(), granted: [], destinations: [{ url: DEST, product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title: "SEO" }] };
     const opp = { id: "1", family: "02-research-listening", origin: "listening", products: ["marketplace"], objective: "buyer_acquisition", audience_intents: ["buyers_of_services"], angle: "a", channel: null, account_id: null, destination_url: DEST, mention_target: null, locale: null, deadline: null, work_kind: "original", meta: {}, evidence_class: "simulated" } as unknown as OpportunityRow;
     const plan = familyById("02-research-listening")!.plan;
-    expect(planPreview(plan, ctx, opp)).toMatchObject({ channel: "bluesky", accountId: null, actionKind: "original", destinationUrl: DEST });
+    expect(planPreview(plan, ctx, opp)).toMatchObject({ channel: "x", accountId: null, actionKind: "original", destinationUrl: DEST });
     for (const o of [{ ...opp, work_kind: "reply" }, { ...opp, work_kind: "cold_outreach" }, { ...opp, work_kind: "modify_published" }, { ...opp, meta: { identity: "chris_personal" } }]) expect(planPreview(plan, ctx, o as OpportunityRow)).toBeNull();
     expect(planPreview(plan, { ...ctx, destinations: [] }, { ...opp, destination_url: null, meta: { awaitingDestination: ["marketplace"] } } as unknown as OpportunityRow)).toBeNull();
   });
