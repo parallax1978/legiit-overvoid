@@ -158,6 +158,37 @@ export async function status(c: pg.PoolClient, now: Date) {
   };
 }
 
+/** Words a reader sees instead of a channel id. */
+export const CHANNEL_NAMES: Record<string, string> = { bluesky: "Bluesky", x: "X", linkedin: "LinkedIn", facebook: "Facebook", threads: "Threads", instagram: "Instagram", tiktok: "TikTok", pinterest: "Pinterest", youtube: "YouTube", legiit_blog: "the Legiit blog" };
+
+/**
+ * Private previews (D-055): finished work that nobody outside the team has seen, each with the buyer's own words, the
+ * page they were read on and what is missing before work like it can go out. Never a delivery and never in a count of
+ * one.
+ */
+export async function previews(c: pg.PoolClient, limit = 12) {
+  const rows = await all(
+    c,
+    `select w.id, w.channel, w.state, w.angle, w.destination_url, w.created_at, w.meta->'blocked'->>'reason' as blocked, o.score_value, o.products, o.meta->>'sourceUrl' as source_url, o.family,
+            f.quote, f.observed_at, f.meta->>'publishedAt' as published_at, f.summary,
+            v.content, v.quality_passed
+       from ov.work_orders w
+       left join ov.opportunities o on o.id = w.opportunity_id
+       left join lateral (select quote, observed_at, meta, summary from ov.findings where id = any(o.finding_ids) order by evidence_strength desc limit 1) f on true
+       left join lateral (select v.content, v.quality_passed from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = w.id order by v.created_at desc limit 1) v on true
+      where w.preview order by (w.state = 'preview') desc, w.created_at desc limit $1`,
+    [limit],
+  );
+  const granted = new Set((await all(c, `select distinct a.channel from ov.grants g join ov.accounts a on a.id = g.account_id where g.revoked_at is null and (g.expires_at is null or g.expires_at > ov.now())`)).map((r) => String(r.channel)));
+  return rows.map((r) => ({
+    id: String(r.id), channel: String(r.channel), channelName: CHANNEL_NAMES[r.channel] ?? String(r.channel), state: String(r.state), ready: r.state === "preview", family: r.family as string | null, angle: String(r.angle),
+    text: r.content?.text ? String(r.content.text) : null, title: r.content?.title ? String(r.content.title) : null, destination: (r.destination_url as string | null) ?? null, products: (r.products ?? []) as string[],
+    score: r.score_value === null || r.score_value === undefined ? null : Number(r.score_value), sourceUrl: (r.source_url as string | null) ?? null, quote: (r.quote as string | null) ?? null, need: (r.summary as string | null) ?? null,
+    publishedAt: r.published_at ? new Date(r.published_at).toISOString() : null, seenAt: r.observed_at ? new Date(r.observed_at).toISOString() : null, madeAt: new Date(r.created_at).toISOString(), blocked: (r.blocked as string | null) ?? null,
+    missing: granted.has(String(r.channel)) ? null : `No ${CHANNEL_NAMES[r.channel] ?? r.channel} account is connected and granted.`,
+  }));
+}
+
 export async function activity(c: pg.PoolClient, now: Date) {
   const since = new Date(now.getTime() - 7 * DAY);
   const delivered = await all(

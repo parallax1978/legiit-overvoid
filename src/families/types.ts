@@ -177,6 +177,8 @@ export interface FamilyContext {
   /** The latest read of each published asset a change is being planned for (by URL): its revision and what it shows.
    * A change to published content is prepared against this state, and its approval covers it. */
   live?: Map<string, LiveState>;
+  /** Legiit's verified category pages, by the name buyers would use (facts `category:<slug>`). */
+  servicePages?: Array<{ name: string; url: string; level: string }>;
   /** Verified Legiit catalogue prices (facts `price:seo:<service>` with their sources), for the cost calculator. */
   prices?: Array<{ key: string; value: Record<string, unknown>; sources: Array<Record<string, unknown>> }>;
   /** Pages live on Overvoid's own site, with the state hash a change to them binds to. */

@@ -166,7 +166,8 @@ describe("saved signals are processed exactly once", () => {
         const key = /project (\d+)/.exec(JSON.stringify(req))?.[1] ?? "other";
         if (down) throw new ModelUnavailable("network", "provider down");
         if (key === "7") throw new Error("this one item always fails");
-        seen.set(key, (seen.get(key) ?? 0) + 1);
+        // Extraction only: a finding that becomes a private preview is written and reviewed afterwards, by other roles.
+        if (req.roleId === "extractor") seen.set(key, (seen.get(key) ?? 0) + 1);
         return double.generate(req);
       },
     };
@@ -182,6 +183,7 @@ describe("saved signals are processed exactly once", () => {
     down = false;
     await pulses(80);
     expect(await states()).toEqual([["done", 59], ["failed", 1]]);
+    expect(seen.size).toBe(59);
     expect([...seen.values()].every((n) => n === 1)).toBe(true);
     expect((await h!.su(`select count(*)::int n from ov.findings where source_id = 'listen'`))[0].n).toBe(59);
   });

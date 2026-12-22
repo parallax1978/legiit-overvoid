@@ -30,6 +30,11 @@ export default async function Work({ params }: { params: Promise<{ id: string }>
       <p className="muted">
         {wo.channel} · {wo.kind} · next decision {when(new Date(wo.next_decision_at).toISOString(), now)}
       </p>
+      {wo.preview && (
+        <p className="notice">
+          Private preview: written and checked, never sent, and not able to be sent. Once an account is granted, the same need is planned again on that account.
+        </p>
+      )}
       <h2>Why</h2>
       {w.opportunity ? (
         <p>

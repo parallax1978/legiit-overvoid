@@ -21,6 +21,7 @@ import { familyContext } from "./context";
 import { learnableClasses, visitSourceAvailable } from "./learn";
 import { countryTrialGate } from "./country-trials";
 import { poolKey, poolParts } from "./capacity-pools";
+import { planPreview } from "../../families/kit";
 import type { Product } from "../../core/types";
 
 const HOUR = 3600_000;
@@ -68,6 +69,8 @@ export const selectHandler: Handler = async (ctx) => {
     }
 
     const candidates: Candidate[] = [];
+    // Work that is ready except for an account: a private preview may show it (below).
+    const previews: Array<{ o: (typeof opps)[number]; draft: WorkOrderDraft }> = [];
     const plans = new Map<string, WorkOrderDraft[]>();
     const comps = new Map<string, ScoreComponents & { trial: boolean }>();
     const why = new Map<string, string[]>();
@@ -119,6 +122,10 @@ export const selectHandler: Handler = async (ctx) => {
       const planned = fam ? fam.plan(fctx, o) : [];
       // An account this opportunity already has work on (made while another of its accounts waited for a slot) is not
       // planned twice; only work that gave its slot to time-sensitive work is planned again.
+      if (fam && !planned.length) {
+        const draft = planPreview(fam.plan, fctx, o);
+        if (draft) previews.push({ o, draft });
+      }
       const unplanned = await notYetPlanned(c, o.id, planned);
       const drafts: WorkOrderDraft[] = [];
       const cool: Wait[] = [];
@@ -272,9 +279,44 @@ export const selectHandler: Handler = async (ctx) => {
       const next = opens && opens > now && opens < fallback ? opens : fallback;
       await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [cand.id, next, { reason: capacityReason[cand.capacityPool] ?? "capacity used by higher-ranked qualifying work", pool: cand.capacityPool, ...(next === opens ? { slotOpensAt: opens.toISOString() } : {}) }]);
     }
-    return { kind: "done" as const, result: { candidates: candidates.length, selected: selected.length, workOrders: created, declined: decision.declined.length, overrides: decision.overrides.length } };
+    const previewed = await makePreviews(c, previews, { fctx, model, priorities, select: deps.strategies.select, choices, visitsAvailable, now, env });
+    return { kind: "done" as const, result: { candidates: candidates.length, selected: selected.length, workOrders: created, ...(previewed ? { previews: previewed } : {}), declined: decision.declined.length, overrides: decision.overrides.length } };
   });
 };
+
+/**
+ * Private previews (D-055): the best-ranked opportunities that lack only an account are written in full and kept for
+ * the team to read, at most preview.max_per_day of them (without that record, none). The opportunity itself stays where
+ * it was, waiting for an account; the preview holds no slot, names no account and can never be sent (the database
+ * refuses it). One preview per opportunity.
+ */
+async function makePreviews(
+  c: pg.PoolClient,
+  list: Array<{ o: OpportunityRow & { components: Record<string, number>; finding_ids: string[] }; draft: WorkOrderDraft }>,
+  x: { fctx: FamilyContext; model: ScoringModel; priorities: PriorityRecord; select: (p: PriorityRecord, cands: Candidate[], cap: Record<string, number>) => SelectionDecision; choices: Awaited<ReturnType<typeof loadChoices>>; visitsAvailable: boolean; now: Date; env: "production" | "other" },
+): Promise<number> {
+  const max = numOrNull(x.choices, "preview.max_per_day", ["global"], x.now, x.env);
+  if (!list.length || !max) return 0;
+  const made = await all(c, `select opportunity_id, created_at > $2 as recent from ov.work_orders where preview and (opportunity_id = any($1::uuid[]) or created_at > $2)`, [list.map((p) => p.o.id), new Date(x.now.getTime() - 24 * HOUR)]);
+  const room = max - made.filter((m) => m.recent).length;
+  const open = list.filter((p) => !made.some((m) => m.opportunity_id === p.o.id));
+  if (room <= 0 || !open.length) return 0;
+  const cands: Candidate[] = [];
+  for (const p of open) {
+    const sc = await components(c, p.o, [p.draft], x.fctx, x.now, null, x.visitsAvailable);
+    const r = score(x.model, sc);
+    cands.push({ id: p.o.id, products: p.o.products as Product[], qualifies: r.qualifies, score: r.score, evidence: sc.evidenceStrength, relevance: sc.audienceRelevance, hoursToClose: sc.timeLeft, delayCost: 0, capacityPool: "preview", expectedVolume: null });
+  }
+  let n = 0;
+  const topics = new Set<string>();
+  for (const id of x.select(x.priorities, cands, { preview: room }).selected) {
+    const p = open.find((y) => y.o.id === id)!;
+    if (topics.has(topicOf(p.o.angle))) continue;
+    topics.add(topicOf(p.o.angle));
+    n += await createWorkOrders(c, p.o, [p.draft], false, x.now, true);
+  }
+  return n;
+}
 
 /**
  * Opportunities past their deadline expire. A viable one that expired while capacity and permission existed is a
@@ -515,12 +557,12 @@ export function topicOf(angle: string | null | undefined): string {
  */
 async function notYetPlanned(c: pg.PoolClient, opportunityId: string, drafts: WorkOrderDraft[]): Promise<WorkOrderDraft[]> {
   if (!drafts.length) return drafts;
-  const made = await all(c, `select account_id, channel, operation from ov.work_orders where opportunity_id = $1 and not (state = 'retired' and coalesce(meta->>'displaced', '') = 'true')`, [opportunityId]);
+  const made = await all(c, `select account_id, channel, operation from ov.work_orders where opportunity_id = $1 and not preview and not (state = 'retired' and coalesce(meta->>'displaced', '') = 'true')`, [opportunityId]);
   return drafts.filter((d) => !made.some((m) => (m.account_id ?? null) === (d.accountId ?? null) && m.channel === d.channel && m.operation === d.operation));
 }
 
 /** Work orders through the work-order seller gate, before any content is generated. */
-export async function createWorkOrders(c: pg.PoolClient, o: OpportunityRow, drafts: WorkOrderDraft[], trial: boolean, now: Date): Promise<number> {
+export async function createWorkOrders(c: pg.PoolClient, o: OpportunityRow, drafts: WorkOrderDraft[], trial: boolean, now: Date, preview = false): Promise<number> {
   let n = 0;
   for (const d of drafts) {
     const dests = d.destinationUrl ? await all(c, `select * from ov.destinations where url = $1`, [d.destinationUrl]) : [];
@@ -535,9 +577,9 @@ export async function createWorkOrders(c: pg.PoolClient, o: OpportunityRow, draf
     const state = gate.outcome === "pass" ? "queued" : "retired";
     const wo = await one(
       c,
-      `insert into ov.work_orders (opportunity_id, family, channel, account_id, kind, audience, evidence, angle, destination_url, mention_target, measurement, role, next_decision_at, state, work_order_gate_id, is_trial, evidence_class, operation, form, action_kind, variant, meta, products, objective)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) returning id`,
-      [o.id, o.family, d.channel, d.accountId, o.work_kind, d.audience, { findingIds: o.finding_ids }, o.angle, d.destinationUrl, d.mentionTarget, d.measurement, d.role, now, state, g!.id, trial, o.evidence_class, d.operation, d.form, d.actionKind, d.variant ?? {}, { ...d.meta, recipients: d.recipients ?? [], conversationId: d.conversationId ?? null, liveTarget: d.liveTarget ?? null, locale: o.locale }, o.products, o.objective],
+      `insert into ov.work_orders (opportunity_id, family, channel, account_id, kind, audience, evidence, angle, destination_url, mention_target, measurement, role, next_decision_at, state, work_order_gate_id, is_trial, evidence_class, operation, form, action_kind, variant, meta, products, objective, preview)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25) returning id`,
+      [o.id, o.family, d.channel, d.accountId, o.work_kind, d.audience, { findingIds: o.finding_ids }, o.angle, d.destinationUrl, d.mentionTarget, d.measurement, d.role, now, state, g!.id, trial, o.evidence_class, d.operation, d.form, d.actionKind, d.variant ?? {}, { ...d.meta, recipients: d.recipients ?? [], conversationId: d.conversationId ?? null, liveTarget: d.liveTarget ?? null, locale: o.locale }, o.products, o.objective, preview],
     );
     if (state === "queued") {
       await enqueue(c, { key: `produce:${wo!.id}`, class: "produce", payload: { workOrderId: wo!.id, channel: d.channel, accountId: d.accountId, family: o.family }, dueAt: now, fairnessKey: `produce:${d.channel}` });

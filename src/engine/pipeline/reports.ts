@@ -193,7 +193,7 @@ export const reportWeeklyHandler: Handler = async (ctx) => {
          from ov.work_orders w cross join lateral unnest(coalesce(w.products, '{}'::text[])) p(product)
          left join ov.actions a on a.work_order_id = w.id
          left join ov.visits v on v.action_id = a.id and v.counted
-        where w.created_at > $1 and w.created_at <= $2
+        where w.created_at > $1 and w.created_at <= $2 and not w.preview
         group by 1, 2 order by 1, 2`,
       [start, now],
     );

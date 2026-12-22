@@ -12,8 +12,57 @@ import { statedDeadline } from "../core/stated-deadline";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyId, FindingRow, GrantedOperation, OpportunityDraft, OpportunityRow, WorkKind, WorkOrderDraft } from "./types";
 
 const HOUR = 3600_000;
+/** Time given to the first render of a newly added service page before the work that wants it is planned: two of the
+ * scheduler's five-minute pulses, one to start the check and one to finish it. */
+const SERVICE_PAGE_CHECK_MS = 10 * 60_000;
 
 export const SOCIAL: ChannelId[] = ["x", "linkedin", "facebook", "instagram", "threads", "bluesky", "tiktok", "pinterest"];
+
+/**
+ * What a private preview may be written for, in this order: networks whose finished form is text (no media to render),
+ * the one with the shortest connection first (Bluesky needs one app password), then an article for the blog.
+ */
+const PREVIEW_OPERATIONS: Array<{ channel: ChannelId; operation: string }> = [
+  { channel: "bluesky", operation: "bluesky.posts.create" },
+  { channel: "x", operation: "x.posts.create" },
+  { channel: "linkedin", operation: "linkedin.org.posts.create" },
+  { channel: "facebook", operation: "facebook.page.posts.create" },
+  { channel: "threads", operation: "threads.posts.create" },
+  { channel: "legiit_blog", operation: "blog.posts.create" },
+];
+
+/**
+ * What the family would make of this opportunity if an account were connected: one draft for one channel, naming no
+ * account. Only original work, only for the Legiit identity, only when no granted account can carry it, and only with
+ * the same destination rules as real work (none healthy: no preview). Null when there is nothing to show.
+ */
+export function planPreview(plan: (ctx: FamilyContext, opp: OpportunityRow) => WorkOrderDraft[], ctx: FamilyContext, opp: OpportunityRow): WorkOrderDraft | null {
+  if (opp.work_kind !== "original" || opp.account_id || opp.meta?.identity === "chris_personal") return null;
+  const pretend: GrantedOperation[] = PREVIEW_OPERATIONS.map((o) => ({ accountId: `preview:${o.channel}`, identity: "legiit", channel: o.channel, operation: o.operation, status: "preview" }));
+  const d = plan({ ...ctx, granted: pretend, poorFit: [] }, opp).filter((x) => x.actionKind === "original" && !x.recipients?.length && !x.liveTarget && !x.audience.sellerOnly);
+  const first = PREVIEW_OPERATIONS.map((o) => d.find((x) => x.operation === o.operation)).find(Boolean);
+  return first ? { ...first, accountId: null } : null;
+}
+
+const GENERIC_WORDS = new Set(["service", "services", "help", "expert", "experts", "freelancer", "freelancers", "agency", "and", "for", "the", "a", "an", "of", "other", "work", "someone", "specialist"]);
+const wordsOf = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter((w) => w && !GENERIC_WORDS.has(w)).map((w) => (w.length > 4 ? w.replace(/(?:ers|er|ing|s)$/, "") : w));
+
+/**
+ * The Legiit category page for the service a finding names: every word of the category's name is in the service, and
+ * the most specific such category wins. None matches: null, and the work links the product's own page.
+ */
+export function servicePageFor(ctx: Pick<FamilyContext, "servicePages">, service: string | null | undefined): string | null {
+  if (!service) return null;
+  const asked = new Set(wordsOf(service));
+  let best: { url: string; n: number; top: boolean } | null = null;
+  for (const p of ctx.servicePages ?? []) {
+    const w = [...new Set(wordsOf(p.name))];
+    if (!w.length || !w.every((x) => asked.has(x))) continue;
+    const top = p.level === "category";
+    if (!best || w.length > best.n || (w.length === best.n && top && !best.top)) best = { url: p.url, n: w.length, top };
+  }
+  return best?.url ?? null;
+}
 
 /**
  * Product from evidence: the finding's own product tags first; otherwise words in the quote. Unknown stays unknown
@@ -82,6 +131,11 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
   // ticketed and rechecked). It is not relabelled as link-free awareness, which is only what was meant to be link-free
   // (OD-06).
   const awaiting = !o.linkFree && !dest && products.some((p) => ctx.directoryProducts?.includes(p)) ? products.filter((p) => ctx.directoryProducts?.includes(p)) : null;
+  // A buyer who names a service is sent to that service's own category page once it renders healthy with services
+  // listed; until then (or if it never does) the product's page stands. A page not in the directory yet is added and
+  // rendered now, and the work is planned after that check instead of before it.
+  const servicePage = !o.linkFree && f.meta?.buyerIntent === "buyer" && products.includes("marketplace") ? servicePageFor(ctx, f.meta?.service as string | null) : null;
+  const known = !!servicePage && ctx.destinations.some((d) => d.url === servicePage);
   return {
     family: o.family,
     origin: o.origin,
@@ -99,11 +153,12 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
     mentionTarget: o.mentionTarget ?? null,
     locale: o.locale ?? (f.meta?.country === "GB" ? "en-GB" : f.meta?.country === "AU" ? "en-AU" : null),
     deadline,
-    nextCheckAt: ctx.now,
+    nextCheckAt: servicePage && !known ? new Date(ctx.now.getTime() + SERVICE_PAGE_CHECK_MS) : ctx.now,
+    ...(servicePage && !known ? { registerDestinations: [{ url: servicePage, product: "marketplace" as const, destinationClass: "buyer" as const }] } : {}),
     ownerRole: "strategist",
     dedupeKey: `${o.family}:${o.origin}:${f.id}`,
     components: { evidenceStrength: f.evidence_strength, audienceRelevance: relevanceFrom(f) },
-    meta: { findingKind: f.kind, sourceUrl: f.url, ...(awaiting ? { awaitingDestination: awaiting } : {}), ...(o.meta ? o.meta(f) : {}) },
+    meta: { findingKind: f.kind, sourceUrl: f.url, ...(servicePage ? { servicePage } : {}), ...(awaiting ? { awaitingDestination: awaiting } : {}), ...(o.meta ? o.meta(f) : {}) },
   };
 }
 
@@ -212,6 +267,7 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
     if (!healed) return [];
     opp = { ...opp, destination_url: healed };
   }
+  if (!spec.linkFree && typeof opp.meta?.servicePage === "string" && ctx.destinations.some((d) => d.url === opp.meta!.servicePage)) opp = { ...opp, destination_url: opp.meta.servicePage };
   const wantIdentity = opp.meta?.identity === "chris_personal" ? "chris_personal" : "legiit";
   const granted = grantedWrites(ctx, spec.channels, spec.actionKind, opSupports).filter((g) => (opp.account_id ? g.accountId === opp.account_id : g.identity === wantIdentity));
   // Original work goes where the audience fits. An account whose own results show a poor fit for one of the work's

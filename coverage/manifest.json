@@ -839,6 +839,12 @@
           "operation": null,
           "needsAccount": false,
           "extraction": "code"
+        },
+        {
+          "id": "social.needs",
+          "operation": null,
+          "needsAccount": false,
+          "extraction": "code"
         }
       ],
       "channels": [
@@ -2842,6 +2848,7 @@
       },
       "code": "src/providers/bluesky",
       "tests": [
+        "tests/db/previews.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/owner-decisions/seller-rule.test.ts",
@@ -6372,6 +6379,7 @@
         "tests/db/model-escalation.test.ts",
         "tests/db/operating-stages.test.ts",
         "tests/db/pipeline.test.ts",
+        "tests/db/previews.test.ts",
         "tests/db/repeat-topic.test.ts",
         "tests/db/send-order.test.ts",
         "tests/db/visit-sources.test.ts",
@@ -6575,6 +6583,7 @@
       "code": "src/providers/x",
       "tests": [
         "tests/db/pipeline.test.ts",
+        "tests/db/previews.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/unit/providers/x.test.ts"

@@ -331,6 +331,68 @@ export function Exceptions({ list, now }: { list: R<typeof read.exceptions>; now
   );
 }
 
+/** Finished work nobody outside the team has seen, with what is missing before work like it can go out (D-055). */
+export function Previews({ list, now }: { list: R<typeof read.previews>; now: Date }) {
+  const ready = list.filter((p) => p.ready);
+  const making = list.filter((p) => ["queued", "producing", "repairing"].includes(p.state)).length;
+  const dropped = list.filter((p) => p.state === "blocked" || p.state === "retired").length;
+  return (
+    <section id="previews" aria-labelledby="h-previews" className="card">
+      <h2 id="h-previews">Private previews ({ready.length})</h2>
+      <p className="muted">
+        Finished work for real buyer needs found on the web. Nothing here has been sent or counted, and none of it can be: once an account is connected and granted, the system plans the same need again and checks it from the start.
+      </p>
+      {ready.length === 0 && <p className="muted">None yet.</p>}
+      {ready.map((p) => (
+        <article key={p.id} className="item">
+          <h3>
+            For {p.channelName}: {p.need ?? p.angle}
+          </h3>
+          {p.quote && (
+            <p>
+              A buyer wrote: “{p.quote}”{" "}
+              {p.sourceUrl && (
+                <a href={p.sourceUrl} rel="noreferrer nofollow">
+                  read the source
+                </a>
+              )}
+              {p.publishedAt ? ` · written ${when(p.publishedAt, now)}` : p.seenAt ? ` · seen ${when(p.seenAt, now)}, no date on the page` : ""}
+            </p>
+          )}
+          <blockquote className="preview">
+            {p.title ? <strong>{p.title}. </strong> : null}
+            {(p.text ?? "").slice(0, 1200)}
+          </blockquote>
+          <p>
+            {p.destination ? (
+              <>
+                Links to <a href={p.destination}>{p.destination}</a>
+              </>
+            ) : (
+              "No link"
+            )}{" "}
+            · score {p.score ?? "unknown"} · <Link href={`/work/${p.id}`}>why it was chosen and how it was checked</Link>
+          </p>
+          <p>
+            {p.missing ? (
+              <>
+                Not sent: {p.missing} <a href="#connections">Connect one</a>
+              </>
+            ) : (
+              "Not sent: this is a preview. The need is planned again on the connected account."
+            )}
+          </p>
+        </article>
+      ))}
+      {(making > 0 || dropped > 0) && (
+        <p className="muted">
+          {making} being written, {dropped} stopped by the checks.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function Activity({ a, now }: { a: R<typeof read.activity>; now: Date }) {
   return (
     <section id="activity" aria-labelledby="h-activity" className="card">

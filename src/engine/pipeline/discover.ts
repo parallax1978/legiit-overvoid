@@ -268,7 +268,7 @@ export async function ingestFindings(c: pg.PoolClient, family: FamilyModule, dra
     await c.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key) values ($1,$2,$3,$4,$5) on conflict (dedupe_key) do nothing`, [family.id, t.url, t.kind, t.detail, t.dedupeKey]);
   }
   for (const o of family.fromFindings(fctx, rows)) {
-    const res = await insertOpportunity(c, o, evidenceClass);
+    const res = await insertOpportunity(c, o, evidenceClass, now);
     if (res === "inserted") opportunities++;
     if (res === "retired") retired++;
   }
@@ -322,7 +322,7 @@ export function intakeGate(o: Pick<OpportunityDraft, "objective" | "products" | 
   return evaluateSellerRule("intake", { objective: o.objective, products: o.products, creative: { text: o.angle, ctas: [], links: o.destinationUrl ? [o.destinationUrl] : [] }, targeting: { intents: o.audienceIntents, descriptors: [], sellerOnly: o.products.some((p) => p === "seller_plus" || p === "seller_advertising"), expansion: { lookalike: false, broadMatch: false, interestExpansion: false } } });
 }
 
-export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, evidenceClass: string): Promise<"inserted" | "duplicate" | "retired"> {
+export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, evidenceClass: string, now: Date = o.nextCheckAt): Promise<"inserted" | "duplicate" | "retired"> {
   const gate = intakeGate(o);
   const exists = await one(c, `select id from ov.opportunities where dedupe_key = $1`, [o.dedupeKey]);
   if (exists) return "duplicate";
@@ -333,7 +333,8 @@ export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, e
   if (state === "detected" && o.registerDestinations?.length) {
     for (const d of o.registerDestinations) {
       const r = await c.query(`insert into ov.destinations (url, destination_class, destination_group, product, status) values ($1, $2, $3, $4, 'unknown') on conflict (url) do nothing`, [d.url, d.destinationClass, destinationGroup(d.url), d.product]);
-      if (r.rowCount) await enqueue(c, { key: `destination_check:registered:${o.nextCheckAt.toISOString()}`, class: "destination_check", payload: { via: "registered" }, dueAt: o.nextCheckAt, fairnessKey: "destination_check" });
+      // Rendered right away and alone: the six-hourly sweep keeps the whole directory current.
+      if (r.rowCount) await enqueue(c, { key: `destination_check:registered:${d.url}`, class: "destination_check", payload: { via: "registered", urls: [d.url] }, dueAt: now, fairnessKey: "destination_check" });
     }
   }
   await c.query(

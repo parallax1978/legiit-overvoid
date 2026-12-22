@@ -37,6 +37,7 @@ export const CHOICE_KEYS = [
   "timing.active_hours_utc", // per audience: array of [startHour, endHour]
   "timing.quiet_hours_utc",
   "experiment.share",
+  "preview.max_per_day", // global: private previews made in a day while no granted account can carry the work
   "attribution.window_hours", // per channel
   "measurement.evaluate_after_hours", // per channel+format
   "measurement.fast_check_minutes",

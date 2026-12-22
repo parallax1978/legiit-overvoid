@@ -212,7 +212,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     for (const r of rows) counts.set(r.id, { applied: r.applied, explored: r.explored, counted: r.counted });
   }
   const chosen = wo.role === "responder" ? null : chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random, explore, counts, sample);
-  const chosenVariant: Record<string, unknown> = chosen ? { ...chosen.variant, ...wo.variant } : { ...wo.variant };
+  // A private preview is text: no image is rendered or waited for on work that cannot go out.
+  const chosenVariant: Record<string, unknown> = { ...chosen?.variant, ...wo.variant, ...(wo.preview ? { image: false } : {}) };
   // Lessons this item tests an alternative to (an arm the plan fixed, such as a platform's link rule, is not one).
   const exploredIds = (chosen?.explored ?? []).filter((id) => {
     const d = lessons.find((l) => l.id === id)?.dimension;
@@ -581,10 +582,11 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), ...(exploredIds.length ? { exploredAgainst: exploredIds } : {}), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
       );
       await recordClearance(c, { assetVersionId: av!.id, surfaceHash: surfaceHash(surface), classifier, review, source: "produce", actionId: null });
-      for (const l of applied) {
+      // A private preview is not work that went out: no lesson counts it as applied or explored.
+      if (!wo.preview) for (const l of applied) {
         await c.query(`insert into ov.lesson_applications (lesson_id, work_order_id, applied_at) values ($1, $2, $3) on conflict do nothing`, [l.id, wo.id, now]);
       }
-      for (const id of exploredIds) {
+      if (!wo.preview) for (const id of exploredIds) {
         await c.query(`insert into ov.lesson_explorations (lesson_id, work_order_id, explored_at) values ($1, $2, $3) on conflict do nothing`, [id, wo.id, now]);
       }
       if (!qualityPassed) {
@@ -607,6 +609,13 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       if (!gate.passed) {
         await c.query(`update ov.work_orders set state = 'retired', audience_gate_id = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, g!.id, { retired: gate.outcome === "skip" ? "seller-only audience not verifiable: skipped" : "seller rule" }, now]);
         return { kind: "done" as const, result: { retired: gate.outcome } };
+      }
+      // A private preview ends here: written, checked, reviewed and through the audience gate, and kept to be read. No
+      // action is made (the database refuses one). When an account is granted, its opportunity is planned from the
+      // start, so nothing checked now stands in for a check then (D-055).
+      if (wo.preview) {
+        await c.query(`update ov.work_orders set state = 'preview', variant = $2, audience_gate_id = $3, updated_at = $4 where id = $1`, [wo.id, variant, g!.id, now]);
+        return { kind: "done" as const, result: { preview: av!.id } };
       }
       // Work tied to a window (an event milestone) that has no sending time left inside it is not sent late.
       const closes = typeof wo.meta?.closesAt === "string" ? new Date(wo.meta.closesAt) : null;

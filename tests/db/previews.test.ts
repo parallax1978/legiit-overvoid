@@ -1,0 +1,177 @@
+/**
+ * From a buyer's need to finished work without any earlier campaign, and private previews while no account is connected
+ * (OD-13, OD-28; D-055): real demand is written, checked and reviewed in full, names no account, is refused by the
+ * database as an action, counts as no delivery and teaches nothing; when an account is granted the same need is planned
+ * again from the start and goes out by itself.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { harness, fixtureAccount, type Harness } from "../support/harness";
+import { simAdapters, simWorld } from "../support/sim-adapters";
+import { coreHandlers } from "../../src/engine/handlers";
+import { createModelDouble } from "../../packages/emulators/src/model-double";
+import { planPreview, servicePageFor } from "../../src/families/kit";
+import { familyById } from "../../src/families/registry";
+import { SOCIAL_NEEDS } from "../../src/families/sources";
+import { previews } from "../../src/web/dashboard/read";
+import { insertOpportunity } from "../../src/engine/pipeline/discover";
+import type { FamilyContext, OpportunityRow } from "../../src/families/types";
+
+let h: Harness | undefined;
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+const DEST = "https://legiit.com/categories/seo";
+const start = async () => {
+  const w = simWorld();
+  h = await harness({ adapters: simAdapters(w), handlers: coreHandlers, model: createModelDouble(), certify: true });
+  await h.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', 'legiit_com', 'marketplace', 'healthy', 'Hire SEO freelancers', 'SEO services', $2)`, [DEST, h.clock.now()]);
+  return w;
+};
+let n = 0;
+/** What the web reader records for one buyer's page, through the family's own path from finding to opportunity. */
+async function need(service: string, quote: string, at = h!.clock.now()) {
+  n++;
+  const url = `https://community.example/t/need-${n}/${n}`;
+  await h!.su(`insert into ov.sources (id, family, kind, config, active) values ('02-research-listening:web.demand', '02-research-listening', 'web.demand', '{}', false) on conflict (id) do nothing`);
+  await h!.su(
+    `insert into ov.findings (signal_ids, source_id, family, kind, summary, quote, url, observed_at, products, evidence_strength, fresh_until, meta, dedupe_key)
+     values ('{}', '02-research-listening:web.demand', '02-research-listening', 'demand', $1, $2, $3, $4, '{marketplace}', 0.8, $5, $6, $7)`,
+    [`A buyer needs help with ${service}`, quote, url, at, new Date(at.getTime() + 14 * 86400_000), { buyerIntent: "buyer", service }, `need-${n}`],
+  );
+  return url;
+}
+const run = async (cls: string) => h!.su(`insert into ov.jobs (key, class, payload, due_at) values ($1, $2, '{}', $3)`, [`now:${cls}:${h!.clock.now().toISOString()}`, cls, h!.clock.now()]);
+const pulses = async (k: number) => {
+  for (let i = 0; i < k; i++) {
+    await h!.tick();
+    h!.clock.advance(300);
+  }
+};
+/** An opportunity through the real intake (its seller gate included), as discovery makes one from the needs recorded so far. */
+const scored = async (angle: string, meta: Record<string, unknown> = {}) => {
+  const now = h!.clock.now();
+  const ids = (await h!.su(`select id from ov.findings`)).map((r) => String(r.id));
+  const key = `opp-${++n}`;
+  const c = await h!.t.su.connect();
+  try {
+    expect(await insertOpportunity(c, { family: "02-research-listening", origin: ids.length ? "listening" : "calendar_roll", findingIds: ids, products: ["marketplace"], objective: "buyer_acquisition", audienceIntents: ["buyers_of_services"], angle, workKind: "original", destinationUrl: DEST, deadline: new Date(now.getTime() + 20 * 86400_000), nextCheckAt: now, ownerRole: "strategist", dedupeKey: key, components: { evidenceStrength: 0.8, audienceRelevance: 0.8, learningValue: 0.5, risk: 0.1, cost: 0.1 }, meta } as never, "simulated", now)).toBe("inserted");
+  } finally {
+    c.release();
+  }
+  return (await h!.su(`select id from ov.opportunities where dedupe_key = $1`, [key]))[0].id as string;
+};
+
+describe("private previews (D-055)", () => {
+  it("writes the best needs in full while no account is connected, sends nothing, then plans the need again on a granted account", async () => {
+    const w = await start();
+    const url = await need("local seo", "We need to hire someone for local SEO for our dental clinic, who do you recommend?");
+    const opp = await scored("Answer a buyer who needs local SEO for a dental clinic", { sourceUrl: url });
+    await run("select");
+    await pulses(12);
+    const wo = (await h!.su(`select id, preview, state, account_id, channel, audience_gate_id from ov.work_orders`)) as any[];
+    expect(wo).toMatchObject([{ preview: true, state: "preview", account_id: null, channel: "bluesky" }]);
+    expect(wo[0].audience_gate_id).not.toBeNull();
+    expect((await h!.su(`select state from ov.opportunities where id = $1`, [opp]))[0].state).toBe("scored");
+    const av = (await h!.su(`select v.id, v.content, v.quality_passed from ov.asset_versions v`)) as any[];
+    expect(av.length).toBeGreaterThan(0);
+    expect(av.at(-1).quality_passed).toBe(true);
+    expect(await h!.su(`select count(*)::int n from ov.actions`)).toEqual([{ n: 0 }]);
+    expect(w.writes).toEqual([]);
+    expect(await h!.su(`select (select count(*) from ov.lesson_applications)::int + (select count(*) from ov.lesson_explorations)::int as n`)).toEqual([{ n: 0 }]);
+    // The database itself refuses to turn it into something sendable, by any path.
+    await expect(h!.su(`update ov.work_orders set preview = false where id = $1`, [wo[0].id])).rejects.toThrow(/private preview/);
+    await expect(h!.su(`update ov.work_orders set account_id = 'x-legiit' where id = $1`, [wo[0].id])).rejects.toThrow();
+    // What the team reads: the need in the buyer's words, its page, the text and what is missing.
+    const seen = await h!.t.su.connect().then(async (c) => { try { return await previews(c); } finally { c.release(); } });
+    expect(seen[0]).toMatchObject({ ready: true, channelName: "Bluesky", sourceUrl: url, missing: "No Bluesky account is connected and granted." });
+    expect(seen[0]!.quote).toContain("local SEO for our dental clinic");
+    expect(seen[0]!.text!.length).toBeGreaterThan(20);
+
+    // The same need is not written a second time while nothing changed.
+    await run("select");
+    await pulses(6);
+    expect((await h!.su(`select count(*)::int n from ov.work_orders`))[0].n).toBe(1);
+
+    // An account is granted: the need is planned from the start, checked and sent once, and the preview stays as it was.
+    await fixtureAccount(h!.t.su, "x-legiit", "legiit", "x", "simx", ["x.posts.create", "x.users.posts"]);
+    await run("calibrate");
+    await h!.su(`update ov.opportunities set next_check_at = $1 where id = $2`, [h!.clock.now(), opp]);
+    await run("select");
+    await pulses(600);
+    const live = (await h!.su(`select w.preview, a.state, a.asset_version_id from ov.work_orders w join ov.actions a on a.work_order_id = w.id`)) as any[];
+    expect(live.length).toBe(1);
+    expect(live[0].preview).toBe(false);
+    expect(["verified", "measured"]).toContain(live[0].state);
+    expect(live[0].asset_version_id).not.toBe(av.at(-1).id);
+    expect(w.writes.filter((x) => x.op === "x.posts.create").length).toBe(1);
+    expect((await h!.su(`select state from ov.work_orders where preview`)).map((r: any) => r.state)).toEqual(["preview"]);
+    // Neither the preview's version nor its work order can be attached to an action.
+    const row = (await h!.su(`select id from ov.actions`))[0] as any;
+    await expect(h!.su(`update ov.actions set asset_version_id = $1 where id = $2`, [av.at(-1).id, row.id])).rejects.toThrow(/private preview can never be sent/);
+    await expect(h!.su(`update ov.actions set work_order_id = $1 where id = $2`, [wo[0].id, row.id])).rejects.toThrow(/private preview can never be sent/);
+  }, 120_000);
+
+  it("keeps to the recorded daily ceiling, best first, and makes none without that record", async () => {
+    await start();
+    for (const s of ["wordpress speed", "link building", "logo design", "video editing", "email copy"]) await scored(`A buyer needs ${s} from a dependable provider`);
+    await run("select");
+    await pulses(20);
+    expect((await h!.su(`select count(*)::int n from ov.work_orders where preview`))[0].n).toBe(3);
+    await h!.close();
+    await start();
+    await h!.su(`update ov.operating_choices set superseded_at = created_at where key = 'preview.max_per_day'`);
+    await scored("A buyer needs a bookkeeper for a small shop");
+    await run("select");
+    await pulses(6);
+    expect((await h!.su(`select count(*)::int n from ov.work_orders`))[0].n).toBe(0);
+  }, 120_000);
+
+  it("previews only original Legiit work with a healthy page: never a reply, an outreach message, a change or a personal identity", () => {
+    const ctx: FamilyContext = { now: new Date(), granted: [], destinations: [{ url: DEST, product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title: "SEO" }] };
+    const opp = { id: "1", family: "02-research-listening", origin: "listening", products: ["marketplace"], objective: "buyer_acquisition", audience_intents: ["buyers_of_services"], angle: "a", channel: null, account_id: null, destination_url: DEST, mention_target: null, locale: null, deadline: null, work_kind: "original", meta: {}, evidence_class: "simulated" } as unknown as OpportunityRow;
+    const plan = familyById("02-research-listening")!.plan;
+    expect(planPreview(plan, ctx, opp)).toMatchObject({ channel: "bluesky", accountId: null, actionKind: "original", destinationUrl: DEST });
+    for (const o of [{ ...opp, work_kind: "reply" }, { ...opp, work_kind: "cold_outreach" }, { ...opp, work_kind: "modify_published" }, { ...opp, meta: { identity: "chris_personal" } }]) expect(planPreview(plan, ctx, o as OpportunityRow)).toBeNull();
+    expect(planPreview(plan, { ...ctx, destinations: [] }, { ...opp, destination_url: null, meta: { awaitingDestination: ["marketplace"] } } as unknown as OpportunityRow)).toBeNull();
+  });
+});
+
+describe("demand reaches original posts without an earlier campaign (family 09)", () => {
+  it("two buyers asking for the same service become one post; one buyer, or a seller's offer, does not", async () => {
+    await start();
+    await need("wordpress maintenance", "I need someone to maintain my WordPress site every month.");
+    await need("logo design", "Looking for a designer for our logo.");
+    const c = await h!.t.su.connect();
+    try {
+      expect(await SOCIAL_NEEDS.compute!(c, { id: "s", config: {} } as never, h!.clock.now(), {} as never)).toEqual([]);
+      await need("WordPress maintenance", "Who can take over WordPress maintenance for our shop?");
+      await need("logo design", "I am a freelance designer, how do I start selling logo design and get my first clients on Legiit?");
+      const out = await SOCIAL_NEEDS.compute!(c, { id: "s", config: {} } as never, h!.clock.now(), {} as never);
+      expect(out.map((f) => f.kind)).toEqual(["recurring_need"]);
+      expect(out[0]!.meta).toMatchObject({ service: "wordpress maintenance", buyerIntent: "buyer" });
+      expect((out[0]!.meta!.sources as string[]).length).toBe(2);
+      const ctx: FamilyContext = { now: h!.clock.now(), granted: [{ accountId: "b", identity: "legiit", channel: "bluesky", operation: "bluesky.posts.create", status: "verified_live" }], destinations: [{ url: DEST, product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title: "SEO" }] };
+      const fam = familyById("09-organic-social")!;
+      const opps = fam.fromFindings(ctx, [{ id: "00000000-0000-0000-0000-000000000001", kind: out[0]!.kind, summary: out[0]!.summary, quote: out[0]!.quote, url: out[0]!.url, observed_at: out[0]!.observedAt, products: out[0]!.products, evidence_strength: out[0]!.evidenceStrength, meta: out[0]!.meta ?? {}, fresh_until: null } as never]);
+      expect(opps[0]).toMatchObject({ family: "09-organic-social", workKind: "original", destinationUrl: DEST });
+      const drafts = fam.plan(ctx, { ...opps[0]!, id: "1", audience_intents: opps[0]!.audienceIntents, destination_url: opps[0]!.destinationUrl, account_id: null, mention_target: null, work_kind: "original", meta: opps[0]!.meta ?? {}, evidence_class: "simulated" } as never);
+      expect(drafts).toMatchObject([{ accountId: "b", channel: "bluesky", actionKind: "original" }]);
+    } finally {
+      c.release();
+    }
+  });
+});
+
+describe("a buyer who names a service is sent to that service's page", () => {
+  const pages = { servicePages: [{ name: "seo", url: "/seo", level: "category" }, { name: "local seo", url: "/seo/local-seo", level: "subcategory" }, { name: "logo design", url: "/design/logo-design", level: "subcategory" }, { name: "design", url: "/design", level: "category" }, { name: "writing", url: "/writing", level: "category" }] };
+  it("takes the most specific category whose every word was asked for, else none", () => {
+    expect(servicePageFor(pages, "local SEO for a dental clinic")).toBe("/seo/local-seo");
+    expect(servicePageFor(pages, "Shopify SEO freelancer")).toBe("/seo");
+    expect(servicePageFor(pages, "logo designer")).toBe("/design/logo-design");
+    expect(servicePageFor(pages, "blog writer")).toBe("/writing");
+    expect(servicePageFor(pages, "wedding photography")).toBeNull();
+    expect(servicePageFor(pages, null)).toBeNull();
+  });
+});

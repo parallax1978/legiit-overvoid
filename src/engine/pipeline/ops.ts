@@ -71,7 +71,8 @@ export function destinationHealth(p: RenderedPage, requestedGroup: string): { st
 
 export const destinationCheckHandler: Handler = async (ctx) => {
   if (!ctx.deps.providers.op(RENDER_OPERATION)?.adapter.read) return { kind: "done", result: { skipped: `${RENDER_OPERATION} not registered` } };
-  return { kind: "done", result: await renderDestinations(ctx, null) };
+  const only = Array.isArray(ctx.job.payload.urls) ? (ctx.job.payload.urls as unknown[]).map(String) : null;
+  return { kind: "done", result: await renderDestinations(ctx, only) };
 };
 
 /**

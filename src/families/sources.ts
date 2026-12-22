@@ -966,6 +966,40 @@ export const EDITORIAL_GAPS: SourceKindDef = {
   },
 };
 
+/**
+ * Family 09's own evidence for an original post: a service at least two different buyers asked for help with in the
+ * last 30 days (each at its own address), or a buyer question an answer engine answered with competitors and without
+ * Legiit. One finding per service and month, and per question; what sellers ask or offer is never counted (OD-09).
+ */
+export const SOCIAL_NEEDS: SourceKindDef = {
+  id: "social.needs", operation: null, needsAccount: false, extraction: "code",
+  compute: async (c: C, _src, now) => {
+    const since = new Date(now.getTime() - 30 * DAY);
+    const rows = (await c.query(
+      `select lower(trim(meta->>'service')) as service, summary, quote, url, products, evidence_strength::float as strength, observed_at
+         from ov.findings
+        where kind in ('question', 'demand', 'complaint', 'request') and meta->>'buyerIntent' = 'buyer' and coalesce(trim(meta->>'service'), '') <> '' and observed_at > $1
+        order by evidence_strength desc, observed_at desc`,
+      [since],
+    )).rows.filter((r) => findRecruitmentWording({ summary: r.summary, quote: r.quote }).length === 0);
+    const month = now.toISOString().slice(0, 7);
+    const out: FindingDraft[] = [];
+    for (const service of new Set(rows.map((r) => String(r.service)))) {
+      const asked = rows.filter((r) => r.service === service);
+      const urls = [...new Set(asked.map((r) => String(r.url)))];
+      if (urls.length < 2) continue;
+      const best = asked[0]!;
+      out.push(f({ kind: "recurring_need", summary: `What to settle before hiring someone for ${service}, as ${urls.length} buyers asked this month`, quote: String(best.quote).slice(0, 300), url: String(best.url), observedAt: now, products: [...new Set(asked.flatMap((r) => (r.products ?? []) as string[]))], evidenceStrength: Math.min(0.95, Number(best.strength) + 0.1 * (urls.length - 1)), freshHours: 24 * 14, meta: { buyerIntent: "buyer", service, sources: urls.slice(0, 5) }, dedupeKey: `need:${service}:${month}` }));
+    }
+    for (const q of (await c.query(`select id, quote, url, products, evidence_strength::float as strength, meta from ov.findings where kind = 'ai_competitor_only' and observed_at > $1`, [since])).rows) {
+      const question = String(q.meta?.question ?? "").trim();
+      if (!question || findRecruitmentWording({ question }).length) continue;
+      out.push(f({ kind: "unanswered_question", summary: `Answer a question buyers put to AI assistants: ${question}`, quote: String(q.quote).slice(0, 300), url: String(q.url ?? ""), observedAt: now, products: (q.products ?? []) as string[], evidenceStrength: Number(q.strength), freshHours: 24 * 14, meta: { buyerIntent: q.meta?.buyerIntent ?? "buyer", service: q.meta?.service ?? null, question }, dedupeKey: `question:${question.toLowerCase()}:${month}` }));
+    }
+    return out;
+  },
+};
+
 export const COMPUTABLE_QUESTIONS: SourceKindDef = {
   id: "tools.computable", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, src, now) => {

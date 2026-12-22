@@ -5,7 +5,7 @@ import { webTx } from "../web/session";
 import * as read from "../web/dashboard/read";
 import { connectOptions } from "../web/dashboard/connect-options";
 import { CmoChat } from "./_ui/chat";
-import { Activity, Connections, Controls, Costs, Decisions, Developers, Exceptions, Facts, Instructions, Learning, Models, People, Results, Status } from "./_ui/sections";
+import { Activity, Connections, Controls, Costs, Decisions, Developers, Exceptions, Facts, Instructions, Learning, Models, People, Previews, Results, Status } from "./_ui/sections";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +32,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     proposals: await read.proposalsNeedingValues(c),
     exceptions: await read.exceptions(c),
     activity: await read.activity(c, now),
+    previews: await read.previews(c),
     results: await read.results(c, now),
     outages: await read.visitOutages(c),
     learning: await read.learning(c),
@@ -58,7 +59,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <button type="submit" className="secondary">Sign out</button>
         </form>
         <nav aria-label="Sections">
-          <a href="#decisions">Decisions ({d.decisions.length})</a> <a href="#activity">Activity</a> <a href="#results">Results</a> <a href="#learning">Learning</a> <a href="#costs">Costs</a> <a href="#models">Models</a>{" "}
+          <a href="#decisions">Decisions ({d.decisions.length})</a> <a href="#previews">Previews</a> <a href="#activity">Activity</a> <a href="#results">Results</a> <a href="#learning">Learning</a> <a href="#costs">Costs</a> <a href="#models">Models</a>{" "}
           <a href="#connections">Accounts</a> <a href="#controls">Controls</a> <a href="#instructions">Direction</a> <a href="#facts">Facts</a> <a href="#chat">Ask</a>
         </nav>
       </header>
@@ -68,6 +69,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Status st={d.status} stages={d.stages} isolated={d.isolated} dead={d.dead} running={d.running} s={s} now={now} />
         <Decisions items={d.decisions} proposals={d.proposals} s={s} now={now} />
         <Exceptions list={d.exceptions} now={now} />
+        <Previews list={d.previews} now={now} />
         <Activity a={d.activity} now={now} />
         <Results r={d.results} outages={d.outages} s={s} now={now} />
         <Learning l={d.learning} a={d.activity} now={now} s={s} />

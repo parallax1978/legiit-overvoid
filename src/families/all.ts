@@ -110,7 +110,7 @@ const F05 = fam({
   triggers: ["the panel schedule", "a fact change", "a competitor citation", "llms.txt drift"],
   successEvent: "citation state changes on retest; AI-referred sessions reach the page",
   fromFindings: (ctx, fs) => [
-    ...by(fs, "ai_competitor_only").map((f) => opportunityFromFinding(ctx, f, { family: "05-ai-search", origin: "ai_panel", windowHours: 24 * 30, angle: (x) => `Answer "${x.meta?.question}" with a sourced page` })),
+    ...by(fs, "ai_competitor_only").map((f) => opportunityFromFinding(ctx, f, { family: "05-ai-search", origin: "ai_panel", windowHours: 24 * 30, angle: (x) => `Answer the buyer question "${x.meta?.question}" from verified facts` })),
     ...by(fs, "ai_wrong_fact").filter((f) => f.meta?.correctionUrl && isBlog(String(f.meta.correctionUrl))).map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "05-ai-search", origin: "ai_panel", workKind: "modify_published", linkFree: true, angle: (x) => `Correct ${x.meta?.key} on our own page` }), meta: { liveUrl: f.meta.correctionUrl, before: f.meta?.before ?? null, stateHash: f.meta?.stateHash ?? null } })),
   ],
   tickets: (_ctx, fs) => [...by(fs, "ai_wrong_fact").filter((f) => !f.meta?.correctionUrl || !isBlog(String(f.meta.correctionUrl))).map((f) => ticket(f, "ai_wrong_fact", { key: f.meta?.key, stated: f.meta?.stated, verified: f.meta?.verified })), ...by(fs, "llms_txt_drift").map((f) => ticket(f, "llms_txt"))],
@@ -259,17 +259,21 @@ const F08 = fam({
 // 09 ---------------------------------------------------------------------------------------------
 const F09 = fam({
   id: "09-organic-social", name: "Organic social",
-  sourceKinds: [S.DERIVATIVES],
+  sourceKinds: [S.DERIVATIVES, S.SOCIAL_NEEDS],
   triggers: ["derivative tasks", "a time-limited finding", "matured results", "an evidence-based gap since the last post"],
   successEvent: "post id and public permalink",
   // Derivative posts send people where the long form sends them: its own Legiit destination while that page is still
   // healthy, else a healthy page of the same product (else they wait for one). The long form is the source.
-  fromFindings: (ctx, fs) =>
-    by(fs, "new_long_form").map((f) => {
+  // A need several buyers voiced, or a question an answer engine answers without Legiit, is answered in an original post
+  // of its own: no long form, blog access or earlier campaign is needed first.
+  fromFindings: (ctx, fs) => [
+    ...by(fs, "recurring_need", "unanswered_question").map((f) => opportunityFromFinding(ctx, f, { family: "09-organic-social", origin: "buyer_need", windowHours: 24 * 14, meta: (x) => ({ service: x.meta?.service ?? null, sources: x.meta?.sources ?? null }) })),
+    ...by(fs, "new_long_form").map((f) => {
       const o = opportunityFromFinding(ctx, f, { family: "09-organic-social", origin: "derivative", windowHours: 24 * 7, angle: (x) => x.summary });
       const own = typeof f.meta?.destinationUrl === "string" && ctx.destinations.some((d) => d.url === f.meta?.destinationUrl) ? (f.meta.destinationUrl as string) : null;
       return { ...o, destinationUrl: own ?? o.destinationUrl, meta: { ...o.meta, derivedFrom: [f.meta?.actionId], longFormUrl: f.meta?.longFormUrl ?? null } };
     }),
+  ],
   plan: (ctx, opp) => planOn(ctx, opp, { channels: SOCIAL, actionKind: "original", metrics: ENGAGE }),
 });
 
