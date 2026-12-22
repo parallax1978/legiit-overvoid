@@ -94,6 +94,7 @@ const PAYLOAD: Record<string, Record<string, unknown>> = {
 
 /** Read parameters, as discovery, inbound and measurement pass them. */
 const PARAMS: Record<string, Record<string, unknown>> = {
+  "blog.posts.read": { urls: ["https://legiit.com/blog/vetting"] },
   "*": { query: "seo agency", url: "https://legiit.com/categories/seo", feedUrl: "https://legiit.com/blogs.xml", since: "2027-01-01", until: "2027-01-03", startDate: "2027-01-01", endDate: "2027-01-03" },
   "gsc.searchanalytics.query": { siteUrl: "sc-domain:legiit.com", periodDays: 28, startDate: "2027-01-01", endDate: "2027-01-03" },
   "ai.answers.query": { models: { openai: "gpt-panel-model" }, panel: { version: "p1", questions: [{ id: "q1", text: "Where can an agency hire a vetted SEO freelancer?" }] }, questions: [{ id: "q1", text: "Where can an agency hire a vetted SEO freelancer?" }] },

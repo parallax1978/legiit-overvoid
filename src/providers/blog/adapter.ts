@@ -14,6 +14,9 @@
  * - Verification is a signed-out fetch of the public post URL: it must not end on the not-found page, must declare
  *   the post's canonical URL and must show the body.
  *
+ * Read (blog.posts.read) asks the same contract for the current revision, title and body of given published posts
+ * (GET /posts?url=). A change to a published post is prepared only against such a read.
+ *
  * Read (blog.feed.read) uses the blog feed legiit.com publishes today: https://legiit.com/blogs.xml, listed in the
  * sitemap index, in an RSS-like shape (root <posts><rss><channel>, full HTML body in <description>, zone-less
  * pubDate). It needs no account. With an account whose token reaches the blog API, each reported post also carries
@@ -69,6 +72,16 @@ export const BLOG_OPERATIONS: OperationSpec[] = [
     id: "blog.posts.update", provider: "blog", channel: "legiit_blog", title: "Change a published blog post (review B)", spendEffect: "none", actionKinds: ["modify_published"], verification: "public_fetch", isRead: false,
     restriction: R_CONTRACT,
     endpoint: { method: "PUT", url: "https://legiit.com/api/overvoid/blog/v1/posts/{id}", docs: SOURCES.contract },
+  },
+  {
+    id: "blog.posts.read", provider: "blog", channel: "legiit_blog", title: "Read published posts with their current revision", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "discovery",
+    restriction: {
+      summary: `Reads the current revision, title and body of Legiit's own published posts through the contract in docs/contracts/blog-api.md (${CONTRACT_STATUS}).`,
+      automated: "allowed_with_conditions",
+      conditions: ["Only against Legiit's own implementation of the contract, with a token scoped to the blog collection (blog.posts:read is enough)."],
+      sources: [src(SOURCES.contract)],
+    },
+    endpoint: { method: "GET", url: "https://legiit.com/api/overvoid/blog/v1/posts", docs: SOURCES.contract },
   },
   {
     id: "blog.feed.read", provider: "blog", channel: "legiit_blog", title: "Read the published blog (inventory)", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "discovery",
@@ -294,7 +307,53 @@ async function reconcileUpdate(ctx: ProviderContext, input: { accountId: string;
 // ------------------------------------------------------------------------------------------------
 // Feed read
 
-const toError = (f: FailureInfo): Error => Object.assign(new Error(`blog.feed.read failed: ${f.class}: ${f.message}`), { failure: f });
+const toError = (f: FailureInfo, operation = "blog.feed.read"): Error => Object.assign(new Error(`${operation} failed: ${f.class}: ${f.message}`), { failure: f });
+
+/**
+ * The current revision, title and body of the given posts. `cursor.checked` records when each page that taught nothing
+ * new was asked for (the API knows no published post there, or it is at the revision already stored), so a run does not
+ * ask for it again at once. A refused token or a limit ends the read with what it has, or fails it when it has nothing.
+ */
+async function readPosts(ctx: ProviderContext, input: { accountId: string | null; cursor: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult<DiscoveryItem>> {
+  const op = "blog.posts.read";
+  const tok = await token(ctx, input.accountId);
+  if (!tok) throw toError(missingCredential(input.accountId ?? "blog"), op);
+  const max = typeof input.params.maxItems === "number" && input.params.maxItems >= 1 ? Math.floor(input.params.maxItems) : Number.POSITIVE_INFINITY;
+  const urls = (Array.isArray(input.params.urls) ? input.params.urls : []).filter((u): u is string => typeof u === "string" && isLegiitUrl(u)).slice(0, max);
+  const observedAt = ctx.now().toISOString();
+  const checked: Record<string, string> = { ...(input.cursor.checked as Record<string, string> | undefined) };
+  const revisions: Record<string, string> = { ...(input.cursor.revisions as Record<string, string> | undefined) };
+  const items: DiscoveryItem[] = [];
+  let reads = 0;
+  let missing = 0;
+  for (const url of urls) {
+    reads++;
+    const { post, r } = await findPost(ctx, tok, { url });
+    if (!okResponse(r)) {
+      const failure = failureOf(ctx, r, { refine });
+      if (!items.length && !missing) throw toError(failure, op);
+      break;
+    }
+    if (!post || post.status !== "published") {
+      checked[url] = observedAt;
+      missing++;
+      continue;
+    }
+    if (revisions[url] === post.revision) checked[url] = observedAt;
+    else delete checked[url];
+    revisions[url] = post.revision;
+    items.push({
+      externalId: `${url}#${post.revision}`,
+      observedAt,
+      url,
+      text: post.title,
+      kind: "post",
+      author: null,
+      meta: { title: post.title, body: post.body, format: post.format, postId: post.id, stateHash: post.revision, internalLinks: post.format === "html" ? countLinksTo(post.body, url) : null },
+    });
+  }
+  return { items, cursor: { checked, revisions, readAt: observedAt }, usage: { reads } };
+}
 
 async function readFeed(ctx: ProviderContext, input: { accountId: string | null; cursor: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult<DiscoveryItem>> {
   const p = input.params;
@@ -404,6 +463,7 @@ export const blogAdapter: ProviderAdapter = {
 
   async read(ctx, input) {
     if (input.operation === "blog.feed.read") return readFeed(ctx, input);
+    if (input.operation === "blog.posts.read") return readPosts(ctx, input);
     throw toError({ class: "hard_refusal", message: `unknown operation ${input.operation}` });
   },
 

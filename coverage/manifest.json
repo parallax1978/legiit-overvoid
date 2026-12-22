@@ -485,6 +485,12 @@
           "operation": "blog.feed.read",
           "needsAccount": false,
           "extraction": "code"
+        },
+        {
+          "id": "blog.revisions",
+          "operation": "blog.posts.read",
+          "needsAccount": true,
+          "extraction": "code"
         }
       ],
       "channels": [
@@ -497,6 +503,7 @@
       "reads": [
         "bing.querystats.read",
         "blog.feed.read",
+        "blog.posts.read",
         "gsc.searchanalytics.query",
         "legiit.pages.render"
       ],
@@ -2040,6 +2047,7 @@
       "operations": [
         "blog.feed.read",
         "blog.posts.create",
+        "blog.posts.read",
         "blog.posts.update"
       ],
       "coveredBy": [],
@@ -2657,6 +2665,7 @@
       },
       "code": "src/providers/blog",
       "tests": [
+        "tests/db/blog-backlog.test.ts",
         "tests/db/continuous-discovery.test.ts",
         "tests/families/04-seo.test.ts",
         "tests/families/05-ai-search.test.ts",
@@ -2702,11 +2711,52 @@
       },
       "code": "src/providers/blog",
       "tests": [
+        "tests/db/blog-backlog.test.ts",
         "tests/db/existing-content.test.ts",
         "tests/families/04-seo.test.ts",
         "tests/families/05-ai-search.test.ts",
         "tests/families/06-editorial.test.ts",
         "tests/unit/contracts/clients.test.ts",
+        "tests/unit/providers/blog.test.ts"
+      ]
+    },
+    {
+      "id": "blog.posts.read",
+      "provider": "blog",
+      "kind": "read",
+      "readKind": "discovery",
+      "title": "Read published posts with their current revision",
+      "endpoint": {
+        "method": "GET",
+        "url": "https://legiit.com/api/overvoid/blog/v1/posts",
+        "docs": "docs/contracts/blog-api.md"
+      },
+      "spendEffect": "none",
+      "actionKinds": [],
+      "receipt": {
+        "verification": "none",
+        "what": "none: a read"
+      },
+      "restriction": {
+        "automated": "allowed_with_conditions",
+        "summary": "Reads the current revision, title and body of Legiit's own published posts through the contract in docs/contracts/blog-api.md (contract defined by Overvoid, awaiting Legiit implementation).",
+        "alternative": null,
+        "sources": [
+          {
+            "url": "docs/contracts/blog-api.md",
+            "readAt": "2026-12-19"
+          }
+        ]
+      },
+      "status": {
+        "coded": true,
+        "provenOnFixtures": true,
+        "acceptedBySandbox": false,
+        "verifiedLive": false
+      },
+      "code": "src/providers/blog",
+      "tests": [
+        "tests/db/blog-backlog.test.ts",
         "tests/unit/providers/blog.test.ts"
       ]
     },
@@ -2748,6 +2798,7 @@
       },
       "code": "src/providers/blog",
       "tests": [
+        "tests/db/blog-backlog.test.ts",
         "tests/db/existing-content.test.ts",
         "tests/families/01-virtual-cmo.test.ts",
         "tests/families/04-seo.test.ts",
@@ -7102,10 +7153,10 @@
     "networksWithOwnOperations": 28,
     "operations": {
       "write": 37,
-      "read": 54
+      "read": 55
     },
-    "coded": 91,
-    "provenOnFixtures": 91,
+    "coded": 92,
+    "provenOnFixtures": 92,
     "acceptedBySandbox": 0,
     "verifiedLive": 0
   }

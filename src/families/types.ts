@@ -252,6 +252,9 @@ export interface SourceKindDef {
   /** A page reader: besides the pages a staff list gives it (config.urls, optional), it reads the pages discovery found
    * for it, each once. Such a page's item carries `meta.found` and `meta.relevance`. */
   readsFoundPages?: boolean;
+  /** The pages the source should read now, worked out from Overvoid's own records at every run (passed to the read as
+   * `urls`). With none it is held, for the reason in `heldWithoutUrls`. */
+  pagesToRead?: (c: import("pg").PoolClient, source: { id: string; cursor: Record<string, any> }, limit: number, now: Date) => Promise<string[]>;
   /** The source reads only the pages in its configuration (config.urls). With none it is held, for this reason. */
   heldWithoutUrls?: string;
 }

@@ -42,7 +42,7 @@ const creates = () => router.effects(API, "POST").filter((e) => e.path === "/pos
 
 describe("blog connector: declarations", () => {
   it("tags every operation; writes are unverified with the assisted alternative until Legiit implements the contract", () => {
-    expect(BLOG_OPERATIONS.map((o) => o.id).sort()).toEqual(["blog.feed.read", "blog.posts.create", "blog.posts.update"]);
+    expect(BLOG_OPERATIONS.map((o) => o.id).sort()).toEqual(["blog.feed.read", "blog.posts.create", "blog.posts.read", "blog.posts.update"]);
     const byId = Object.fromEntries(BLOG_OPERATIONS.map((o) => [o.id, o]));
     expect(byId["blog.posts.create"]).toMatchObject({ spendEffect: "none", actionKinds: ["original"], verification: "public_fetch", isRead: false, channel: "legiit_blog" });
     expect(byId["blog.posts.update"]).toMatchObject({ spendEffect: "none", actionKinds: ["modify_published"], verification: "public_fetch", isRead: false });
@@ -182,6 +182,33 @@ describe("blog.posts.update (modify_published)", () => {
   it("reconcile reports not_found when the post is still at the approved revision", async () => {
     const v = await reconcile("blog.posts.update", legacy.id, change(legacy.revision), "act-up");
     expect(v.state).toBe("not_found");
+  });
+});
+
+describe("blog.posts.read", () => {
+  const posts = (urls: string[], cursor: Record<string, unknown> = {}, accountId: string | null = "acct-blog") => blogAdapter.read!(ctx, { operation: "blog.posts.read", accountId, externalAccountId: null, cursor, params: { urls } });
+
+  const page = () => `${L}/blog/${legacy.slug}`;
+
+  it("returns the current revision, title and body of the pages asked for, and remembers those the API does not know", async () => {
+    const missing = `${L}/blog/not-a-post`;
+    const r = await posts([page(), missing, "https://example.org/blog/other"]);
+    expect(r.items).toHaveLength(1);
+    expect(r.items[0]).toMatchObject({ url: page(), text: "Best SEO tools 2024", meta: { stateHash: legacy.revision, body: legacy.body, internalLinks: 1 } });
+    expect((r.items[0] as DiscoveryItem).externalId).toBe(`${page()}#${legacy.revision}`);
+    expect(Object.keys(r.cursor.checked as object)).toEqual([missing]);
+    // Asked again with nothing changed: the same revision, noted as checked.
+    const again = await posts([page()], r.cursor);
+    expect(Object.keys(again.cursor.checked as object).sort()).toEqual([page(), missing].sort());
+    expect(router.effects(API, "POST")).toEqual([]);
+  });
+
+  it("fails with the reason when the token is missing or refused, and never reports an empty success", async () => {
+    await expect(posts([page()], {}, "acct-none")).rejects.toThrow(/missing_credential/);
+    creds["acct-blog"] = "wrong-token";
+    await expect(posts([page()])).rejects.toThrow(/blog\.posts\.read failed/);
+    creds["acct-blog"] = "read-only-token";
+    expect((await posts([page()])).items).toHaveLength(1);
   });
 });
 

@@ -115,6 +115,9 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
   const planTier = new Map<string, { listSize: number; contacts: number }>();
   /** Public web pages as a signed-out fetch reads them now, by URL (a placement check reads these). */
   const web = new Map<string, DiscoveryItem>();
+  /** Published posts as Legiit's blog API holds them, by URL (blog.posts.read answers from these). */
+  const posts = new Map<string, { title: string; body: string; revision: string }>();
+  const postReads: string[][] = [];
   /** Faults still to inject, and every write call the provider received with what it answered. */
   const faults: Array<DoubleFault & { left: number }> = [];
   const calls: Array<{ op: string; key: string; answer: string; at: string }> = [];
@@ -196,6 +199,15 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
       if (input.operation === "web.page.fetch" && Array.isArray(input.params.urls) && (input.params.urls as string[]).some((u) => web.has(u))) {
         return { items: (input.params.urls as string[]).filter((u) => web.has(u)).map((u) => ({ ...web.get(u)!, observedAt: now().toISOString() })), cursor: {}, usage: { reads: 1 } };
       }
+      if (input.operation === "blog.posts.read") {
+        const asked = (input.params.urls as string[]) ?? [];
+        postReads.push(asked);
+        const items = asked.filter((u) => posts.has(u)).map((u) => {
+          const x = posts.get(u)!;
+          return { externalId: `${u}#${x.revision}`, observedAt: now().toISOString(), url: u, text: x.title, kind: "post" as const, author: null, meta: { title: x.title, body: x.body, stateHash: x.revision, internalLinks: (x.body.match(/href="https:\/\/legiit\.com/g) ?? []).length } };
+        });
+        return { items, cursor: { ...input.cursor, checked: Object.fromEntries(asked.filter((u) => !posts.has(u)).map((u) => [u, now().toISOString()])) }, usage: { reads: asked.length } };
+      }
       const readFault = takeFault(input.operation, input.accountId);
       if (readFault?.kind === "corrupt_read") return { items: readFault.items as DiscoveryItem[], cursor: { ...input.cursor }, usage: { reads: 1 } };
       if (byId.get(input.operation)?.readKind === "contacts") return { items: members.get(input.operation) ?? [], cursor: { done: true }, usage: { reads: 1 } };
@@ -211,7 +223,7 @@ export function channelDouble(now: () => Date, extraSpecs: OperationSpec[] = [])
       return { items, cursor: { ...input.cursor, n: Number(input.cursor?.n ?? 0) + items.length }, usage: { reads: 1 } };
     },
   };
-  return { adapter, writes, pages, live, refused, metrics, metricsAt, members, planTier, web, calls, inject: (f: DoubleFault) => void faults.push({ ...f, left: f.times ?? 1 }), push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
+  return { adapter, writes, pages, posts, postReads, live, refused, metrics, metricsAt, members, planTier, web, calls, inject: (f: DoubleFault) => void faults.push({ ...f, left: f.times ?? 1 }), push: (op: string, item: DiscoveryItem) => inbound.set(op, [...(inbound.get(op) ?? []), item]) };
 }
 
 export interface FamilyWorld {
@@ -221,6 +233,9 @@ export interface FamilyWorld {
   writes: Sent[];
   /** Live revision of published assets by URL (the provider's view). */
   live: Map<string, string>;
+  /** Published posts as Legiit's blog API holds them, and the pages each revision read asked for. */
+  posts: Map<string, { title: string; body: string; revision: string }>;
+  postReads: string[][];
   /** Changes the provider refused because the live asset had moved on. */
   refused: Array<{ op: string; key: string; reason: string; at: string }>;
   /** Every write call the provider received, with what it answered (faults included). */
@@ -335,6 +350,8 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     media: mediaStore,
     writes: dbl.writes,
     live: dbl.live,
+    posts: dbl.posts,
+    postReads: dbl.postReads,
     refused: dbl.refused,
     calls: dbl.calls,
     inject: dbl.inject,

@@ -129,6 +129,8 @@ export function parseFeed(xml: string): ParsedFeed {
     };
   });
   if (zoneless) issues.push(`${zoneless} item date(s) without a time zone (not RFC 822); read as UTC`);
+  const bareCreators = itemEls.filter((it) => it.children.some((x) => typeof x !== "string" && local(x.name) === "creator" && !prefix(x.name))).length;
+  if (bareCreators) issues.push(`${bareCreators} <creator> element(s) without the Dublin Core namespace (dc:creator)`);
   if (nestedCategoryItems) issues.push(`${nestedCategoryItems} <category> element(s) contain nested <item> elements`);
   return { format: rootName === "rdf" ? "rdf" : "rss", title: childText(channel, "title"), link: childText(channel, "link"), items, issues };
 }

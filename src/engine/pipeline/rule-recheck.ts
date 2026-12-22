@@ -10,6 +10,7 @@ import { one } from "../../db/pool";
 import { SELLER_RULE_VERSION } from "../../core/policy/seller-rule";
 import { outdated, recheckOpportunity, type Open } from "../content-clearance";
 import { intakeGate, topicIn } from "./discover";
+import { settlePages } from "./page-changes";
 import type { OpportunityDraft } from "../../families/types";
 
 const BATCH = 50;
@@ -34,10 +35,12 @@ export const ruleRecheckHandler: Handler = async (ctx) => {
     checked += n;
     if (n < BATCH) break;
   }
+  // The same pass brings proposals made before D-057 to one per page, without the reasons that no longer hold.
+  const pages = await ctx.tx("ov_app", (c) => settlePages(c, null, now));
   await ctx.tx("ov_app", async (c) => {
     if (await one(c, `select 1 from ov.destinations limit 1`)) {
       await enqueue(c, { key: `destination_check:rule:${SELLER_RULE_VERSION}`, class: "destination_check", payload: { via: "rule_change" }, dueAt: now, fairnessKey: "destination_check" });
     }
   });
-  return { kind: "done", result: { version: SELLER_RULE_VERSION, checked, retired } };
+  return { kind: "done", result: { version: SELLER_RULE_VERSION, checked, retired, pages } };
 };

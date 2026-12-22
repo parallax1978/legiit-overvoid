@@ -15,7 +15,8 @@ import { enqueue } from "../jobs";
 import { score, type ScoreComponents, type ScoringModel } from "../../core/scoring";
 import { lowerMayGoFirst, priorityClass, type Candidate, type PriorityRecord, type SelectionDecision } from "../../core/priority";
 import { evaluateSellerRule, SELLER_RULE_VERSION, type RenderedDestination } from "../../core/policy/seller-rule";
-import { recheckOpportunity, type Open } from "../content-clearance";
+import { pageKey, recheckOpportunity, type Open } from "../content-clearance";
+import { pagesInChange } from "./page-changes";
 import { storedGate } from "./rule-recheck";
 import { familyById } from "../../families/registry";
 import type { FamilyContext, OpportunityRow, WorkOrderDraft } from "../../families/types";
@@ -50,6 +51,15 @@ export const selectHandler: Handler = async (ctx) => {
     // Work judged by an earlier version of the seller rule is judged by the current one before it is scored.
     const stale = opps.length ? new Set((await all(c, `select o.id from ov.opportunities o join ov.seller_gate_records g on g.id = o.intake_gate_id where o.id = any($1::uuid[]) and g.rule_version <> $2`, [opps.map((o) => o.id), SELLER_RULE_VERSION])).map((r) => String(r.id))) : new Set<string>();
     for (const o of opps.filter((x) => stale.has(x.id))) if (await recheckOpportunity(c, o as unknown as Open, storedGate, now)) opps.splice(opps.indexOf(o), 1);
+    // One change per page at a time: a second one waits until the first is live or turned down, and is then prepared
+    // against the page as it is by then, so neither undoes the other (page-changes.ts).
+    if (opps.some((o) => o.work_kind === "modify_published" && o.meta?.liveUrl)) {
+      const busy = await pagesInChange(c);
+      for (const o of opps.filter((x) => x.work_kind === "modify_published" && busy.has(pageKey(String(x.meta?.liveUrl ?? ""))))) {
+        opps.splice(opps.indexOf(o), 1);
+        await c.query(`update ov.opportunities set state = 'scored', next_check_at = $2, decision = $3, updated_at = $4 where id = $1`, [o.id, new Date(now.getTime() + recheck * 1000), { reason: "not ready: another change to this page is being prepared, reviewed or sent" }, now]);
+      }
+    }
     if (!opps.length) return { kind: "done" as const, result: { candidates: 0 } };
     // Changes to published content are planned against the latest read of the page (its revision and content).
     const fctx = await familyContext(c, now, opps.filter((o) => o.work_kind === "modify_published").map((o) => String(o.meta?.liveUrl ?? "")), learnableClasses(env, deps.env.name));

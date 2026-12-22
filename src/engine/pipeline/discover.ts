@@ -16,6 +16,8 @@ import { openException, resolveException } from "../exceptions";
 import { redact } from "../../core/redact";
 import { runRole, RoleRefused, type RoleRun } from "../../roles/harness";
 import { observeLiveState } from "./live-state";
+import { isBlogPage } from "../../families/blog-pages";
+import { joinOpenChange, settlePages } from "./page-changes";
 import { blockPage, contentVerdict, existingContentOf, withContentBlock } from "../content-clearance";
 import { cadenceFromRecord, recordRetests } from "./retest";
 import { untrusted, type RoleInput, type RoleOutput } from "../../roles/specs";
@@ -79,13 +81,15 @@ export const discoverHandler: Handler = async (ctx) => {
     const maxReads = numOrNull(choices, "listening.max_reads_per_cycle", [`source:${source.id}`, `source_kind:${source.kind}`], now, env);
     // A page reader's staff list is optional direction: with none it reads only the pages discovery found for it.
     const hasUrls = (Array.isArray(source.config?.urls) && source.config.urls.length > 0) || typeof source.config?.url === "string";
-    const listed = (!kind.readsFoundPages && !kind.heldWithoutUrls) || hasUrls;
+    // Or the pages are worked out now from what waits for them (a published page's current revision).
+    const wanted = kind.pagesToRead ? await ctx.tx("ov_app", (c) => kind.pagesToRead!(c, { id: source.id, cursor }, maxReads ?? 1, now)) : null;
+    const listed = wanted ? wanted.length > 0 : (!kind.readsFoundPages && !kind.heldWithoutUrls) || hasUrls;
     // With nothing to read, a read would report success and mean nothing: the source says what it waits for instead.
     if (!listed && kind.heldWithoutUrls) held = kind.heldWithoutUrls;
     if (listed) {
       ctx.usage.providerCalls++;
       try {
-        const res = await reg.adapter.read(deps.providerCtx, { operation: kind.operation, accountId: source.account_id, externalAccountId, cursor, params: { ...kind.params?.({ config: source.config, cursor, choice: (key) => numOrNull(choices, key, [`source:${source.id}`, ...(source.account_id ? [`account:${source.account_id}`] : [])], now, env) }), maxItems: maxReads ?? undefined } });
+        const res = await reg.adapter.read(deps.providerCtx, { operation: kind.operation, accountId: source.account_id, externalAccountId, cursor, params: { ...kind.params?.({ config: source.config, cursor, choice: (key) => numOrNull(choices, key, [`source:${source.id}`, ...(source.account_id ? [`account:${source.account_id}`] : [])], now, env) }), ...(wanted ? { urls: wanted } : {}), maxItems: maxReads ?? undefined } });
         items = res.items as DiscoveryItem[];
         cursor = res.cursor;
         await ctx.tx("ov_app", (c) => resolveException(c, "source_setup", `operation:${kind.operation}`, now));
@@ -171,6 +175,8 @@ export const discoverHandler: Handler = async (ctx) => {
         return { ...f, signalIds: sig ? [sig.id] : [] };
       });
       const r = await ingestFindings(c, family, drafts, source.id, evidenceClass, now);
+      // Open proposals for the pages just read follow the page as it stands now (page-changes.ts).
+      await settlePages(c, todo.map((x) => x.item).filter((it) => it.kind === "post").map((it) => it.url), now);
       await markDone(c, todo.map((x) => x.id));
       return r;
     }));
@@ -274,6 +280,10 @@ export async function ingestFindings(c: pg.PoolClient, family: FamilyModule, dra
   for (const o of family.fromFindings(fctx, rows)) {
     const res = await insertOpportunity(c, o, evidenceClass, now);
     if (res === "inserted") opportunities++;
+    // A page that now waits for its current revision is read at the next pulse, not at the source's next interval.
+    if (res === "inserted" && o.workKind === "modify_published" && isBlogPage(String(o.meta?.liveUrl ?? ""))) {
+      await c.query(`update ov.sources set next_run_at = $1 where kind = 'blog.revisions' and active and next_run_at > $1`, [now]);
+    }
     if (res === "retired") retired++;
   }
   return { findingIds: rows.map((r) => r.id), opportunities, retired };
@@ -329,7 +339,7 @@ export function intakeGate(o: Pick<OpportunityDraft, "objective" | "products" | 
 /** What a planned article is about, where the opportunity records it. */
 export const topicIn = (meta: Record<string, unknown> | null | undefined): string | null => (typeof meta?.topic === "string" && meta.topic.trim() ? meta.topic : null);
 
-export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, evidenceClass: string, now: Date = o.nextCheckAt): Promise<"inserted" | "duplicate" | "retired"> {
+export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, evidenceClass: string, now: Date = o.nextCheckAt): Promise<"inserted" | "duplicate" | "retired" | "merged"> {
   const exists = await one(c, `select id from ov.opportunities where dedupe_key = $1`, [o.dedupeKey]);
   if (exists) return "duplicate";
   let gate = intakeGate({ ...o, topic: topicIn(o.meta) });
@@ -341,6 +351,8 @@ export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, e
     if (!verdict.recorded) await blockPage(c, page, verdict.reason);
     gate = withContentBlock(gate, verdict.reason);
   }
+  // One proposal per page: a new reason to change a page joins the one already open for it (page-changes.ts).
+  if (gate.outcome === "pass" && (await joinOpenChange(c, o, now))) return "merged";
   const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('intake', 'opportunity', $1, $2, $3, $4, $5, $6) returning id`, [o.dedupeKey, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);
   const state = gate.outcome === "retire" ? "retired" : gate.outcome === "skip" ? "declined" : "detected";
   // Exact pages the work will link to enter the directory unrendered; the destination check renders them (final URL,

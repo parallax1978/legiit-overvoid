@@ -709,7 +709,7 @@ Sources (read 2026-12-19): [Microsoft Advertising: Request user consent](https:/
 
 **Unlocks:** blog publishing, the catalog feed (inventory-aware routing and the existing-seller record), push and on-site placements, and the Legiit-branded marketing host. Each follows a contract in docs/contracts and is a ticket in docs/LEGIIT-OVERVOID-DEVELOPER-HANDOFF.md.
 
-**Legiit blog API:** Dashboard → **Accounts, permissions and connections** → **Connect an account** → **Paste a key** → Legiit blog API. Key: bearer token for the blog API contract. Account: the blog label. Then **Bind** and **Grant** with: blog.posts.create, blog.posts.update, blog.feed.read (channel legiit_blog).
+**Legiit blog API:** Dashboard → **Accounts, permissions and connections** → **Connect an account** → **Paste a key** → Legiit blog API. Key: bearer token for the blog API contract. Account: the blog label. Then **Bind** and **Grant** with: blog.posts.create, blog.posts.update, blog.posts.read, blog.feed.read (channel legiit_blog).
 
 <details><summary>Platform rules for these operations (read 2026-12-19)</summary>
 
@@ -719,6 +719,8 @@ Sources (read 2026-12-19): [Microsoft Advertising: Request user consent](https:/
 - **blog.posts.update** (write; unverified): Legiit has no blog API today; this connector implements the contract in docs/contracts/blog-api.md (contract defined by Overvoid, awaiting Legiit implementation). Automated publishing stays unverified until Legiit implements it and a probe succeeds. Alternative: CMS-ready export, recorded as assisted
   - Only against Legiit's own implementation of the contract, with a token scoped to the blog collection.
   - Changes to published posts only after review B; the approved revision is sent as If-Match and nothing is written if the live post changed.
+- **blog.posts.read** (read; allowed with conditions): Reads the current revision, title and body of Legiit's own published posts through the contract in docs/contracts/blog-api.md (contract defined by Overvoid, awaiting Legiit implementation).
+  - Only against Legiit's own implementation of the contract, with a token scoped to the blog collection (blog.posts:read is enough).
 - **blog.feed.read** (read; allowed with conditions): Signed-out read of the blog feed Legiit publishes on its own site (listed in its sitemap index). robots.txt ("User-agent: * / Disallow:") allows it and is honoured on every call.
   - robots.txt honoured (RFC 9309).
   - One request per call; conditional GET when the site sends ETag or Last-Modified.

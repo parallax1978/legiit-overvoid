@@ -4,6 +4,8 @@
  * read Overvoid's own tables. Every rule that decides "far above", "losing" or "recurring" is relative to the
  * source's own baseline (its median and spread, or a significance test on its own counts), never a preset number.
  */
+import { staleYear } from "./blog-titles";
+import { pagesNeedingRevision } from "./blog-pages";
 import { evaluateContact, firstPartyEligibility } from "../core/policy/contact-eligibility";
 import { findRecruitmentWording } from "../core/policy/seller-rule";
 import type pg from "pg";
@@ -323,10 +325,24 @@ export const BLOG_INVENTORY: SourceKindDef = {
         return [f({ kind: "site_issue:malformed_feed", summary: `malformed feed at ${it.url}`, quote: issues.join("; ").slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.9, freshHours: null, meta: { issue: "malformed_feed", issues }, dedupeKey: `${src.id}:feed:${it.externalId}` })];
       }
       if (it.meta?.internalLinks === 0) out.push(f({ kind: "no_internal_links", summary: `"${it.text.slice(0, 100)}" has no internal links`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: null, meta: { title: it.text, body: it.meta?.body ?? null, postId: it.meta?.postId ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:links:${it.externalId}` }));
-      const year = Number(/\b(20\d\d)\b/.exec(it.text)?.[1] ?? NaN);
-      if (Number.isFinite(year) && year < now.getUTCFullYear()) out.push(f({ kind: "dated_title", summary: `"${it.text.slice(0, 100)}" carries ${year} in its title`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.75, freshHours: null, meta: { title: it.text, year, body: it.meta?.body ?? null, postId: it.meta?.postId ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:dated:${it.externalId}:${now.getUTCFullYear()}` }));
+      // A year that says when something happened stays true; only one that says the article is current ages.
+      const year = staleYear(it.text, now);
+      if (year !== null) out.push(f({ kind: "dated_title", summary: `"${it.text.slice(0, 100)}" still presents ${year} as current: bring the content up to date first, then the year`, quote: it.text.slice(0, 200), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.75, freshHours: null, meta: { title: it.text, year, body: it.meta?.body ?? null, postId: it.meta?.postId ?? null, stateHash: it.meta?.stateHash ?? null }, dedupeKey: `${src.id}:dated:${it.externalId}:${now.getUTCFullYear()}` }));
       return out;
     }),
+};
+
+/**
+ * The current revision of the pages that wait for one (D-057). A change to a published post is prepared against its
+ * revision, which only Legiit's blog API gives. Once the blog account is connected and granted, this reads exactly the
+ * pages with an open proposal and no current revision, whether or not the public feed has anything new to say, and
+ * the reading brings each proposal forward.
+ */
+export const BLOG_REVISIONS: SourceKindDef = {
+  id: "blog.revisions", operation: "blog.posts.read", needsAccount: true, extraction: "code",
+  pagesToRead: (c, source, limit, now) => pagesNeedingRevision(c, (source.cursor?.checked ?? {}) as Record<string, string>, limit, now),
+  heldWithoutUrls: "no proposed change waits for a page's current revision",
+  toFindings: () => [],
 };
 
 /** How long an AI-panel finding stays fresh (a gap or a wrong fact), and so the longest the panel may wait to retest. */
