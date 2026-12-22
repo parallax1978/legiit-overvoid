@@ -159,7 +159,11 @@ export class VercelHost implements HostPort {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
-    if (r.code !== 0) throw new Error(`vercel deploy exited ${r.code}: ${r.stderr.split("\n").filter(Boolean).slice(-3).join(" | ").slice(0, 400)}`);
+    if (r.code !== 0) {
+      // Run without a terminal, the CLI also prints hints for coding tools, and some errors as JSON on stdout.
+      const said = `${r.stdout}\n${r.stderr}`.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("<claude-code-hint") && !/^[{}[\],]+$/.test(l));
+      throw new Error(`vercel deploy exited ${r.code}: ${said.slice(-6).join(" | ").slice(0, 700)}`);
+    }
     const reference = r.stdout.match(/https:\/\/[^\s"]+/)?.[0] ?? r.stdout.trim().slice(0, 200);
     return { reference };
   }
