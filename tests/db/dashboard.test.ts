@@ -253,6 +253,22 @@ describe("stages and isolation", () => {
   });
 });
 
+describe("openings nobody is pitched for", () => {
+  it("lists a call for speakers without an address and a contact the rules do not settle, with the reason, once per page", async () => {
+    const add = (url: string, kind: string, meta: Record<string, unknown>, family = "20-events", key = url) =>
+      t.su.query(`insert into ov.findings (family, kind, summary, quote, url, observed_at, products, evidence_strength, meta, dedupe_key, signal_ids) values ($1, $2, 'summary', 'Call for speakers', $3, $4, '{}', 0.7, $5, $6, '{}')`, [family, kind, url, NOW, JSON.stringify(meta), key]);
+    await add("https://conf.example/speak", "speaking_invitation", { title: "Speak at Conf", contact: null, eligibility: null });
+    await add("https://partner.example/join", "partner_candidate", { title: "Partner Co", contact: "hello@partner.example", eligibility: { status: "unknown", reasons: ["no rules recorded for BR"] } }, "17-partnerships");
+    await add("https://partner.example/join", "partner_candidate", { title: "Partner Co", contact: "hello@partner.example", eligibility: { status: "unknown", reasons: ["no rules recorded for BR"] } }, "15-outreach", "same page, other family");
+    await add("https://ok.example/join", "partner_candidate", { title: "Ok Co", contact: "hello@ok.example", eligibility: { status: "eligible", reasons: [] } }, "17-partnerships");
+    const o = (await t.db.tx("ov_web", (c) => read.activity(c, NOW), { "ov.actor_user_id": S.viewer!.userId, "ov.actor_via": "dashboard" })).openings;
+    expect(o.total).toBe(2);
+    expect(o.items.map((x) => [x.url, x.kind, x.chrisOnly])).toEqual([["https://conf.example/speak", "Speaking slot", true], ["https://partner.example/join", "Partnership", false]]);
+    expect(o.items[0]!.reason).toMatch(/no email address/);
+    expect(o.items[1]!.reason).toBe("No first email is sent: no rules recorded for BR.");
+  });
+});
+
 describe("every section reads on a fresh install, with unknown kept unknown", () => {
   it("renders status, activity, results, learning, costs, exceptions, connections, people and touches", async () => {
     const out = await t.db.tx(

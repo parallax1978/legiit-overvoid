@@ -1212,3 +1212,15 @@ Work that ended without a usable result (failed, unverified, declined, expired, 
 **Tests.** `tests/db/product-claims.test.ts`, `tests/unit/families/demand-need.test.ts`, `tests/db/continuous-discovery.test.ts`, `tests/db/directory-seed.test.ts`.
 
 **Trigger to revisit.** A Legiit page that states a product differently, a service buyers ask for that the directory lists under another name, or a drafting cost that rises again.
+
+## D-062 Comparing models on the same work, and openings nobody can be written to (2026-12-22)
+
+**What it showed.** In the rehearsal the strategist moved from `openai/gpt-6.2-sol` to `google/gemini-3.8-flash` after four live tasks. The selector averaged each model's tokens over its private-test and live runs together. Live prompts were several times longer than test cases, so whichever model did the work looked dearer than the ones that had never seen such a task. Separately, podcasts and events that invite guests or speakers were found and then ended without a trace, because their pages give no address or do not say which country the owner is in.
+
+**Decision.** Models are compared on the cases they all ran, and the size live work has applies to every model alike. The first choice can still move with real prompt sizes: Gemini's input price is lower, so it wins the strategist's work when prompts are long, for that reason only. Production's choices are unchanged, checked against its 50 certificates and 756 runs.
+
+A page worth writing to that gives no address, or no country, has the site's own contact page read as well: one more page of the same site, only an address on the site's own domain, and never on a directory or platform whose contact is not the page owner's. A refusal of unsolicited mail on either page counts. Who may be written to is unchanged. What still cannot be pitched is listed on the dashboard with its page and the reason, holds nothing up, and leaves guest and speaker openings to Chris (rule C).
+
+**Tests.** `tests/db/model-selection.test.ts`, `tests/unit/providers/web.test.ts`, `tests/db/dashboard.test.ts`.
+
+**Trigger to revisit.** A live answer rate that differs from the private test's, or openings that a person regularly uses.

@@ -1,10 +1,11 @@
 # Autonomy report
 
-Can Legiit Overvoid run a month with nobody answering anything? Brief section 10 asks for this report, and plan sections 13, 14 and 19 define the evidence. Every claim below is labelled with its evidence class, and the three classes are never mixed:
+Can Legiit Overvoid run a month with nobody answering anything? Brief section 10 asks for this report, and plan sections 13, 14 and 19 define the evidence. Every claim below is labelled with its evidence class, and the classes are never mixed:
 
 - **Simulated:** the production code against a simulated world and emulators, driven by a fake clock. It tests software and decisions. It never enters production learning or sets an operating choice (OD-23).
 - **Sandbox:** the deploy command and the running app against an emulated host and a local database.
-- **Production:** a real deployment on the isolated target Chris authorizes, with real accounts. **There is none yet.** No target has been authorized, so every production stage below is pending. Nothing in this report claims reach, visits or results on any real channel.
+- **Rehearsal:** the production composition on a private local copy, with real search, real public pages and the approved models, and no connected account. It shows what discovery and drafting really produce. It is not production, and nothing in it can be sent.
+- **Production:** https://legiit-overvoid.vercel.app, with real accounts once Chris connects them. No account is connected yet, so nothing in this report claims reach, visits or results on any real channel.
 
 ## 1. Where it stands
 
@@ -12,16 +13,45 @@ The stages of plan section 14, item 6. A stage waiting on permission, a model ch
 
 | Stage | State | What it needs |
 |---|---|---|
-| Built and tested | **Done**: `pnpm verify` passed on 2026-12-21, after the frequency and recruitment pass (D-042, D-043) | `pnpm verify` (section 4); counts in BUILD_STATUS.md |
-| Deployed | Pending | Chris authorizes the isolated target and sets its credentials, then runs `pnpm overvoid:deploy --env staging`, then `--env production` |
-| Activated | Pending | A recorded account grant, a granted operation whose checks pass, a model certified by the private gate, and the monitor checked in |
-| Unattended operation verified | Pending | Two scheduled cycles with stored results and the deliberate missed-run check, with the coding session closed |
+| Built and tested | **Done** | Counts of the last full `pnpm verify` are in BUILD_STATUS.md |
+| Deployed | **Done** (D-052); the running revision is in BUILD_STATUS.md | Redeploys: `pnpm overvoid:deploy --env production` |
+| Activated | Pending | Chris's grant for one account. The models are certified in production and the monitor has checked in |
+| Unattended operation verified | Pending | Two scheduled cycles with stored results are recorded. The missed-run check still needs a real late pulse recovered by the monitor, or an alert confirmed by the destination Chris chooses |
 | Real delivery verified | Pending | The first real send, confirmed by a signed-out view (public) or provider evidence (private) |
 | Measurement | Pending | Its measured results |
 | Adaptation verified | Pending | The first later action that used a lesson from real results |
 | Improvement measured | Pending | Enough verified real results to compare |
 
 The dashboard shows the same stages and updates them from the database (`src/web/dashboard/read.ts`, stages).
+
+### The 22 families, 2026-12-22
+
+"Rehearsed" means the family's sources ran on real public pages or real records in the rehearsal and their next runs were scheduled without an account. "On fixtures" means the path is proven by the family's acceptance case only. No family has a verified delivery: no account is connected.
+
+| Family | What it did | What holds it now | What it does next by itself | Needs |
+|---|---|---|---|---|
+| 01 Virtual CMO | Rehearsed: reviewed results on schedule, found none; ranked every opportunity | No results exist | Re-ranks at each pulse, reviews results when there are some | An account |
+| 02 Research and listening | Rehearsed: searched the web, read the threads it found and turned buyer needs into finished private posts | Posts need a social account; listening on networks needs each network's sign-in | Searches and reads again on its recorded interval; at most three private previews a day until an account exists | A social account |
+| 03 Product marketing | Rehearsed: read Legiit's sitemaps, 176 directory entries verified; no change since | Nothing new to launch | Reads the sitemaps again; a new service page opens an opportunity | A social account |
+| 04 SEO | Rehearsed: read the blog inventory and rendered Legiit pages; 9 defects ticketed, 2 page updates prepared | An update needs the live page's current revision, then review B | Fetches the revisions of waiting pages when the blog interface is connected | Blog interface, Search Console, Bing |
+| 05 AI search | On fixtures | No question panel is configured, and a panel asks named AI products, which general search does not replace | Starts when a panel is recorded | An answer-engine choice from Chris |
+| 06 Editorial | Rehearsed: compared the inventory with demand, found no gap that met the bar | New articles need somewhere to publish | Looks again after each inventory read | Blog interface, or a DNS record for Overvoid's own site |
+| 07 Free tools | Rehearsed: checked for questions a calculation can answer, none qualified | Tools publish on Overvoid's own site | Checks again on schedule | The DNS record |
+| 08 Landing pages and measurement | Rehearsed: rendered all five destinations signed out; four healthy, the courses page refused because it recruits sellers | New pages need Overvoid's own site; visits need analytics | Sweeps destinations in turns, checks each again before a send | Analytics, the DNS record |
+| 09 Organic social | Rehearsed: looked for needs several buyers share and for work to adapt; none yet | No delivered work to adapt | Runs as findings and deliveries arrive | A social account |
+| 10 Video and podcasts | Rehearsed: found six shows, most inviting guests | No address, or no country, on their pages, so no email is allowed; clips need a channel | Lists the openings on the dashboard; keeps searching | YouTube sign-in, a podcast feed, a sending account; Chris's approval for any pitch |
+| 11 Brand and creative | On fixtures: images and captions render, validators pass | Runs inside other families' work | Renders when a channel needs an image | The brand kit confirmed by Chris |
+| 12 Community | On fixtures | Reading Legiit's forum needs its key; Reddit's terms are unconfirmed | Drafts answers for review A when the forum is connected | The forum key |
+| 13 Paid | Rehearsed: looked for proven organic angles, none exist | Every campaign needs its own purchase approval | Drafts a proposal when an organic post proves itself | An ads account; an approval for each campaign |
+| 14 Email | Rehearsed: no issue is due | No list is connected | Builds an issue when a segment has enough verified material | The email provider and which list belongs to Legiit |
+| 15 Outreach | Rehearsed: found and read prospect pages | No sending account; cold first contacts are a separate, explicit grant | Searches daily; pitches only contacts the rules allow | A sending account, its postal address and the cold-outreach grant |
+| 16 Digital PR | Rehearsed: found and read press and mention pages | As 15 | As 15 | As 15 |
+| 17 Partnerships | Rehearsed: one partner programme with an eligible address is ready | As 15 | As 15 | As 15 |
+| 18 Affiliates and existing sellers | On fixtures | Existing-seller status cannot be verified, so no seller campaign runs | Starts when the catalog feed or a verified seller list is connected | Catalog feed, affiliate link format |
+| 19 Creators | On fixtures | Creator search uses YouTube's data interface | Starts when YouTube is connected | YouTube sign-in, a sending account |
+| 20 Events | Rehearsed: found six events that invite speakers; no verified event of Legiit's own | Their pages give no address, or no country; any pitch needs Chris (rule C) | Lists the openings on the dashboard; keeps searching | Chris's decision; an event recorded as a fact |
+| 21 International | Rehearsed: looked for country evidence; too few buyers from one country | The evidence bar is not met | Checks again as findings arrive | Nothing now; Search Console adds country data |
+| 22 Operations, analytics and QA | Rehearsed: checked links and arithmetic, no finding | Visits read unknown without analytics | Runs on schedule and before each send | Analytics |
 
 ## 2. The unattended month (simulated)
 
@@ -158,28 +188,19 @@ Reproduce with `pnpm eval:gate --fresh`, `pnpm eval:recruitment`, `pnpm eval:rec
 
 ## 5. What could not run here
 
-| Check | Why | Reproduce |
+| Check | Why | How it completes |
 |---|---|---|
-| Deploy to staging and production | No authorized target | `pnpm overvoid:deploy --env staging`, then `--env production`, with the settings in README.md |
-| Live verification of each operation | No connected accounts, and no live side effects while building | The Connections screen probes each operation read-only after a connection. See docs/OWNER-CONNECTIONS.md |
-| The operating proof (plan section 19) | Needs the deployment and activation above | Section 6 |
+| Live verification of each write operation | No connected accounts, and no test posts or emails | The Connections screen probes each operation read-only after a connection; the first real action promotes its status. See docs/OWNER-CONNECTIONS.md |
+| The rest of the operating proof (plan section 19) | Needs an account Chris grants, and time for real results | Section 6 |
 
 ## 6. What Chris does before the 30-day test
 
 Each step is described in docs/OWNER-GUIDE.md, "Shortest first activation":
 
-1. **Authorize the target.** Choose the isolated Vercel project and Supabase database. Set `OV_AUTHORIZED_TARGET`, the database URLs, `VERCEL_TOKEN`, `OV_OWNER_EMAIL` and, optionally, `OV_ALERT_URL` and `OV_MODEL_CANDIDATES` in the deploy's secret store (never in chat or Git).
-2. **Deploy.** Run `pnpm overvoid:deploy --env production` (no GitHub Action or stored token: D-052). The report lists what is pending.
-3. **Model.** Configure the model provider and the models Overvoid may use. The private gate then runs by itself and certifies what passes, per tier of work; Overvoid then chooses among the certified models task by task (docs/OWNER-GUIDE.md, "Models"). To check them first, run the three evaluations on isolated local Postgres.
-4. **Connect and grant.** Sign in as owner, connect accounts (docs/OWNER-CONNECTIONS.md lists what each needs), and record the grant for each. Eligible work starts by itself after each operation's checks pass. Replies, edits to published content and speaking pitches wait for their decisions. Purchases wait for approval.
-5. **Close the session and leave.** The operating proof then accumulates on its own:
-   - two scheduled cycles with stored results;
-   - the deliberate missed-run check;
-   - the first real delivery and its confirmation;
-   - its measured results;
-   - the first later action that used a lesson.
-
-   Each is reported as its own stage on the dashboard.
+1. **Sign in** at https://legiit-overvoid.vercel.app/sign-in with the address on the Vercel account, and open the emailed link in the same browser.
+2. **Connect** one publishing account and one analytics source on the same page (docs/OWNER-CONNECTIONS.md lists what each needs), and add the alert destination as `OV_ALERT_URL` in the Vercel project's settings.
+3. **Grant** the operations each account may run. Eligible work starts by itself after each operation's checks pass. Replies, edits to published content and speaking pitches wait for their decisions. Purchases wait for approval.
+4. **Leave.** The operating proof then accumulates on its own: the missed-run check, the first real delivery and its confirmation, its measured results, and the first later action that used a lesson. Each is reported as its own stage on the dashboard.
 
 ## 7. Known limits that affect the month
 

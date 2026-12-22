@@ -398,6 +398,17 @@ export const PODCAST_FEED: SourceKindDef = {
 };
 
 /**
+ * The published email address a page gives, on itself or on its site's own contact page, and whether the verified rules
+ * let a first message go to it. Both pages' words count: a refusal of unsolicited mail on either one is a refusal.
+ */
+function publishedContact(it: DiscoveryItem) {
+  const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
+  const other = typeof it.meta?.contactPageText === "string" ? `\n${it.meta.contactPageText}` : "";
+  const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: `${it.text}${other}`, relevantToRecipientsWork: true }) : null;
+  return { contact, eligibility };
+}
+
+/**
  * Show pages, read as public pages: those a staff list gives for Chris (config urls, optional) and those discovery
  * found inviting guests (found-pages.ts). A show that asks for guests is a guest-pitch opening: the pitch proposes
  * Chris and waits for his approval of the exact pitch and recipients (rule C). Any other show page gives the ordinary
@@ -410,8 +421,7 @@ export const PODCAST_SHOWS: SourceKindDef = {
     items.flatMap((it) => {
       if (!it.meta?.acceptsGuests) return WEB_PROSPECTS.toFindings!([it], src, now);
       if (unqualified(it)) return [];
-      const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
-      const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: it.text, relevantToRecipientsWork: true }) : null;
+      const { contact, eligibility } = publishedContact(it);
       return [f({ kind: "podcast_guest_invitation", summary: `${it.meta?.title ?? it.url} is booking guests`, quote: `${String(it.meta?.guestInvitationExcerpt ?? "")} ${it.text.slice(0, 240)}`.trim().slice(0, 400), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: null, meta: { contact, contactBasis: eligibility?.status ?? null, eligibility, title: it.meta?.title ?? null, country: eligibility?.country ?? null, ...foundMeta(it) }, dedupeKey: `${src.id}:guest:${it.url}` })];
     }),
 };
@@ -429,8 +439,7 @@ export const EVENT_SPEAKING: SourceKindDef = {
   toFindings: (items, src) =>
     items.flatMap((it) => {
       if (!it.meta?.acceptsSpeakers || unqualified(it)) return [];
-      const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
-      const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: it.text, relevantToRecipientsWork: true }) : null;
+      const { contact, eligibility } = publishedContact(it);
       const overlap = audienceOverlap(it.text);
       const excerpt = String(it.meta?.speakerInvitationExcerpt ?? "").slice(0, 240);
       return [
@@ -539,8 +548,7 @@ export const WEB_PROSPECTS: SourceKindDef = {
       if (!oldHost && unqualified(it)) return [];
       // Contact eligibility from the verified rules for the recipient's location (core/policy/contact-eligibility):
       // only a published email address; every prospect finding is about the recipient's own page.
-      const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
-      const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: it.text, relevantToRecipientsWork: true }) : null;
+      const { contact, eligibility } = publishedContact(it);
       const base = { url: it.url, observedAt: it.observedAt, products: [] as string[], meta: { contact, contactBasis: eligibility?.status ?? null, eligibility, title: it.meta?.title ?? null, country: eligibility?.country ?? null, ...foundMeta(it) } };
       if (oldHost) return [f({ ...base, kind: "dead_link_old_host", summary: `${it.meta?.title ?? it.url} links to an old Legiit address`, quote: oldHost, evidenceStrength: 0.85, freshHours: null, dedupeKey: `${src.id}:dead:${it.url}` })];
       // A partner programme (the page's purpose, ahead of any mention of Legiit on it): a candidate only where the page

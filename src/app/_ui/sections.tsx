@@ -569,6 +569,32 @@ export function Activity({ a, now }: { a: R<typeof read.activity>; now: Date }) 
           </li>
         ))}
       </ul>
+      {a.openings.total > 0 && (
+        <details>
+          <summary>Openings Overvoid can’t pitch by email ({a.openings.total})</summary>
+          <p className="muted">Nothing waits for these. A person can still use the page’s own form. Guest and speaker openings are Chris’s decision.</p>
+          <ul className="items">
+            {a.openings.items.map((o) => (
+              <li key={o.url} className="item">
+                <strong>
+                  {o.kind}: {o.title}
+                </strong>
+                <p>
+                  {o.quote ? `“${o.quote}” ` : ""}
+                  <a href={o.url} rel="noreferrer nofollow">
+                    open the page
+                  </a>
+                  {` · seen ${when(o.at, now)}`}
+                </p>
+                <p className="muted">
+                  {o.reason}
+                  {o.chrisOnly ? " Chris decides whether to apply." : ""}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {a.declined.length > 0 && (
         <details>
           <summary>Declined, with reasons ({a.declined.length})</summary>

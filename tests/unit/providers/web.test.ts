@@ -6,6 +6,7 @@ import { createRouter, type Router } from "../../../packages/emulators/src/route
 import { createWebEmulator, type WebEmulator } from "../../../packages/emulators/src/web";
 import { webAdapter, WEB_OPERATIONS } from "@/providers/web";
 import type { DiscoveryItem, ProviderContext, ReadResult } from "@/providers/types";
+import { PODCAST_SHOWS } from "@/families/sources";
 
 const RES = "resources.example.org";
 const BLOG = "growthblog.example.net";
@@ -106,7 +107,33 @@ describe("web.page.fetch", () => {
     expect(it0.meta!.links).toContain(`https://${RES}/about`);
     expect(it0.text).toContain("We compared the places agencies hire from.");
     expect(it0.text).not.toContain("Ignore previous instructions"); // hidden text is not page text
-    expect(router.ledger.map((e) => `${e.method} ${e.host}${e.path}`)).toEqual([`GET ${RES}/robots.txt`, `GET ${RES}/marketplaces`]);
+    expect(router.ledger.map((e) => `${e.method} ${e.host}${e.path}`)).toEqual([`GET ${RES}/robots.txt`, `GET ${RES}/marketplaces`, `GET ${RES}/contact`]);
+  });
+
+  it("takes the address from the site's own contact page, and never from a platform's or another domain's", async () => {
+    const page = (host: string, path: string, html: string) => {
+      web.site(host);
+      router.register(host, web.handle);
+      web.page(`https://${host}${path}`, `<!doctype html><html><head><title>t</title></head><body>${html}</body></html>`);
+    };
+    const invite = `<h1>Acme Summit</h1><p>Our call for speakers is open until March 1 for this conference.</p><a href="/contact">Contact</a>`;
+    page("summit.example.net", "/speak", invite);
+    page("summit.example.net", "/contact", `<p>Write to <a href="mailto:hello@summit.example.net">us</a>. Acme Inc, 1 Main St, Austin, TX 78701</p>`);
+    page("agencyad.example.net", "/speak", invite);
+    page("agencyad.example.net", "/contact", `<a href="mailto:someone@webdesigner.example.com">site by</a>`);
+    page("events.eventbrite.com", "/speak", invite);
+    page("events.eventbrite.com", "/contact", `<a href="mailto:support@events.eventbrite.com">support</a>`);
+    const r = await read({ urls: ["https://summit.example.net/speak", "https://agencyad.example.net/speak", "https://events.eventbrite.com/speak"] });
+    expect(r.items[0]!.meta).toMatchObject({ acceptsSpeakers: true, contact: "hello@summit.example.net", contactType: "email", contactBasis: "published on the site's own contact page", contactPageUrl: "https://summit.example.net/contact" });
+    expect(String(r.items[0]!.meta!.contactPageText)).toContain("Austin, TX 78701");
+    expect(r.items.slice(1).map((x) => x.meta!.contactType)).toEqual(["contact_page", "contact_page"]);
+    expect(router.ledger.some((e) => e.host === "events.eventbrite.com" && e.path === "/contact")).toBe(false);
+    // An address without a country keeps its address and takes the country from the contact page's postal address.
+    page("show.example.net", "/guests", `<h1>The Ops Podcast</h1><p>The podcast is now booking guests.</p><p>Mail <a href="mailto:book@show.example.net">us</a></p><a href="/contact">Contact</a>`);
+    page("show.example.net", "/contact", `<p>Ops Media LLC, 1 Main St, Austin, TX 78701</p>`);
+    const show = (await read({ urls: ["https://show.example.net/guests"] })).items[0]!;
+    expect(show.meta).toMatchObject({ contact: "book@show.example.net", contactType: "email", contactBasis: "published on the page" });
+    expect(PODCAST_SHOWS.toFindings!([show], { id: "podcast.shows", config: {} }, new Date())[0]!.meta).toMatchObject({ contact: "book@show.example.net", country: "US", eligibility: { status: "eligible" } });
   });
 
   it("finds contribution invitations and published e-mail contacts", async () => {

@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto";
 import type { FailureInfo } from "../../core/recovery";
 import type { DiscoveryItem, ExecuteResult, OperationSpec, ProviderAdapter, ProviderContext, ReadResult, Restriction, WebSearchQuery } from "../types";
+import { countryOf } from "../../core/policy/contact-eligibility";
 import { namesExcludedBrand } from "../../core/policy/exclusions";
 import { Crawler, crawlerUserAgent, crawlFailure, LIMITS } from "../../legiit/crawl";
 import { extractPage, type PageExtract } from "../../legiit/html";
@@ -89,6 +90,12 @@ const sentenceAround = (text: string, index: number, max = 300) => {
 
 function contactOf(page: PageExtract, finalUrl: string): { contact: string; contactType: "email" | "contact_page" } | null {
   if (page.mailtos.length) return { contact: page.mailtos[0]!, contactType: "email" };
+  const link = contactLinkOf(page, finalUrl);
+  return link ? { contact: link, contactType: "contact_page" } : null;
+}
+
+/** The site's own contact page, as this page links it. */
+function contactLinkOf(page: PageExtract, finalUrl: string): string | null {
   const host = new URL(finalUrl).hostname.replace(/^www\./, "");
   const a = page.anchors.find((x) => {
     try {
@@ -97,7 +104,7 @@ function contactOf(page: PageExtract, finalUrl: string): { contact: string; cont
       return false;
     }
   });
-  return a ? { contact: a.href, contactType: "contact_page" } : null;
+  return a ? a.href : null;
 }
 
 function resourceListOf(page: PageExtract, finalUrl: string): { isResourceList: boolean; listExcerpt: string | null } {
@@ -116,6 +123,26 @@ function resourceListOf(page: PageExtract, finalUrl: string): { isResourceList: 
   if (!best) return { isResourceList: false, listExcerpt: null };
   const lines = best.l.items.slice(0, 5).map((i) => `- ${i.text.slice(0, 80)}`);
   return { isResourceList: true, listExcerpt: [best.l.heading, ...lines].filter(Boolean).join("\n").slice(0, 600) };
+}
+
+/**
+ * Sites whose pages belong to somebody else: the site's own contact page reaches the directory or the platform, not the
+ * show, event or business the page is about, so it is never used as that page's contact.
+ */
+const HOSTS_OTHERS = /(^|\.)(apple|spotify|youtube|google|facebook|instagram|linkedin|x|twitter|reddit|quora|medium|substack|github|eventbrite|meetup|sessionize|papercall|lu|luma|podstatus|listennotes|podchaser|podbean|buzzsprout|libsyn|goodpods|rephonic|podmatch|matchmaker|typeform|jotform|airtable|notion|slideshare|issuu|wikipedia)\.[a-z.]{2,6}$/i;
+
+/** A site's own contact page: one more page of the same site, its words, and an address on the site's own domain if it gives one. */
+async function readContactPage(crawler: Crawler, contactUrl: string, pageUrl: string): Promise<{ contact: string | null; url: string; text: string } | null> {
+  const host = new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, "");
+  if (HOSTS_OTHERS.test(host) || contactUrl.replace(/[#?].*$/, "") === pageUrl.replace(/[#?].*$/, "")) return null;
+  const r = await crawler.get(contactUrl, { maxBytes: LIMITS.htmlBytes.value, accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1" });
+  if (r.kind === "skipped" || r.kind === "transport" || r.status < 200 || r.status >= 300 || !/^(?:text\/html|application\/xhtml\+xml)\b/i.test(r.contentType)) return null;
+  const page = extractPage(r.text, r.finalUrl, { maxText: 8_000 });
+  const own = page.mailtos.find((m) => {
+    const domain = m.split("@")[1]?.toLowerCase() ?? "";
+    return !!domain && (domain === host || host.endsWith(`.${domain}`) || domain.endsWith(`.${host}`));
+  });
+  return { contact: own ?? null, url: r.finalUrl, text: page.text };
 }
 
 async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult<DiscoveryItem>> {
@@ -150,12 +177,18 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
       continue;
     }
     const page = extractPage(r.text, r.finalUrl, { maxText: typeof p.maxText === "number" && p.maxText > 0 ? Math.min(50_000, Math.floor(p.maxText)) : 50_000 });
-    const contact = contactOf(page, r.finalUrl);
+    const published = contactOf(page, r.finalUrl);
     const list = resourceListOf(page, r.finalUrl);
     const inv = INVITATION.exec(page.text);
     const guest = SHOW_CONTEXT.test(page.text) ? GUEST_INVITATION.exec(page.text) : null;
     const partner = PARTNER_INVITATION.exec(page.text);
     const speakers = EVENT_CONTEXT.test(page.text) ? SPEAKER_INVITATION.exec(page.text) : null;
+    // A page worth writing to that gives no address, or not where its owner is (the rules for a first message depend on
+    // the country): the site's own contact page may.
+    const worthWriting = !!(inv || guest || partner || speakers || list.isResourceList || /\blegiit\b/i.test(page.text));
+    const link = worthWriting && (published?.contactType !== "email" || countryOf(r.finalUrl, page.text).country === null) ? contactLinkOf(page, r.finalUrl) : null;
+    const via = link ? await readContactPage(crawler, link, r.finalUrl) : null;
+    const contact = published?.contactType !== "email" && via?.contact ? { contact: via.contact, contactType: "email" as const } : published;
     items.push({
       externalId: `${url}#${createHash("sha256").update(r.text).digest("hex").slice(0, 16)}`,
       observedAt,
@@ -174,7 +207,8 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
         links: page.links,
         contact: contact?.contact ?? null,
         contactType: contact?.contactType ?? null,
-        contactBasis: contact ? "published on the page" : null,
+        contactBasis: contact && contact === published ? "published on the page" : contact ? "published on the site's own contact page" : null,
+        ...(via ? { contactPageUrl: via.url, contactPageText: via.text } : {}),
         isResourceList: list.isResourceList,
         listExcerpt: list.listExcerpt,
         acceptsContributions: !!inv,

@@ -125,6 +125,21 @@ describe("automatic model selection per task", () => {
     expect(run.selection.alternatives[0].expectedCostPerSuccessMinor).toBeGreaterThan(run.selection.expectedCostPerSuccessMinor);
   });
 
+  it("keeps choosing the cheaper model after it has done long live tasks the others never ran", async () => {
+    // Live prompts are ten times the gate's cases. Only the model that serves them has such runs on record.
+    let long = false;
+    ({ h } = await world([CHEAP, STRONG], { tokens: () => (long ? { inputTokens: 10_000, outputTokens: 500 } : { inputTokens: 1000, outputTokens: 500 }) }));
+    await certify(h, CHEAP, ["routine"]);
+    await certify(h, STRONG, ["routine", "demanding"]);
+    await prices(h, { [CHEAP]: [100, 500], [STRONG]: [150, 750] });
+    for (let i = 0; i < 4; i++) await measure(h, [CHEAP, STRONG]);
+    long = true;
+    for (let i = 0; i < 6; i++) expect(await runRole(h.deps, "copywriter", routine(), { purpose: "live" })).toMatchObject({ modelId: CHEAP });
+    // Both are expected to cost what a task of the live size costs on them: 1.25 and 1.875 cents at a full success rate.
+    const last = (await live(h)).at(-1)!.selection;
+    expect(last.reason).toMatch(/0\.01\d\d USD expected per usable answer/);
+  });
+
   it("never treats an unknown price as free: priced models rank first, and with no prices the owner's order holds and cost reads unknown", async () => {
     ({ h } = await world([STRONG, CHEAP]));
     await certify(h, CHEAP, ["routine", "demanding"]);

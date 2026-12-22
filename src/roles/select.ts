@@ -81,6 +81,44 @@ export async function configuredModels(c: pg.PoolClient, capability: string): Pr
   return configuredFrom(new Map(rows.map((r) => [String(r.key), r.value])), capability);
 }
 
+export interface TokenRuns {
+  modelId: string;
+  /** Live work, against the gate's (or an evaluation's) runs, where every model answers the same cases. */
+  live: boolean;
+  input: number;
+  output: number;
+  runs: number;
+}
+
+/**
+ * Tokens one task of a role takes on each model, compared like for like. How long a task's prompt is belongs to the
+ * task: live prompts can be many times the length of a gate case, and only the models that served live work have run
+ * them. Averaging a model's gate and live runs would make whichever model does the work look dearer than the ones that
+ * have never seen such a task. So the models are compared on the cases they all ran, and the size live work has on the
+ * models that did it (against their own gate runs) applies to every model alike.
+ */
+export function expectedTokens(rows: readonly TokenRuns[]): Map<string, { input: number; output: number; runs: number; basis: "model" }> {
+  const of = (live: boolean) => new Map(rows.filter((r) => r.live === live && r.runs > 0).map((r) => [r.modelId, r]));
+  const cases = of(false);
+  const live = of(true);
+  const both = [...live.values()].flatMap((l) => {
+    const g = cases.get(l.modelId);
+    return g && g.input > 0 && g.output > 0 ? [{ runs: l.runs, input: l.input / g.input, output: l.output / g.output }] : [];
+  });
+  const n = both.reduce((a, b) => a + b.runs, 0);
+  const scale = (k: "input" | "output") => (n ? both.reduce((a, b) => a + b[k] * b.runs, 0) / n : 1);
+  const size = { input: scale("input"), output: scale("output") };
+  return new Map(
+    [...new Set(rows.map((r) => r.modelId))].flatMap((m) => {
+      const g = cases.get(m);
+      const l = live.get(m);
+      const runs = (g?.runs ?? 0) + (l?.runs ?? 0);
+      if (g) return [[m, { input: g.input * size.input, output: g.output * size.output, runs, basis: "model" as const }] as const];
+      return l ? [[m, { input: l.input, output: l.output, runs, basis: "model" as const }] as const] : [];
+    }),
+  );
+}
+
 export interface SelectInput {
   spec: RoleSpec;
   instructionsHash: string;
@@ -120,16 +158,15 @@ export async function selectModel(c: pg.PoolClient, s: SelectInput): Promise<Sel
   if (!eligible.length) return { tier: s.tier, ranked: [], excluded };
 
   const ids = eligible.map((e) => e.modelId);
-  // Tokens per run of this role, from its most recent runs on each model (gate or live).
-  const tokens = new Map(
+  const tokens = expectedTokens(
     (await all(
       c,
-      `select model_id, avg(input_tokens)::float8 as inp, avg(output_tokens)::float8 as outp, count(*)::int as n from (
-         select model_id, input_tokens, output_tokens, row_number() over (partition by model_id order by created_at desc) as k
+      `select model_id, live, avg(input_tokens)::float8 as inp, avg(output_tokens)::float8 as outp, count(*)::int as n from (
+         select model_id, purpose = 'live' as live, input_tokens, output_tokens, row_number() over (partition by model_id, purpose = 'live' order by created_at desc) as k
            from ov.role_runs where role_id = $1 and model_id = any($2) and input_tokens is not null and output_tokens is not null) r
-        where k <= 200 group by model_id`,
+        where k <= 200 group by model_id, live`,
       [s.spec.id, ids],
-    )).map((r) => [String(r.model_id), { input: Number(r.inp), output: Number(r.outp), runs: Number(r.n), basis: "model" as const }]),
+    )).map((r) => ({ modelId: String(r.model_id), live: r.live === true, input: Number(r.inp), output: Number(r.outp), runs: Number(r.n) })),
   );
   // Before a model's first run of this role its cost per call is estimated from the role's own runs on the other
   // models, so a priced model is not ranked last merely for never having been asked (its success rate still counts).

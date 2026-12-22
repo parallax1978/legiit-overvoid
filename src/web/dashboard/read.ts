@@ -191,6 +191,37 @@ export async function previews(c: pg.PoolClient, limit = 12) {
   }));
 }
 
+/** What an opening on somebody else's page is for, in words. */
+const OPENING_KINDS: Record<string, string> = { podcast_guest_invitation: "Podcast guest", speaking_invitation: "Speaking slot", contribution_invitation: "Guest article", partner_candidate: "Partnership", resource_page_omits_legiit: "Resource list without Legiit", unlinked_mention: "Mention without a link" };
+
+/**
+ * Openings Overvoid found and pitches nobody for: the page gives no email address, or the rules for its country do not
+ * settle that a first email is allowed. They hold up nothing; without this list they would end unseen, although a
+ * person can still use the page's own form.
+ */
+export async function openings(c: pg.PoolClient, now: Date, limit = 12) {
+  const rows = await all(
+    c,
+    `select distinct on (url) url, kind, summary, quote, meta->>'title' as title, meta->>'contact' as contact, meta->'eligibility'->'reasons' as reasons, observed_at
+       from ov.findings
+      where kind = any($1) and observed_at > $2 and (nullif(meta->>'contact', '') is null or coalesce(meta->'eligibility'->>'status', 'unknown') <> 'eligible')
+      order by url, observed_at desc`,
+    [Object.keys(OPENING_KINDS), new Date(now.getTime() - 30 * DAY)],
+  );
+  const list = rows
+    .map((r) => {
+      const reasons = Array.isArray(r.reasons) ? (r.reasons as unknown[]).map(String) : [];
+      return {
+        url: String(r.url), kind: OPENING_KINDS[String(r.kind)]!, title: String(r.title ?? r.summary).slice(0, 160), quote: String(r.quote ?? "").trim().slice(0, 240), at: new Date(r.observed_at).toISOString(),
+        reason: r.contact ? `No first email is sent: ${reasons.join("; ") || "the rules for this contact are not settled"}.` : "The page gives no email address, and Overvoid fills in no one's form.",
+        // A pitch that proposes Chris is Chris's own to make (rule C), on a form as in an email.
+        chrisOnly: r.kind === "podcast_guest_invitation" || r.kind === "speaking_invitation",
+      };
+    })
+    .sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : x.url.localeCompare(y.url)));
+  return { total: list.length, items: list.slice(0, limit) };
+}
+
 export async function activity(c: pg.PoolClient, now: Date) {
   const since = new Date(now.getTime() - 7 * DAY);
   const delivered = await all(
@@ -226,6 +257,7 @@ export async function activity(c: pg.PoolClient, now: Date) {
     opportunities: opportunities.map((o) => ({ id: o.id, family: o.family, angle: o.angle, products: o.products, channel: o.channel, state: o.state, score: o.score_value === null ? null : Number(o.score_value), deadline: iso(o.deadline), foundAt: iso(o.created_at), reason: (o.reason as string | null) ?? null, evidence: o.url ? { url: String(o.url), quote: String(o.quote ?? "").slice(0, 280), at: iso(o.observed_at) } : null })),
     considered: { total: Number(considered?.n ?? 0), pageChanges: Number(considered?.page_changes ?? 0) },
     declined: declined.map((o) => ({ family: o.family, angle: o.angle, reason: o.reason, at: iso(o.updated_at) })),
+    openings: await openings(c, now),
   };
 }
 
