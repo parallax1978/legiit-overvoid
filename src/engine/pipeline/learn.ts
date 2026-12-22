@@ -588,17 +588,22 @@ export const learnHandler: Handler = async (ctx) => {
       const reference = beside.length >= minSample ? { ...stats(beside), source: "the replaced arm running beside it" } : { ...(l.baseline?.loser ?? { mean: 0, sd: 0, n: 1 }), source: "the replaced arm when the lesson was made" };
       const whole = shouldRollBack(applied, reference, minSample, sign);
       const recent = shouldRollBack(applied.slice(Math.floor(applied.length / 2)), reference, minSample, sign);
+      // Whether a rollout may widen is judged on all work in the preferred arm since the lesson: the share the rollout
+      // leaves to chance picks that arm too, and its results are the same evidence that the change holds up (D-065).
+      const inArm = mine.filter((r) => (r.lessons.includes(l.id) || (r.verifiedAt >= new Date(l.created_at) && JSON.stringify(r.variant[l.dimension]) === JSON.stringify(l.prefer?.arm))) && typeof valueOf(r) === "number").sort((a, b) => a.verifiedAt.getTime() - b.verifiedAt.getTime()).map((r) => valueOf(r) as number);
+      const wideWhole = shouldRollBack(inArm, reference, minSample, sign);
+      const wideRecent = shouldRollBack(inArm.slice(Math.floor(inArm.length / 2)), reference, minSample, sign);
       const figures = { metric: l.metric, applied: stats(applied), reference: { mean: reference.mean, sd: reference.sd, n: reference.n, source: reference.source }, minSample };
       if (whole.rollBack || recent.rollBack) {
         const detail = whole.rollBack ? whole.detail : `recent applied work: ${recent.detail}`;
         await changeLesson(c, l, "rolled_back", "rolled_back", { why: `${detail}, against ${reference.source}`, figures }, now);
         if (l.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'rolled_back' where id = $1`, [l.playbook_version_id]);
         summary.rolledBack++;
-      } else if (whole.promote && recent.promote && Number(l.baseline?.rolloutShare ?? 1) < 1) {
-        await c.query(`update ov.lessons set baseline = baseline || '{"rolloutShare": 1}'::jsonb, evidence = evidence || $2 where id = $1`, [l.id, { promoted: `${whole.detail}, against ${reference.source}`, at: now.toISOString() }]);
+      } else if (wideWhole.promote && wideRecent.promote && Number(l.baseline?.rolloutShare ?? 1) < 1) {
+        await c.query(`update ov.lessons set baseline = baseline || '{"rolloutShare": 1}'::jsonb, evidence = evidence || $2 where id = $1`, [l.id, { promoted: `${wideWhole.detail}, against ${reference.source}`, at: now.toISOString() }]);
         if (l.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'active', rollout_share = 1 where id = $1`, [l.playbook_version_id]);
-        await lessonEvent(c, { lessonId: l.id, kind: "promoted", before: "active", after: "active", detail: { why: `${whole.detail}, against ${reference.source}`, figures }, evidenceClass: l.evidence_class, at: now });
-        reviews.note(l.id, { outcome: "not_contradicted", detail: `the work that applied it held up against ${reference.source} (${whole.detail})`, figures });
+        await lessonEvent(c, { lessonId: l.id, kind: "promoted", before: "active", after: "active", detail: { why: `${wideWhole.detail}, against ${reference.source}`, figures: { ...figures, applied: stats(inArm) } }, evidenceClass: l.evidence_class, at: now });
+        reviews.note(l.id, { outcome: "not_contradicted", detail: `work in its preferred arm held up against ${reference.source} (${wideWhole.detail})`, figures });
         summary.promoted++;
       } else if (applied.length >= minSample) {
         reviews.note(l.id, { outcome: "not_contradicted", detail: `the work that applied it is not significantly below ${reference.source} (${whole.detail}; recent half: ${recent.detail})`, figures });

@@ -29,8 +29,9 @@ export interface LessonRef {
  * (bounded rollout), and never for more than the share left after exploration (`explore`, the recorded
  * experiment.share, OD-20): a lesson lasts until evidence changes it (D-047), so the arms it set aside keep receiving
  * a bounded share of new work, and their verified results can confirm the lesson, withdraw it or reverse it.
- * - A lesson still in its bounded rollout (share below 1) is applied at random to its share, as before; the rest of
- *   the work goes to the arms it did not choose, so a later regression shows against them.
+ * - A lesson still in its bounded rollout (share below 1) is applied at random to its share; the rest of the work picks
+ *   an arm at random, as it did before the lesson, so a later regression shows against the arms not chosen. Sending the
+ *   rest to those arms alone would use the better arm less than before anything was learned (D-065).
  * - A lesson in full force (share 1) is applied to all new work but the exploration share, interleaved by count
  *   (`counts`: its applications and explorations inside the results window learning compares): the first work after
  *   it applies it, and every later item that would put explorations below the recorded share tests an arm it set
@@ -78,9 +79,11 @@ export function chooseVariant(
       applied.push(lesson.id);
       continue;
     }
-    const others = def.arms.filter((a) => JSON.stringify(a) !== JSON.stringify(lesson.prefer.arm));
-    variant[dim] = others[Math.floor(random() * others.length) % others.length]!;
-    explored.push(lesson.id);
+    const preferred = (a: string | boolean) => JSON.stringify(a) === JSON.stringify(lesson.prefer.arm);
+    const open = rollout < 1 ? def.arms : def.arms.filter((a) => !preferred(a));
+    const arm = open[Math.floor(random() * open.length) % open.length]!;
+    variant[dim] = arm;
+    if (!preferred(arm)) explored.push(lesson.id);
   }
   return { variant, applied, explored };
 }

@@ -79,6 +79,14 @@ describe("exploration of an established lesson", () => {
     expect(chooseVariant("x", "post", [rolling], () => 0.1, 0.2, new Map([["L1", { applied: 0, explored: 50 }]]), 4).applied).toEqual(["L1"]);
     expect(chooseVariant("x", "post", [rolling], () => 0.9, 0.2, new Map([["L1", { applied: 0, explored: 50 }]]), 4).explored).toEqual(["L1"]);
     expect(chooseVariant("x", "post", [], () => 0.1, 0.2, new Map(), 4)).toMatchObject({ applied: [], explored: [] });
+    // The work outside the rollout picks as it did before the lesson: a lesson never makes the arm it found better rarer.
+    let s = 7;
+    const random = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    const share = (ls: Parameters<typeof chooseVariant>[2]) => Array.from({ length: 4000 }, () => chooseVariant("x", "post", ls, random, 0.2, new Map(), 4)).filter((c) => c.variant.hook === "question").length / 4000;
+    const [before, during] = [share([]), share([rolling])];
+    expect(before).toBeCloseTo(0.5, 1);
+    expect(during).toBeGreaterThan(before + 0.08);
+    expect(during).toBeCloseTo(0.625, 1);
   });
 });
 

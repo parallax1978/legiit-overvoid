@@ -1256,3 +1256,13 @@ A page worth writing to that gives no address, or no country, has the site's own
 **Tests.** `src/deploy/vercel.test.ts` deploys from a real small repository and checks the exported files, the labels and the unchanged history.
 
 **Trigger to revisit.** Vercel documents a different rule for CLI uploads, or the commits' author joins the team.
+
+## D-065 A trial of a lesson no longer makes the better approach rarer (2026-12-22)
+
+**What it showed.** The full check failed on the simulated month's twelfth check: 61% of final-week posts used the better opening, where 75% is required. Repeats of the same month on the same code passed seven times and failed once (38%). In the caught failure the lesson was learned on qualified visits on day 3 and widened only on day 26. Two faults combined. While a lesson is on trial for a quarter of new work, every other post was given the approach that had lost, so the better approach fell from half of the posts to a quarter. And only posts the lesson itself had chosen counted toward widening it, which is slow where only linked posts can have visits.
+
+**Decision.** During a trial, the work outside the trial's share picks its approach at random, as it did before the lesson. Whether the trial may widen is judged on all work that used the preferred approach since the lesson. Rolling a lesson back, contradicting it and the thresholds are unchanged, and so is the simulation's judge.
+
+**Tests.** `tests/unit/engine/exploration-size.test.ts` (a trial never makes the preferred approach rarer than before), `tests/db/lasting-lessons.test.ts`, `tests/db/pipeline.test.ts`. The result of repeated simulated months is recorded in BUILD_STATUS.md once they have run.
+
+**Trigger to revisit.** A simulated month that fails its twelfth check on this code.
