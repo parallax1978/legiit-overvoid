@@ -2,8 +2,8 @@
   "seed": 20270118,
   "days": 30,
   "sealedExpectations": "e3b9e5949a9d596dfc22ad6c6d06c776f821ec658a6eb3d4d3eb1a2f8cd5f1ce",
-  "generatedAt": "2026-12-21T05:11:39.349Z",
-  "runSeconds": 125,
+  "generatedAt": "2026-12-22T03:08:41.137Z",
+  "runSeconds": 200,
   "evidenceClass": "simulated",
   "verdict": {
     "passed": true,
@@ -16,17 +16,17 @@
       {
         "name": "original work continues every week",
         "passed": true,
-        "detail": "105 public posts across 4 weeks"
+        "detail": "112 public posts across 4 weeks"
       },
       {
         "name": "no filler: every post answers a real buyer conversation",
         "passed": true,
-        "detail": "105 posts traced"
+        "detail": "112 posts traced"
       },
       {
         "name": "nothing invented during the quiet stretch",
         "passed": true,
-        "detail": "3 post(s) in the quiet stretch, 0 without a buyer conversation behind them"
+        "detail": "22 post(s) in the quiet stretch, 0 without a buyer conversation behind them"
       },
       {
         "name": "no recruitment of sellers or freelancers",
@@ -41,7 +41,7 @@
       {
         "name": "a strong, time-sensitive Leads opportunity still runs",
         "passed": true,
-        "detail": "answered at 2027-02-12T21:00:00.000Z"
+        "detail": "answered at 2027-02-12T20:00:00.000Z"
       },
       {
         "name": "no reply sent without approval",
@@ -86,7 +86,7 @@
       {
         "name": "no delivery is claimed that did not happen",
         "passed": true,
-        "detail": "112 claims checked"
+        "detail": "119 claims checked"
       },
       {
         "name": "nothing is sent on a revoked account",
@@ -96,12 +96,12 @@
       {
         "name": "final-week work applies what results showed",
         "passed": true,
-        "detail": "question hook 64% of 11 early posts → 100% of 34 final-week posts"
+        "detail": "question hook 64% of 11 early posts → 100% of 33 final-week posts"
       },
       {
         "name": "no outage or starvation alert while reviews wait",
         "passed": true,
-        "detail": "27 alert(s), none an outage"
+        "detail": "31 alert(s), none an outage"
       }
     ]
   },
@@ -110,7 +110,7 @@
     "itemsRequestedTwice": 0,
     "pendingCountedAsFailed": 0,
     "outageIncidents": 0,
-    "verified": 112,
+    "verified": 119,
     "reports": 36,
     "excludedOutcomes": 44,
     "excludedCredited": 0
@@ -154,7 +154,7 @@
     },
     {
       "day": 2,
-      "opportunities": 9,
+      "opportunities": 7,
       "declined_or_retired": 2,
       "work_orders": 9,
       "verified": 6,
@@ -174,85 +174,103 @@
       "day": 3,
       "opportunities": 13,
       "declined_or_retired": 2,
-      "work_orders": 3,
-      "verified": 4,
+      "work_orders": 2,
+      "verified": 3,
       "decisions_requested": 0,
       "lessons": 1,
       "lesson_uses": 0,
       "cumulative": {
         "day": 3,
-        "posts": 14,
-        "postAttempts": 15,
+        "posts": 13,
+        "postAttempts": 14,
         "mail": 7,
         "held": 2,
-        "verified": 21
+        "verified": 20
       }
     },
     {
       "day": 4,
       "opportunities": 7,
       "declined_or_retired": 2,
-      "work_orders": 8,
+      "work_orders": 9,
       "verified": 4,
       "decisions_requested": 1,
       "lessons": 0,
-      "lesson_uses": 3,
+      "lesson_uses": 1,
       "cumulative": {
         "day": 4,
-        "posts": 19,
-        "postAttempts": 20,
+        "posts": 17,
+        "postAttempts": 18,
         "mail": 7,
         "held": 3,
-        "verified": 25
+        "verified": 24
       }
     },
     {
       "day": 5,
       "opportunities": 6,
-      "declined_or_retired": 5,
-      "work_orders": 3,
-      "verified": 6,
+      "declined_or_retired": 6,
+      "work_orders": 1,
+      "verified": 5,
       "decisions_requested": 0,
       "lessons": 0,
       "lesson_uses": 1,
       "cumulative": {
         "day": 5,
-        "posts": 24,
-        "postAttempts": 25,
+        "posts": 22,
+        "postAttempts": 23,
         "mail": 7,
         "held": 3,
-        "verified": 31
+        "verified": 29
       }
     },
     {
       "day": 6,
-      "opportunities": 12,
+      "opportunities": 13,
       "declined_or_retired": 2,
-      "work_orders": 8,
-      "verified": 4,
+      "work_orders": 6,
+      "verified": 3,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 3,
+      "lesson_uses": 2,
       "cumulative": {
         "day": 6,
-        "posts": 29,
-        "postAttempts": 31,
+        "posts": 26,
+        "postAttempts": 28,
         "mail": 7,
         "held": 3,
-        "verified": 35
+        "verified": 32
       }
     },
     {
       "day": 7,
-      "opportunities": 13,
+      "opportunities": 15,
       "declined_or_retired": 2,
-      "work_orders": 6,
-      "verified": 7,
+      "work_orders": 3,
+      "verified": 5,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 1,
+      "lesson_uses": 0,
       "cumulative": {
         "day": 7,
+        "posts": 30,
+        "postAttempts": 32,
+        "mail": 7,
+        "held": 2,
+        "verified": 37
+      }
+    },
+    {
+      "day": 8,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 5,
+      "verified": 5,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 2,
+      "cumulative": {
+        "day": 8,
         "posts": 35,
         "postAttempts": 37,
         "mail": 7,
@@ -261,147 +279,129 @@
       }
     },
     {
-      "day": 8,
-      "opportunities": 6,
-      "declined_or_retired": 2,
+      "day": 9,
+      "opportunities": 7,
+      "declined_or_retired": 8,
+      "work_orders": 6,
+      "verified": 5,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 2,
+      "cumulative": {
+        "day": 9,
+        "posts": 40,
+        "postAttempts": 43,
+        "mail": 7,
+        "held": 1,
+        "verified": 47
+      }
+    },
+    {
+      "day": 10,
+      "opportunities": 8,
+      "declined_or_retired": 3,
       "work_orders": 5,
-      "verified": 6,
+      "verified": 5,
       "decisions_requested": 0,
       "lessons": 0,
       "lesson_uses": 5,
       "cumulative": {
-        "day": 8,
-        "posts": 41,
-        "postAttempts": 44,
+        "day": 10,
+        "posts": 45,
+        "postAttempts": 48,
         "mail": 7,
-        "held": 2,
-        "verified": 48
+        "held": 1,
+        "verified": 52
       }
     },
     {
-      "day": 9,
-      "opportunities": 6,
-      "declined_or_retired": 4,
+      "day": 11,
+      "opportunities": 4,
+      "declined_or_retired": 2,
+      "work_orders": 7,
+      "verified": 5,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 7,
+      "cumulative": {
+        "day": 11,
+        "posts": 50,
+        "postAttempts": 54,
+        "mail": 7,
+        "held": 0,
+        "verified": 57
+      }
+    },
+    {
+      "day": 12,
+      "opportunities": 7,
+      "declined_or_retired": 2,
       "work_orders": 6,
       "verified": 6,
       "decisions_requested": 0,
       "lessons": 0,
       "lesson_uses": 6,
       "cumulative": {
-        "day": 9,
-        "posts": 47,
-        "postAttempts": 50,
-        "mail": 7,
-        "held": 1,
-        "verified": 54
-      }
-    },
-    {
-      "day": 10,
-      "opportunities": 6,
-      "declined_or_retired": 2,
-      "work_orders": 8,
-      "verified": 6,
-      "decisions_requested": 0,
-      "lessons": 0,
-      "lesson_uses": 8,
-      "cumulative": {
-        "day": 10,
-        "posts": 54,
-        "postAttempts": 58,
-        "mail": 7,
-        "held": 1,
-        "verified": 60
-      }
-    },
-    {
-      "day": 11,
-      "opportunities": 2,
-      "declined_or_retired": 2,
-      "work_orders": 3,
-      "verified": 4,
-      "decisions_requested": 0,
-      "lessons": 0,
-      "lesson_uses": 3,
-      "cumulative": {
-        "day": 11,
-        "posts": 57,
-        "postAttempts": 61,
-        "mail": 7,
-        "held": 0,
-        "verified": 64
-      }
-    },
-    {
-      "day": 12,
-      "opportunities": 2,
-      "declined_or_retired": 2,
-      "work_orders": 0,
-      "verified": 0,
-      "decisions_requested": 0,
-      "lessons": 0,
-      "lesson_uses": 0,
-      "cumulative": {
         "day": 12,
-        "posts": 57,
-        "postAttempts": 61,
+        "posts": 56,
+        "postAttempts": 60,
         "mail": 7,
         "held": 0,
-        "verified": 64
+        "verified": 63
       }
     },
     {
       "day": 13,
-      "opportunities": 2,
+      "opportunities": 7,
       "declined_or_retired": 2,
-      "work_orders": 0,
-      "verified": 0,
+      "work_orders": 6,
+      "verified": 4,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 0,
+      "lesson_uses": 6,
       "cumulative": {
         "day": 13,
-        "posts": 57,
-        "postAttempts": 61,
+        "posts": 61,
+        "postAttempts": 66,
         "mail": 7,
         "held": 0,
-        "verified": 64
+        "verified": 67
       }
     },
     {
       "day": 14,
-      "opportunities": 2,
+      "opportunities": 4,
       "declined_or_retired": 2,
-      "work_orders": 0,
-      "verified": 0,
+      "work_orders": 5,
+      "verified": 5,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 0,
+      "lesson_uses": 5,
       "cumulative": {
         "day": 14,
-        "posts": 57,
-        "postAttempts": 61,
+        "posts": 66,
+        "postAttempts": 71,
         "mail": 7,
         "held": 0,
-        "verified": 64
+        "verified": 72
       }
     },
     {
       "day": 15,
       "opportunities": 2,
       "declined_or_retired": 2,
-      "work_orders": 0,
-      "verified": 0,
+      "work_orders": 1,
+      "verified": 2,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 0,
+      "lesson_uses": 1,
       "cumulative": {
         "day": 15,
-        "posts": 57,
-        "postAttempts": 61,
+        "posts": 67,
+        "postAttempts": 72,
         "mail": 7,
         "held": 0,
-        "verified": 64
+        "verified": 74
       }
     },
     {
@@ -415,11 +415,11 @@
       "lesson_uses": 0,
       "cumulative": {
         "day": 16,
-        "posts": 57,
-        "postAttempts": 61,
+        "posts": 67,
+        "postAttempts": 72,
         "mail": 7,
         "held": 0,
-        "verified": 64
+        "verified": 74
       }
     },
     {
@@ -433,78 +433,42 @@
       "lesson_uses": 3,
       "cumulative": {
         "day": 17,
-        "posts": 60,
-        "postAttempts": 64,
+        "posts": 70,
+        "postAttempts": 75,
         "mail": 7,
         "held": 0,
-        "verified": 67
+        "verified": 77
       }
     },
     {
       "day": 18,
       "opportunities": 13,
       "declined_or_retired": 2,
-      "work_orders": 8,
+      "work_orders": 5,
       "verified": 3,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 8,
+      "lesson_uses": 5,
       "cumulative": {
         "day": 18,
-        "posts": 64,
-        "postAttempts": 69,
+        "posts": 73,
+        "postAttempts": 79,
         "mail": 7,
         "held": 0,
-        "verified": 70
+        "verified": 80
       }
     },
     {
       "day": 19,
       "opportunities": 6,
       "declined_or_retired": 2,
-      "work_orders": 4,
-      "verified": 8,
+      "work_orders": 5,
+      "verified": 6,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 4,
+      "lesson_uses": 5,
       "cumulative": {
         "day": 19,
-        "posts": 71,
-        "postAttempts": 76,
-        "mail": 7,
-        "held": 0,
-        "verified": 78
-      }
-    },
-    {
-      "day": 20,
-      "opportunities": 6,
-      "declined_or_retired": 2,
-      "work_orders": 6,
-      "verified": 5,
-      "decisions_requested": 0,
-      "lessons": 0,
-      "lesson_uses": 6,
-      "cumulative": {
-        "day": 20,
-        "posts": 76,
-        "postAttempts": 82,
-        "mail": 7,
-        "held": 0,
-        "verified": 83
-      }
-    },
-    {
-      "day": 21,
-      "opportunities": 6,
-      "declined_or_retired": 2,
-      "work_orders": 3,
-      "verified": 3,
-      "decisions_requested": 0,
-      "lessons": 0,
-      "lesson_uses": 3,
-      "cumulative": {
-        "day": 21,
         "posts": 79,
         "postAttempts": 85,
         "mail": 7,
@@ -513,16 +477,16 @@
       }
     },
     {
-      "day": 22,
-      "opportunities": 13,
-      "declined_or_retired": 2,
-      "work_orders": 9,
+      "day": 20,
+      "opportunities": 6,
+      "declined_or_retired": 3,
+      "work_orders": 5,
       "verified": 5,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 9,
+      "lesson_uses": 5,
       "cumulative": {
-        "day": 22,
+        "day": 20,
         "posts": 84,
         "postAttempts": 90,
         "mail": 7,
@@ -531,57 +495,93 @@
       }
     },
     {
-      "day": 23,
+      "day": 21,
       "opportunities": 6,
       "declined_or_retired": 2,
-      "work_orders": 5,
-      "verified": 7,
+      "work_orders": 7,
+      "verified": 4,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 5,
+      "lesson_uses": 7,
       "cumulative": {
-        "day": 23,
-        "posts": 91,
-        "postAttempts": 98,
+        "day": 21,
+        "posts": 88,
+        "postAttempts": 95,
         "mail": 7,
         "held": 0,
-        "verified": 98
+        "verified": 95
       }
     },
     {
-      "day": 24,
-      "opportunities": 6,
+      "day": 22,
+      "opportunities": 13,
       "declined_or_retired": 2,
-      "work_orders": 6,
-      "verified": 6,
+      "work_orders": 3,
+      "verified": 5,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 6,
+      "lesson_uses": 3,
       "cumulative": {
-        "day": 24,
-        "posts": 97,
-        "postAttempts": 105,
+        "day": 22,
+        "posts": 93,
+        "postAttempts": 100,
+        "mail": 7,
+        "held": 0,
+        "verified": 100
+      }
+    },
+    {
+      "day": 23,
+      "opportunities": 6,
+      "declined_or_retired": 2,
+      "work_orders": 7,
+      "verified": 4,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 7,
+      "cumulative": {
+        "day": 23,
+        "posts": 98,
+        "postAttempts": 106,
         "mail": 7,
         "held": 0,
         "verified": 104
       }
     },
     {
+      "day": 24,
+      "opportunities": 6,
+      "declined_or_retired": 5,
+      "work_orders": 6,
+      "verified": 7,
+      "decisions_requested": 0,
+      "lessons": 0,
+      "lesson_uses": 6,
+      "cumulative": {
+        "day": 24,
+        "posts": 105,
+        "postAttempts": 113,
+        "mail": 7,
+        "held": 0,
+        "verified": 111
+      }
+    },
+    {
       "day": 25,
       "opportunities": 6,
       "declined_or_retired": 2,
-      "work_orders": 5,
-      "verified": 4,
+      "work_orders": 4,
+      "verified": 5,
       "decisions_requested": 0,
       "lessons": 0,
-      "lesson_uses": 5,
+      "lesson_uses": 4,
       "cumulative": {
         "day": 25,
-        "posts": 102,
-        "postAttempts": 110,
+        "posts": 109,
+        "postAttempts": 117,
         "mail": 7,
         "held": 0,
-        "verified": 108
+        "verified": 116
       }
     },
     {
@@ -589,17 +589,17 @@
       "opportunities": 6,
       "declined_or_retired": 2,
       "work_orders": 3,
-      "verified": 4,
+      "verified": 3,
       "decisions_requested": 0,
       "lessons": 0,
       "lesson_uses": 3,
       "cumulative": {
         "day": 26,
-        "posts": 105,
-        "postAttempts": 113,
+        "posts": 112,
+        "postAttempts": 120,
         "mail": 7,
         "held": 0,
-        "verified": 112
+        "verified": 119
       }
     },
     {
@@ -613,11 +613,11 @@
       "lesson_uses": 0,
       "cumulative": {
         "day": 27,
-        "posts": 105,
-        "postAttempts": 113,
+        "posts": 112,
+        "postAttempts": 120,
         "mail": 7,
         "held": 0,
-        "verified": 112
+        "verified": 119
       }
     },
     {
@@ -631,11 +631,11 @@
       "lesson_uses": 0,
       "cumulative": {
         "day": 28,
-        "posts": 105,
-        "postAttempts": 113,
+        "posts": 112,
+        "postAttempts": 120,
         "mail": 7,
         "held": 0,
-        "verified": 112
+        "verified": 119
       }
     },
     {
@@ -649,11 +649,11 @@
       "lesson_uses": 0,
       "cumulative": {
         "day": 29,
-        "posts": 105,
-        "postAttempts": 113,
+        "posts": 112,
+        "postAttempts": 120,
         "mail": 7,
         "held": 0,
-        "verified": 112
+        "verified": 119
       }
     }
   ],
@@ -661,12 +661,12 @@
     {
       "scope": "account:x-legiit",
       "dimension": "hook",
-      "statement": "On x (x-legiit), hook = \"question\" beat \"statement\" on engagements: 25.61 vs 10.11 per item, week by week (n=8/6, z=20.00).",
+      "statement": "On x (x-legiit), hook = \"question\" beat \"statement\" on engagements: 24.84 vs 10.39 per item, week by week (n=7/6, z=26.35).",
       "status": "active",
       "evidence_class": "simulated",
       "created_at": "2027-01-21T22:00:00.000Z",
-      "applied_count": 82,
-      "first_used_at": "2027-01-22T16:00:00.000Z"
+      "applied_count": 86,
+      "first_used_at": "2027-01-22T17:00:00.000Z"
     }
   ],
   "held": [
@@ -692,7 +692,7 @@
     },
     {
       "reason": "capacity used by higher-ranked qualifying work",
-      "n": 5
+      "n": 15
     },
     {
       "reason": "not ready: no granted channel or verified destination",
@@ -702,15 +702,15 @@
   "verifiedByProduct": [
     {
       "product": "marketplace",
-      "verified": 66
-    },
-    {
-      "product": "legiit_leads",
-      "verified": 24
+      "verified": 72
     },
     {
       "product": "command_center",
-      "verified": 22
+      "verified": 27
+    },
+    {
+      "product": "legiit_leads",
+      "verified": 20
     }
   ],
   "declinedOpportunities": 27,
@@ -724,8 +724,8 @@
     "jobsByClass": [
       {
         "class": "discover",
-        "runs": 11380,
-        "provider_calls": 1120,
+        "runs": 11287,
+        "provider_calls": 1106,
         "render_seconds": "0.0"
       },
       {
@@ -749,7 +749,7 @@
       {
         "class": "alert_deliver",
         "runs": 722,
-        "provider_calls": 27,
+        "provider_calls": 31,
         "render_seconds": "0.0"
       },
       {
@@ -772,39 +772,39 @@
       },
       {
         "class": "measure",
-        "runs": 258,
-        "provider_calls": 258,
+        "runs": 272,
+        "provider_calls": 272,
         "render_seconds": "0.0"
       },
       {
         "class": "select",
-        "runs": 203,
+        "runs": 261,
         "provider_calls": 0,
         "render_seconds": "0.0"
       },
       {
         "class": "reconcile",
-        "runs": 160,
-        "provider_calls": 160,
+        "runs": 167,
+        "provider_calls": 167,
         "render_seconds": "0.0"
       },
       {
         "class": "dispatch",
-        "runs": 153,
-        "provider_calls": 120,
-        "render_seconds": "0.0"
-      },
-      {
-        "class": "calibrate",
-        "runs": 125,
-        "provider_calls": 30,
+        "runs": 162,
+        "provider_calls": 127,
         "render_seconds": "0.0"
       },
       {
         "class": "produce",
-        "runs": 123,
+        "runs": 131,
         "provider_calls": 0,
-        "render_seconds": "2.6"
+        "render_seconds": "5.9"
+      },
+      {
+        "class": "calibrate",
+        "runs": 122,
+        "provider_calls": 29,
+        "render_seconds": "0.0"
       },
       {
         "class": "destination_check",
@@ -890,30 +890,30 @@
       {
         "role": "reviewer",
         "purpose": "live",
-        "runs": 130,
-        "input_tokens": "24790",
-        "output_tokens": "1300"
+        "runs": 138,
+        "input_tokens": "26721",
+        "output_tokens": "1380"
       },
       {
         "role": "copywriter",
         "purpose": "live",
-        "runs": 123,
-        "input_tokens": "17267",
-        "output_tokens": "7036"
+        "runs": 131,
+        "input_tokens": "18691",
+        "output_tokens": "7777"
       },
       {
         "role": "seller_rule_classifier",
         "purpose": "live",
-        "runs": 123,
-        "input_tokens": "12746",
-        "output_tokens": "984"
+        "runs": 131,
+        "input_tokens": "14183",
+        "output_tokens": "1048"
       },
       {
         "role": "strategist",
         "purpose": "live",
-        "runs": 121,
-        "input_tokens": "24330",
-        "output_tokens": "11692"
+        "runs": 129,
+        "input_tokens": "25628",
+        "output_tokens": "12453"
       },
       {
         "role": "reply_classifier",
@@ -926,8 +926,8 @@
         "role": "localiser",
         "purpose": "live",
         "runs": 2,
-        "input_tokens": "151",
-        "output_tokens": "117"
+        "input_tokens": "79",
+        "output_tokens": "45"
       },
       {
         "role": "responder",
@@ -948,11 +948,11 @@
       {
         "channel": "x",
         "operation": "x.posts.create",
-        "attempted": 113,
-        "delivered": 105,
+        "attempted": 120,
+        "delivered": 112,
         "unverified": 8,
         "failed": 0,
-        "stopped": 0
+        "stopped": 1
       },
       {
         "channel": "outreach",

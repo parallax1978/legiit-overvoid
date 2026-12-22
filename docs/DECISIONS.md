@@ -919,6 +919,7 @@ A finding never changes a conclusion. Only a rollback (regression on the recorde
 - A lesson still on a trial rollout applies to at most `1 − share` of new work; the remainder goes to the other arms, not uniformly to every arm.
 - A poor audience fit keeps the same share of the product's work on the account, by a stable draw per opportunity, while another account fits (`fitExplored`); without another fitting account the existing rule already plans there. The draw is keyed on the work and the lesson's question (family, angle, account, product), never on a generated id, so a restart, a re-recorded lesson or a copied database draws the same way (an earlier key on the lesson's id made family 09's acceptance case explore in about one run in five).
 - Without a recorded `experiment.share` nothing explores, as before.
+- D-048 later bounded the first and third points: a lesson in full force, and a poor fit, explore at the share only until the explorations inside the results window reach `learning.min_sample`, and again as they age out of it.
 This is how a set-aside approach becomes successful again and is recognized: its explored results meet the minimum sample, beat the lesson's arm, and the lesson is reversed with its history.
 
 **What persists, and where.** Lessons, their evidence, events and lineage are rows in Postgres, independent of the model, the certificate, the process and the deploy. The installer never touches them (a redeploy leaves every row identical, tested). The application role reads them; only the learning role writes them; no role can delete a lesson or rewrite its history (triggers). Lessons are scoped `account:<id>`: a replacement account at another provider does not inherit them, though nothing is erased.
@@ -928,7 +929,7 @@ This is how a set-aside approach becomes successful again and is recognized: its
 - Offers and coupons (`claims.ts`), grants, approvals, credentials, facts and the operating-choice trials still expire exactly as before; none was touched.
 - Retention: the retention job purges raw event payloads and reply text only. Lesson evidence and events hold aggregates (arm means, sample sizes, test statistics), no personal data, so keeping them changes no privacy or retention rule.
 
-**Tests.** `tests/db/lasting-lessons.test.ts` (7 cases):
+**Tests.** `tests/db/lasting-lessons.test.ts` (7 cases here, an eighth in D-048):
 1. A lesson 45 and 75 days old (past the old 30-day expiry) is still in force, confirmed while its results last, then "no recent evidence", and still decides new work.
 2. Three new posts per arm pointing the other way (below the minimum sample of five) leave it active and record "insufficient".
 3. Six per arm the other way reverse it; the set-aside arm is the new lesson, marked as a reversal; the old lesson, its evidence, its events and the reason stay readable on the dashboard; a third conclusion chains back to the first.

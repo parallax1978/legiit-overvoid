@@ -1066,7 +1066,8 @@
       "acceptance": {
         "file": "tests/families/11-brand-creative.test.ts",
         "cases": [
-          "fixes overflow, replaces a blocked claim with a verified one, renders at the required size and contrast, and sends"
+          "fixes overflow, replaces a blocked claim with a verified one, renders at the required size and contrast, and sends",
+          "sends the image back to the designer when the final review faults the words drawn on it, after the copy passed its own review (D-048)"
         ],
         "operationsExercised": [
           "facebook.page.posts.create",
@@ -1145,7 +1146,8 @@
       "acceptance": {
         "file": "tests/families/12-community.test.ts",
         "cases": [
-          "holds disclosed forum answers for review, posts each once as approved, keeps no-promotion answers link-free, and routes refunds to support"
+          "holds disclosed forum answers for review, posts each once as approved, keeps no-promotion answers link-free, and routes refunds to support",
+          "repairs a forum answer from its review, and names the disclosure written in code to the reviewer"
         ],
         "operationsExercised": [
           "discourse.posts.reply",
@@ -3331,6 +3333,7 @@
         "tests/families/11-brand-creative.test.ts",
         "tests/families/21-international.test.ts",
         "tests/scenarios/s7-learning.test.ts",
+        "tests/unit/engine/exploration-size.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/facebook.test.ts"
       ]
@@ -6279,6 +6282,7 @@
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/engine/action-model.test.ts",
+        "tests/unit/engine/exploration-size.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/x.test.ts",
         "tests/unit/sim-judge.test.ts",
