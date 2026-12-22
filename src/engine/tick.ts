@@ -9,6 +9,7 @@ import type pg from "pg";
 import { all, one } from "../db/pool";
 import { loadChoices, num, numOrNull } from "./choices";
 import { recordUnattendedProof } from "./operating-proof";
+import { requestSchedules } from "./pipeline/sources-sync";
 
 export interface TickResult {
   paused: boolean;
@@ -55,6 +56,8 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
       while (next <= now.getTime()) next += cadence * 1000; // bounded catch-up: one run per schedule per tick
       await c.query(`update ov.schedules set next_due_at = $2 where id = $1`, [s.id, new Date(next)]);
     }
+    // A source without a recorded interval gets one, whatever left it without (a new integration, an earlier version).
+    await requestSchedules(c, now);
     // Every active source has a future discovery job.
     const sources = await all(c, `select id, family, channel, account_id, next_run_at from ov.sources where active and (next_run_at is null or next_run_at <= $1::timestamptz + interval '1 day')`, [now]);
     for (const s of sources) {

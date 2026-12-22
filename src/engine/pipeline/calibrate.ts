@@ -13,7 +13,8 @@
  * source once its cadence exists) is done under the application role.
  */
 import { spacingScope } from "./newsletter-spacing";
-import { syncSources } from "./sources-sync";
+import { NO_CADENCE, restoreScheduled, syncSources } from "./sources-sync";
+import { openException, resolveException } from "../exceptions";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
@@ -98,6 +99,11 @@ export const calibrateHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
   const env = envClass(deps);
+  // Public and computed sources get their intervals without any account (D-053).
+  if (ctx.job.payload.scope === "public") {
+    const r = await scheduleSources(ctx, null, now);
+    return { kind: "done", result: r };
+  }
   const accountId = String(ctx.job.payload.accountId);
   const ec = evidenceClassOf(deps.env.name);
   const acct = await ctx.tx("ov_learning", (c) => one(c, `select * from ov.accounts where id = $1`, [accountId]));
@@ -221,22 +227,48 @@ export const calibrateHandler: Handler = async (ctx) => {
     }
   });
 
-  // Sources owned by the account (and public sources of its families): reads per cycle and cadence from limits.
-  // In id order: calibrations of several accounts run at once and share the account-free sources, so each takes their
-  // choice locks in the same order (in any other order two calibrations deadlock and one is retried).
-  const sources = await ctx.tx("ov_learning", (c) => all(c, `select * from ov.sources where account_id = $1 or account_id is null order by id`, [accountId]));
-  const reactivate: string[] = [];
+  const schedules = await scheduleSources(ctx, accountId, now);
+  written.push(...schedules.written);
+  // A newly recorded account choice (a posting ceiling, a gap, a measurement period) can make held work placeable:
+  // opportunities waiting for a recheck are brought forward. The condition is on the state alone, so a selection
+  // in progress (which may have read the choices before this record) is waited for and then rechecked.
+  if (ctx.job.payload.recheck === true || written.some((w) => w.includes("@account:"))) {
+    await ctx.tx("ov_app", async (c) => {
+      const r = await c.query(`update ov.opportunities set next_check_at = least(coalesce(next_check_at, $1), $1) where state in ('detected', 'scored')`, [now]);
+      if (r.rowCount) await enqueue(c, { key: `select:calibrated:${accountId}:${now.toISOString()}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" });
+    });
+  }
+  return { kind: "done", result: { written, reactivated: schedules.reactivated, history: history.length } };
+};
+
+/**
+ * An interval and a read limit for each of the account's sources (`accountId`), or for the public and computed sources
+ * that belong to no account (null): from the provider's published read limit where there is one, else the labelled
+ * hourly starting value of discoverySizing. A record that exists is kept. A source that was off only for want of an
+ * interval is switched back on with its cursor. One that still has none is raised for a person, never left silent.
+ * In id order: calibrations of several accounts run at once, and each takes the choice locks in the same order.
+ */
+async function scheduleSources(ctx: JobCtx, accountId: string | null, now: Date): Promise<{ written: string[]; reactivated: number; unscheduled: string[] }> {
+  const { deps } = ctx;
+  const env = envClass(deps);
+  const ec = evidenceClassOf(deps.env.name);
+  const written: string[] = [];
+  const unscheduled: string[] = [];
+  const scheduled: string[] = [];
   await ctx.tx("ov_learning", async (c) => {
+    const every = await all(c, `select * from ov.sources order by id`);
+    const sources = every.filter((s) => s.account_id === accountId);
     const choices = await loadChoices(c);
+    // Sources of every operation drawing on the same provider quota share it (YouTube's search.list bucket), as far
+    // as this account's own quota or the public one goes.
+    const bucketOf = (k: string) => {
+      const op = sourceKindById(k)?.operation;
+      const sp = op ? deps.providers.op(op)?.spec : undefined;
+      return sp?.limits?.bucket ?? (op ? `op:${op}` : `kind:${k}`);
+    };
     for (const s of sources) {
       const kind = sourceKindById(s.kind);
       const spec = kind?.operation ? deps.providers.op(kind.operation)?.spec : undefined;
-      // Sources of every operation drawing on the same provider quota share it (YouTube's search.list bucket).
-      const bucketOf = (k: string) => {
-        const op = sourceKindById(k)?.operation;
-        const sp = op ? deps.providers.op(op)?.spec : undefined;
-        return sp?.limits?.bucket ?? (op ? `op:${op}` : `kind:${k}`);
-      };
       const sharing = spec?.limits?.bucket ? sources.filter((x) => bucketOf(x.kind) === spec.limits!.bucket).length : sources.filter((x) => x.kind === s.kind).length;
       const size = discoverySizing(spec, sharing);
       const scope = `source:${s.id}`;
@@ -250,26 +282,27 @@ export const calibrateHandler: Handler = async (ctx) => {
           rationale: size.why, uncertainty: "medium: change rate of the source not yet measured", applicability: scope, trial: null, evidenceClass: ec, createdBy: "calibration", now,
         });
         if (w.written) written.push(`${key}@${scope}`);
+        else if (w.errors.length) deps.log("calibrate_invalid_choice", { key, scope, errors: w.errors });
       }
-      if (!s.active && s.last_error === "no recorded cadence for this source") reactivate.push(s.id);
+    }
+    const after = await loadChoices(c);
+    for (const s of sources) {
+      const cadence = numOrNull(after, "schedule.cadence_seconds", [`source:${s.id}`, `source_kind:${s.kind}`], now, env);
+      if (cadence === null) {
+        if (s.active || s.last_error === NO_CADENCE) unscheduled.push(s.id);
+        continue;
+      }
+      scheduled.push(s.id);
     }
   });
-  if (reactivate.length) {
-    await ctx.tx("ov_app", async (c) => {
-      for (const id of reactivate) await c.query(`update ov.sources set active = true, last_error = null, next_run_at = $2 where id = $1`, [id, now]);
-    });
-  }
-  // A newly recorded account choice (a posting ceiling, a gap, a measurement period) can make held work placeable:
-  // opportunities waiting for a recheck are brought forward. The condition is on the state alone, so a selection
-  // in progress (which may have read the choices before this record) is waited for and then rechecked.
-  if (written.some((w) => w.includes("@account:"))) {
-    await ctx.tx("ov_app", async (c) => {
-      const r = await c.query(`update ov.opportunities set next_check_at = least(coalesce(next_check_at, $1), $1) where state in ('detected', 'scored')`, [now]);
-      if (r.rowCount) await enqueue(c, { key: `select:calibrated:${accountId}:${now.toISOString()}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" });
-    });
-  }
-  return { kind: "done", result: { written, reactivated: reactivate.length, history: history.length } };
-};
+  let reactivated = 0;
+  await ctx.tx("ov_app", async (c) => {
+    reactivated = await restoreScheduled(c, now);
+    for (const id of unscheduled) await openException(c, { kind: "configuration", scope: `source:${id}`, summary: `Source ${id} has no usable reading interval, so it is not scheduled.`, tried: ["calibration"], ifNoAnswer: "This source stays off and calibration tries again every hour; all other sources keep running.", smallestFix: "Record an interval for this source in Setup settings, or correct the operating choice schedule.cadence_seconds for it." });
+    for (const id of scheduled) await resolveException(c, "configuration", `source:${id}`, now);
+  });
+  return { written, reactivated, unscheduled };
+}
 
 /** Health probe (schedule): read-only per-operation checks; then calibration for every granted account. */
 const WAITING_FIX = "waiting for this operation's first read-only check, which runs at the next pulse after the grant";
@@ -278,10 +311,14 @@ export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
   // A probe started by a grant checks that grant's operations; the scheduled probe checks every granted operation.
+  // One started by a new or corrected connection checks what is granted on the accounts it serves.
   const grantId = typeof ctx.job.payload?.grantId === "string" ? ctx.job.payload.grantId : null;
-  const rows = await ctx.tx("ov_app", (c) => all(c, `select g.account_id, a.external_id, a.channel, op from ov.grants g join ov.accounts a on a.id = g.account_id cross join lateral unnest(g.operations) op where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1) and ($2::uuid is null or g.id = $2::uuid)`, [now, grantId]));
+  const connectionId = typeof ctx.job.payload?.connectionId === "string" ? ctx.job.payload.connectionId : null;
+  const rows = await ctx.tx("ov_app", (c) => all(c, `select g.account_id, a.external_id, a.channel, op from ov.grants g join ov.accounts a on a.id = g.account_id cross join lateral unnest(g.operations) op where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1) and ($2::uuid is null or g.id = $2::uuid) and ($3::uuid is null or a.connection_id = $3::uuid)`, [now, grantId, connectionId]));
   let ok = 0;
   let degraded = 0;
+  // Accounts with an operation that became usable in this probe: calibrated and rechecked now, whatever ran earlier today.
+  const recovered = new Set<string>();
   // A granted operation is out of use until its first check passes: the grant alone starts nothing (OD-28).
   await ctx.tx("ov_app", async (c) => {
     for (const r of rows) await c.query(`insert into ov.capability_status (operation, account_id, status, last_check_at, fix) values ($1, $2, 'needs_connection', $3, $4) on conflict (operation, account_id) do nothing`, [r.op, r.account_id, now, WAITING_FIX]);
@@ -305,13 +342,16 @@ export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
     }
     if (!reg.adapter.probe) {
       // No read-only check exists for this operation: its first real call is the check (a failure marks it degraded).
-      await ctx.tx("ov_app", (c) => c.query(`update ov.capability_status set status = 'implemented_unverified', last_check_at = $3, fix = null where operation = $1 and account_id = $2 and status = 'needs_connection' and fix = $4`, [r.op, r.account_id, now, WAITING_FIX]));
+      const u = await ctx.tx("ov_app", (c) => c.query(`update ov.capability_status set status = 'implemented_unverified', last_check_at = $3, fix = null where operation = $1 and account_id = $2 and status = 'needs_connection' and fix = $4`, [r.op, r.account_id, now, WAITING_FIX]));
+      if (u.rowCount) recovered.add(r.account_id);
       continue;
     }
     ctx.usage.providerCalls++;
     const p: { ok: boolean; detail: string; status?: "needs_connection" } = await reg.adapter.probe(deps.providerCtx, { operation: r.op, accountId: r.account_id, externalAccountId: r.external_id }).catch((e) => ({ ok: false, detail: (e as Error).message }));
     await ctx.tx("ov_app", async (c) => {
       if (p.ok) {
+        const was = await one(c, `select status from ov.capability_status where operation = $1 and account_id = $2`, [r.op, r.account_id]);
+        if (was && ["degraded", "needs_connection"].includes(was.status)) recovered.add(r.account_id);
         await c.query(`update ov.capability_status set status = case when status in ('degraded', 'needs_connection') then 'implemented_unverified' else status end, last_check_at = $3, fix = null where operation = $1 and account_id = $2`, [r.op, r.account_id, now]);
         ok++;
       } else {
@@ -323,9 +363,12 @@ export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
   }
   const accounts = [...new Set(rows.map((r) => r.account_id as string))];
   await ctx.tx("ov_app", async (c) => {
-    for (const a of accounts) await enqueue(c, { key: `calibrate:${a}:${Math.floor(now.getTime() / DAY)}`, class: "calibrate", payload: { accountId: a }, dueAt: now, fairnessKey: "calibrate" });
-    // Capability changes can add or remove listening sources.
+    // Capability changes can add or remove listening sources; calibration then sizes the ones that exist.
     await syncSources(c, now);
+    for (const a of accounts) {
+      const changed = !!grantId || !!connectionId || recovered.has(a);
+      await enqueue(c, { key: changed ? `calibrate:${a}:${ctx.job.key}` : `calibrate:${a}:${Math.floor(now.getTime() / DAY)}`, class: "calibrate", payload: { accountId: a, ...(changed ? { recheck: true } : {}) }, dueAt: now, fairnessKey: "calibrate" });
+    }
   });
   return { kind: "done", result: { probed: ok + degraded, ok, degraded, calibrations: accounts.length } };
 };

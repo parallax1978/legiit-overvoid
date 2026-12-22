@@ -35,6 +35,7 @@ import { all, one, type DbRole } from "../db/pool";
 import { enqueue } from "../engine/jobs";
 import { openException, resolveException } from "../engine/exceptions";
 import { loadChoices, numOrNull } from "../engine/choices";
+import { queuePending } from "../engine/pipeline/signals";
 import { canonicalJson } from "../core/canonical";
 import type { ScoringModel } from "../core/scoring";
 import type { PriorityRecord } from "../core/priority";
@@ -540,6 +541,8 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
     if (outcome === "passed" || outcome === "reverted") {
       await env.tx("ov_app", async (c) => {
         for (const kind of ["model_gate_failed", "model_gate_unavailable", "model_gate_no_candidates"]) await resolveException(c, kind, scope(cap), now);
+        // Signals saved while nothing could read them are worked off now, once each (D-053).
+        if (cap === "extract") await queuePending(c, now, `qualified:${attempt.id}`);
       });
     } else if (outcome === "failed") {
       const runs = await env.tx("ov_app", (c) => all(c, `select model_id, phase, tier, status, report from ov.gate_runs where attempt_id = $1 order by seq`, [attempt.id]));

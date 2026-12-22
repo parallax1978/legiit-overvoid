@@ -17,6 +17,8 @@ import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import { STAFF_LISTS, type StaffListKey } from "../../core/staff-lists";
 import { ANSWER_SURFACES, SETUP_PATH, recordedPanelModels } from "../../core/setup-settings";
 import { openException } from "../exceptions";
+import { enqueue } from "../jobs";
+import { loadChoices, numOrNull } from "../choices";
 
 const QUERY_KINDS = new Set(["x.search", "bluesky.search", "reddit.search", "youtube.outliers", "youtube.creators"]);
 
@@ -89,6 +91,56 @@ async function panelModelNotices(c: pg.PoolClient, now: Date): Promise<void> {
   await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'setup_setting' and scope like 'ai.panel.models:%' and state = 'open' and not (scope = any($1))`, [waiting.map((x) => `ai.panel.models:${x}`), now]);
 }
 
+/** The reason recorded on a source that is off only because no interval is recorded for it. Nothing else sets it. */
+export const NO_CADENCE = "no recorded cadence for this source";
+
+/**
+ * Ask calibration to record an interval and a read limit for every source that has none: public and computed sources
+ * under their own scope, which needs no account, and account-backed ones under their account. Called after every
+ * sync and by the pulse, so a source left off by an earlier version, a failed calibration or a new integration comes
+ * back by itself. A source somebody paused, or whose grant ended, carries another reason (or none) and stays off.
+ * The key names the sources and the hour, so a calibration that cannot record one is tried hourly, not in a loop.
+ */
+export async function requestSchedules(c: pg.PoolClient, now: Date): Promise<number> {
+  await restoreScheduled(c, now);
+  const rows = await all(
+    c,
+    `select s.id, s.account_id from ov.sources s
+      where (not s.active and s.last_error = $1)
+         or (s.active and not exists (select 1 from ov.operating_choices o where o.key = 'schedule.cadence_seconds' and o.superseded_at is null and o.scope in ('source:' || s.id, 'source_kind:' || s.kind)))
+      order by s.id`,
+    [NO_CADENCE],
+  );
+  const scopes = new Map<string | null, string[]>();
+  for (const r of rows) scopes.set(r.account_id ?? null, [...(scopes.get(r.account_id ?? null) ?? []), String(r.id)]);
+  let n = 0;
+  for (const [account, ids] of scopes) {
+    const tag = `${createHash("sha256").update(ids.join("|")).digest("hex").slice(0, 12)}:${Math.floor(now.getTime() / 3600_000)}`;
+    if (await enqueue(c, { key: `calibrate:schedules:${account ?? "public"}:${tag}`, class: "calibrate", payload: account ? { accountId: account } : { scope: "public" }, dueAt: now, fairnessKey: "calibrate" })) n++;
+  }
+  return n;
+}
+
+/**
+ * Switch back on every source that is off only for want of an interval and now has one, with its cursor. Its next read
+ * is one interval after its last good one, or now if that has passed or there was none.
+ */
+export async function restoreScheduled(c: pg.PoolClient, now: Date): Promise<number> {
+  const off = await all(c, `select id, kind, last_success_at from ov.sources where not active and last_error = $1 order by id`, [NO_CADENCE]);
+  if (!off.length) return 0;
+  const env = (await all(c, `select name from ov.env_identity where id = 1`))[0]?.name === "production" ? "production" : "other";
+  const choices = await loadChoices(c);
+  let n = 0;
+  for (const s of off) {
+    const cadence = numOrNull(choices, "schedule.cadence_seconds", [`source:${s.id}`, `source_kind:${s.kind}`], now, env);
+    if (cadence === null) continue;
+    const due = s.last_success_at ? new Date(s.last_success_at).getTime() + cadence * 1000 : 0;
+    const r = await c.query(`update ov.sources set active = true, last_error = null, next_run_at = $2 where id = $1 and not active and last_error = $3`, [s.id, new Date(Math.max(now.getTime(), due)), NO_CADENCE]);
+    n += r.rowCount ?? 0;
+  }
+  return n;
+}
+
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 
 export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ created: number; activated: number; deactivated: number }> {
@@ -157,6 +209,7 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
     }
   }
   await panelModelNotices(c, now);
+  await requestSchedules(c, now);
   return { created, activated, deactivated };
 }
 

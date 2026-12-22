@@ -13,6 +13,7 @@
  *   bindAsset        bind a candidate to its identity as an ov.accounts row (a person's act; no grant)
  *   rediscover       read a connection's assets again
  */
+import { enqueue } from "../engine/jobs";
 import type pg from "pg";
 import { randomUUID } from "node:crypto";
 import type { Db } from "../db/pool";
@@ -147,6 +148,7 @@ export async function completeConnect(x: ConnectContext, session: WebSession | n
     await dropAccountCredentials(c, store, conn.id);
     const { stored, relinked } = await recordCandidates(c, conn.id, st.identity, found.candidates, now);
     await resolveException(c, "connection_reconnect", `connection:${conn.id}`, now);
+    await queueProbe(c, conn.id, "connected", now);
     await audit(c, s, "connection.connect", conn.id, { signIn: signIn.id, identity: st.identity, products, candidates: stored, relinked });
     return { connectionId: conn.id, products, candidates: stored, relinked, notes: found.notes };
   });
@@ -173,6 +175,15 @@ async function upsertConnection(c: pg.PoolClient, v: { provider: string; identit
     [v.provider, v.identity, v.authKind, v.products, v.scopes, v.externalUser, v.displayName, v.expiresAt, v.refreshExpiresAt, v.issuedAt, v.userId, v.meta, v.now],
   );
   return { id: row!.id, refresh_secret_ref: null };
+}
+
+/**
+ * A new or corrected credential is checked at the next pulse, not at the next six-hourly probe: what is granted on
+ * the accounts this connection serves (or, for an application key, on every account) is probed, calibrated and
+ * scheduled from there. Without a grant the probe finds nothing to do; it never grants anything.
+ */
+async function queueProbe(c: pg.PoolClient, connectionId: string | null, tag: string, now: Date): Promise<void> {
+  await enqueue(c, { key: `health_probe:${connectionId ? `connection:${connectionId}` : "app"}:${tag}:${now.toISOString()}`, class: "health_probe", payload: connectionId ? { connectionId } : {}, dueAt: now });
 }
 
 async function dropAccountCredentials(c: pg.PoolClient, store: SecretStore, connectionId: string): Promise<void> {
@@ -267,6 +278,7 @@ export async function storeApiKey(x: ConnectContext, session: WebSession | null,
     await recordCandidates(c, conn.id, identity, [{ provider: input.provider, externalId, displayName, detail: {} }], now);
     const cand = await one<{ id: string }>(c, `select id from ov.connection_candidates where connection_id = $1 and provider = $2 and external_id = $3`, [conn.id, input.provider, externalId]);
     await resolveException(c, "connection_reconnect", `connection:${conn.id}`, now);
+    await queueProbe(c, conn.id, "key", now);
     await audit(c, s, "connection.key", conn.id, { provider: input.provider, identity, externalId });
     return { connectionId: conn.id, candidateId: cand!.id };
   });
@@ -282,6 +294,7 @@ export async function storeAppKey(x: ConnectContext, session: WebSession | null,
     const ref = existing?.secret_ref ?? secretRefs.app(randomUUID());
     await x.store.within(c).put(ref, secret, APP_KEYS[input.key]!.title);
     await c.query(`insert into ov.app_credentials (key, secret_ref, updated_by, updated_at) values ($1, $2, $3, $4) on conflict (key) do update set updated_by = excluded.updated_by, updated_at = excluded.updated_at`, [input.key, ref, s.userId, x.clock.now()]);
+    await queueProbe(c, null, input.key, x.clock.now());
     await audit(c, s, "connection.app_key", input.key, {});
   });
 }

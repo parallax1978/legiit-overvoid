@@ -11,7 +11,9 @@ import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull, valueOrNull } from "../choices";
 import { enqueue } from "../jobs";
-import { openException } from "../exceptions";
+import { LeaseLost } from "../jobs";
+import { openException, resolveException } from "../exceptions";
+import { redact } from "../../core/redact";
 import { runRole, RoleRefused, type RoleRun } from "../../roles/harness";
 import { observeLiveState } from "./live-state";
 import { cadenceFromRecord, recordRetests } from "./retest";
@@ -20,10 +22,12 @@ import { canonicalJson } from "../../core/canonical";
 import { evaluateSellerRule } from "../../core/policy/seller-rule";
 import { destinationGroup } from "../../core/measurement";
 import { familyById, sourceKindById } from "../../families/registry";
-import type { FamilyContext, FamilyModule, FindingDraft, FindingRow, OpportunityDraft } from "../../families/types";
+import type { FamilyContext, FamilyModule, FindingDraft, FindingRow, OpportunityDraft, SourceKindDef } from "../../families/types";
 import type { DiscoveryItem } from "../../providers/types";
 import { familyContext } from "./context";
 import { queueFoundPages, readFoundPages } from "./found-pages";
+import { claimSignals, markDone, pendingCount, queuePending, recordRead, release, type ReadOutcome, type SavedSignal } from "./signals";
+import { NO_CADENCE, requestSchedules } from "./sources-sync";
 import { evidenceClassOfEnv } from "../../core/types";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -35,6 +39,8 @@ export const discoverHandler: Handler = async (ctx) => {
   const sourceId = String(ctx.job.payload.sourceId);
   const source = await ctx.tx("ov_app", (c) => one(c, `select * from ov.sources where id = $1`, [sourceId]));
   if (!source || !source.active) return { kind: "done", result: { skipped: "inactive" } };
+  // A recovery run works off signals saved earlier and reads nothing, so it leaves the source's schedule alone.
+  const pendingOnly = ctx.job.payload.pendingOnly === true;
   const kind = sourceKindById(source.kind);
   const family = familyById(source.family);
   if (!kind || !family) return { kind: "dead", error: `unknown source kind ${source.kind} or family ${source.family}` };
@@ -43,26 +49,29 @@ export const discoverHandler: Handler = async (ctx) => {
   let items: DiscoveryItem[] = [];
   let computed: FindingDraft[] = [];
   let cursor = source.cursor ?? {};
-  if (kind.compute) {
+  let held: string | null = null;
+  if (pendingOnly) {
+    // nothing is read
+  } else if (kind.compute) {
     computed = await ctx.tx("ov_app", async (c) => {
       const choices = await loadChoices(c);
       return kind.compute!(c, { id: source.id, config: source.config }, now, (key) => valueOrNull(choices, key, [`source:${source.id}`, `source_kind:${source.kind}`, "global"], now, envClass(deps)));
     });
   } else if (kind.operation) {
     const reg = deps.providers.op(kind.operation);
-    if (!reg?.adapter.read) return finishSource(ctx, source, now, { error: `no read adapter for ${kind.operation}` });
+    if (!reg?.adapter.read) return finishSource(ctx, source, now, { outcome: "failed", error: `no read adapter for ${kind.operation}` });
     let externalAccountId: string | null = null;
     if (kind.needsAccount) {
       const ok = await ctx.tx("ov_app", (c) =>
         one(
           c,
-          `select a.external_id from ov.accounts a join ov.grants g on g.account_id = a.id and g.revoked_at is null and $2 = any(g.operations)
+          `select a.external_id from ov.accounts a join ov.grants g on g.account_id = a.id and g.revoked_at is null and (g.expires_at is null or g.expires_at > $3) and ($2 = any(g.operations) or '*' = any(g.operations))
             join ov.capability_status s on s.operation = $2 and s.account_id = a.id and s.status not in ('blocked', 'degraded', 'needs_connection', 'unsupported')
            where a.id = $1`,
-          [source.account_id, kind.operation],
+          [source.account_id, kind.operation, now],
         ),
       );
-      if (!ok) return finishSource(ctx, source, now, { error: `read ${kind.operation} not granted or not usable for ${source.account_id}` });
+      if (!ok) return finishSource(ctx, source, now, { outcome: "held", error: `read ${kind.operation} not granted or not usable for ${source.account_id}` });
       externalAccountId = ok.external_id;
     }
     const choices = await ctx.tx("ov_app", (c) => loadChoices(c));
@@ -76,22 +85,24 @@ export const discoverHandler: Handler = async (ctx) => {
         items = res.items as DiscoveryItem[];
         cursor = res.cursor;
       } catch (e) {
-        return finishSource(ctx, source, now, { error: (e as Error).message.slice(0, 500) });
+        return finishSource(ctx, source, now, { outcome: "failed", error: redact((e as Error).message).slice(0, 500) });
       }
     }
     if (kind.readsFoundPages) {
       const found = await readFoundPages((fn) => ctx.tx("ov_app", fn), reg.adapter.read.bind(reg.adapter), deps.providerCtx, source, kind, choices, now, env);
       if (found.read) ctx.usage.providerCalls++;
       items = [...items, ...found.items];
+      // Nothing listed and nothing found to read is a wait with a reason, not a successful empty read.
+      if (!listed && !found.read) held = "no page to read yet: waits for pages web search and the answer panels find, or a page added to its staff list";
     }
   }
 
-  // 2. Store signals; only new ones go further.
+  // 2. Store signals; only new ones go further. Each stays pending until its findings are stored.
   const evidenceClass = evidenceClassOfEnv(deps.env.name);
   const fresh: Array<{ id: string; item: DiscoveryItem }> = [];
   await ctx.tx("ov_app", async (c) => {
     for (const it of items) {
-      const r = await one(c, `insert into ov.signals (source_id, external_id, observed_at, payload, hash, evidence_class) values ($1,$2,$3,$4,$5,$6) on conflict (source_id, external_id) do nothing returning id`, [source.id, it.externalId, new Date(it.observedAt), it, sha(canonicalJson(it)), evidenceClass]);
+      const r = await one(c, `insert into ov.signals (source_id, external_id, observed_at, payload, hash, evidence_class, extraction) values ($1,$2,$3,$4,$5,$6,'pending') on conflict (source_id, external_id) do nothing returning id`, [source.id, it.externalId, new Date(it.observedAt), it, sha(canonicalJson(it)), evidenceClass]);
       if (r) fresh.push({ id: r.id, item: it });
     }
   });
@@ -123,40 +134,102 @@ export const discoverHandler: Handler = async (ctx) => {
     }
   }
 
-  // 3. Findings.
-  const findingIds: string[] = [];
-  const drafts: Array<FindingDraft & { signalIds: string[] }> = computed.map((f) => ({ ...f, signalIds: [] }));
-  if (kind.extraction === "code" && kind.toFindings && fresh.length) {
-    for (const f of kind.toFindings(fresh.map((x) => x.item), { id: source.id, config: source.config }, now)) {
-      const sig = fresh.find((x) => x.item.url === f.url || f.dedupeKey.includes(x.item.externalId));
-      drafts.push({ ...f, signalIds: sig ? [sig.id] : [] });
-    }
-  } else if (kind.extraction === "model") {
-    for (const { id, item } of fresh) {
-      try {
-        const run = await runRole(deps, "extractor", extractorInput(source.kind, item, now), { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
-        for (const extracted of findingDraftsFrom(run, item, source.id)) {
-          const refined = kind.refine ? kind.refine(extracted, item, { id: source.id, config: source.config }) : extracted;
-          if (refined) drafts.push({ ...refined, signalIds: [id] });
-        }
-      } catch (e) {
-        if (e instanceof RoleRefused && ["no_model", "no_model_choice", "not_certified", "no_qualified_model"].includes(e.code)) {
-          // The extraction capability is not in live use: signals are kept and extracted once it is.
-          await ctx.tx("ov_app", (c) => openException(c, { kind: "capability", scope: "capability:extract", summary: `Discovery cannot extract findings: ${e.message}`, tried: [source.id], ifNoAnswer: "Signals keep being stored; findings are extracted once the capability passes its check. Other work continues.", smallestFix: "Configure a model provider; the private model check then runs automatically." }));
-          break;
-        }
-        throw e;
-      }
-    }
+  // 3. Findings, from this run's new signals and from any saved earlier that were never processed. Each batch of
+  // signals is marked done in the transaction that stores its findings, so none is processed twice and none is lost.
+  const total = { findings: 0, opportunities: 0, retired: 0 };
+  const add = (r: { findingIds: string[]; opportunities: number; retired: number }) => {
+    total.findings += r.findingIds.length;
+    total.opportunities += r.opportunities;
+    total.retired += r.retired;
+  };
+  if (computed.length) add(await ctx.tx("ov_app", (c) => ingestFindings(c, family, computed.map((f) => ({ ...f, signalIds: [] })), source.id, evidenceClass, now)));
+  const limits = await ctx.tx("ov_app", (c) => loadChoices(c));
+  const perRun = Math.max(fresh.length, numOrNull(limits, "listening.max_reads_per_cycle", [`source:${source.id}`], now, env) ?? CATCH_UP);
+  const todo = await ctx.tx("ov_app", (c) => claimSignals(c, source.id, ctx.job.id, perRun));
+  let waitReason: string | null = null;
+  if (todo.length && kind.extraction === "code") {
+    add(await ctx.tx("ov_app", async (c) => {
+      const drafts = (kind.toFindings?.(todo.map((x) => x.item), { id: source.id, config: source.config }, now) ?? []).map((f) => {
+        const sig = todo.find((x) => x.item.url === f.url || f.dedupeKey.includes(x.item.externalId));
+        return { ...f, signalIds: sig ? [sig.id] : [] };
+      });
+      const r = await ingestFindings(c, family, drafts, source.id, evidenceClass, now);
+      await markDone(c, todo.map((x) => x.id));
+      return r;
+    }));
+  } else if (todo.length) {
+    waitReason = await extractSignals(ctx, source, kind, family, todo, evidenceClass, now, add);
   }
 
-  const ingested = await ctx.tx("ov_app", (c) => ingestFindings(c, family, drafts, source.id, evidenceClass, now));
-  findingIds.push(...ingested.findingIds);
-  const { opportunities, retired } = ingested;
-
-  if (opportunities) await ctx.tx("ov_app", (c) => enqueue(c, { key: `select:${Math.floor(now.getTime() / 60_000)}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" }));
-  return finishSource(ctx, source, now, { cursor, found: findingIds.length, opportunities, retired });
+  if (total.opportunities) await ctx.tx("ov_app", (c) => enqueue(c, { key: `select:${Math.floor(now.getTime() / 60_000)}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" }));
+  return finishSource(ctx, source, now, {
+    outcome: held && !fresh.length ? "held" : fresh.length || total.findings ? "read" : "unchanged",
+    detail: waitReason ?? held, cursor, pendingOnly, items: items.length, newItems: fresh.length,
+    found: total.findings, opportunities: total.opportunities, retired: total.retired,
+  });
 };
+
+/** Saved signals one run takes where the source has no recorded read limit (it is about to get one). */
+const CATCH_UP = 25;
+
+/**
+ * Model extraction, one signal at a time, each stored with its findings before the next is asked. Stops when no
+ * qualified model may extract (the rest stay pending and one item is raised), when the job's lease is running out
+ * (the rest go to a recovery run) or when no model answers (a provider problem: everything goes back uncounted and the
+ * job retries later). An item whose own answer keeps failing is set aside after three tries and holds up nothing.
+ */
+async function extractSignals(ctx: JobCtx, source: any, kind: SourceKindDef, family: FamilyModule, todo: SavedSignal[], evidenceClass: string, now: Date, add: (r: { findingIds: string[]; opportunities: number; retired: number }) => void): Promise<string | null> {
+  const { deps } = ctx;
+  const leaseUntil = ctx.job.lease_until ? new Date(ctx.job.lease_until).getTime() : null;
+  const left = new Map(todo.map((x) => [x.id, x]));
+  const failed: Array<{ id: string; error: Error }> = [];
+  let outage: Error | null = null;
+  let done = 0;
+  let reason: string | null = null;
+  for (const { id, item } of todo) {
+    // Stop with a third of the lease left, so the last extraction and its write always finish inside it.
+    if (leaseUntil !== null && leaseUntil - deps.clock.now().getTime() < (leaseUntil - now.getTime()) / 3) {
+      reason = "more saved signals than one run can process: the rest continue in the next run";
+      break;
+    }
+    try {
+      const run = await runRole(deps, "extractor", extractorInput(source.kind, item, now), { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      const drafts: Array<FindingDraft & { signalIds: string[] }> = [];
+      for (const extracted of findingDraftsFrom(run, item, source.id)) {
+        const refined = kind.refine ? kind.refine(extracted, item, { id: source.id, config: source.config }) : extracted;
+        if (refined) drafts.push({ ...refined, signalIds: [id] });
+      }
+      add(await ctx.tx("ov_app", async (c) => {
+        const r = await ingestFindings(c, family, drafts, source.id, evidenceClass, now);
+        await markDone(c, [id]);
+        return r;
+      }));
+      left.delete(id);
+      done++;
+    } catch (e) {
+      if (e instanceof LeaseLost) throw e;
+      if (e instanceof RoleRefused && ["no_model", "no_model_choice", "not_certified", "no_qualified_model"].includes(e.code)) {
+        // The extraction capability is not in live use: signals are kept and extracted once it is (queuePending).
+        await ctx.tx("ov_app", (c) => openException(c, { kind: "capability", scope: "capability:extract", summary: `Discovery cannot extract findings: ${e.message}`, tried: [source.id], ifNoAnswer: "Signals keep being stored; findings are extracted once the capability passes its check. Other work continues.", smallestFix: "Configure a model provider; the private model check then runs automatically." }));
+        reason = "no qualified model may read these yet: saved, and processed once one is";
+        break;
+      }
+      if (!(e instanceof RoleRefused) || e.code === "timeout" || e.code === "unavailable") {
+        outage = e as Error;
+        break;
+      }
+      failed.push({ id, error: e });
+      left.delete(id);
+    }
+  }
+  await ctx.tx("ov_app", async (c) => {
+    await release(c, [...left.keys()], null, false);
+    for (const f of failed) await release(c, [f.id], redact(String(f.error.message)), true);
+    if (done) await resolveException(c, "capability", "capability:extract", now);
+  });
+  if (outage) throw outage;
+  return reason;
+}
 
 /**
  * Findings in: stored once by their dedupe key, then the family's tickets, then its opportunities through the intake
@@ -258,21 +331,41 @@ export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, e
   return gate.outcome === "retire" ? "retired" : "inserted";
 }
 
-async function finishSource(ctx: JobCtx, source: any, now: Date, r: { cursor?: Record<string, unknown>; found?: number; opportunities?: number; retired?: number; error?: string }) {
+interface SourceRun {
+  outcome: ReadOutcome;
+  detail?: string | null;
+  error?: string;
+  cursor?: Record<string, unknown>;
+  pendingOnly?: boolean;
+  items?: number;
+  newItems?: number;
+  found?: number;
+  opportunities?: number;
+  retired?: number;
+}
+
+/** Records what the run did and when the source runs next. Every path through a discovery run ends here. */
+async function finishSource(ctx: JobCtx, source: any, now: Date, r: SourceRun) {
   const env = envClass(ctx.deps);
   return ctx.tx("ov_app", async (c) => {
     const choices = await loadChoices(c);
+    const waiting = await pendingCount(c, source.id);
+    // What one run could not finish continues at the next pulse, in the same bounded size, without a new read.
+    if (waiting && r.outcome !== "failed" && r.detail?.startsWith("more saved signals")) await queuePending(c, now, now.toISOString(), source.id);
+    const record = (outcome: ReadOutcome, detail: string | null, nextRunAt: Date | null) => recordRead(c, { sourceId: source.id, jobId: ctx.job.id, at: now, outcome, detail, items: r.items, newItems: r.newItems, findings: r.found, opportunities: r.opportunities, waiting, nextRunAt });
+    if (r.pendingOnly) {
+      await record(r.outcome, r.detail ?? `processed signals saved earlier${waiting ? `; ${waiting} still waiting` : ""}`, source.next_run_at ? new Date(source.next_run_at) : null);
+      if (r.found) await c.query(`update ov.sources set last_found_at = $2 where id = $1`, [source.id, now]);
+      return { kind: "done" as const, result: { ...r, waiting } };
+    }
     const cadence = numOrNull(choices, "schedule.cadence_seconds", [`source:${source.id}`, `source_kind:${source.kind}`], now, env);
     if (cadence === null) {
-      await c.query(`update ov.sources set active = false, last_run_at = $2, last_error = $3 where id = $1`, [source.id, now, "no recorded cadence for this source"]);
-      // Before the first calibration has run this is expected: calibration sizes the source and reactivates it.
-      const calibrated = await one(c, `select 1 from ov.jobs where class = 'calibrate' and state = 'succeeded' limit 1`);
-      if (!calibrated) {
-        if (source.account_id) await enqueue(c, { key: `calibrate:${source.account_id}:${Math.floor(now.getTime() / 86_400_000)}`, class: "calibrate", payload: { accountId: source.account_id }, dueAt: now, fairnessKey: "calibrate" });
-        return { kind: "done" as const, result: { ...r, waiting: "first calibration" } };
-      }
-      await openException(c, { kind: "configuration", scope: `source:${source.id}`, summary: `Source ${source.id} has no recorded cadence, so it is not scheduled.`, tried: [], ifNoAnswer: "This source stays off; all other sources keep running.", smallestFix: "Record a cadence decision for this source (calibration does this when the source is connected)." });
-      return { kind: "done" as const, result: { ...r, disabled: "no cadence" } };
+      // No interval is recorded yet. The cursor is kept and calibration, which needs no account for a public or
+      // computed source, records one and switches the source back on. A calibration that cannot raises the item.
+      await c.query(`update ov.sources set active = false, cursor = coalesce($2, cursor), last_run_at = $3, last_found_at = case when $4::int > 0 then $3 else last_found_at end, last_error = $5 where id = $1`, [source.id, r.cursor ?? null, now, r.found ?? 0, NO_CADENCE]);
+      await record(r.outcome === "read" ? "read" : "held", `${r.error ? `${r.error}; ` : ""}waits for its schedule to be recorded`, null);
+      await requestSchedules(c, now); // or, where one was recorded while this ran, on again at once
+      return { kind: "done" as const, result: { ...r, waiting: "schedule" } };
     }
     const next = new Date(now.getTime() + cadence * 1000);
     // A source whose configuration changed while it ran (a list saved, a panel model recorded) ran on the old one: it
@@ -282,10 +375,38 @@ async function finishSource(ctx: JobCtx, source: any, now: Date, r: { cursor?: R
          next_run_at = case when config is distinct from $7::jsonb then $3 else $5 end, last_error = $6 where id = $1`,
       [source.id, r.cursor ?? null, now, r.found ?? 0, next, r.error ?? null, JSON.stringify(source.config ?? {})],
     );
+    const failures = await record(r.outcome, r.error ?? r.detail ?? null, next);
+    await noteFailures(c, source, r.outcome, failures, r.error ?? null, numOrNull(choices, "jobs.max_attempts", ["job_class:discover"], now, env), next, now);
     await enqueue(c, { key: `discover:${source.id}:${next.toISOString()}`, class: "discover", payload: { sourceId: source.id, family: source.family, channel: source.channel, accountId: source.account_id }, dueAt: next, fairnessKey: `discover:${source.channel ?? source.family}` });
-    return { kind: "done" as const, result: r };
+    return { kind: "done" as const, result: { ...r, savedForLater: waiting } };
   });
 }
+
+/** One "Needs attention" item once a source has failed as many runs in a row as a job may be tried; closed by a good read. */
+async function noteFailures(c: pg.PoolClient, source: { id: string }, outcome: ReadOutcome, failures: number, error: string | null, max: number | null, next: Date, now: Date): Promise<void> {
+  if (outcome === "read" || outcome === "unchanged") return resolveException(c, "source_failing", `source:${source.id}`, now);
+  if (outcome !== "failed" || max === null || failures < max) return;
+  await openException(c, { kind: "source_failing", scope: `source:${source.id}`, summary: `Discovery source ${source.id} has failed ${failures} times in a row: ${error ?? "no detail"}`, tried: [`${failures} scheduled reads`], ifNoAnswer: `It keeps trying on its schedule (next ${next.toISOString()}); every other source keeps running.`, smallestFix: "Check the address or the connection this source reads." });
+}
+
+/**
+ * A discovery run that ran out of attempts is a failed read, and the source goes on to its next one. Without this the
+ * source kept the due time whose job had died, and no later pulse could queue it again.
+ */
+discoverHandler.onDead = async (c, job, error, now, env) => {
+  const source = await one(c, `select * from ov.sources where id = $1`, [String(job.payload.sourceId ?? "")]);
+  if (!source) return;
+  if (job.payload.pendingOnly === true) {
+    await recordRead(c, { sourceId: source.id, jobId: job.id, at: now, outcome: "failed", detail: error, waiting: await pendingCount(c, source.id), nextRunAt: source.next_run_at });
+    return;
+  }
+  const choices = await loadChoices(c);
+  const cadence = numOrNull(choices, "schedule.cadence_seconds", [`source:${source.id}`, `source_kind:${source.kind}`], now, env) ?? 3600;
+  const next = new Date(now.getTime() + cadence * 1000);
+  await c.query(`update ov.sources set last_run_at = $2, next_run_at = $3, last_error = $4 where id = $1`, [source.id, now, next, error.slice(0, 500)]);
+  const failures = await recordRead(c, { sourceId: source.id, jobId: job.id, at: now, outcome: "failed", detail: error, waiting: await pendingCount(c, source.id), nextRunAt: next });
+  await noteFailures(c, source, "failed", failures, error, numOrNull(choices, "jobs.max_attempts", ["job_class:discover"], now, env), next, now);
+};
 
 export type { FamilyContext };
 export const _internal = { evidenceStrengthOf, all };
