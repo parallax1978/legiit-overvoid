@@ -1242,3 +1242,17 @@ A page worth writing to that gives no address, or no country, has the site's own
 **Tests.** `tests/unit/media/store.test.ts`, `tests/unit/media/tools.test.ts`, `tests/db/media.test.ts`, `tests/db/media-files.test.ts`, `tests/db/deploy-management.test.ts`, `src/core/setup-settings.test.ts`, `tests/db/repeat-topic.test.ts`. With the packed tools a six-second vertical video rendered in under three seconds on the build machine. Not yet shown on the live app.
 
 **Trigger to revisit.** Render times near the function limit, a function near 250 MB, or an ffmpeg defect in the 2018 build that affects a file.
+
+## D-064 The deploy uploads an export of the exact commit (2026-12-22)
+
+**What it showed.** Vercel refused the 12:34 UTC deployment: "The deployment was blocked because the commit author doesn't have permission to create deployments for this project". The commits were written by the coding session, whose author is not on the Vercel team. The command had uploaded the working folder, and the CLI sent that folder's Git author with it.
+
+**Authorization.** On 2026-12-22 Chris authorized deploying the corrected build "through my existing authorized Vercel account using a supported deployment method that preserves accurate Git authorship and history".
+
+**Decision.** The command exports the current commit into an empty folder, adds the generated pulse schedule, and uploads that folder with the Vercel CLI from Chris's account. Vercel documents that a checkout uploaded by the CLI can have no Git metadata (https://vercel.com/docs/cli/deploy, read 2026-12-22), with the loss of the branch association as the consequence. The deployment carries its commit, branch and true commit author as labels (`overvoidCommit`, `overvoidBranch`, `overvoidCommitAuthor`). No commit, author or history is changed, no seat is bought, the repository stays private, and the target and database identity checks run as before. An edited or untracked local file can no longer reach production.
+
+**Not chosen.** Rewriting the author (it would misstate who wrote the commits), adding the author to the team (a paid seat), and making the repository public.
+
+**Tests.** `src/deploy/vercel.test.ts` deploys from a real small repository and checks the exported files, the labels and the unchanged history.
+
+**Trigger to revisit.** Vercel documents a different rule for CLI uploads, or the commits' author joins the team.

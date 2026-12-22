@@ -2,11 +2,12 @@
  * Contract test of the Vercel host adapter against Vercel's documented REST API and CLI (read 2026-12-20): the
  * requests it sends and how it reads the answers, with a double that answers as the documentation describes.
  */
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { VercelHost, cliEnv, vercelFacts, type Runner } from "./vercel";
+import { VercelHost, cliEnv, spawnRunner, vercelFacts, type Runner } from "./vercel";
 
 interface Seen {
   method: string;
@@ -81,24 +82,48 @@ describe("Vercel host adapter", () => {
     expect((e as Error).message).not.toContain("tok-secret-123");
   });
 
-  it("deploys to production with the pulse in vercel.json and the project chosen by its ids", async () => {
+  /** A small repository with one commit by someone who is not the account's owner, and an uncommitted file beside it. */
+  const repository = () => {
     const root = mkdtempSync(path.join(tmpdir(), "ov-vercel-"));
     roots.push(root);
-    const runs: Array<{ cmd: string; args: string[]; env: Record<string, string>; cwd: string }> = [];
+    const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=Build Session", "-c", "user.email=build@example.test", "-c", "commit.gpgsign=false", ...a], { cwd: root, encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "work");
+    writeFileSync(path.join(root, "app.txt"), "committed");
+    git("add", "app.txt");
+    git("commit", "-q", "-m", "one");
+    writeFileSync(path.join(root, "app.txt"), "edited, not committed");
+    writeFileSync(path.join(root, "secret.local"), "never uploaded");
+    return { root, head: git("rev-parse", "HEAD"), history: () => git("log", "--format=%H %an") };
+  };
+
+  it("deploys an export of the exact commit, labelled with its own author, with the pulse in vercel.json and the project chosen by its ids", async () => {
+    const { root, head, history } = repository();
+    const before = history();
+    const cli: Array<{ args: string[]; env: Record<string, string>; cwd: string; files: Record<string, string>; inGit: boolean }> = [];
     const run: Runner = async (cmd, args, o) => {
-      runs.push({ cmd, args, env: o.env, cwd: o.cwd });
+      if (cmd !== "pnpm") return spawnRunner(cmd, args, o);
+      const dir = args[3]!;
+      cli.push({ args, env: o.env, cwd: o.cwd, files: Object.fromEntries(readdirSync(dir).map((f) => [f, readFileSync(path.join(dir, f), "utf8")])), inGit: (await spawnRunner("git", ["rev-parse", "HEAD"], { cwd: dir, env: {} })).code === 0 });
       return { code: 0, stdout: "https://legiit-overvoid-9xk2.vercel.app\n", stderr: "Vercel CLI 69.6.0\n" };
     };
     const host = new VercelHost({ token: "tok", projectId: "prj_1", accountId: "team_abc", root, run, fetch: (async () => new Response("{}")) as typeof fetch });
     expect(await host.deploy({ pulseCron: "* * * * *", pulsePath: "/api/tick" })).toEqual({ reference: "https://legiit-overvoid-9xk2.vercel.app" });
-    expect(JSON.parse(readFileSync(path.join(root, "vercel.json"), "utf8"))).toEqual({ $schema: "https://openapi.vercel.sh/vercel.json", crons: [{ path: "/api/tick", schedule: "* * * * *" }] });
-    expect(runs).toEqual([{ cmd: "pnpm", args: ["exec", "vercel", "deploy", "--prod", "--yes", "--archive=tgz"], cwd: root, env: { VERCEL_TOKEN: "tok", VERCEL_ORG_ID: "team_abc", VERCEL_PROJECT_ID: "prj_1" } }]);
+    expect(cli).toHaveLength(1);
+    const { args, env, cwd, files, inGit } = cli[0]!;
+    expect([args.slice(0, 3), args.slice(4)]).toEqual([["exec", "vercel", "deploy"], ["--prod", "--yes", "--archive=tgz", "--meta", `overvoidCommit=${head}`, "--meta", "overvoidBranch=work", "--meta", "overvoidCommitAuthor=Build Session"]]);
+    expect({ env, cwd, inGit }).toEqual({ env: { VERCEL_TOKEN: "tok", VERCEL_ORG_ID: "team_abc", VERCEL_PROJECT_ID: "prj_1" }, cwd: root, inGit: false });
+    // Only what the commit holds, plus the pulse; the working folder's edits and local files stay out of it.
+    expect(Object.keys(files).sort()).toEqual(["app.txt", "vercel.json"]);
+    expect(files["app.txt"]).toBe("committed");
+    expect(JSON.parse(files["vercel.json"]!)).toEqual({ $schema: "https://openapi.vercel.sh/vercel.json", crons: [{ path: "/api/tick", schedule: "* * * * *" }] });
+    // The history is untouched and the export is gone.
+    expect(history()).toBe(before);
+    expect(existsSync(args[3]!)).toBe(false);
   });
 
   it("a failed deployment reports the CLI's last lines and no reference", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "ov-vercel-"));
-    roots.push(root);
-    const run: Runner = async () => ({ code: 1, stdout: "", stderr: "Building...\nError: Command \"pnpm build\" exited with 1\n" });
+    const { root } = repository();
+    const run: Runner = async (cmd, args, o) => (cmd === "pnpm" ? { code: 1, stdout: "", stderr: "Building...\nError: Command \"pnpm build\" exited with 1\n" } : spawnRunner(cmd, args, o));
     const host = new VercelHost({ token: "tok", projectId: "prj_1", accountId: "team_abc", root, run });
     await expect(host.deploy({ pulseCron: "* * * * *", pulsePath: "/api/tick" })).rejects.toThrow(/vercel deploy exited 1: Building\.\.\. \| Error: Command "pnpm build" exited with 1/);
   });

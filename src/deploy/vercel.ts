@@ -4,12 +4,15 @@
  * - Settings: POST /v10/projects/{idOrName}/env?upsert=true, types "encrypted" or "sensitive", target production.
  * - Deploy: `vercel deploy --prod --yes` with VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID in the environment
  *   (the CLI's documented way to select a project in CI); stdout is the deployment URL, or JSON in non-interactive mode.
+ * - What is uploaded: an export of the current commit, exactly, from a folder of its own (D-064). The CLI documents that a
+ *   checkout can have no Git metadata; the deployment then carries the commit, branch and author as labels (`--meta`).
  * - Pulse: a `crons` entry in vercel.json, `{ path, schedule }`, run only on production deployments. Vercel sends
  *   CRON_SECRET as `Authorization: Bearer <CRON_SECRET>`; delivery is best effort and can repeat a run, which the tick
  *   already tolerates (D-005).
  * Nothing here changes a plan, a billing setting or a domain.
  */
-import { writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import type { HostFacts } from "../core/choice-seed";
@@ -128,14 +131,34 @@ export class VercelHost implements HostPort {
   }
 
   async deploy(input: { pulseCron: string; pulsePath: string }): Promise<{ reference: string }> {
-    // The pulse is part of the deployment: vercel.json is written for this deploy (it is not committed), so the
-    // schedule always matches the period recorded as scheduler.registered_pulse_seconds.
-    writeFileSync(path.join(this.o.root, "vercel.json"), `${JSON.stringify({ $schema: "https://openapi.vercel.sh/vercel.json", crons: [{ path: input.pulsePath, schedule: input.pulseCron }] }, null, 2)}\n`);
-    // One compressed upload instead of one request per file (the CLI's --archive=tgz).
-    const r = await this.run("pnpm", ["exec", "vercel", "deploy", "--prod", "--yes", "--archive=tgz"], {
-      cwd: this.o.root,
-      env: { VERCEL_TOKEN: this.o.token, VERCEL_ORG_ID: this.o.accountId, VERCEL_PROJECT_ID: this.o.projectId },
-    });
+    const git = async (...args: string[]) => {
+      const g = await this.run("git", args, { cwd: this.o.root, env: {} });
+      if (g.code !== 0) throw new Error(`git ${args[0]} exited ${g.code}: ${g.stderr.trim().slice(0, 200)}`);
+      return g.stdout.trim();
+    };
+    // Exactly the commit, never the working folder: what runs is what the history shows, authorship unchanged (D-064).
+    const [commit, author] = (await git("log", "-1", "--format=%H%n%an")).split("\n");
+    const branch = await git("rev-parse", "--abbrev-ref", "HEAD");
+    const tmp = mkdtempSync(path.join(tmpdir(), "overvoid-deploy-"));
+    let r: Awaited<ReturnType<Runner>>;
+    try {
+      const source = path.join(tmp, "source");
+      mkdirSync(source);
+      await git("archive", "--format=tar", `--output=${path.join(tmp, "source.tar")}`, commit!);
+      const x = await this.run("tar", ["-xf", path.join(tmp, "source.tar"), "-C", source], { cwd: tmp, env: {} });
+      if (x.code !== 0) throw new Error(`tar exited ${x.code}: ${x.stderr.trim().slice(0, 200)}`);
+      // The pulse is part of the deployment: vercel.json is written for this deploy (it is not committed), so the
+      // schedule always matches the period recorded as scheduler.registered_pulse_seconds.
+      writeFileSync(path.join(source, "vercel.json"), `${JSON.stringify({ $schema: "https://openapi.vercel.sh/vercel.json", crons: [{ path: input.pulsePath, schedule: input.pulseCron }] }, null, 2)}\n`);
+      const labels = [`overvoidCommit=${commit}`, `overvoidBranch=${branch}`, `overvoidCommitAuthor=${author}`].flatMap((m) => ["--meta", m]);
+      // One compressed upload instead of one request per file (the CLI's --archive=tgz).
+      r = await this.run("pnpm", ["exec", "vercel", "deploy", source, "--prod", "--yes", "--archive=tgz", ...labels], {
+        cwd: this.o.root,
+        env: { VERCEL_TOKEN: this.o.token, VERCEL_ORG_ID: this.o.accountId, VERCEL_PROJECT_ID: this.o.projectId },
+      });
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
     if (r.code !== 0) throw new Error(`vercel deploy exited ${r.code}: ${r.stderr.split("\n").filter(Boolean).slice(-3).join(" | ").slice(0, 400)}`);
     const reference = r.stdout.match(/https:\/\/[^\s"]+/)?.[0] ?? r.stdout.trim().slice(0, 200);
     return { reference };
