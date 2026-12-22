@@ -173,3 +173,16 @@ describe("the browser the deployed function carries", () => {
     expect(isAmazonLinux(`${f}.missing`)).toBe(false);
   });
 });
+
+describe("the packed browser's files reach the function that runs jobs", () => {
+  it("ships every file Playwright reads by a computed path, which file tracing cannot see (production, 2026-12-22)", async () => {
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const config = readFileSync(path.join(process.cwd(), "next.config.ts"), "utf8");
+    for (const file of ["browsers.json", "package.json", "lib/**"]) expect(config).toContain(`./node_modules/.pnpm/playwright-core@*/node_modules/playwright-core/${file}`);
+    // The pattern must match the installed package: a renamed store folder would ship nothing, silently.
+    const store = path.join(process.cwd(), "node_modules", ".pnpm");
+    const installed = readdirSync(store).filter((d) => d.startsWith("playwright-core@"));
+    expect(installed.length).toBeGreaterThan(0);
+    for (const d of installed) expect(existsSync(path.join(store, d, "node_modules", "playwright-core", "browsers.json"))).toBe(true);
+  });
+});
