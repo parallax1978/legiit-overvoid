@@ -44,7 +44,7 @@ Follow **docs/OWNER-CONNECTIONS.md → Minimum launch set**. In short:
 - **X:** the **X app-only bearer token** (**Paste a key**). It is the signed-out check that a post is public; without it each X post ends unverified, with that reason under **Activity → Not delivered**.
 - **Cold outreach from a mailbox:** **Accounts, permissions and connections → Setup settings → Outreach sender identity** (name, postal address, reply address), and pages to pitch. An AI answer engine finds pages nobody listed: paste its key with the surface name (openai, anthropic or perplexity) as the account, bind and grant it, then name its search-capable model under **Setup settings → Answer-panel models** (`openai = <model id>`). Or staff list pages under **Watched pages**.
 
-**Staging first, if you want it:** outside production every provider host is an emulator. In the GitHub "staging" environment, set `OV_HOST_<KEY>` to each emulator's https URL you use (for example `OV_HOST_X`, `OV_HOST_GMAIL`, `OV_HOST_GA4`; the full list is in `.github/workflows/deploy.yml`). Real provider and Legiit hosts are refused there, and a host left unset holds only its own operations, listed in the deploy report. Before its first write the deploy checks that the migration and the runtime database connections both reach the authorized database, by reading the database's system identifier, OID and name; each connection's role needs permission to read `pg_control_system()`. If either cannot, the deploy changes nothing and says so.
+**Staging first, if you want it:** outside production every provider host is an emulator. In the shell that runs the deploy, set `OV_HOST_<KEY>` to each emulator's https URL you use (for example `OV_HOST_X`, `OV_HOST_GMAIL`, `OV_HOST_GA4`; the deploy report lists every key still unset). Real provider and Legiit hosts are refused there, and a host left unset holds only its own operations, listed in the deploy report. Before its first write the deploy checks that it reaches the authorized database, by reading the database's system identifier, OID and name, and every later request is refused unless it reaches that same database. If it cannot, the deploy changes nothing and says so.
 
 **Optional, any time:** every other account, answer engines when outreach is not the first channel, and the staff lists. Discovery starts with none of them, from Legiit's public sitemap.
 
@@ -91,7 +91,7 @@ Only the owner switches reviews A and B, decides rule C, edits priorities and op
 
 ## Connect APIs and hosting
 
-- **Hosting, database and settings:** README → Deploy. Settings are entered once as GitHub environment secrets and copied by the **Deploy and activate** workflow; nobody pastes a secret into the dashboard, a chat or a file.
+- **Hosting, database and settings:** README → Deploy. The deploy command reaches Vercel and Supabase through connections that are already authorized, generates the app's own credentials and installs them as sensitive settings on Vercel and in the database vault; nothing is stored in GitHub, and nobody pastes a secret into the dashboard, a chat or a file.
 - **Accounts:** docs/OWNER-CONNECTIONS.md, one step per provider. Each step names the console to visit, the redirect address to register, the settings to add, and the operations to grant.
 - **Connecting grants nothing.** After **Connect**, the account appears under **Found, not yet bound**. **Bind** it to Legiit or to Chris personal, then grant it.
 

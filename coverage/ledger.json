@@ -622,7 +622,8 @@
         "scripts/deploy.ts",
         "src/engine/operating-proof.ts",
         "src/deploy/runtime-env.ts",
-        ".github/workflows/deploy.yml",
+        "src/deploy/management-sql.ts",
+        "src/deploy/scram.ts",
         "src/core/setup-settings.ts",
         "src/web/dashboard/write.ts"
       ],
@@ -630,13 +631,15 @@
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/db/bootstrap-target.test.ts",
         "tests/db/operating-stages.test.ts",
-        "tests/unit/deploy-workflow-hosts.test.ts",
+        "tests/unit/deploy/runtime-env.test.ts",
+        "tests/db/deploy-management.test.ts",
+        "tests/unit/deploy/scram.test.ts",
         "tests/db/clean-install.test.ts",
         "tests/db/setup-settings.test.ts",
         "src/core/setup-settings.test.ts"
       ],
       "status": "tested",
-      "pending": "Live: deployment to Chris's authorized target waits for that authorization and its credentials."
+      "pending": "Live: deployed to the authorized production target on 2026-12-22 (D-052); activation waits for an account grant."
     },
     {
       "id": "OD-29",
@@ -858,7 +861,7 @@
         "tests/unit/providers/registry.test.ts",
         "tests/unit/providers/placements.test.ts",
         "tests/db/connections.test.ts",
-        "tests/unit/deploy-workflow-hosts.test.ts",
+        "tests/unit/deploy/runtime-env.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/text-length.test.ts",
         "tests/families/09-organic-social.test.ts"

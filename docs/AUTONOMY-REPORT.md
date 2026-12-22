@@ -169,7 +169,7 @@ Reproduce with `pnpm eval:gate --fresh`, `pnpm eval:recruitment`, `pnpm eval:rec
 Each step is described in docs/OWNER-GUIDE.md, "Shortest first activation":
 
 1. **Authorize the target.** Choose the isolated Vercel project and Supabase database. Set `OV_AUTHORIZED_TARGET`, the database URLs, `VERCEL_TOKEN`, `OV_OWNER_EMAIL` and, optionally, `OV_ALERT_URL` and `OV_MODEL_CANDIDATES` in the deploy's secret store (never in chat or Git).
-2. **Deploy.** Run `pnpm overvoid:deploy --env production`, or the manual **Deploy and activate** GitHub Action. The report lists what is pending.
+2. **Deploy.** Run `pnpm overvoid:deploy --env production` (no GitHub Action or stored token: D-052). The report lists what is pending.
 3. **Model.** Configure the model provider and the models Overvoid may use. The private gate then runs by itself and certifies what passes, per tier of work; Overvoid then chooses among the certified models task by task (docs/OWNER-GUIDE.md, "Models"). To check them first, run the three evaluations on isolated local Postgres.
 4. **Connect and grant.** Sign in as owner, connect accounts (docs/OWNER-CONNECTIONS.md lists what each needs), and record the grant for each. Eligible work starts by itself after each operation's checks pass. Replies, edits to published content and speaking pitches wait for their decisions. Purchases wait for approval.
 5. **Close the session and leave.** The operating proof then accumulates on its own:
