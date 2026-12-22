@@ -2702,6 +2702,7 @@
       },
       "code": "src/providers/blog",
       "tests": [
+        "tests/db/existing-content.test.ts",
         "tests/families/04-seo.test.ts",
         "tests/families/05-ai-search.test.ts",
         "tests/families/06-editorial.test.ts",
@@ -2747,6 +2748,7 @@
       },
       "code": "src/providers/blog",
       "tests": [
+        "tests/db/existing-content.test.ts",
         "tests/families/01-virtual-cmo.test.ts",
         "tests/families/04-seo.test.ts",
         "tests/families/05-ai-search.test.ts",

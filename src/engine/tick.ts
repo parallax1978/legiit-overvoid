@@ -9,6 +9,7 @@ import type pg from "pg";
 import { all, one } from "../db/pool";
 import { loadChoices, num, numOrNull } from "./choices";
 import { recordUnattendedProof } from "./operating-proof";
+import { requestRecheck } from "./content-clearance";
 import { requestSchedules } from "./pipeline/sources-sync";
 
 export interface TickResult {
@@ -58,6 +59,8 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
     }
     // A source without a recorded interval gets one, whatever left it without (a new integration, an earlier version).
     await requestSchedules(c, now);
+    // Open work judged by an earlier version of the seller rule is judged again by the current one.
+    await requestRecheck(c, now);
     // Every active source has a future discovery job.
     const sources = await all(c, `select id, family, channel, account_id, next_run_at from ov.sources where active and (next_run_at is null or next_run_at <= $1::timestamptz + interval '1 day')`, [now]);
     for (const s of sources) {

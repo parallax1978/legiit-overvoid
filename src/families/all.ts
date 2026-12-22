@@ -110,7 +110,7 @@ const F05 = fam({
   triggers: ["the panel schedule", "a fact change", "a competitor citation", "llms.txt drift"],
   successEvent: "citation state changes on retest; AI-referred sessions reach the page",
   fromFindings: (ctx, fs) => [
-    ...by(fs, "ai_competitor_only").map((f) => opportunityFromFinding(ctx, f, { family: "05-ai-search", origin: "ai_panel", windowHours: 24 * 30, angle: (x) => `Answer the buyer question "${x.meta?.question}" from verified facts` })),
+    ...by(fs, "ai_competitor_only").map((f) => opportunityFromFinding(ctx, f, { family: "05-ai-search", origin: "ai_panel", windowHours: 24 * 30, angle: (x) => `Answer the buyer question "${x.meta?.question}" from verified facts`, meta: (x) => ({ topic: x.meta?.question ?? null }) })),
     ...by(fs, "ai_wrong_fact").filter((f) => f.meta?.correctionUrl && isBlog(String(f.meta.correctionUrl))).map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "05-ai-search", origin: "ai_panel", workKind: "modify_published", linkFree: true, angle: (x) => `Correct ${x.meta?.key} on our own page` }), meta: { liveUrl: f.meta.correctionUrl, before: f.meta?.before ?? null, stateHash: f.meta?.stateHash ?? null } })),
   ],
   tickets: (_ctx, fs) => [...by(fs, "ai_wrong_fact").filter((f) => !f.meta?.correctionUrl || !isBlog(String(f.meta.correctionUrl))).map((f) => ticket(f, "ai_wrong_fact", { key: f.meta?.key, stated: f.meta?.stated, verified: f.meta?.verified })), ...by(fs, "llms_txt_drift").map((f) => ticket(f, "llms_txt"))],
@@ -127,7 +127,7 @@ const F06 = fam({
   triggers: ["a gap or stale-inventory opportunity", "a newly verified fact"],
   successEvent: "a new article's public URL serves the expected canonical and body; an approved refresh is live",
   fromFindings: (ctx, fs) => [
-    ...by(fs, "content_gap").map((f) => opportunityFromFinding(ctx, f, { family: "06-editorial", origin: "editorial", windowHours: 24 * 30, angle: (x) => `Article: ${x.meta?.topic ?? x.summary}` })),
+    ...by(fs, "content_gap").map((f) => opportunityFromFinding(ctx, f, { family: "06-editorial", origin: "editorial", windowHours: 24 * 30, angle: (x) => `Article: ${x.meta?.topic ?? x.summary}`, meta: (x) => ({ topic: x.meta?.topic ?? x.summary }) })),
     // An existing post on the topic gets a refresh of the same URL, prepared and held, never a duplicate.
     ...by(fs, "refresh_candidate").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "06-editorial", origin: "editorial", workKind: "modify_published", linkFree: true, angle: (x) => `Refresh ${x.meta?.existingUrl}: ${x.meta?.topic}` }), meta: { liveUrl: f.meta.existingUrl, before: { title: f.meta.existingTitle }, stateHash: f.meta?.stateHash ?? null } })),
   ],
@@ -284,7 +284,7 @@ const F10 = fam({
   triggers: ["a new upload", "a video above or below its same-age baseline", "a new transcript", "a show that books guests"],
   successEvent: "a new video is public and processed; an approved metadata change is read back",
   fromFindings: (ctx, fs) => [
-    ...by(fs, "retention_peak", "video_above_baseline", "new_episode").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "10-video-podcasts", origin: "video", windowHours: 24 * 7, angle: (x) => `Clip: ${x.summary}` }), meta: { clip: { videoId: f.meta?.videoId ?? null, start: f.meta?.start ?? null, end: f.meta?.end ?? null, enclosure: f.meta?.enclosure ?? null } } })),
+    ...by(fs, "retention_peak", "video_above_baseline", "new_episode").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "10-video-podcasts", origin: "video", windowHours: 24 * 7, angle: (x) => `Clip: ${x.summary}` }), meta: { clip: { videoId: f.meta?.videoId ?? null, start: f.meta?.start ?? null, end: f.meta?.end ?? null, enclosure: f.meta?.enclosure ?? null }, existing: { url: f.url, title: f.meta?.title ?? f.summary.replace(/^New episode: /, ""), description: f.meta?.description ?? null, transcript: f.meta?.transcript ?? null } } })),
     // New packaging for a video trailing its same-age baseline: one concept per trailing packaging state. The next
     // concept comes only from a reading under the new packaging, after the change itself was measured (selection),
     // so how many concepts a video gets follows the channel's own results, not a fixed number.

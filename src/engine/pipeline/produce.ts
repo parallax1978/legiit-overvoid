@@ -39,7 +39,8 @@ import { SELLER_ONLY_PRODUCTS } from "../../core/types";
 import { namedSellerStatus } from "../seller-status";
 import { attachQrToWorkOrder } from "../../measurement/links";
 import { classifierText, otherSurfaces, outgoingSurface, surfaceHash } from "../../core/clearance";
-import { recordClearance } from "../clearance";
+import { isNoModel, recordClearance } from "../clearance";
+import { existingContentOf, readContent, retireOpportunity, retirePage, withContentBlock } from "../content-clearance";
 
 /** The disclosure a creator pitch asks for, written in code (never left to the model). */
 export const CREATOR_DISCLOSURE_REQUEST = "If you mention Legiit, please say in the video and its description that it is a collaboration with Legiit.";
@@ -103,6 +104,28 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     return { opp, findings, facts, factValues, lessons, account, audienceRow, choices, sender: (senderRow?.value ?? null) as Partial<SenderIdentity> | null };
   });
   const { opp, findings, facts, factValues, lessons, account, audienceRow, choices } = loaded;
+  // Work made from a page, a video or an episode that already exists starts with who that content speaks to: the
+  // seller-rule classifier reads it before anything is drafted, rendered or scheduled (content-clearance.ts).
+  const existing = await ctx.tx("ov_app", (c) => existingContentOf(c, { ...opp?.meta, ...(wo.meta?.before ? { before: wo.meta.before } : {}) }));
+  if (existing) {
+    let verdict: Awaited<ReturnType<typeof readContent>>;
+    try {
+      verdict = await readContent(ctx, existing);
+    } catch (e) {
+      if (!isNoModel(e)) throw e;
+      return waitForModel(ctx, wo, e, now, env);
+    }
+    if (verdict.kind === "recruits") {
+      const reason = verdict.reason;
+      await ctx.tx("ov_app", async (c) => {
+        const gate = withContentBlock(evaluateSellerRule("intake", { objective: wo.objective ?? opp?.objective, products: (wo.products ?? []) as Product[] }), reason);
+        if (opp) await retireOpportunity(c, opp as { id: string; dedupe_key: string | null }, gate, now);
+        await retirePage(c, existing.page, reason, now);
+        await c.query(`update ov.work_orders set state = 'retired', meta = meta || $2, updated_at = $3 where id = $1 and state <> 'retired'`, [wo.id, { retired: "seller rule: recruitment" }, now]);
+      });
+      return { kind: "done", result: { retired: "the existing content recruits freelancers or sellers", page: existing.page } };
+    }
+  }
   // Cold outreach carries the lines the recipient's verified rule requires (sender identity, postal address,
   // opt-out), written in code. When the recorded sender identity cannot meet them, nothing is drafted and one
   // exception names the missing item; other work continues.
@@ -703,22 +726,26 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       return { kind: "done" as const, result: { action: res.id, sendAt: sendAt.toISOString(), applied: applied.length } };
     });
   } catch (e) {
-    if (e instanceof RoleRefused && ["no_model", "no_model_choice", "not_certified", "no_qualified_model", "test_double_in_production"].includes(e.code)) {
-      // No configured model may take this task at its tier: only this work order waits (never on a weaker model), and
-      // it resumes by itself once the gate certifies one. Everything that needs no model, or a model it has, continues.
-      await ctx.tx("ov_app", async (c) => {
-        await c.query(`update ov.work_orders set state = 'queued', updated_at = $2 where id = $1`, [wo.id, now]);
-        await openException(c, {
-          kind: "capability", scope: `capability:${e.code}`, summary: `Production waits: ${e.message}`, tried: [wo.id],
-          ifNoAnswer: "This work waits for a qualified model; discovery, measurement and work other models can take continue.",
-          smallestFix: e.code === "no_qualified_model" ? "Add a stronger model to the configured candidates (OV_MODEL_CANDIDATES) so the private gate can certify it for this tier of work." : "Configure a model provider; the private model check runs automatically.",
-        });
-      });
-      const wait = num(await ctx.tx("ov_app", (c) => loadChoices(c)), "scheduler.pulse_interval_seconds", [], now, env);
-      return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "capability", reason: e.message };
-    }
+    if (isNoModel(e)) return waitForModel(ctx, wo, e, now, env);
     throw e;
   }
+}
+
+/**
+ * No configured model may take a task at its tier: only this work order waits (never on a weaker model), and it
+ * resumes by itself once the gate certifies one. Everything that needs no model, or a model it has, continues.
+ */
+async function waitForModel(ctx: JobCtx, wo: { id: string }, e: RoleRefused, now: Date, env: ReturnType<typeof envClass>): Promise<Awaited<ReturnType<Handler>>> {
+  await ctx.tx("ov_app", async (c) => {
+    await c.query(`update ov.work_orders set state = 'queued', updated_at = $2 where id = $1`, [wo.id, now]);
+    await openException(c, {
+      kind: "capability", scope: `capability:${e.code}`, summary: `Production waits: ${e.message}`, tried: [wo.id],
+      ifNoAnswer: "This work waits for a qualified model; discovery, measurement and work other models can take continue.",
+      smallestFix: e.code === "no_qualified_model" ? "Add a stronger model to the configured candidates (OV_MODEL_CANDIDATES) so the private gate can certify it for this tier of work." : "Configure a model provider; the private model check runs automatically.",
+    });
+  });
+  const wait = num(await ctx.tx("ov_app", (c) => loadChoices(c)), "scheduler.pulse_interval_seconds", [], now, env);
+  return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "capability", reason: e.message };
 }
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up"]);

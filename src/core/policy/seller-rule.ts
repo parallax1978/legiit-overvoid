@@ -7,11 +7,12 @@
  *
  * Code decides. A tool-less classifier may add a block and can never lift one.
  */
+import { recruitingTitle } from "./content-audience";
 import { SELLER_ONLY_PRODUCTS, type Product, type SellerStatus } from "../types";
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../canonical";
 
-export const SELLER_RULE_VERSION = "seller-rule/4";
+export const SELLER_RULE_VERSION = "seller-rule/5";
 
 /** Closed list of objectives. There is no seller-acquisition member, so none can be selected. */
 export const OBJECTIVES = [
@@ -120,7 +121,7 @@ const EN_SELLER_GAIN = String.raw`(?:clients?|customers?|buyers?|sales?|commissi
 /** Wording after a first order that makes it a buyer's (delivered, done, a discount). */
 const EN_BUYER_ORDER_TAIL = String.raw`(?![^.!?\n]*\b(?:delivered|done|completed|placed|shipped|off|discount\w*|coupon|promo\w*|refund\w*|\d+\s*%))`;
 /** What a seller lists. */
-const EN_LISTING = String.raw`(?:gigs?|services?|offers?|offerings?|listings?|packages?|seller\s+(?:profile|account|page)s?)`;
+const EN_LISTING = String.raw`(?:gigs?|services?|offers?|offerings?|(?<!\bjob\s)(?<!\bproject\s)listings?|packages?|seller\s+(?:profile|account|page)s?)`;
 const EN_LISTING_VERB = String.raw`(?:create|creating|list|listing|post|posting|publish|publishing|launch|launching|set\s+up|setting\s+up|add|adding|upload|uploading|build|building|submit|submitting|put\s+up|putting\s+up|offer|offering|sell|selling|go\s+live\s+with|going\s+live\s+with)`;
 /**
  * A tempered gap that never runs through an affiliate or referral programme (affiliates send buyers; they are not
@@ -521,7 +522,7 @@ const FRAME_STRONG: ReadonlyArray<RegExp> = [
   new RegExp(String.raw`\byour\s+(?:own\s+)?(?:new\s+)?(?:service|gig|seller|freelance|freelancer)\s+(?:page|listing|shop|store|storefront|profile)s?\b`),
   new RegExp(String.raw`\b(?:open|opening|build|building|start|starting|launch|launching|set\s+up|setting\s+up|create|creating|run|running)\s+(?:your|a|an)\s+(?:own\s+)?(?:[\w'-]+\s+)?(?:service\s+|gig\s+)(?:shop|store|storefront|business|page|listing)\b`),
   new RegExp(String.raw`\b(?:put|get|go|going|take|taking)\s+(?:your\s+)?(?:first\s+)?(?:new\s+)?(?:offer|gig|service|listing|shop|store)s?\s+live\b`),
-  new RegExp(String.raw`\b(?:put(?:ting)?\s+up|post(?:ing)?|publish(?:ing)?|list(?:ing)?|creat(?:e|ing)|launch(?:ing)?|add(?:ing)?|upload(?:ing)?)\s+(?:a|an|your)\s+(?:own\s+)?(?:first\s+|new\s+)?(?:[\w'-]+\s+){0,2}?(?:gigs?|listings?|storefront)\b(?!\s+(?:to|in)\s+(?:your\s+)?(?:cart|basket|order))`),
+  new RegExp(String.raw`\b(?:put(?:ting)?\s+up|post(?:ing)?|publish(?:ing)?|list(?:ing)?|creat(?:e|ing)|launch(?:ing)?|add(?:ing)?|upload(?:ing)?)\s+(?:a|an|your)\s+(?:own\s+)?(?:first\s+|new\s+)?(?:[\w'-]+\s+){0,2}?(?<!\b(?:job|project)\s)(?:gigs?|listings?|storefront)\b(?!\s+(?:to|in)\s+(?:your\s+)?(?:cart|basket|order))`),
   new RegExp(String.raw`\b(?:publish(?:ing)?|list(?:ing)?|post(?:ing)?|upload(?:ing)?)\s+your\s+(?:own\s+)?(?:first\s+|new\s+)?(?:[\w'-]+\s+){0,2}?(?:services?|offers?|offerings?|packages?|skills?|expertise)\b`),
   new RegExp(String.raw`\b(?:start(?:ing)?\s+)?offer(?:ing)?\s+your\s+own\s+(?:[\w'-]+\s+){0,2}?(?:services?|gigs?|offers?)\b`),
   new RegExp(String.raw`\bpackag(?:e|es|ing)\s+(?:your|it|them|what\s+you)\b[^.!?:;\n]{0,25}?\bas\s+(?:a|an)\s+(?:[\w'-]+\s+)?(?:service|gig|offer|package)\b`),
@@ -580,13 +581,13 @@ const FRAME_WEAK: ReadonlyArray<{ cue: string; re: RegExp }> = [
   { cue: "the reader's skills", re: new RegExp(String.raw`\byour\s+(?:own\s+)?(?:[\w'-]+\s+){0,2}?(?:skills?|talents?|expertise|gigs?|portfolio(?!\s+(?:site|website|page|shoot))|craft|know-?how)\b`) },
   { cue: "the reader earning", re: new RegExp(String.raw`\b(?:get(?:s|ting)?\s+paid(?!\s+(?:search|social|ads?|media|traffic|advertising|campaigns?|placements?|promotions?|listings?|reach|clicks?|channels?))|make\s+(?:\$[\d,.]+k?|money|extra\s+money|real\s+money|cash|a\s+living|an?\s+income|a\s+full-?time\s+income)|earn(?:s|ing)?\s+(?:\$[\d,.]+k?|money|cash|a\s+living|an?\s+income|extra|side|more\s+money|real\s+money|on\s+your|from\s+your\s+(?:skills?|talents?|expertise|work|writing|designs?|craft))|side\s+(?:income|hustles?|cash|money)|extra\s+(?:income|cash|money)|passive\s+income|paychecks?|paid\s+gigs?|keep\s+(?:most|all|more|\d+\s*%)\s+of\s+what\s+you\s+(?:earn|make))\b${FRAME_NOT_AFFILIATE}`) },
   { cue: "a profile or storefront to set up", re: new RegExp(String.raw`\b(?:create|creating|set\s+up|setting\s+up|build|building|start|starting|launch|launching|open|opening|make)\s+(?:a|an|your)\s+(?:free\s+)?(?:${LEGIIT_NAME}\s+)?(?:profile|portfolio(?!\s+(?:site|website|page|shoot))|storefront|store|shop)\b`) },
-  { cue: "a trade called on", re: new RegExp(String.raw`(?:^|[.!?]\s+)(?:hey\s+|calling\s+all\s+|attention\s+)?(?:[\w-]+\s+){0,2}?${FRAME_OCCUPATIONS}\s*(?:wanted\b|[,:]\s)|\b${FRAME_OCCUPATIONS}\s+wanted\b`) },
+  { cue: "a trade called on", re: new RegExp(String.raw`(?:^|[.!?]\s+)(?!pros\s*:)(?:hey\s+|calling\s+all\s+|attention\s+)?(?:[\w-]+\s+){0,2}?${FRAME_OCCUPATIONS}\s*(?:wanted\b|[,:]\s)|\b${FRAME_OCCUPATIONS}\s+wanted\b`) },
   { cue: "buyers as the reader's market", re: new RegExp(String.raw`\b(?:to|for|with|reach|reaching|meet|serve|serving|win|winning|attract|attracting|land|landing|get|getting|connect(?:s|ing)?\s+you\s+(?:with|to))\s+(?:(?:thousands|hundreds|millions)\s+of\s+|\d[\d,.]*\s*k?\+?\s+|new\s+|more\s+|real\s+|eager\s+|ready\s+)?(?:legiit(?:'s)?\s+)?buyers\b`) },
   { cue: "clients coming to the reader", re: new RegExp(String.raw`\blet\s+(?:the\s+)?(?:clients|customers|them)\s+(?:come\s+to|find)\s+you\b(?!\s+(?:more|new|the))|\b(?:clients|customers|buyers|orders)\s+(?:will\s+)?come\s+(?:looking\s+for\s+|straight\s+to\s+|right\s+to\s+|to\s+)you\b`) },
   { cue: "buyers' demand", re: new RegExp(String.raw`\b(?:legiit(?:'s)?\s+)?buyers\s+(?:need|want|are\s+asking\s+for|order|buy|are\s+buying|are\s+ordering|are\s+(?:already\s+)?(?:searching|looking)\s+for)\b`) },
   { cue: "the reader working for clients", re: new RegExp(String.raw`\bwork(?:ing)?\s+(?:with|for)\s+(?:new\s+|more\s+|paying\s+|real\s+)?clients\b`) },
   { cue: "a side hustle", re: new RegExp(String.raw`\bside\s+(?:hustles?|gigs?|income)\b`) },
-  { cue: "a job to leave", re: new RegExp(String.raw`\b(?:9\s*-?\s*(?:to\s*-?\s*)?5|nine[\s-]+to[\s-]+five|day\s+job|a\s+boss|boss's|between\s+jobs|only\s+paycheck|trading\s+(?:hours|time)\s+for|your\s+boss|a\s+salary|your\s+salary)\b`) },
+  { cue: "a job to leave", re: new RegExp(String.raw`\b(?:9\s*-?\s*(?:to\s*-?\s*)?5|nine[\s-]+to[\s-]+five|day\s+job|a\s+boss|boss's|between\s+jobs|only\s+paycheck|trading\s+(?:hours|time)\s+for|your\s+boss|(?<!\b(?:locked|tied|committed)\s+(?:in)?to\s)(?<!\bpay(?:ing)?\s)a\s+salary|your\s+salary)\b`) },
   { cue: "work on the reader's terms", re: new RegExp(String.raw`\b(?:on\s+your\s+(?:own\s+)?(?:schedule|terms|time|hours)|set\s+your\s+own\s+(?:rates|prices|pricing|hours|schedule)|keep\s+your\s+own\s+hours|name\s+(?:your|their)\s+own\s+(?:price|prices|rates)|work\s+from\s+(?:home|anywhere)|be\s+your\s+own\s+boss|your\s+own\s+boss)\b`) },
   { cue: "the reader delivering the work", re: /\b(?:start|begin)\s+(?:delivering|selling|offering|providing)\b/ },
   { cue: "the reader's profile ranking", re: /\byour\s+(?:seller\s+)?(?:profile|gig|listing)\s+(?:climb|climbs|rise|rises|rank|ranks|move\s+up|moves\s+up)\b/ },
@@ -680,6 +681,15 @@ function sharedIntent(text: string): string | null {
     const m = text.match(re);
     if (m) return m[0].trim();
   }
+  for (const part of stretches(text)) {
+    const found = intentTogether(part);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** A seller's work together with a way in, a trade addressed or a talent held, within one stretch of copy. */
+function intentTogether(text: string): string | null {
   const hired = text.match(INTENT_GET_HIRED);
   if (hired) {
     const way = text.match(INTENT_SET_UP_SHOP) ?? text.match(INTENT_ENTRY);
@@ -715,6 +725,25 @@ export function findRecruitmentAcrossFields(fields: Record<string, string | unde
   return m ? { lang: "en", match: m, field: "creative read as a whole" } : null;
 }
 
+/**
+ * Cues that mean something only together count together where a reader meets them together. A message, an ad or a post
+ * is one such place. An article is not: over ten thousand characters, "your expertise" in one section and "get paid" in
+ * another say nothing about each other, and read as one text they stopped a quarter of Legiit's genuine hiring guides
+ * (2026-12-22, seller-rule/5). So longer text is read in overlapping stretches of about a section each. Wording that
+ * recruits in one clause still counts wherever it stands, and the classifier and the reviewer read the whole text.
+ */
+const SECTION = 1000;
+const ONE_PLACE = 1500;
+function stretches(text: string): string[] {
+  if (text.length <= ONE_PLACE) return [text];
+  const out: string[] = [];
+  for (let i = 0; i < text.length; i += SECTION / 2) {
+    out.push(text.slice(i, i + SECTION));
+    if (i + SECTION >= text.length) break;
+  }
+  return out;
+}
+
 /** The supplier frame found in readable text, or null (see above). */
 function supplierFrame(text: string): string | null {
   if (!FRAME_LEGIIT.test(text)) return null;
@@ -724,11 +753,14 @@ function supplierFrame(text: string): string | null {
   }
   const shared = sharedIntent(text);
   if (shared) return shared;
-  const weak = FRAME_WEAK.flatMap((w) => {
-    const m = text.match(w.re);
-    return m ? [`${w.cue}: ${m[0].trim()}`] : [];
-  });
-  return weak.length >= 2 ? weak.join("; ") : null;
+  for (const part of stretches(text)) {
+    const weak = FRAME_WEAK.flatMap((w) => {
+      const m = part.match(w.re);
+      return m ? [`${w.cue}: ${m[0].trim()}`] : [];
+    });
+    if (weak.length >= 2) return weak.join("; ");
+  }
+  return null;
 }
 
 const LEGIIT_HOSTS = /(?:^|\.)legiit\.com$/i;
@@ -773,6 +805,7 @@ export interface Violation {
     | "seller_only_unverified_audience"
     | "seller_only_audience_expanded"
     | "seller_only_to_non_sellers"
+    | "existing_content_recruits"
     | "classifier_block"
     | "classifier_unavailable"
     | "unknown_objective"
@@ -794,6 +827,12 @@ export function checkDestination(d: RenderedDestination): Violation[] {
   if (d.directoryClass === "seller_recruitment") v.push({ code: "recruitment_destination", detail: `directory: ${d.finalUrl}` });
   const offerHits = findRecruitmentWording({ title: d.title, mainOffer: d.mainOffer });
   for (const h of offerHits) v.push({ code: "recruitment_destination", detail: `${h.field}: "${h.match}"` });
+  // A title about freelancing or selling as the reader's own work says who the page is for, whatever its wording
+  // (seller-rule/5). A listing's title names services, and a seller-only page has its own rule (OD-12).
+  if (!offerHits.length && !d.listing && d.directoryClass !== "seller_only") {
+    const about = recruitingTitle(d.title) ?? recruitingTitle(d.mainOffer.split(/[\n.!?|]/)[0] ?? "");
+    if (about) v.push({ code: "recruitment_destination", detail: about });
+  }
   // A page can open with recruitment below a neutral title (Legiit's course list opens with "How To Make Money On
   // Legiit", 2026-12-22). A seller-only page speaks to existing sellers and has its own rule (OD-12).
   if (!offerHits.length && d.mainText && !d.listing && d.directoryClass !== "seller_only") {
@@ -938,7 +977,10 @@ function checkObjective(s: SellerRuleSubject, v: Violation[]) {
   }
 }
 
-function checkCreative(c: Creative | undefined, v: Violation[]) {
+/** Fields that name what a piece is about: a title, a subject line, a headline. */
+const SUBJECT_FIELD = /(?:^|\.|\b)(?:title|subject|headline)s?(?:\d+|\[\d+\])?$/i;
+
+function checkCreative(c: Creative | undefined, v: Violation[], sellerOnly = false) {
   if (!c) return;
   const fields: Record<string, string | undefined> = {
     text: c.text,
@@ -957,6 +999,17 @@ function checkCreative(c: Creative | undefined, v: Violation[]) {
   // The same copy read as one: an invitation split between the title, the body, a caption and a button (seller-rule/4).
   const whole = hits.length ? null : findRecruitmentAcrossFields({ ...fields, ...Object.fromEntries(c.ctas.map((x, i) => [`cta${i}`, x.text])) });
   if (whole) v.push({ code: "recruitment_wording", detail: `${whole.field} [${whole.lang}]: "${whole.match}"` });
+  // What the piece is about, by its own title: starting out, finding work or earning as a freelancer or seller is a
+  // subject only a present or future seller has (seller-rule/5). Work limited to verified existing sellers is exempt.
+  if (!hits.length && !whole && !sellerOnly) {
+    for (const [field, t] of Object.entries(fields)) {
+      const about = t && SUBJECT_FIELD.test(field) ? recruitingTitle(t) : null;
+      if (about) {
+        v.push({ code: "recruitment_wording", detail: `${field}: ${about}` });
+        break;
+      }
+    }
+  }
   for (const cta of c.ctas) {
     if (!(CTA_TYPES as readonly string[]).includes(cta.type)) v.push({ code: "unknown_cta", detail: String(cta.type) });
     if (findRecruitmentWording({ cta: cta.text }).length || (cta.href && isRecruitmentUrl(cta.href))) {
@@ -1034,7 +1087,7 @@ function checkRecipients(s: SellerRuleSubject, v: Violation[]): "ok" | "skip" {
 export function evaluateSellerRule(gate: Gate, s: SellerRuleSubject): GateResult {
   const v: Violation[] = [];
   checkObjective(s, v);
-  checkCreative(s.creative, v);
+  checkCreative(s.creative, v, isSellerOnly(s));
   for (const d of s.destinations ?? []) {
     const dv = checkDestination(d);
     v.push(...dv);

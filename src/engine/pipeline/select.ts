@@ -14,7 +14,9 @@ import { loadChoices, num, numOrNull } from "../choices";
 import { enqueue } from "../jobs";
 import { score, type ScoreComponents, type ScoringModel } from "../../core/scoring";
 import { lowerMayGoFirst, priorityClass, type Candidate, type PriorityRecord, type SelectionDecision } from "../../core/priority";
-import { evaluateSellerRule, type RenderedDestination } from "../../core/policy/seller-rule";
+import { evaluateSellerRule, SELLER_RULE_VERSION, type RenderedDestination } from "../../core/policy/seller-rule";
+import { recheckOpportunity, type Open } from "../content-clearance";
+import { storedGate } from "./rule-recheck";
 import { familyById } from "../../families/registry";
 import type { FamilyContext, OpportunityRow, WorkOrderDraft } from "../../families/types";
 import { familyContext } from "./context";
@@ -45,6 +47,9 @@ export const selectHandler: Handler = async (ctx) => {
 
     // Locked for this run: a concurrent selection skips them, so no opportunity is planned twice.
     const opps = await all<OpportunityRow & { state: string; components: Record<string, number>; finding_ids: string[] }>(c, `select * from ov.opportunities where state in ('detected', 'scored') and (state = 'detected' or next_check_at <= $1) order by created_at limit 500 for update skip locked`, [now]);
+    // Work judged by an earlier version of the seller rule is judged by the current one before it is scored.
+    const stale = opps.length ? new Set((await all(c, `select o.id from ov.opportunities o join ov.seller_gate_records g on g.id = o.intake_gate_id where o.id = any($1::uuid[]) and g.rule_version <> $2`, [opps.map((o) => o.id), SELLER_RULE_VERSION])).map((r) => String(r.id))) : new Set<string>();
+    for (const o of opps.filter((x) => stale.has(x.id))) if (await recheckOpportunity(c, o as unknown as Open, storedGate, now)) opps.splice(opps.indexOf(o), 1);
     if (!opps.length) return { kind: "done" as const, result: { candidates: 0 } };
     // Changes to published content are planned against the latest read of the page (its revision and content).
     const fctx = await familyContext(c, now, opps.filter((o) => o.work_kind === "modify_published").map((o) => String(o.meta?.liveUrl ?? "")), learnableClasses(env, deps.env.name));

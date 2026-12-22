@@ -16,6 +16,7 @@ import { openException, resolveException } from "../exceptions";
 import { redact } from "../../core/redact";
 import { runRole, RoleRefused, type RoleRun } from "../../roles/harness";
 import { observeLiveState } from "./live-state";
+import { blockPage, contentVerdict, existingContentOf, withContentBlock } from "../content-clearance";
 import { cadenceFromRecord, recordRetests } from "./retest";
 import { untrusted, type RoleInput, type RoleOutput } from "../../roles/specs";
 import { canonicalJson } from "../../core/canonical";
@@ -321,14 +322,25 @@ function evidenceStrengthOf(item: DiscoveryItem, statedTimeframe: string | null 
 }
 
 /** Intake gate (before scoring), then insert. Recruitment is retired here with its reason and goes no further. */
-export function intakeGate(o: Pick<OpportunityDraft, "objective" | "products" | "angle" | "destinationUrl" | "audienceIntents">) {
-  return evaluateSellerRule("intake", { objective: o.objective, products: o.products, creative: { text: o.angle, ctas: [], links: o.destinationUrl ? [o.destinationUrl] : [] }, targeting: { intents: o.audienceIntents, descriptors: [], sellerOnly: o.products.some((p) => p === "seller_plus" || p === "seller_advertising"), expansion: { lookalike: false, broadMatch: false, interestExpansion: false } } });
+export function intakeGate(o: Pick<OpportunityDraft, "objective" | "products" | "angle" | "destinationUrl" | "audienceIntents"> & { topic?: string | null }) {
+  return evaluateSellerRule("intake", { objective: o.objective, products: o.products, creative: { text: o.angle, ...(o.topic ? { title: o.topic } : {}), ctas: [], links: o.destinationUrl ? [o.destinationUrl] : [] }, targeting: { intents: o.audienceIntents, descriptors: [], sellerOnly: o.products.some((p) => p === "seller_plus" || p === "seller_advertising"), expansion: { lookalike: false, broadMatch: false, interestExpansion: false } } });
 }
 
+/** What a planned article is about, where the opportunity records it. */
+export const topicIn = (meta: Record<string, unknown> | null | undefined): string | null => (typeof meta?.topic === "string" && meta.topic.trim() ? meta.topic : null);
+
 export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, evidenceClass: string, now: Date = o.nextCheckAt): Promise<"inserted" | "duplicate" | "retired"> {
-  const gate = intakeGate(o);
   const exists = await one(c, `select id from ov.opportunities where dedupe_key = $1`, [o.dedupeKey]);
   if (exists) return "duplicate";
+  let gate = intakeGate({ ...o, topic: topicIn(o.meta) });
+  // Work on a page, video or episode that already exists is judged by who that content speaks to, before it is scored
+  // (content-clearance.ts). A page once found recruiting is never taken up again.
+  const page = gate.outcome === "retire" ? null : await existingContentOf(c, o.meta);
+  const verdict = page ? await contentVerdict(c, page) : null;
+  if (page && verdict?.kind === "recruits") {
+    if (!verdict.recorded) await blockPage(c, page, verdict.reason);
+    gate = withContentBlock(gate, verdict.reason);
+  }
   const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('intake', 'opportunity', $1, $2, $3, $4, $5, $6) returning id`, [o.dedupeKey, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);
   const state = gate.outcome === "retire" ? "retired" : gate.outcome === "skip" ? "declined" : "detected";
   // Exact pages the work will link to enter the directory unrendered; the destination check renders them (final URL,

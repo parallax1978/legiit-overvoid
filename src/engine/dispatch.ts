@@ -28,6 +28,7 @@ import { offerDefects } from "../families/claims";
 import { RENDER_OPERATION, renderDestinations } from "./pipeline/ops";
 import { outgoingText, recordedItems, requestedItemIssues } from "./requested-items";
 import { clearAtDispatch, clearanceState, isNoModel, type ClearanceState } from "./clearance";
+import { blockPage, contentVerdict, existingContentOf, readContent, withContentBlock } from "./content-clearance";
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up", "newsletter", "return_campaign"]);
 /** Kinds of new work an opportunity's window applies to at send time (follow-ups are timed by their sequence). */
@@ -70,12 +71,17 @@ export const dispatchHandler: Handler = async (ctx) => {
     if (ctx.job.payload.seq !== undefined && Number(ctx.job.payload.seq) !== a.dispatch_seq) return null;
     if (a.wake_at && new Date(a.wake_at).getTime() > now.getTime()) return null;
     const st = await clearanceState(c, a);
-    if (!st || st.cleared || st.recruits || st.reviewFailed || st.revokedWriters.length) return null;
-    return { a, st };
+    if (!st || st.recruits || st.reviewFailed || st.revokedWriters.length) return null;
+    // The existing content the work rests on is read again where it changed, or its reading's certificate was revoked
+    // (content-clearance.ts): a refresh of a page that now recruits is never sent.
+    const page = await existingContentFor(c, a);
+    const unread = page && (await contentVerdict(c, page)).kind === "unread" ? page : null;
+    return st.cleared && !unread ? null : { a, st, unread };
   });
   if (pending) {
     try {
-      await clearAtDispatch(ctx, pending.a, pending.st);
+      if (pending.unread) await readContent(ctx, pending.unread);
+      if (!pending.st.cleared) await clearAtDispatch(ctx, pending.a, pending.st);
     } catch (e) {
       if (!isNoModel(e)) throw e;
       const waited = await ctx.tx("ov_app", async (c) => {
@@ -287,6 +293,13 @@ async function destinationsToCheck(c: pg.PoolClient, a: ActionRow): Promise<stri
   if (!urls.length) return [];
   const since = new Date(a.wake_at ?? a.created_at ?? 0);
   return (await all(c, `select url from ov.destinations where url = any($1) and (last_checked_at is null or last_checked_at < $2)`, [urls, since])).map((r) => String(r.url));
+}
+
+/** The existing content an action's work was made from (its opportunity's page, video or episode), or null. */
+async function existingContentFor(c: pg.PoolClient, a: ActionRow) {
+  if (!a.work_order_id) return null;
+  const r = await one(c, `select o.meta, w.meta->'before' as before from ov.work_orders w join ov.opportunities o on o.id = w.opportunity_id where w.id = $1`, [a.work_order_id]);
+  return r ? existingContentOf(c, { ...r.meta, ...(r.before ? { before: r.before } : {}) }) : null;
 }
 
 async function loadControls(c: pg.PoolClient): Promise<ControlState> {
@@ -582,6 +595,12 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
   // A version models made goes only with a clearance of the message exactly as it now goes out, under certificates
   // still valid (the preflight made one where it was missing; one made since by another run counts too).
   if (clearance && !clearance.recruits && !clearance.cleared && certificate.valid) certificate = { required: true, valid: false, reason: "no model clearance of the message as it now goes out" };
+  // The existing content the work rests on: recruiting content blocks it for good, and content the classifier has not
+  // read as it stands now holds it.
+  const page = await existingContentFor(c, a);
+  const existing = page ? await contentVerdict(c, page) : null;
+  if (page && existing?.kind === "recruits" && !existing.recorded) await blockPage(c, page, existing.reason);
+  if (clearance && existing?.kind === "unread" && certificate.valid) certificate = { required: true, valid: false, reason: "no seller-rule clearance of the existing page as it stands now" };
   // Every fact the copy rests on must be verified now, the work's own event record included (a withdrawn or no longer
   // confirmed event sends nothing).
   const claims: string[] = (await citedFacts(c, a)).keys;
@@ -634,7 +653,8 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
       creative: sendCreative(p, sent),
       destinations: dests.map((d): RenderedDestination => ({ requestedUrl: d.url, redirectChain: d.redirect_chain ?? [], finalUrl: d.final_url ?? d.url, title: d.title ?? "", mainOffer: d.main_offer ?? "", primaryCtas: d.primary_ctas ?? [], navLinks: [], directoryClass: d.destination_class })),
     };
-    const g = evaluateSellerRule("send", subject);
+    const judged = evaluateSellerRule("send", subject);
+    const g = existing?.kind === "recruits" ? withContentBlock(judged, existing.reason) : judged;
     // The classifier's block, from production's record or from any clearance of this version, is never lifted.
     const classifierBlock = av.quality?.sellerClassifier?.recruits === true || !!clearance?.recruits;
     const final: GateResult = classifierBlock ? { ...g, passed: false, outcome: "retire", violations: [...g.violations, { code: "classifier_block", detail: (av.quality?.sellerClassifier?.recruits === true ? av.quality.sellerClassifier.reason : clearance?.recruits?.reason) ?? "" }] } : g;
