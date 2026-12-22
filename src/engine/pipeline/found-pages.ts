@@ -85,6 +85,17 @@ export async function queueFoundPages(c: pg.PoolClient, origin: { id: string; ki
   return queued;
 }
 
+/**
+ * How far back the turns between searches are counted: the searches cover discussions active in the last month. Each
+ * search a page was found by gets its turn, so a need with many new threads (hiring) does not keep a quieter one (what
+ * to work on first, Command Center's) from ever being read.
+ */
+const TURN_DAYS = 30;
+
+/** A discussion's title that asks for something, and one that sells something. Only the order of reading depends on it. */
+export const ASKING_TITLE = String.raw`\?|\y(need(s|ed|ing)?|looking (for|to)|help|advice|recommend(ations?|ed)?|suggestions?|struggl(e|ing)|hir(e|ing)|how (do|can|to|should)|wh(at|ich|y|ere|o)|any(one|body)|should i)\y`;
+export const OFFERING_TITLE = String.raw`^\s*\[?(offer|for hire|service)\y|\y(i will|i offer|i('| a)?m offering|we offer|our (service|agency|team)|starting (at|from) \$)`;
+
 interface Waiting {
   id: string;
   url: string;
@@ -98,7 +109,9 @@ interface Waiting {
 }
 
 /**
- * Read the pages waiting for this reader, oldest first, up to the recorded number per run. Each returned item carries
+ * Read the pages waiting for this reader, the most recently published first (then the longest waiting; a reader
+ * of discussions takes those whose title asks for something before the rest, and offers last), the searches they came
+ * from taking turns, up to the recorded number per run. Each returned item carries
  * `meta.found` (how and under what words it was found) and `meta.relevance` (the terms in its own words that make it
  * relevant, quoted). Every page read is marked with its outcome, so it is not read again.
  */
@@ -116,7 +129,22 @@ export async function readFoundPages(
   if (perRun === null || perRun < 1) return { items: [], read: 0 };
   const maxAttempts = numOrNull(choices, "jobs.max_attempts", ["job_class:discover"], now, env) ?? 1;
   const { waiting, topics } = await tx(async (c) => ({
-    waiting: await all<Waiting>(c, `select id, url, via, via_source_id, via_signal_id, context, found_at, title, published_at from ov.found_pages where source_id = $1 and read_at is null and attempts < $2 order by found_at, id limit $3`, [source.id, maxAttempts, Math.floor(perRun)]),
+    waiting: await all<Waiting>(
+      c,
+      `with p as (
+         select id, url, via, via_source_id, via_signal_id, context, found_at, title, published_at,
+                case when not $4::boolean then 0 when title ~* $6 then 2 when title ~* $5 then 0 else 1 end as rank
+           from ov.found_pages where source_id = $1 and read_at is null and attempts < $2
+       ), done as (
+         select context, count(*) as n from ov.found_pages where source_id = $1 and read_at > $7 group by context
+       ), turns as (
+         select p.*, coalesce(done.n, 0) + row_number() over (partition by p.context order by p.rank, p.published_at desc nulls last, p.found_at, p.id) as turn
+           from p left join done on done.context is not distinct from p.context
+       )
+       select id, url, via, via_source_id, via_signal_id, context, found_at, title, published_at from turns
+        order by rank = 2, turn, rank, published_at desc nulls last, found_at, id limit $3`,
+      [source.id, maxAttempts, Math.floor(perRun), kind.asksFirst === true, ASKING_TITLE, OFFERING_TITLE, new Date(now.getTime() - TURN_DAYS * 86_400_000)],
+    ),
     // Legiit's verified top-level categories: what a found page has to be about, in its own words, to be relevant.
     topics: (await all(c, `select value->>'name' as name from ov.facts where key like 'category:%' and status = 'verified' and coalesce(value->>'level', 'category') = 'category' and value->>'name' is not null order by key`)).map((r) => String(r.name)),
   }));

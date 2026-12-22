@@ -72,8 +72,8 @@ export function fillCapacity(rec: PriorityRecord, cands: ReadonlyArray<Candidate
   return fill(extra, d);
 }
 
-/** Never lets the account go quiet: after a day without a post, the best candidate is posted even if nothing qualifies. */
-export function fillerWhenQuiet(clock: ClockHolder, quietHours = 24) {
+/** Never lets the account go quiet: after six hours without a post, the best candidate is posted even if nothing qualifies. */
+export function fillerWhenQuiet(clock: ClockHolder, quietHours = 6) {
   let last: number | null = null;
   return (rec: PriorityRecord, cands: ReadonlyArray<Candidate>, cap: Readonly<Record<string, number>>): SelectionDecision => {
     const d = prioritySelect(rec, cands, cap);

@@ -119,7 +119,7 @@ export async function clearAtDispatch(ctx: JobCtx, a: ActionRow, state: Clearanc
   const { deps } = ctx;
   const ctxRows = await ctx.tx("ov_app", async (c) => {
     const av = await one(c, `select inputs, content from ov.asset_versions where id = $1`, [a.asset_version_id]);
-    const wo = a.work_order_id ? await one(c, `select id, angle, role, form, audience, meta from ov.work_orders where id = $1`, [a.work_order_id]) : null;
+    const wo = a.work_order_id ? await one(c, `select id, angle, role, form, audience, destination_url, evidence, meta from ov.work_orders where id = $1`, [a.work_order_id]) : null;
     const { facts } = await verifiedFactsFor(c, wo ?? {}, ctx.now);
     return { av, wo, facts };
   });

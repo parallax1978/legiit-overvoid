@@ -121,6 +121,59 @@ describe("public and computed sources run without an account", () => {
     expect(new Date((await source(BLOG)).next_run_at).getTime()).toBeGreaterThan(h.clock.now().getTime());
   });
 
+  it("a page reader that had nothing to read runs as soon as search finds a page for it, once, and not again an hour later", async () => {
+    const pages = reader("web.page.fetch", "web", "web", () => []);
+    h = await harness({ adapters: [pages.adapter], handlers: coreHandlers, model: null });
+    await pulses(4);
+    const READER = "02-research-listening:web.demand";
+    const before = await source(READER);
+    expect(before).toMatchObject({ active: true, last_outcome: "held" });
+    expect(new Date(before.next_run_at).getTime()).toBeGreaterThan(h.clock.now().getTime() + 900_000);
+    expect(pages.reads).toHaveLength(0);
+    await h.su(`insert into ov.found_pages (source_id, url, via, context, found_at, evidence_class) values ($1, 'https://community.example/t/need/1', 'web_search', 'looking for a logo designer', $2, 'simulated')`, [READER, h.clock.now()]);
+    await pulses(3);
+    expect(pages.reads).toHaveLength(1);
+    const after = await source(READER);
+    expect(new Date(after.last_run_at).getTime()).toBeGreaterThan(new Date(before.last_run_at).getTime());
+    // One run is queued for its next turn, and the hour it had been waiting for passes without another.
+    const queued = await h.su(`select due_at from ov.jobs where class = 'discover' and state = 'queued' and payload->>'sourceId' = $1`, [READER]);
+    expect(queued.map((r: any) => new Date(r.due_at).toISOString())).toEqual([new Date(after.next_run_at).toISOString()]);
+  });
+
+  it("discussions that ask for something are read first, newest first, and sellers' offers last", async () => {
+    const pages = reader("web.page.fetch", "web", "web", () => []);
+    const asked: string[] = [];
+    const real = pages.adapter.read!.bind(pages.adapter);
+    pages.adapter.read = async (ctx, r) => {
+      asked.push(...(((r.params as { urls?: string[] }).urls ?? []) as string[]));
+      return real(ctx, r);
+    };
+    h = await harness({ adapters: [pages.adapter], handlers: coreHandlers, model: null });
+    await pulses(4);
+    const add = (slug: string, title: string | null, published: string | null) =>
+      h!.su(`insert into ov.found_pages (source_id, url, via, context, found_at, evidence_class, title, published_at) values ('02-research-listening:web.demand', $1, 'web_search', 'q', $2, 'simulated', $3, $4)`, [`https://community.example/t/${slug}/1`, h!.clock.now(), title, published]);
+    await add("offer", "[Offer] Free AI buyer test: see why ChatGPT skips your product", "2027-01-04T00:00:00Z");
+    await add("tip", "Workflow tip: drafting product descriptions", "2027-01-03T00:00:00Z");
+    await add("old-need", "Looking for a Shopify SEO freelancer, any good suggestions?", "2026-06-01T00:00:00Z");
+    await add("new-need", "Who can help redesign my store?", "2027-01-02T00:00:00Z");
+    for (let i = 0; i < 6 && asked.length < 4; i++) {
+      await pulses(1);
+      h.clock.advance(3600);
+    }
+    expect(asked.map((u) => u.split("/")[4])).toEqual(["new-need", "old-need", "tip", "offer"]);
+    // The searches take turns: three new hiring threads do not keep the older Command Center question waiting.
+    asked.length = 0;
+    for (const [slug, context, day] of [["hire-1", "hire", 3], ["hire-2", "hire", 4], ["hire-3", "hire", 5], ["first", "what to work on first", 1]] as const) {
+      await h.su(`insert into ov.found_pages (source_id, url, via, context, found_at, evidence_class, title, published_at) values ('02-research-listening:web.demand', $1, 'web_search', $2, $3, 'simulated', 'Who can help?', $4)`, [`https://community.example/t/${slug}/1`, context, h.clock.now(), `2027-01-0${day}T00:00:00Z`]);
+    }
+    await h.su(`update ov.found_pages set read_at = $1 where url like '%/hire-3/%'`, [h.clock.now()]);
+    for (let i = 0; i < 6 && asked.length < 3; i++) {
+      await pulses(1);
+      h.clock.advance(3600);
+    }
+    expect(asked.map((u) => u.split("/")[4])).toEqual(["first", "hire-2", "hire-1"]);
+  });
+
   it("a run that dies is a failed read: the source goes on to its next one and repeated failures are raised once", async () => {
     const feed = reader("blog.feed.read", "blog", "legiit_blog", () => { throw new Error("feed host unreachable"); });
     h = await harness({ adapters: [feed.adapter], handlers: coreHandlers, model: null });

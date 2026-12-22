@@ -26,11 +26,13 @@ import { loadChoices, numOrNull } from "../choices";
 import { enqueue } from "../jobs";
 import { PRODUCTS } from "../../core/types";
 import { canonicalJson } from "../../core/canonical";
-import { urlRefusal } from "../../legiit/crawl";
+import { isLegiitUrl, urlRefusal } from "../../legiit/crawl";
 import type { DiscoveryItem } from "../../providers/types";
 
 export const FACT_VERIFY = "fact_verify";
 export const PAGE_READ = "web.page.fetch";
+/** Legiit's own pages as a signed-out visitor sees them: most are filled in by the browser (plan section 2). */
+export const PAGE_RENDER = "legiit.pages.render";
 const HOUR = 3_600_000;
 const AUDIT_ACTOR = `job:${FACT_VERIFY}`;
 
@@ -239,6 +241,25 @@ async function readPage(ctx: JobCtx, op: ReadOp, url: string): Promise<PageRead>
   return { kind: "unreadable", why: e ? String(e.failure) : "the page read returned nothing for this address" };
 }
 
+/** Legiit's own page read in a browser, for a fact its plain HTML does not show. Null when this read cannot be made. */
+async function renderPage(ctx: JobCtx, url: string): Promise<PageRead | null> {
+  if (!isLegiitUrl(url)) return null;
+  const op = ctx.deps.providers.op(PAGE_RENDER);
+  if (!op?.adapter.read) return null;
+  ctx.usage.providerCalls++;
+  try {
+    const res = await op.adapter.read(ctx.deps.providerCtx, { operation: PAGE_RENDER, accountId: null, externalAccountId: null, cursor: {}, params: { urls: [url] } });
+    const item = (res.items as DiscoveryItem[]).find((i) => i.url === url);
+    const m = (item?.meta ?? {}) as Record<string, unknown>;
+    const text = [m.mainOffer, m.mainText].filter((x): x is string => typeof x === "string").join("\n");
+    if (!item || !text.trim()) return { kind: "unreadable", why: "the page could not be rendered" };
+    if (m.soft404 === true) return { kind: "no_page", why: "the source page is Legiit's not-found page" };
+    return { kind: "page", finalUrl: typeof m.finalUrl === "string" ? m.finalUrl : url, text, title: typeof m.title === "string" ? m.title : "", truncated: String(m.mainText ?? "").length >= 2000 };
+  } catch (e) {
+    return { kind: "unreadable", why: (e as Error).message.slice(0, 300) };
+  }
+}
+
 export type Judgement = { status: "verified" | "unverified"; note: string; finalUrl: string | null } | { status: null; note: string };
 
 /** What a reading of the source page says about one fact. */
@@ -293,12 +314,19 @@ export const factVerifyHandler: Handler = async (ctx) => {
     const url = sourceOf(r)!.url;
     if (!reads.has(url)) reads.set(url, await readPage(ctx, op!, url));
   }
+  const rendered = new Map<string, PageRead | null>();
   const unreadable = new Map<string, string>();
   const changed: Array<{ key: string; from: string; to: string }> = [];
   for (const r of due) {
     const src = sourceOf(r)!;
-    const read = reads.get(src.url)!;
-    const j = judge(r, src, read, now);
+    let read = reads.get(src.url)!;
+    let j = judge(r, src, read, now);
+    // A page of Legiit's whose plain HTML does not show the excerpt is read as a visitor sees it before that counts.
+    if (j.status === "unverified" && read.kind === "page") {
+      if (!rendered.has(src.url)) rendered.set(src.url, await renderPage(ctx, src.url));
+      const seen = rendered.get(src.url);
+      if (seen) j = judge(r, src, (read = seen), now);
+    }
     await ctx.tx("ov_app", async (c) => {
       const cur = await one(c, `select status, sources from ov.facts where key = $1 for update`, [r.key]);
       // Recorded again since this run read it: the new record has its own verification.

@@ -4595,6 +4595,7 @@
       "tests": [
         "tests/db/continuous-discovery.test.ts",
         "tests/db/destination-sweep.test.ts",
+        "tests/db/product-claims.test.ts",
         "tests/unit/providers/legiit.test.ts"
       ]
     },
@@ -6302,6 +6303,8 @@
       },
       "code": "src/providers/web",
       "tests": [
+        "tests/db/continuous-discovery.test.ts",
+        "tests/db/product-claims.test.ts",
         "tests/unit/providers/web.test.ts"
       ]
     },

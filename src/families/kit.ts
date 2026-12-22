@@ -48,6 +48,39 @@ const GENERIC_WORDS = new Set(["service", "services", "help", "expert", "experts
 const wordsOf = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter((w) => w && !GENERIC_WORDS.has(w)).map((w) => (w.length > 4 ? w.replace(/(?:ers|er|ing|s)$/, "") : w));
 
 /**
+ * Directory names that join two different services ("Shopify & WooCommerce"; the directory's own names carry no "&").
+ * Naming either one is enough. A name that leaves the directory leaves this list without effect.
+ */
+const EITHER_OF: Record<string, readonly string[]> = {
+  "shopify woocommerce": ["shopify", "woocommerce"],
+  "editing proofreading": ["proofreading"],
+  "resumes cover letters": ["resume", "cover letter"],
+  "producers composers": ["producer", "composer"],
+  "session musicians singers": ["musician", "singer"],
+  "cartoons characters": ["cartoon"],
+  "mixing and mastering": ["mixing", "mastering"],
+};
+
+/** Two words with the same stem: the same word, or one that begins like the other (translator, translation). */
+const sameStem = (a: string, b: string) => {
+  if (a === b) return true;
+  let n = 0;
+  while (n < a.length && a[n] === b[n]) n++;
+  return n >= 5 || (n >= 4 && n === Math.min(a.length, b.length));
+};
+
+/**
+ * Whether Legiit lists anything to do with the service a buyer names: one word of it is a word of some category. Read
+ * loosely on purpose, so only a need the directory has nothing for (a warehouse, a delivery company) is turned away.
+ * True without a directory: nothing is known to be missing.
+ */
+export function offersService(ctx: Pick<FamilyContext, "servicePages">, service: string | null | undefined): boolean {
+  const asked = wordsOf(String(service ?? ""));
+  if (!asked.length || !ctx.servicePages?.length) return true;
+  return ctx.servicePages.some((p) => wordsOf(p.name).some((w) => asked.some((a) => sameStem(a, w))));
+}
+
+/**
  * The Legiit category page for the service a finding names: every word of the category's name is in the service, and
  * the most specific such category wins. None matches: null, and the work links the product's own page.
  */
@@ -56,7 +89,8 @@ export function servicePageFor(ctx: Pick<FamilyContext, "servicePages">, service
   const asked = new Set(wordsOf(service));
   let best: { url: string; n: number; top: boolean } | null = null;
   for (const p of ctx.servicePages ?? []) {
-    const w = [...new Set(wordsOf(p.name))];
+    const either = EITHER_OF[p.name.toLowerCase()]?.map(wordsOf).find((x) => x.every((y) => asked.has(y)));
+    const w = either ?? [...new Set(wordsOf(p.name))];
     if (!w.length || !w.every((x) => asked.has(x))) continue;
     const top = p.level === "category";
     if (!best || w.length > best.n || (w.length === best.n && top && !best.top)) best = { url: p.url, n: w.length, top };
@@ -119,6 +153,9 @@ export function buyerAudience(products: ReadonlyArray<Product>): AudienceIntent[
   return out.length ? out : ["buyers_of_services"];
 }
 
+/** The relevance of a buyer whose need Legiit has nothing for: under the bar every item has to clear (scoring.ts). */
+const NOT_OFFERED_RELEVANCE = 0.2;
+
 export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: FindingOppOptions): OpportunityDraft {
   const products = productsFrom(f);
   const fresh = f.fresh_until ? new Date(f.fresh_until) : null;
@@ -136,6 +173,10 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
   // rendered now, and the work is planned after that check instead of before it.
   const servicePage = !o.linkFree && f.meta?.buyerIntent === "buyer" && products.includes("marketplace") ? servicePageFor(ctx, f.meta?.service as string | null) : null;
   const known = !!servicePage && ctx.destinations.some((d) => d.url === servicePage);
+  // Demand for something Legiit does not list is not demand for the marketplace, whoever asks. It stays on record as
+  // considered, below the relevance every item needs, and is never answered with an unrelated category.
+  const service = f.meta?.service as string | null | undefined;
+  const notOffered = products.length === 1 && products[0] === "marketplace" && !offersService(ctx, service);
   return {
     family: o.family,
     origin: o.origin,
@@ -157,8 +198,8 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
     ...(servicePage && !known ? { registerDestinations: [{ url: servicePage, product: "marketplace" as const, destinationClass: "buyer" as const }] } : {}),
     ownerRole: "strategist",
     dedupeKey: `${o.family}:${o.origin}:${f.id}`,
-    components: { evidenceStrength: f.evidence_strength, audienceRelevance: relevanceFrom(f) },
-    meta: { findingKind: f.kind, sourceUrl: f.url, ...(servicePage ? { servicePage } : {}), ...(awaiting ? { awaitingDestination: awaiting } : {}), ...(o.meta ? o.meta(f) : {}) },
+    components: { evidenceStrength: f.evidence_strength, audienceRelevance: notOffered ? Math.min(NOT_OFFERED_RELEVANCE, relevanceFrom(f)) : relevanceFrom(f) },
+    meta: { findingKind: f.kind, sourceUrl: f.url, ...(servicePage ? { servicePage } : {}), ...(notOffered ? { notOffered: service } : {}), ...(awaiting ? { awaitingDestination: awaiting } : {}), ...(o.meta ? o.meta(f) : {}) },
   };
 }
 

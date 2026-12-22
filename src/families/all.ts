@@ -5,7 +5,7 @@
  */
 import { SELLER_ONLY_PRODUCTS, type Product } from "../core/types";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyModule, FindingRow, OpportunityDraft, OpportunityRow, TicketDraft, WorkOrderDraft } from "./types";
-import { destinationFor, networkDefects, objectiveFor, opportunityFromFinding, planChange, planOn, productsFrom, serviceDestination, SOCIAL } from "./kit";
+import { destinationFor, networkDefects, objectiveFor, opportunityFromFinding, planChange, planOn, productsFrom, serviceDestination, SOCIAL, relevanceFrom } from "./kit";
 import * as S from "./sources";
 import { brandDefects } from "./claims";
 import { firstPartyEligibility } from "../core/policy/contact-eligibility";
@@ -50,6 +50,20 @@ const F01 = fam({
   plan: (ctx, opp) => planOn(ctx, opp, { channels: opp.channel ? [opp.channel] : SOCIAL, actionKind: "original", metrics: ENGAGE }),
 });
 
+/**
+ * What was found on one page is one conversation: it opens one piece of work, led by what a buyer asks there (then the
+ * stronger evidence), with everything found on the page as its evidence. Three findings in one thread are not three
+ * reasons to post.
+ */
+function onePerConversation(fs: FindingRow[]): Array<{ lead: FindingRow; all: FindingRow[] }> {
+  const pages = new Map<string, FindingRow[]>();
+  for (const f of fs) pages.set(f.url || f.id, [...(pages.get(f.url || f.id) ?? []), f]);
+  return [...pages.values()].map((found) => {
+    const all = [...found].sort((a, b) => relevanceFrom(b) - relevanceFrom(a) || b.evidence_strength - a.evidence_strength || a.id.localeCompare(b.id));
+    return { lead: all[0]!, all };
+  });
+}
+
 // 02 ---------------------------------------------------------------------------------------------
 const F02 = fam({
   id: "02-research-listening", name: "Research and listening",
@@ -57,9 +71,8 @@ const F02 = fam({
   triggers: ["a source cursor falls due", "a change is found", "coverage of a priority audience thins"],
   successEvent: "a finding is used by a work order inside its freshness window",
   fromFindings: (ctx, fs) =>
-    fs
-      .filter((f) => f.kind !== "research_benchmark") // another business's benchmark is research, never applied as fact
-      .map((f) => opportunityFromFinding(ctx, f, { family: "02-research-listening", origin: "listening", windowHours: f.kind === "outlier" ? 72 : 48, meta: (x) => ({ service: x.meta?.service ?? null, country: x.meta?.country ?? null }) })),
+    onePerConversation(fs.filter((f) => f.kind !== "research_benchmark")) // another business's benchmark is research, never applied as fact
+      .map(({ lead: f, all }) => ({ ...opportunityFromFinding(ctx, f, { family: "02-research-listening", origin: "listening", windowHours: f.kind === "outlier" ? 72 : 48, meta: (x) => ({ service: x.meta?.service ?? null, country: x.meta?.country ?? null }) }), findingIds: all.map((x) => x.id) })),
   plan: (ctx, opp) => planOn(ctx, opp, { channels: SOCIAL, actionKind: "original", metrics: ENGAGE }),
 });
 

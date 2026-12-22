@@ -85,7 +85,10 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
   ];
   for (const [id, name, sellerOnly, url] of products) await c.query(`insert into ov.products (id, name, seller_only, url) values ($1, $2, $3, $4) on conflict (id) do nothing`, [id, name, sellerOnly, url]);
   // A deployment's directory starts from each product's own page; tests and simulations build their own worlds.
-  if (input.env === "production" || input.env === "staging") await seedDirectory(c);
+  if (input.env === "production" || input.env === "staging") {
+    await seedDirectory(c);
+    await seedClaims(c, input.now);
+  }
   await seedRoles(c);
   // Qualified visit v1: an engaged session in Google Analytics' published definition, at the destination group the
   // campaign intended. Legiit has no documented qualified-visit rule yet; a new version replaces this one when it does.
@@ -121,6 +124,67 @@ export async function seedDirectory(c: pg.PoolClient | pg.Client): Promise<void>
   for (const d of DIRECTORY_SEED) {
     await c.query(`insert into ov.destinations (url, destination_class, destination_group, product, status) values ($1, $2, $3, $4, 'unknown') on conflict (url) do nothing`, [d.url, d.destinationClass, destinationGroup(d.url), d.product]);
   }
+}
+
+/**
+ * What Legiit's own pages say its products are, so work can name them from the first day (plan section 2: today's facts
+ * are seed hints the app re-verifies, never hard-coded truth). Each is installed UNVERIFIED with the page and the exact
+ * words on it, as a claim staff record would be: the fact_verify job reads the page, nothing uses the claim before the
+ * page shows those words, and the daily re-read withdraws it when the page stops showing them. Staff may record any of
+ * them again with other words. Read signed out on 2026-12-22.
+ *
+ * Left out until reconciled, because Legiit's own pages disagree or give no source: the Legiit Leads trial (first 7
+ * days free on /about, 14 days on legiitleads.com/plans), "100K+ businesses", "55-point vetting", revenue, response
+ * times and testimonials.
+ */
+export const CLAIMS_SEED: ReadonlyArray<{ key: string; statement: string; url: string; excerpt: string }> = [
+  {
+    key: "claim.marketplace",
+    statement: "The Legiit marketplace is where business owners and agencies buy SEO, content, design, development, video, and automation work from vetted freelancers, one service at a time.",
+    url: "https://legiit.com/about",
+    excerpt: "Legiit is a curated freelance marketplace where business owners and agencies buy SEO, content, design, development, video, and automation work from vetted freelancers, one service at a time.",
+  },
+  {
+    key: "claim.marketplace-ordering",
+    statement: "On the Legiit marketplace buyers see the price and the delivery time before they order. There is no retainer and no contract.",
+    url: "https://legiit.com/about",
+    excerpt: "You see the price and the delivery time before you order, and you get the deliverable. No retainer. No contract.",
+  },
+  {
+    key: "claim.command-center",
+    statement: "Command Center is the business operating system inside Legiit. It can flag a problem in a business, like weak SEO, and show which freelancers other businesses like it have used. It is also where the work bought on Legiit is managed.",
+    url: "https://legiit.com/about",
+    excerpt: "Command Center is the business operating system inside Legiit. It is where you manage the work you buy on the platform, without an account manager in the middle. It can flag a problem in your business, like weak SEO, and show you which freelancers other businesses like yours have used.",
+  },
+  {
+    key: "claim.command-center-trial",
+    statement: "Command Center is free to try for 7 days on the Business plan.",
+    url: "https://legiit.com/pricing",
+    excerpt: "Try Command Center Free For 7 Days",
+  },
+  {
+    key: "claim.legiit-leads",
+    statement: "Legiit Leads is a lead generation tool for freelancers and agencies that sell SEO and related services to local businesses. You search by keyword, location, and service category.",
+    url: "https://legiit.com/about",
+    excerpt: "Legiit Leads is a lead generation tool for freelancers and agencies that sell SEO and related services to local businesses. You search by keyword, location, and service category.",
+  },
+];
+
+export async function seedClaims(c: pg.PoolClient | pg.Client, now: Date): Promise<void> {
+  const at = now.toISOString();
+  for (const x of CLAIMS_SEED) {
+    const source = { url: x.url, excerpt: x.excerpt, recordedBy: "install", recordedAt: at, valueSince: at };
+    await c.query(
+      `insert into ov.facts (key, value, status, sources, verified_at, note) values ($1, $2, 'unverified', $3, null, 'Installed; its source page has not been read yet. Nothing uses it until the page shows the excerpt.') on conflict (key) do nothing`,
+      [x.key, JSON.stringify({ statement: x.statement, excerpt: x.excerpt, source: x.url }), JSON.stringify([source])],
+    );
+  }
+  // One reading of the pages for the claims this installation added; an installation that added none queues nothing.
+  await c.query(
+    `insert into ov.jobs (key, class, payload, due_at, fairness_key) select 'fact_verify:install:' || $1::text, 'fact_verify', '{"via":"install"}', $1::timestamptz, 'fact_verify'
+      where exists (select 1 from ov.facts where status = 'unverified' and sources->0->>'recordedBy' = 'install' and not (sources->0 ? 'readAt')) on conflict (key) do nothing`,
+    [at],
+  );
 }
 
 export const QUALIFIED_VISIT_V1 = {

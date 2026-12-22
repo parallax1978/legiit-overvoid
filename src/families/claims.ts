@@ -111,6 +111,12 @@ export function factStatement(key: string, value: any): string {
     const title = String(value.title ?? key);
     return `"${title}"${when ? ` starts ${when}` : ""}${typeof value.url === "string" ? ` (${value.url})` : ""}.`;
   }
+  // A directory entry is said in words and without its address: a category page nobody planned as the destination has
+  // not been rendered and checked for this item, so a writer is not handed one to link.
+  if (key.startsWith("category:") && typeof value?.name === "string") {
+    const name = (n: unknown) => String(n).replace(/\s*\d{6,}$/, "");
+    return value.level === "subcategory" && value.parent ? `Legiit lists services for ${name(value.name)} (in its ${name(value.parent).replace(/-/g, " ")} category).` : `Legiit has a category for ${name(value.name)} services.`;
+  }
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 

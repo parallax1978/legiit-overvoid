@@ -1191,3 +1191,24 @@ Work that ended without a usable result (failed, unverified, declined, expired, 
 **Evidence.** 48 of 48 short runs under load posted (13 of 48 had not). The full month passes every check. `tests/db/continuous-discovery.test.ts`, `tests/db/previews.test.ts`, `tests/db/repeat-topic.test.ts`.
 
 **Trigger to revisit.** Real results of repeated needs, or a need that is answered too late because the window is 30 days.
+
+## D-061 What real drafts showed: product facts, waiting readers, and which needs are Legiit's (2026-12-22)
+
+**What it showed.** The production composition ran on a private local copy with real search, real pages and the approved models, and no account. Discovery reached finished private drafts, and reading those drafts showed what stood between a found page and a useful post.
+
+- Page readers ran before search had found anything for them, recorded "nothing to read" and waited out their full interval.
+- No product statement was verified, so nothing could say what Command Center or the marketplace is.
+- Every writing call carried all 176 directory entries, about nine tenths of the prompt. A draft cost about $0.11.
+- The oldest pages were read first, so drafts answered year-old threads. Sellers' offers were read before questions.
+- One thread that produced three findings opened three pieces of work, and a thread about warehouse fulfilment counted as demand for the marketplace, which lists nothing of the kind.
+- A writer asked to "view the category" while the link opened the whole marketplace added a category address of its own. The link check refused it, although the address came from a verified fact: the fact was handed over as raw data the check could not read.
+
+**Decision.** A reader that was held runs at the next pulse once a page is found for it, once. An installation carries Legiit's own product statements as unverified facts, each with its page and exact words; the app reads the page, in a browser where the plain page does not show them, and only then may anything use them. A page that cannot be read changes nothing, and a statement that leaves the page is withdrawn. The Legiit Leads trial length stays out because two Legiit pages contradict each other. Writers and the reviewer get every product statement, the top-level categories and only the subcategories the work concerns; the checks in code still compare the copy with everything verified. Newer discussions come first, those whose title asks for something before the rest and offers last, and the searches take turns, so many hiring threads do not keep the quieter Command Center questions from being read. An older discussion weighs less, down to an undated one. A need belongs to the product it was searched under when the page names none, and the record says so. One conversation opens one piece of work, with everything found in it as evidence. A buyer who names a service the directory has nothing for is recorded and not answered. The call to action follows the page the link opens, and directory entries reach a writer in words, without an address.
+
+**Evidence.** Six private drafts from six real threads passed every check, two for Command Center and four for the marketplace, one of them linked to the category page of the service the buyer named (`/categories/seo/technical-seo`). A draft now costs about $0.02. The app itself confirmed all five product statements on Legiit's live pages. No account was connected and nothing was sent.
+
+**The simulation's broken variants.** The variant that posts filler acted only after a day without a post. The healthy app now has follow-on work through the quiet stretch, so in some runs the variant never acted and rightly passed. It now acts after six hours. The judge is unchanged.
+
+**Tests.** `tests/db/product-claims.test.ts`, `tests/unit/families/demand-need.test.ts`, `tests/db/continuous-discovery.test.ts`, `tests/db/directory-seed.test.ts`.
+
+**Trigger to revisit.** A Legiit page that states a product differently, a service buyers ask for that the directory lists under another name, or a drafting cost that rises again.

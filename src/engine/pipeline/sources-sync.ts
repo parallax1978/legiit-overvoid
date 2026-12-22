@@ -142,6 +142,33 @@ export async function restoreScheduled(c: pg.PoolClient, now: Date): Promise<num
   return n;
 }
 
+/**
+ * A source held for want of something to read is due as soon as discovery has it, not one interval later: a page
+ * reader when web search or the answer panel queued pages for it after its last run, and the category readers when the
+ * sitemap has verified categories they were not yet given (one sync an hour until they have them). Each new input
+ * wakes a source once, and the run it had queued for later is dropped so nothing is read (or billed) twice. Called by
+ * the pulse.
+ */
+export async function wakeHeld(c: pg.PoolClient, now: Date): Promise<number> {
+  const r = await c.query(
+    `update ov.sources s set next_run_at = $1
+      where s.active and s.last_outcome = 'held' and s.next_run_at > $1 and s.last_run_at is not null
+        and exists (select 1 from ov.found_pages p where p.source_id = s.id and p.read_at is null and p.found_at >= s.last_run_at)
+      returning s.id`,
+    [now],
+  );
+  const woken = r.rows.map((x) => String(x.id));
+  if (woken.length) await c.query(`update ov.jobs set state = 'cancelled' where class = 'discover' and state = 'queued' and due_at > $2 and payload->>'sourceId' = any($1::text[]) and coalesce(payload->>'pendingOnly', '') <> 'true'`, [woken, now]);
+  const lacking = await all(
+    c,
+    `select 1 from ov.sources s where s.active and s.account_id is null and s.last_outcome = 'held'
+        and ((s.kind = 'legiit.render' and coalesce(jsonb_array_length(s.config->'urls'), 0) = 0) or (s.kind = 'web.search' and coalesce(jsonb_array_length(s.config->'searches'), 0) = 0))
+        and exists (select 1 from ov.facts f where f.key like 'category:%' and f.status = 'verified') limit 1`,
+  );
+  if (lacking.length) await enqueue(c, { key: `sources_sync:categories:${Math.floor(now.getTime() / 3600_000)}`, class: "sources_sync", payload: { reason: "categories verified" }, dueAt: now, fairnessKey: "sources_sync" });
+  return woken.length;
+}
+
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 
 export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ created: number; activated: number; deactivated: number }> {
@@ -182,9 +209,10 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
   // Family 04 looks at Legiit's own service category pages as a visitor sees them, in turn. New ones join the round.
   const categoryPages = (await all(c, `select value->>'url' as url from ov.facts where key like 'category:%' and status = 'verified' and value->>'url' is not null order by key`)).map((r) => String(r.url));
   if (categoryPages.length) {
-    await c.query(`update ov.sources set config = config || jsonb_build_object('urls', $1::jsonb) where kind = 'legiit.render' and account_id is null and (config->'urls') is distinct from $1::jsonb`, [JSON.stringify(categoryPages)]);
+    await c.query(`update ov.sources set config = config || jsonb_build_object('urls', $1::jsonb), next_run_at = case when last_outcome = 'held' then $2::timestamptz else next_run_at end where kind = 'legiit.render' and account_id is null and (config->'urls') is distinct from $1::jsonb`, [JSON.stringify(categoryPages), now]);
   }
-  // Web search asks what the verified categories and staff queries give now. New queries run at the source's next turn.
+  // Web search asks what the verified categories and staff queries give now. New queries run at the source's next turn,
+  // or now when it was held for having none.
   const searches = await all(c, `select id, family, config from ov.sources where kind = 'web.search'`);
   if (searches.length) {
     const cats = (await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified' and value->>'name' is not null order by (coalesce(value->>'level', 'category') = 'category') desc, key`)).map((r) => ({ name: String(r.value.name), level: String(r.value.level ?? "category") }));
@@ -193,7 +221,7 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
       const lane = (Object.keys(LANES) as SearchLane[]).find((l) => LANES[l].family === s.family);
       if (!lane) continue;
       const config = { lane, searches: searchesFor(lane, cats, lane === "demand" ? staff : [], now.getUTCFullYear()) };
-      await c.query(`update ov.sources set config = $2::jsonb where id = $1 and config is distinct from $2::jsonb`, [s.id, JSON.stringify(config)]);
+      await c.query(`update ov.sources set config = $2::jsonb, next_run_at = case when last_outcome = 'held' then $3::timestamptz else next_run_at end where id = $1 and config is distinct from $2::jsonb`, [s.id, JSON.stringify(config), now]);
     }
   }
   // The answer panel's sources carry the current panel (a changed panel is a new version).

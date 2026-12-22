@@ -4,7 +4,8 @@
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { freshDb, type TestDb } from "../support/db";
-import { bootstrap, DIRECTORY_SEED } from "../../src/db/bootstrap";
+import { bootstrap, CLAIMS_SEED, DIRECTORY_SEED } from "../../src/db/bootstrap";
+import { findRecruitmentWording } from "../../src/core/policy/seller-rule";
 import { TEST_HOST } from "../support/harness";
 
 const dbs: TestDb[] = [];
@@ -39,6 +40,15 @@ describe("directory seed", () => {
     // become sellers (D-048).
     expect(rows.some((r) => ["https://legiit.com", "https://legiit.com/command-center", "https://legiit.com/seller-plus"].includes(r.url))).toBe(false);
     expect(rows.filter((r) => r.destination_class === "buyer").map((r) => r.product).sort()).toEqual(["command_center", "courses", "legiit_leads", "marketplace"]);
+  });
+  it("a deployment installs Legiit's own product statements unverified, each with its page and the exact words", async () => {
+    await installed("staging");
+    const rows = (await dbs.at(-1)!.su.query(`select key, status, sources->0->>'url' as url, sources->0->>'excerpt' as excerpt from ov.facts order by key`)).rows;
+    expect(rows.map((r) => r.key)).toEqual(CLAIMS_SEED.map((c) => c.key).sort());
+    expect(rows.every((r) => r.status === "unverified" && r.url.startsWith("https://legiit.com/") && r.excerpt.length > 20)).toBe(true);
+    // The Legiit Leads trial is stated differently on two of Legiit's own pages, so no claim gives its length (plan section 2).
+    expect(CLAIMS_SEED.filter((c) => /leads/i.test(c.statement)).some((c) => /\bdays?\b|trial/i.test(c.statement))).toBe(false);
+    expect(CLAIMS_SEED.flatMap((c) => findRecruitmentWording({ statement: c.statement }))).toEqual([]);
   });
   it("a test install starts with an empty directory", async () => {
     expect(await installed("test")).toEqual([]);

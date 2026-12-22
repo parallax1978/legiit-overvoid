@@ -15,7 +15,7 @@ import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, num, numOrNull } from "../choices";
 import { runRole, RoleRefused, type RoleRun } from "../../roles/harness";
-import { evaluateSellerRule, validateNoRecruitmentSteps } from "../../core/policy/seller-rule";
+import { evaluateSellerRule, validateNoRecruitmentSteps, type CtaType } from "../../core/policy/seller-rule";
 import { familyById } from "../../families/registry";
 import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/types";
 import { contentHashOf, createAction } from "../outbox";
@@ -256,7 +256,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     const adLimits = reg?.spec.creativeLimits ? { headlines: reg.spec.creativeLimits.headlines, descriptions: reg.spec.creativeLimits.descriptions } : null;
     const maxRepairs = numOrNull(choices, "jobs.max_attempts", ["job_class:produce"], now, env) ?? 0;
     const voice = account?.identity === "chris_personal" ? ("chris_personal" as const) : ("legiit_brand" as const);
-    let strat: { output: { angle: string; objective: string; cta: string }; runId: string | null; certHash: string | null };
+    let strat: { output: { angle: string; objective: string; cta: CtaType }; runId: string | null; certHash: string | null };
     let copy: RoleRun<any>;
     let content: AssetDraftContent;
     let defects: Defect[];
@@ -423,7 +423,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         lessons: lessons.filter((l) => !exploredIds.includes(l.id)).map((l) => ({ id: l.id, statement: l.statement })),
         playbook: `${wo.family}/${wo.form}`,
       }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
-      strat = { output: s1.output, runId: s1.runId, certHash: s1.certHash };
+      strat = { output: { ...s1.output, cta: ctaForDestination(s1.output.cta, wo.destination_url) }, runId: s1.runId, certHash: s1.certHash };
       variant = chosenVariant;
       applied = lessons.filter((l) => !!chosen?.applied.includes(l.id) && !(l.dimension && wo.variant?.[l.dimension] !== undefined));
       destination = variant.link === false ? null : wo.destination_url ? trackedUrl(wo.destination_url, wo) : null;
@@ -436,7 +436,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         facts,
         destinationUrl: destination,
         pageUrl: draft.liveTarget?.url ?? null,
-        cta: s1.output.cta,
+        cta: strat.output.cta,
         maxChars,
         lengthRule,
         ad: adLimits,
@@ -474,7 +474,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       }
       // The review's machine-readable defects are repaired the same way, inside the same repair limit and only while
       // repairs make progress. Seller recruitment is never repaired into eligibility: it blocks the item.
-      let rv = await reviewOf(content, s1.output.angle, s1.output.cta);
+      let rv = await reviewOf(content, s1.output.angle, strat.output.cta);
       while (!rv.output.pass && repairs < maxRepairs && !rv.output.defects.some((d) => d.code === "seller_recruitment")) {
         const before = defects.length + rv.output.defects.length;
         const asked = [...defects, ...rv.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` }))];
@@ -485,7 +485,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         content = toContent(wo, copy.output, destination);
         defects = checked();
         repairs++;
-        rv = await reviewOf(content, s1.output.angle, s1.output.cta);
+        rv = await reviewOf(content, s1.output.angle, strat.output.cta);
         if (defects.length + rv.output.defects.length >= before) {
           if (!escalated && copy.tier === "routine") {
             escalated = true;
@@ -494,7 +494,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
           break; // no progress: stop repairing
         }
       }
-      reviewed = { title: content.title, text: content.text, other: shownBesides(content, s1.output.cta), run: rv };
+      reviewed = { title: content.title, text: content.text, other: shownBesides(content, strat.output.cta), run: rv };
       // Locale adaptation (for example British spelling for a UK audience), with URL preservation checked.
       // The adaptation is confirmed in code: words still in American spelling get one more pass with their British
       // forms named; any left after it make a content defect, so the copy is never sent with American spelling.
@@ -752,7 +752,6 @@ async function waitForModel(ctx: JobCtx, wo: { id: string }, e: RoleRefused, now
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up"]);
 
-/** The verified facts a work order's writers and reviewer are given (an expired coupon offer is never among them). */
 /**
  * A repair that made no progress at routine tier is tried on a model certified for demanding work of the same role:
  * the remaining defects say the routine model could not fix them. With no such model configured the escalated call is
@@ -763,11 +762,52 @@ const unlessNoDemanding = (escalated: boolean) => (e: unknown): null => {
   throw e;
 };
 
-export async function verifiedFactsFor(c: pg.PoolClient, wo: { meta?: Record<string, any> | null }, now: Date) {
+/** What a piece of work is about, as the words its subcategories are matched against. */
+const topicWords = (texts: unknown[]): string[] => [...new Set(texts.flatMap((t) => String(t ?? "").toLowerCase().split(/[^a-z0-9]+/)).filter((w) => w.length > 2 && !GENERIC_WORDS.has(w)))];
+const GENERIC_WORDS = new Set("the and for with from your you our their his her its what who how why when where which that this these those are was were has have had can could should would will not but any all more most some into about than then them they does did service services misc other http https www com legiit categories".split(" "));
+
+/** Whether a directory subcategory has to do with the work: one of its own words, or the start of one, is in the work's. */
+export function subcategoryConcerns(name: string, topic: readonly string[]): boolean {
+  const same = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 4 && (a.startsWith(b) || b.startsWith(a)));
+  return topicWords([name]).some((w) => topic.some((t) => same(w, t)));
+}
+
+/** Where a fact comes from, when that is a name. The address of the page it was read on is for the record: a writer
+ * shown one links it, and the link check then refuses the draft. */
+const namedSource = (source: unknown): string | undefined => (typeof source === "string" && !/^https?:\/\//i.test(source) ? source : undefined);
+
+/**
+ * The verified facts a work order's writers and reviewer are given (an expired coupon offer is never among them).
+ * Of Legiit's directory they get every top-level category and the subcategories the work has to do with: the whole
+ * list of some 160 subcategories in every call cost more than the writing and said nothing about the item (D-061).
+ * `factRows` stays complete: the checks in code compare the copy with everything verified.
+ */
+export async function verifiedFactsFor(c: pg.PoolClient, wo: { angle?: string | null; destination_url?: string | null; evidence?: { findingIds?: string[] } | null; meta?: Record<string, any> | null }, now: Date) {
   const factRows = (await all(c, `select key, value from ov.facts where status = 'verified' order by key`)).filter((f) => materialFact(f.key, wo.meta?.event));
   // A coupon whose offer has expired is never given to a writer; one stated anyway is removed by repair (offerDefects).
-  const facts = factRows.filter((f) => !offerExpired(f.value, now)).map((f) => ({ id: f.key as string, statement: factStatement(f.key, f.value), source: f.value?.source ?? undefined }));
+  const ids = Array.isArray(wo.evidence?.findingIds) ? wo.evidence.findingIds : [];
+  const evidence = ids.length ? await all(c, `select summary, quote from ov.findings where id = any($1)`, [ids]) : [];
+  const topic = topicWords([wo.angle, wo.destination_url, wo.meta?.service, wo.meta?.requestedTopic, ...evidence.flatMap((e) => [e.summary, e.quote])]);
+  const concerns = (f: { key: string; value: any }) => !String(f.key).startsWith("category:") || f.value?.level !== "subcategory" || !wo.angle || subcategoryConcerns(String(f.value?.name ?? ""), topic);
+  const facts = factRows.filter((f) => !offerExpired(f.value, now) && concerns(f as { key: string; value: any })).map((f) => ({ id: f.key as string, statement: factStatement(f.key, f.value), source: namedSource(f.value?.source) }));
   return { factRows, facts };
+}
+
+/**
+ * The call to action that fits where the link goes. The strategist does not see the planned page; asked to "view the
+ * category" while the link opened the whole marketplace, a writer added a category address of its own and the item was
+ * refused for it.
+ */
+export function ctaForDestination(cta: CtaType, destinationUrl: string | null | undefined): CtaType {
+  if (cta !== "view_category" && cta !== "view_service") return cta;
+  let path = "/";
+  try {
+    path = new URL(destinationUrl ?? "").pathname.replace(/\/+$/, "") || "/";
+  } catch {
+    /* no page is linked */
+  }
+  const general = path === "/" || path === "/marketplace";
+  return (cta === "view_category" ? path.startsWith("/categories/") : !general && !path.startsWith("/categories/")) ? cta : "browse_services";
 }
 
 /** The audience a review's brief names. */

@@ -10,7 +10,7 @@ import { all, one } from "../db/pool";
 import { loadChoices, num, numOrNull } from "./choices";
 import { recordUnattendedProof } from "./operating-proof";
 import { requestRecheck } from "./content-clearance";
-import { requestSchedules } from "./pipeline/sources-sync";
+import { requestSchedules, wakeHeld } from "./pipeline/sources-sync";
 
 export interface TickResult {
   paused: boolean;
@@ -59,6 +59,8 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
     }
     // A source without a recorded interval gets one, whatever left it without (a new integration, an earlier version).
     await requestSchedules(c, now);
+    // A reader that had nothing to read is due once discovery has something for it.
+    await wakeHeld(c, now);
     // Open work judged by an earlier version of the seller rule is judged again by the current one.
     await requestRecheck(c, now);
     // Every active source has a future discovery job.

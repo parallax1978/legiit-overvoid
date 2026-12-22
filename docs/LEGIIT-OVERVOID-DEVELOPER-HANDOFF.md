@@ -162,7 +162,7 @@ own, the first time a real read or publication is confirmed. Nothing else needs 
 
 ## 9. Page defects found on 2026-12-22 (ticket 8)
 
-Each was seen signed out in a real browser. Overvoid already avoids the affected addresses; buyers and search engines
+Each was seen signed out in a browser. Overvoid already avoids the affected addresses; buyers and search engines
 do not.
 
 | # | Address | What happens | What it should do |
@@ -173,6 +173,7 @@ do not.
 | 4 | `https://legiit.com/marketplace` and the category pages | `og:url` is a relative address, so a shared link may not be attributed to the page | Use the absolute canonical address |
 | 5 | `https://legiitleads.com` | Has no canonical link | Add `<link rel="canonical" href="https://legiitleads.com/">` |
 | 6 | The blog feed (1,380 posts, 29 MB) | Loads and is well-formed XML, but it is not valid RSS 2.0: the root element is `<posts>`, dates have no time zone, and `<category>` holds nested `<item>` elements. Overvoid reads it as it is | Low priority: a standard RSS 2.0 root and RFC 822 dates would let other readers use it |
+| 7 | `https://legiit.com/about` and `https://legiitleads.com/plans` | The Legiit Leads trial is stated as "the first 7 days free" on the first and as "Every Plan Starts With A 14 Day Free Trial" on the second. Overvoid states no trial length for Leads until both agree | One length on both pages (Chris decides which) |
 
 To check a fix: open the address signed out and compare it with the last column. For 1 and 3,
 `curl -sI <address>` shows the status and the redirect. For 4 and 5, view the page source.

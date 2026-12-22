@@ -69,6 +69,16 @@ const COMMAND_CENTER_NEEDS = [
 /** Work Legiit Leads does (https://legiitleads.com, read 2026-12-22): finding prospects with documented problems. */
 const LEADS_NEEDS = ["how do SEO agencies find new clients who need help with their website"];
 
+/**
+ * The product whose own work a buyer question was searched under, or null for a query staff wrote. A question found
+ * by asking for what Command Center does is Command Center's to answer when the page names no product itself.
+ */
+export function productOfNeed(query: string): "command_center" | "legiit_leads" | "marketplace" | null {
+  if (COMMAND_CENTER_NEEDS.includes(query)) return "command_center";
+  if (LEADS_NEEDS.includes(query)) return "legiit_leads";
+  return query.startsWith("looking to hire someone for ") || / small business looking for help with .+, recommendations$/.test(query) ? "marketplace" : null;
+}
+
 const interleave = (...lists: PlannedSearch[][]): PlannedSearch[] => {
   const out: PlannedSearch[] = [];
   for (let i = 0; i < Math.max(0, ...lists.map((l) => l.length)); i++) for (const l of lists) if (i < l.length) out.push(l[i]!);

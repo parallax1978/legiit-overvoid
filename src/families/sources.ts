@@ -13,7 +13,7 @@ import type { DiscoveryItem } from "../providers/types";
 import type { FindingDraft, FindingRow, SourceKindDef } from "./types";
 import { productsFrom } from "./kit";
 import { eventSummary } from "./claims";
-import { LANES, type SearchLane } from "./search-plan";
+import { LANES, productOfNeed, type SearchLane } from "./search-plan";
 import { applyCategoryListing } from "../legiit/categories";
 import { loadChoices, numOrNull } from "../engine/choices";
 import { CALCULATOR_ID, specFromFacts, type PriceFact } from "../site/calculator";
@@ -584,20 +584,24 @@ const DEMAND_PAGE_CHARS = 12_000;
  *   threads active in the last month, and half of that leaves time to answer while the subject is still current.
  */
 export const WEB_DEMAND: SourceKindDef = {
-  id: "web.demand", operation: "web.page.fetch", needsAccount: false, extraction: "model", params: (s) => ({ urls: s.config.urls, maxText: DEMAND_PAGE_CHARS }), readsFoundPages: true,
+  id: "web.demand", operation: "web.page.fetch", needsAccount: false, extraction: "model", params: (s) => ({ urls: s.config.urls, maxText: DEMAND_PAGE_CHARS }), readsFoundPages: true, asksFirst: true,
   refine: (d, item) => {
     const intent = d.meta?.buyerIntent;
     if (intent === "not_buyer") return null;
     if (intent !== "buyer" && !["question", "complaint"].includes(d.kind)) return null;
     if (findRecruitmentWording({ quote: d.quote, summary: d.summary }).length) return null;
-    const found = item.meta?.found as { publishedAt?: string | null; country?: string | null } | undefined;
+    const found = item.meta?.found as { publishedAt?: string | null; country?: string | null; context?: string | null } | undefined;
     const published = found?.publishedAt ? new Date(found.publishedAt) : null;
+    // An older discussion says less about what buyers want now: a year old weighs as little as an undated one.
+    const age = published ? Math.min(1, Math.max(0, (d.observedAt.getTime() - published.getTime()) / (365 * DAY))) : 1;
+    const searchedFor = d.products.length ? null : productOfNeed(found?.context ?? "");
     return {
       ...d,
+      products: searchedFor ? [searchedFor] : d.products,
       url: item.url, // the page read, never an address the model wrote
-      evidenceStrength: Math.max(0.1, d.evidenceStrength - (published ? 0 : 0.2)),
+      evidenceStrength: Math.max(0.1, d.evidenceStrength - 0.2 * age),
       freshUntil: new Date(d.observedAt.getTime() + 14 * DAY),
-      meta: { ...d.meta, publishedAt: published ? published.toISOString() : null },
+      meta: { ...d.meta, publishedAt: published ? published.toISOString() : null, ...(searchedFor ? { productFrom: "the need it was searched under" } : {}) },
     };
   },
 };
