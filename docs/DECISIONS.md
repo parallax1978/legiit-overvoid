@@ -1263,6 +1263,18 @@ A page worth writing to that gives no address, or no country, has the site's own
 
 **Decision.** During a trial, the work outside the trial's share picks its approach at random, as it did before the lesson. Whether the trial may widen is judged on all work that used the preferred approach since the lesson. Rolling a lesson back, contradicting it and the thresholds are unchanged, and so is the simulation's judge.
 
-**Tests.** `tests/unit/engine/exploration-size.test.ts` (a trial never makes the preferred approach rarer than before), `tests/db/lasting-lessons.test.ts`, `tests/db/pipeline.test.ts`. The result of repeated simulated months is recorded in BUILD_STATUS.md once they have run.
+**Tests.** `tests/unit/engine/exploration-size.test.ts` (a trial never makes the preferred approach rarer than before), `tests/db/lasting-lessons.test.ts`, `tests/db/pipeline.test.ts`. Sixteen repeats of the simulated month on this code all passed (final-week share 92% to 100%), where one in eight had failed before.
 
 **Trigger to revisit.** A simulated month that fails its twelfth check on this code.
+
+## D-066 The deployed function carries the file Playwright reads at load; private drafts are written for X (2026-12-22)
+
+**What production showed.** On the first deployment of the corrected code (17:09 UTC) every page check failed: "Cannot find module …/playwright-core/browsers.json". Playwright reads that file by a computed path when it loads, the build's file tracing does not see it, and so the function that runs jobs had no browser. With no page confirmed healthy, no private draft could be planned. The local runs had not shown it because they used the full package folder.
+
+**Decision.** `next.config.ts` ships `browsers.json`, `package.json` and `lib/**` of `playwright-core` with the function that runs jobs. The failure was first reproduced locally from the deployed function's exact file list, then shown fixed there, then deployed (17:21 UTC). At 17:24 UTC the scheduled page check rendered all five destinations in production.
+
+**Also decided (Chris, 2026-12-22).** Legiit has no Bluesky account. Private drafts are written for X first; nothing asks for a Bluesky account or plans on one. The Bluesky connector stays in the code as an unused option. No account is a prerequisite for discovery or private drafts.
+
+**Tests.** `tests/unit/providers/legiit-render-policy.test.ts` (the three paths are in the config and match the installed package), `tests/db/previews.test.ts`.
+
+**Trigger to revisit.** A page check in production that cannot start its browser.
