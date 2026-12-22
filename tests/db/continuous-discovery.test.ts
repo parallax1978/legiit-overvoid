@@ -53,7 +53,9 @@ const post = (n: number, at: string): DiscoveryItem => ({ externalId: `post-${n}
 describe("public and computed sources run without an account", () => {
   it("a fresh install schedules every one of them and reads a public source again by itself", async () => {
     const feed = reader("blog.feed.read", "blog", "legiit_blog", () => [post(1, "2027-01-04T11:00:00Z")]);
-    h = await harness({ adapters: [feed.adapter], handlers: coreHandlers, model: null });
+    const pages = reader("legiit.pages.render", "legiit", "web", () => []);
+    const podcasts = reader("rss.feed.read", "rss", "web", () => []);
+    h = await harness({ adapters: [feed.adapter, pages.adapter, podcasts.adapter], handlers: coreHandlers, model: null });
     await pulses(4);
     expect(await h.su(`select count(*)::int n from ov.accounts`)).toEqual([{ n: 0 }]);
     const off = await h.su(`select id, last_error from ov.sources where not active`);
@@ -74,6 +76,8 @@ describe("public and computed sources run without an account", () => {
     expect(log[1]).toMatchObject({ outcome: "unchanged", new_items: 0 });
     expect(log.slice(1).every((r) => r.next_run_at !== null)).toBe(true);
     // A source with nothing to read says so; it is not a successful empty read.
+    for (const id of ["04-seo:legiit.render", "10-video-podcasts:podcast.feed"]) expect(await source(id)).toMatchObject({ active: true, last_outcome: "held", last_outcome_detail: expect.stringMatching(/^no (?:page|podcast feed)/) });
+    expect(pages.reads.length + podcasts.reads.length).toBe(0);
     const waiting = await source("15-outreach:web.prospects");
     expect(waiting).toMatchObject({ active: true, last_outcome: "failed" }); // no web reader is installed in this harness
   });

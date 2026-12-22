@@ -252,6 +252,8 @@ export interface SourceKindDef {
   /** A page reader: besides the pages a staff list gives it (config.urls, optional), it reads the pages discovery found
    * for it, each once. Such a page's item carries `meta.found` and `meta.relevance`. */
   readsFoundPages?: boolean;
+  /** The source reads only the pages in its configuration (config.urls). With none it is held, for this reason. */
+  heldWithoutUrls?: string;
 }
 
 /** A public page found in a reading, for the page reader of kind `for`, with how and under what words it was found. */

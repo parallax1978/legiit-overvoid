@@ -753,6 +753,10 @@ export interface RenderedDestination {
   finalUrl: string;
   title: string;
   mainOffer: string; // headline + primary copy of the main content region
+  /** The beginning of the main region as a visitor reads it, where the renderer recorded it. */
+  mainText?: string;
+  /** The page lists services: its text is other people's listing titles, judged by their own pages. */
+  listing?: boolean;
   primaryCtas: Array<{ text: string; href: string }>; // CTAs inside the main content region
   navLinks: Array<{ text: string; href: string }>; // sitewide navigation (header/footer); ignored by the rule
   directoryClass?: DestinationClass; // class recorded in the Legiit directory, if any
@@ -790,6 +794,12 @@ export function checkDestination(d: RenderedDestination): Violation[] {
   if (d.directoryClass === "seller_recruitment") v.push({ code: "recruitment_destination", detail: `directory: ${d.finalUrl}` });
   const offerHits = findRecruitmentWording({ title: d.title, mainOffer: d.mainOffer });
   for (const h of offerHits) v.push({ code: "recruitment_destination", detail: `${h.field}: "${h.match}"` });
+  // A page can open with recruitment below a neutral title (Legiit's course list opens with "How To Make Money On
+  // Legiit", 2026-12-22). A seller-only page speaks to existing sellers and has its own rule (OD-12).
+  if (!offerHits.length && d.mainText && !d.listing && d.directoryClass !== "seller_only") {
+    const h = findRecruitmentWording({ mainText: d.mainText })[0];
+    if (h) v.push({ code: "recruitment_destination", detail: `${h.field}: "${h.match}"` });
+  }
   for (const c of d.primaryCtas) {
     if (isRecruitmentUrl(c.href) || findRecruitmentWording({ cta: c.text }).length > 0) {
       v.push({ code: "recruitment_cta", detail: `main-content CTA "${c.text}" -> ${c.href}` });

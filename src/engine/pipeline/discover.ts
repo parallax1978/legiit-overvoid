@@ -77,7 +77,10 @@ export const discoverHandler: Handler = async (ctx) => {
     const choices = await ctx.tx("ov_app", (c) => loadChoices(c));
     const maxReads = numOrNull(choices, "listening.max_reads_per_cycle", [`source:${source.id}`, `source_kind:${source.kind}`], now, env);
     // A page reader's staff list is optional direction: with none it reads only the pages discovery found for it.
-    const listed = !kind.readsFoundPages || (Array.isArray(source.config?.urls) && source.config.urls.length > 0);
+    const hasUrls = (Array.isArray(source.config?.urls) && source.config.urls.length > 0) || typeof source.config?.url === "string";
+    const listed = (!kind.readsFoundPages && !kind.heldWithoutUrls) || hasUrls;
+    // With nothing to read, a read would report success and mean nothing: the source says what it waits for instead.
+    if (!listed && kind.heldWithoutUrls) held = kind.heldWithoutUrls;
     if (listed) {
       ctx.usage.providerCalls++;
       try {

@@ -24,6 +24,8 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { Fetch } from "../providers/types";
+import { launchPackedChromium } from "./chromium";
+import { requestVerdict } from "./page-requests";
 
 export interface RenderedLink {
   text: string;
@@ -39,6 +41,8 @@ export interface RenderResult {
   html: string;
   title: string;
   mainOffer: string;
+  /** The beginning of what the main region says, as a visitor reads it. */
+  mainText: string;
   primaryCtas: RenderedLink[];
   navLinks: RenderedLink[];
   inventory: { count: number | null; empty: boolean | null };
@@ -131,8 +135,10 @@ export function classify(f: PageFacts, finalUrl: string): Omit<RenderResult, "fi
     else if (f.cardCount > 0) inventory = { count: f.cardCount, empty: false };
     else if (LISTING_PATH.test(pathname) && !soft404 && !loginGated) inventory = { count: 0, empty: true };
   }
-  const mainOffer = [f.h1, ...f.hero].map((s) => s.trim()).filter(Boolean).join("\n").slice(0, 600);
-  return { html: f.html, title: f.title, mainOffer, primaryCtas: f.ctas, navLinks: f.navLinks, inventory, soft404, loginGated, appShellEmpty, ogUrl: f.ogUrl, canonical: f.canonical };
+  // A page without a visible h1 is described by the first headings a visitor reads instead.
+  const offer = [f.h1, ...f.hero].map((s) => s.trim()).filter(Boolean);
+  const mainOffer = (offer.length ? offer : f.headings.filter((h) => h.trim().split(/\s+/).length > 2).slice(0, 3)).join("\n").slice(0, 600);
+  return { html: f.html, title: f.title, mainOffer, mainText: f.mainText.slice(0, 2000), primaryCtas: f.ctas, navLinks: f.navLinks, inventory, soft404, loginGated, appShellEmpty, ogUrl: f.ogUrl, canonical: f.canonical };
 }
 
 /**
@@ -156,12 +162,6 @@ export const COLLECT_FACTS_JS = String.raw`(() => {
   };
   const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
   const chromeOrOverlay = (el) => !!(el.closest(CHROME) || el.closest(OVERLAY));
-  let main = null;
-  for (const s of MAIN) {
-    const el = document.querySelector(s);
-    if (el && !el.matches(CHROME)) { main = el; break; }
-  }
-  if (!main) main = document.body || document.documentElement;
   const textUnder = (root, exclude) => {
     const out = [];
     let len = 0;
@@ -176,6 +176,13 @@ export const COLLECT_FACTS_JS = String.raw`(() => {
     }
     return { text: out.join(" "), len: Math.max(0, len - 1) };
   };
+  // The first main region that shows any text: a page can carry an empty one beside its real content.
+  let main = null;
+  for (const s of MAIN) {
+    const el = Array.from(document.querySelectorAll(s)).find((e) => !e.matches(CHROME) && textUnder(e, null).len > 0);
+    if (el) { main = el; break; }
+  }
+  if (!main) main = document.body || document.documentElement;
   const mainT = textUnder(main, null);
   const pwFields = Array.from(document.querySelectorAll("input[type=password]")).filter((i) => visible(i) && !i.closest(OVERLAY));
   const loginForms = pwFields.map((i) => i.closest("form") || i.parentElement).filter(Boolean);
@@ -281,7 +288,11 @@ export function loadPlaywright(): any {
   throw new RendererUnavailable(`no Playwright package with Chromium could be loaded (${errors.join("; ") || "none installed"})`);
 }
 
-/** Launch Chromium from the first installation whose browser build is present. */
+/**
+ * Launch Chromium from the first installation whose browser build is present, and otherwise the browser packed with
+ * the deployed function (./chromium.ts). A development machine keeps using its own browser; a serverless function,
+ * which has none, uses the packed one.
+ */
 async function launchChromium(opts: { launchOptions?: Record<string, unknown>; load?: () => any }): Promise<any> {
   const loaders = opts.load ? [{ id: "custom", path: "custom", load: opts.load }] : playwrightCandidates();
   const errors: string[] = [];
@@ -301,7 +312,30 @@ async function launchChromium(opts: { launchOptions?: Record<string, unknown>; l
       errors.push(`${c.id} (${c.path}): ${(e as Error).message.split("\n")[0]}`);
     }
   }
-  throw new RendererUnavailable(`Chromium could not be launched: ${errors.join("; ").slice(0, 600) || "no Playwright installation found"}`);
+  if (!opts.load) {
+    try {
+      return await launchPackedChromium({ proxy: { server: "http://127.0.0.1:9" }, ...opts.launchOptions });
+    } catch (e) {
+      // First in the message: on a deployed function this is the browser that should have started.
+      errors.unshift(`packed browser: ${(e as Error).message.split("\n").slice(0, 3).join(" ").slice(0, 400)}`);
+    }
+  }
+  throw new RendererUnavailable(`Chromium could not be launched: ${errors.join("; ").slice(0, 900) || "no Playwright installation found"}`);
+}
+
+/** How long a page may take to go quiet before it is judged by its text instead (technical bounds, not operating choices). */
+const QUIET_MS = 6_000;
+const TEXT_SAMPLE_MS = 750;
+
+/** Wait until two samples in a row show the same amount of visible text, or the page's budget is spent. */
+async function textSettled(page: any, deadline: number): Promise<void> {
+  let last = -1;
+  for (let same = 0; same < 2 && Date.now() < deadline; ) {
+    const n: number = await page.evaluate("document.body ? document.body.innerText.length : 0").catch(() => -2);
+    same = n === last && n > 0 ? same + 1 : 0;
+    last = n;
+    if (same < 2) await page.waitForTimeout(TEXT_SAMPLE_MS).catch(() => {});
+  }
 }
 
 const DROP_RESPONSE_HEADERS = new Set(["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"]);
@@ -344,6 +378,12 @@ export function playwrightBrowser(opts: { launchOptions?: Record<string, unknown
         try {
           if (!/^https?:/i.test(url)) return await route.abort("blockedbyclient");
           if (!nav && blocked.has(req.resourceType())) return await route.abort("blockedbyclient");
+          if (!nav) {
+            // The check is not a visitor: measurement and advertising code is never contacted (page-requests.ts).
+            const verdict = requestVerdict(url, req.resourceType(), state.navs.at(-1) ?? url);
+            if (verdict === "withheld" && ["script", "fetch", "xhr"].includes(req.resourceType())) state.withheld.add(new URL(url).hostname);
+            if (verdict !== "load") return await route.abort("blockedbyclient");
+          }
           const refused = io.refuse(url) ?? (nav && io.checkNavigation ? await io.checkNavigation(url) : null);
           if (refused) {
             if (nav) state.refused = refused;
@@ -406,7 +446,9 @@ export function playwrightBrowser(opts: { launchOptions?: Record<string, unknown
               const left = deadline - Date.now();
               if (left <= 0) break;
               await page.waitForLoadState("load", { timeout: left }).catch(() => {});
-              await page.waitForLoadState("networkidle", { timeout: Math.max(1, deadline - Date.now()) }).catch(() => {});
+              const quiet = await page.waitForLoadState("networkidle", { timeout: Math.max(1, Math.min(QUIET_MS, deadline - Date.now())) }).then(() => true, () => false);
+              // Some pages keep asking for things and never go quiet. They are ready once what they say stops changing.
+              if (!quiet) await textSettled(page, deadline);
               if (state.pendingStub) {
                 await page.waitForTimeout(25);
                 continue;
@@ -430,7 +472,10 @@ export function playwrightBrowser(opts: { launchOptions?: Record<string, unknown
             const redirectChain = state.navs.slice(1);
             if (redirectChain.length && redirectChain[redirectChain.length - 1] !== finalUrl) redirectChain.push(finalUrl);
             if (!redirectChain.length && finalUrl !== url && new URL(finalUrl).href !== new URL(url).href) redirectChain.push(finalUrl);
-            return { ok: true, page: { finalUrl, redirectChain, status: state.docStatus, ...classify(facts, finalUrl) } };
+            const seen = classify(facts, finalUrl);
+            // An empty page is the site's fault only when everything it asked for was given to it.
+            if (seen.appShellEmpty && state.withheld.size) return { ok: false, kind: "error", reason: `the page stayed empty and uses code from ${[...state.withheld].sort().slice(0, 5).join(", ")}, which the check does not load; whether the page works is not known` };
+            return { ok: true, page: { finalUrl, redirectChain, status: state.docStatus, ...seen } };
           } catch (e) {
             return { ok: false, kind: "error", reason: (e as Error).message.split("\n")[0]!.slice(0, 200) };
           } finally {
@@ -447,6 +492,6 @@ export function playwrightBrowser(opts: { launchOptions?: Record<string, unknown
   };
 }
 
-function newState(): { page: any; navs: string[]; hopStatuses: number[]; docStatus: number | null; refused: string | null; navError: string | null; pendingStub: boolean } {
-  return { page: null, navs: [], hopStatuses: [], docStatus: null, refused: null, navError: null, pendingStub: false };
+function newState(): { page: any; navs: string[]; hopStatuses: number[]; docStatus: number | null; refused: string | null; navError: string | null; pendingStub: boolean; withheld: Set<string> } {
+  return { page: null, navs: [], hopStatuses: [], docStatus: null, refused: null, navError: null, pendingStub: false, withheld: new Set() };
 }

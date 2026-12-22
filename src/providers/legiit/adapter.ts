@@ -239,7 +239,7 @@ function sitemapItem(url: string, lastmod: string | null, change: "new" | "lastm
 // ------------------------------------------------------------------------------------------------
 // Render read
 
-export type RenderIssue = "app_shell_empty" | "soft_404" | "login_gated" | "relative_og_url" | "missing_canonical" | "empty_inventory";
+export type RenderIssue = "app_shell_empty" | "soft_404" | "login_gated" | "relative_og_url" | "missing_canonical" | "empty_inventory" | "category_lists_everything";
 
 /**
  * Issue labels for a rendered page, most specific first. A soft 404 or a login gate explains an empty main region,
@@ -261,6 +261,7 @@ export function pageIssues(p: RenderResult): Array<{ issue: RenderIssue; evidenc
   const usable = !p.soft404 && !p.loginGated && !p.appShellEmpty;
   if (usable && p.ogUrl !== null && p.ogUrl.trim() && !/^[a-z][a-z0-9+.-]*:\/\//i.test(p.ogUrl.trim())) out.push({ issue: "relative_og_url", evidence: `og:url is "${p.ogUrl.trim().slice(0, 200)}" (the Open Graph URL type is a URL using http:// or https://, ogp.me)` });
   if (usable && !p.canonical?.trim()) out.push({ issue: "missing_canonical", evidence: "no <link rel=\"canonical\"> after the page rendered" });
+  if (usable && /^\/categories\/[^/]+/.test(path) && !p.mainOffer.trim() && p.inventory.empty === false) out.push({ issue: "category_lists_everything", evidence: `the page has no heading of its category and lists ${p.inventory.count ?? "all"} services, the whole marketplace` });
   if (usable && p.inventory.empty === true) out.push({ issue: "empty_inventory", evidence: `the listing shows ${p.inventory.count ?? 0} services` });
   return out;
 }
@@ -291,10 +292,16 @@ function renderItem(requestedUrl: string, p: RenderResult, observedAt: string): 
 /** Per-page budget from navigation to extraction (a technical bound, not an operating choice). */
 const RENDER_TIMEOUT_MS = 30_000;
 
-async function readRender(ctx: ProviderContext, browser: BrowserPort, input: { params: Record<string, unknown> }): Promise<ReadResult<DiscoveryItem>> {
+async function readRender(ctx: ProviderContext, browser: BrowserPort, input: { cursor?: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult<DiscoveryItem>> {
   const op = "legiit.pages.render";
   const p = input.params;
-  const urls = [...new Set(strings(p.urls))];
+  const all = [...new Set(strings(p.urls))];
+  // With a limit, the pages take turns: this read starts where the last one stopped and goes round the list.
+  const max = positiveInt(p.maxItems);
+  const paged = max !== null && max < all.length;
+  const from = paged ? (positiveInt(input.cursor?.next) ?? 0) % all.length : 0;
+  const urls = paged ? Array.from({ length: max }, (_, i) => all[(from + i) % all.length]!) : all;
+  const place = paged ? { next: (from + max) % all.length } : {};
   const observedAt = ctx.now().toISOString();
   if (!urls.length) return { items: [], cursor: { renderedAt: observedAt, skipped: [], failed: [] }, usage: { reads: 0 } };
   const userAgent = crawlerUserAgent(p.contactUrl);
@@ -347,7 +354,7 @@ async function readRender(ctx: ProviderContext, browser: BrowserPort, input: { p
     await session.close();
   }
   if (!items.length && failed.length && !skipped.length) throw toError(op, { class: "transient", message: `no page rendered: ${failed.map((f) => `${f.url}: ${f.reason}`).join("; ").slice(0, 300)}` });
-  return { items, cursor: { renderedAt: observedAt, skipped, failed }, usage: { reads: crawler.requests + renders } };
+  return { items, cursor: { ...place, renderedAt: observedAt, skipped, failed }, usage: { reads: crawler.requests + renders } };
 }
 
 // ------------------------------------------------------------------------------------------------

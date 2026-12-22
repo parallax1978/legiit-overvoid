@@ -305,6 +305,9 @@ export const LEGIIT_SITEMAP: SourceKindDef = {
 
 export const LEGIIT_RENDER: SourceKindDef = {
   id: "legiit.render", operation: "legiit.pages.render", needsAccount: false, extraction: "code",
+  // The pages are Legiit's own service categories, kept current by the source sync and read a few at a time, in turn.
+  params: (s) => ({ urls: s.config.urls }),
+  heldWithoutUrls: "no page to render yet: waits for the category pages the sitemap source verifies",
   toFindings: (items, src) =>
     items.flatMap((it) => ((it.meta?.issues as string[] | undefined) ?? []).map((issue) => f({ kind: `site_issue:${issue}`, summary: `${issue.replace(/_/g, " ")} on ${it.url}`, quote: String(it.meta?.evidence ?? issue), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.9, freshHours: null, meta: { issue }, dedupeKey: `${src.id}:${issue}:${it.url}` }))),
 };
@@ -373,6 +376,7 @@ export const AI_PANEL: SourceKindDef = {
 export const PODCAST_FEED: SourceKindDef = {
   id: "podcast.feed", operation: "rss.feed.read", needsAccount: false, extraction: "code",
   params: (s) => ({ url: s.config.url, urls: s.config.urls }),
+  heldWithoutUrls: "no podcast feed listed: add one of Chris's own feeds under Lists to clip and announce its episodes",
   toFindings: (items, src) => items.map((it) => f({ kind: "new_episode", summary: `New episode: ${it.text.slice(0, 120)}`, quote: it.text.slice(0, 300), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: 24 * 14, meta: { enclosure: it.meta?.enclosure ?? null, transcript: it.meta?.transcriptUrl ?? null }, dedupeKey: `${src.id}:${it.externalId}` })),
 };
 

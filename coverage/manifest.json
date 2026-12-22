@@ -4533,6 +4533,8 @@
       },
       "code": "src/providers/legiit",
       "tests": [
+        "tests/db/continuous-discovery.test.ts",
+        "tests/db/destination-sweep.test.ts",
         "tests/unit/providers/legiit.test.ts"
       ]
     },
@@ -5650,6 +5652,7 @@
       },
       "code": "src/providers/rss",
       "tests": [
+        "tests/db/continuous-discovery.test.ts",
         "tests/unit/providers/rss.test.ts"
       ]
     },

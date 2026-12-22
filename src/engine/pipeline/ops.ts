@@ -34,6 +34,8 @@ export interface RenderedPage {
   redirectChain: string[];
   title: string;
   mainOffer: string;
+  /** The beginning of what the page itself says (absent in older records). */
+  mainText?: string;
   primaryCtas: Array<{ text: string; href: string }>;
   navLinks: Array<{ text: string; href: string }>;
   inventory: { count: number | null; empty: boolean | null };
@@ -54,18 +56,25 @@ export function droppedParameters(requested: string, final: string): string[] {
   return [...new Set(a.searchParams.keys())].filter((k) => b.searchParams.getAll(k).join("\u0000") !== a.searchParams.getAll(k).join("\u0000"));
 }
 
+/** A Legiit category or subcategory page. */
+const CATEGORY_PAGE = /^https?:\/\/(?:www\.)?legiit\.com\/categories\/[^/?#]+/i;
+
 /** Health of a rendered destination (exported for tests). */
 export function destinationHealth(p: RenderedPage, requestedGroup: string): { status: "healthy" | "failing"; failure: string | null } {
   if (p.soft404) return { status: "failing", failure: "soft 404: the page renders a not-found state" };
   if (p.loginGated) return { status: "failing", failure: "login-gated: signed-out visitors cannot see the offer" };
   if (p.appShellEmpty) return { status: "failing", failure: "the app shell rendered no main content" };
   if (p.inventory.empty === true || p.inventory.count === 0) return { status: "failing", failure: "empty inventory: no services listed" };
+  // Legiit answers a category it cannot show with the whole marketplace and no heading of the category's own (seen on
+  // 2026-12-22): a full page of services, none of them what the link promised.
+  if (CATEGORY_PAGE.test(p.finalUrl) && !p.mainOffer.trim()) return { status: "failing", failure: "the category page lists the whole marketplace instead of its own services" };
   if (destinationGroup(p.finalUrl) !== requestedGroup) return { status: "failing", failure: `redirects out of its destination group to ${p.finalUrl}` };
   // A link's own parameters (a seller's referral code, Legiit's acquisition tracking) must reach the page: a redirect
   // that drops or changes one would lose the attribution the link exists for.
   const lost = droppedParameters(p.url, p.finalUrl);
   if (lost.length) return { status: "failing", failure: `a redirect drops the link's ${lost.join(", ")} parameter${lost.length > 1 ? "s" : ""} (attribution would be lost) at ${p.finalUrl}` };
   if (!p.title.trim() && !p.mainOffer.trim()) return { status: "failing", failure: "no title or main offer rendered" };
+  if (!p.mainOffer.trim() && p.inventory.count === null && p.mainText !== undefined && !p.mainText.trim()) return { status: "failing", failure: "the page shows no offer: no heading, no services and no text of its own" };
   return { status: "healthy", failure: null };
 }
 
@@ -75,6 +84,12 @@ export const destinationCheckHandler: Handler = async (ctx) => {
   return { kind: "done", result: await renderDestinations(ctx, only) };
 };
 
+/** Pages rendered per browser start, and how long one run goes on before it leaves the rest to a run of its own. */
+const RENDER_BATCH = 4;
+const RENDER_RUN_MS = 120_000;
+/** A page that did not load is looked at again after a site's short hiccup would be over. */
+const RENDER_RETRY_MS = 15 * 60_000;
+
 /**
  * Render destinations as a signed-out visitor and record what each page is now: the six-hourly sweep renders every
  * destination (`only` null); a linked send renders its own destinations just before it goes out (dispatch preflight).
@@ -83,11 +98,35 @@ export async function renderDestinations(ctx: JobCtx, only: string[] | null): Pr
   const { deps } = ctx;
   const now = deps.clock.now();
   const reg = deps.providers.op(RENDER_OPERATION)!;
-  const rows = await ctx.tx("ov_app", (c) => (only ? all(c, `select * from ov.destinations where url = any($1) order by last_rendered_at nulls first`, [only]) : all(c, `select * from ov.destinations order by last_rendered_at nulls first`)));
-  if (!rows.length) return { checked: 0, changed: 0, failing: 0 };
-  ctx.usage.providerCalls++;
-  const res = await reg.adapter.read!(deps.providerCtx, { operation: RENDER_OPERATION, accountId: null, externalAccountId: null, cursor: {}, params: { urls: rows.map((r) => r.url) } });
-  const byUrl = new Map(res.items.map((i: any) => [String(i.url), i]));
+  const found = await ctx.tx("ov_app", (c) => (only ? all(c, `select * from ov.destinations where url = any($1) order by last_rendered_at nulls first`, [only]) : all(c, `select * from ov.destinations order by last_rendered_at nulls first`)));
+  if (!found.length) return { checked: 0, changed: 0, failing: 0 };
+  // A few pages per browser, and only as many as fit in one run: the directory grows with the services being promoted,
+  // and the host ends a function after a few minutes. What is left gets a run of its own.
+  const byUrl = new Map<string, any>();
+  const why = new Map<string, string>();
+  const rows: typeof found = [];
+  const started = performance.now();
+  // A send renders its own few destinations and needs all of them now; only a check of its own may leave some for later.
+  const sweep = ctx.job.class === "destination_check";
+  for (let i = 0; i < found.length; i += RENDER_BATCH) {
+    if (sweep && i > 0 && performance.now() - started > RENDER_RUN_MS) break;
+    const batch = found.slice(i, i + RENDER_BATCH);
+    ctx.usage.providerCalls++;
+    let res;
+    try {
+      res = await reg.adapter.read!(deps.providerCtx, { operation: RENDER_OPERATION, accountId: null, externalAccountId: null, cursor: {}, params: { urls: batch.map((r) => r.url) } });
+    } catch (e) {
+      if (!sweep || !rows.length) throw e;
+      break; // what was rendered is kept; the rest is tried again by its own run
+    }
+    for (const it of res.items as any[]) byUrl.set(String(it.url), it);
+    const cur = (res.cursor ?? {}) as { failed?: Array<{ url: string; reason: string }>; skipped?: Array<{ url: string; reason: string }> };
+    for (const f of [...(cur.failed ?? []), ...(cur.skipped ?? [])]) why.set(String(f.url), String(f.reason));
+    rows.push(...batch);
+  }
+  const rest = found.slice(rows.length).map((r) => String(r.url));
+  const tries = Number(ctx.job.payload.tries ?? 0);
+  const again = rows.filter((d) => !byUrl.has(d.url)).map((d) => String(d.url));
   let changed = 0;
   let failing = 0;
   const healed = new Set<string>();
@@ -96,7 +135,7 @@ export async function renderDestinations(ctx: JobCtx, only: string[] | null): Pr
     for (const d of rows) {
       const it: any = byUrl.get(d.url);
       if (!it) {
-        await c.query(`update ov.destinations set status = 'stale', failure = 'not rendered in the last check', last_checked_at = $2 where id = $1`, [d.id, now]);
+        await c.query(`update ov.destinations set status = 'stale', failure = $3, last_checked_at = $2 where id = $1`, [d.id, now, `not rendered in the last check${why.has(d.url) ? `: ${why.get(d.url)!.slice(0, 300)}` : ""}`]);
         continue;
       }
       const m = it.meta ?? {};
@@ -106,6 +145,7 @@ export async function renderDestinations(ctx: JobCtx, only: string[] | null): Pr
         redirectChain: (m.redirectChain as string[]) ?? [],
         title: String(m.title ?? ""),
         mainOffer: String(m.mainOffer ?? ""),
+        ...(typeof m.mainText === "string" ? { mainText: m.mainText } : {}),
         primaryCtas: (m.primaryCtas as RenderedPage["primaryCtas"]) ?? [],
         navLinks: (m.navLinks as RenderedPage["navLinks"]) ?? [],
         inventory: { count: typeof m.inventory?.count === "number" ? m.inventory.count : null, empty: typeof m.inventory?.empty === "boolean" ? m.inventory.empty : null },
@@ -114,7 +154,7 @@ export async function renderDestinations(ctx: JobCtx, only: string[] | null): Pr
         appShellEmpty: !!m.appShellEmpty,
       };
       const health = destinationHealth(page, d.destination_group);
-      const rendered: RenderedDestination = { requestedUrl: d.url, redirectChain: page.redirectChain, finalUrl: page.finalUrl, title: page.title, mainOffer: page.mainOffer, primaryCtas: page.primaryCtas, navLinks: page.navLinks, directoryClass: d.destination_class };
+      const rendered: RenderedDestination = { requestedUrl: d.url, redirectChain: page.redirectChain, finalUrl: page.finalUrl, title: page.title, mainOffer: page.mainOffer, mainText: page.mainText, listing: page.inventory.count !== null, primaryCtas: page.primaryCtas, navLinks: page.navLinks, directoryClass: d.destination_class };
       const recruits = checkDestination(rendered).length > 0;
       const hash = sha256(canonicalJson({ finalUrl: page.finalUrl, title: page.title, mainOffer: page.mainOffer, primaryCtas: page.primaryCtas, inventory: page.inventory }));
       if (hash !== d.render_hash || health.status !== d.status) changed++;
@@ -139,6 +179,11 @@ export async function renderDestinations(ctx: JobCtx, only: string[] | null): Pr
         [[...healed], [...healedUrls], now],
       );
       if (r.rowCount) await enqueue(c, { key: `select:healed:${now.toISOString()}`, class: "select", payload: { via: "destination_healthy" }, dueAt: now, fairnessKey: "select" });
+    }
+    // The rest of a long directory, and once more (twice at most) the pages that could not be rendered this time.
+    if (rest.length) await enqueue(c, { key: `destination_check:rest:${ctx.job.id}`, class: "destination_check", payload: { via: "rest", urls: rest }, dueAt: now, fairnessKey: "destination_check" });
+    if (again.length && tries < 2 && sweep) {
+      await enqueue(c, { key: `destination_check:again:${ctx.job.id}`, class: "destination_check", payload: { via: "not_rendered", urls: again, tries: tries + 1 }, dueAt: new Date(now.getTime() + RENDER_RETRY_MS), fairnessKey: "destination_check" });
     }
     // The exception follows the whole directory, not only the pages this check rendered (a preflight renders a few).
     const failingNow = Number((await one(c, `select count(*)::int n from ov.destinations where status = 'failing'`))!.n);

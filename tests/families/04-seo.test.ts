@@ -20,7 +20,7 @@ const BLOG_R = "https://legiit.com/blog/getting-started-on-legiit";
 const CATEGORY = "https://legiit.com/categories/seo";
 
 const page = (url: string, p: Partial<RenderResult>): DiscoveryItem => {
-  const r: RenderResult = { finalUrl: url, redirectChain: [], status: 200, html: "<html></html>", title: "Legiit", mainOffer: "SEO services", primaryCtas: [], navLinks: [], inventory: { count: 24, empty: false }, soft404: false, loginGated: false, appShellEmpty: false, ogUrl: url, canonical: url, ...p };
+  const r: RenderResult = { finalUrl: url, redirectChain: [], status: 200, html: "<html></html>", title: "Legiit", mainOffer: "SEO services", mainText: "SEO services", primaryCtas: [], navLinks: [], inventory: { count: 24, empty: false }, soft404: false, loginGated: false, appShellEmpty: false, ogUrl: url, canonical: url, ...p };
   const issues = pageIssues(r);
   return { externalId: `${url}#render`, observedAt: "2027-01-04T12:00:00Z", url, text: r.title, kind: "page", author: null, meta: { issues: issues.map((i) => i.issue), evidence: issues.map((i) => `${i.issue}: ${i.evidence}`).join("; ") } };
 };

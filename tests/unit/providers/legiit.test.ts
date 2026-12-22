@@ -160,13 +160,31 @@ describe("legiit.sitemap.read", () => {
 });
 
 describe("legiit.pages.render (pure parts)", () => {
-  const base = { finalUrl: `${L}/categories/seo`, redirectChain: [], status: 200, html: "", title: "SEO", mainOffer: "SEO Gigs & Services", primaryCtas: [], navLinks: [], inventory: { count: 3, empty: false }, soft404: false, loginGated: false, appShellEmpty: false, ogUrl: `${L}/categories/seo`, canonical: `${L}/categories/seo` };
+  const base = { finalUrl: `${L}/categories/seo`, redirectChain: [], status: 200, html: "", title: "SEO", mainOffer: "SEO Gigs & Services", mainText: "SEO Gigs & Services", primaryCtas: [], navLinks: [], inventory: { count: 3, empty: false }, soft404: false, loginGated: false, appShellEmpty: false, ogUrl: `${L}/categories/seo`, canonical: `${L}/categories/seo` };
   it("labels issues most specific first", () => {
     expect(pageIssues(base)).toEqual([]);
     expect(pageIssues({ ...base, ogUrl: "seo", canonical: null }).map((i) => i.issue)).toEqual(["relative_og_url", "missing_canonical"]);
     expect(pageIssues({ ...base, soft404: true, appShellEmpty: true, canonical: null }).map((i) => i.issue)).toEqual(["soft_404"]);
     expect(pageIssues({ ...base, appShellEmpty: true }).map((i) => i.issue)).toEqual(["app_shell_empty"]);
     expect(pageIssues({ ...base, inventory: { count: 0, empty: true } }).map((i) => i.issue)).toEqual(["empty_inventory"]);
+  });
+
+  it("a category page that shows the whole marketplace is reported as a defect of that page", () => {
+    const p = { finalUrl: `${L}/categories/a/b`, redirectChain: [], status: 200, html: "", title: "Lead Generation Sites", mainOffer: "", mainText: "Services Filters", primaryCtas: [], navLinks: [], inventory: { count: 4375, empty: false }, soft404: false, loginGated: false, appShellEmpty: false, ogUrl: null, canonical: `${L}/categories/a/b` };
+    expect(pageIssues(p)).toEqual([{ issue: "category_lists_everything", evidence: expect.stringContaining("4375") }]);
+    expect(pageIssues({ ...p, finalUrl: `${L}/marketplace`, canonical: `${L}/marketplace` })).toEqual([]);
+    expect(pageIssues({ ...p, mainOffer: "Lead generation services" })).toEqual([]);
+  });
+
+  it("a limited read takes the pages in turns and goes round the list; without a limit every page is read", async () => {
+    const seen: string[][] = [];
+    const stub: BrowserPort = { async open() { const urls: string[] = []; seen.push(urls); return { async render(u) { urls.push(u); return { ok: false as const, kind: "timeout" as const, reason: "t" }; }, async close() {} }; } };
+    const all = [1, 2, 3, 4, 5].map((i) => `${L}/categories/c${i}`);
+    const readAll = (cursor: Record<string, unknown>, maxItems?: number) => createLegiitAdapter(stub).read!(ctx, { operation: "legiit.pages.render", accountId: null, externalAccountId: null, cursor, params: { urls: all, maxItems } }).catch((e: Error) => e);
+    await readAll({}, 2);
+    await readAll({ next: 4 }, 2);
+    await readAll({ next: 4 });
+    expect(seen.map((s) => s.map((u) => u.slice(-2)))).toEqual([["c1", "c2"], ["c5", "c1"], ["c1", "c2", "c3", "c4", "c5"]]);
   });
 
   it("a renderer that cannot start is a setup_required read failure, with no page fetched", async () => {

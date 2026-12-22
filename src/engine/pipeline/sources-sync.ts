@@ -179,6 +179,11 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
     const owned = [...wanted.entries()].filter(([, w]) => w.kind === def.sourceKind && !w.account).map(([id]) => id);
     if (owned.length) await c.query(`update ov.sources set config = config || jsonb_build_object('urls', $2::jsonb), next_run_at = $3 where id = any($1::text[]) and (config->'urls') is distinct from $2::jsonb`, [owned, JSON.stringify(row.items), now]);
   }
+  // Family 04 looks at Legiit's own service category pages as a visitor sees them, in turn. New ones join the round.
+  const categoryPages = (await all(c, `select value->>'url' as url from ov.facts where key like 'category:%' and status = 'verified' and value->>'url' is not null order by key`)).map((r) => String(r.url));
+  if (categoryPages.length) {
+    await c.query(`update ov.sources set config = config || jsonb_build_object('urls', $1::jsonb) where kind = 'legiit.render' and account_id is null and (config->'urls') is distinct from $1::jsonb`, [JSON.stringify(categoryPages)]);
+  }
   // Web search asks what the verified categories and staff queries give now. New queries run at the source's next turn.
   const searches = await all(c, `select id, family, config from ov.sources where kind = 'web.search'`);
   if (searches.length) {

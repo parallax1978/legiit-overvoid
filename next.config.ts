@@ -5,10 +5,14 @@ import { withEve } from "eve/next";
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  serverExternalPackages: ["pg", "@resvg/resvg-js", "playwright", "playwright-core"],
+  serverExternalPackages: ["pg", "@resvg/resvg-js", "playwright", "playwright-core", "@sparticuz/chromium"],
   transpilePackages: ["@overvoid/tracking-tag"],
-  // The media renderer passes its bundled font files to resvg by path (src/media/font.ts).
-  outputFileTracingIncludes: { "/**": ["./src/media/fonts/**"] },
+  outputFileTracingIncludes: {
+    // The media renderer passes its bundled font files to resvg by path (src/media/font.ts).
+    "/**": ["./src/media/fonts/**"],
+    // The packed browser, unpacked by path (src/legiit/chromium.ts). Only the function that runs jobs carries it.
+    "/.well-known/workflow/v1/flow": ["./node_modules/.pnpm/@sparticuz+chromium@*/node_modules/@sparticuz/chromium/bin/**"],
+  },
 };
 
 export default withEve(withWorkflow(nextConfig));
