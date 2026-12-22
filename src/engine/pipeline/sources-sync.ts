@@ -14,6 +14,7 @@ import { all } from "../../db/pool";
 import { allFamilies } from "../../families/registry";
 import { USABLE_CAPABILITY } from "./context";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
+import { LANES, searchesFor, type SearchLane } from "../../families/search-plan";
 import { STAFF_LISTS, type StaffListKey } from "../../core/staff-lists";
 import { ANSWER_SURFACES, SETUP_PATH, recordedPanelModels } from "../../core/setup-settings";
 import { openException } from "../exceptions";
@@ -177,6 +178,18 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
     if (!row) continue;
     const owned = [...wanted.entries()].filter(([, w]) => w.kind === def.sourceKind && !w.account).map(([id]) => id);
     if (owned.length) await c.query(`update ov.sources set config = config || jsonb_build_object('urls', $2::jsonb), next_run_at = $3 where id = any($1::text[]) and (config->'urls') is distinct from $2::jsonb`, [owned, JSON.stringify(row.items), now]);
+  }
+  // Web search asks what the verified categories and staff queries give now. New queries run at the source's next turn.
+  const searches = await all(c, `select id, family, config from ov.sources where kind = 'web.search'`);
+  if (searches.length) {
+    const cats = (await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified' and value->>'name' is not null order by (coalesce(value->>'level', 'category') = 'category') desc, key`)).map((r) => ({ name: String(r.value.name), level: String(r.value.level ?? "category") }));
+    const staff = await listItems(c, "listening_queries");
+    for (const s of searches) {
+      const lane = (Object.keys(LANES) as SearchLane[]).find((l) => LANES[l].family === s.family);
+      if (!lane) continue;
+      const config = { lane, searches: searchesFor(lane, cats, lane === "demand" ? staff : [], now.getUTCFullYear()) };
+      await c.query(`update ov.sources set config = $2::jsonb where id = $1 and config is distinct from $2::jsonb`, [s.id, JSON.stringify(config)]);
+    }
   }
   // The answer panel's sources carry the current panel (a changed panel is a new version).
   const panelSources = await all(c, `select id, config from ov.sources where kind = 'ai.panel'`);

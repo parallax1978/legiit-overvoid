@@ -116,6 +116,9 @@ const NO_FETCH: Record<string, RegExp> = {
   "reddit.comments.reply": /Reddit replies are disabled/,
   // Rendered in Chromium through the browser port (src/legiit/render.ts), not with fetch: no browser here.
   "legiit.pages.render": /"renderedAt"/,
+  // Asked through the web-search port (src/runtime/web-search.ts; its own test drives the gateway client), not with
+  // the adapter's fetch: no search is configured here, and the adapter says so instead of returning nothing.
+  "web.search.query": /setup_required: no web search is configured/,
 };
 
 function hostsOf(value: unknown, out = new Set<string>()): Set<string> {

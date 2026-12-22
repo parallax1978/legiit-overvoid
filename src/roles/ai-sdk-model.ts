@@ -34,10 +34,17 @@ export function createAiSdkModel(resolve: (modelId: string) => LanguageModel): M
       return {
         output: res.output as T,
         servedModelId: typeof reported === "string" && reported.trim() ? reported.trim() : null,
-        usage: { inputTokens: res.usage?.inputTokens ?? null, outputTokens: res.usage?.outputTokens ?? null },
+        usage: { inputTokens: res.usage?.inputTokens ?? null, outputTokens: res.usage?.outputTokens ?? null, ...chargeOf(res.providerMetadata) },
       };
     },
   };
+}
+
+/** What the provider reports it charged for a call, and its id for it (AI Gateway: providerMetadata.gateway). */
+export function chargeOf(meta: unknown): { costUsd: number | null; generationId: string | null } {
+  const g = (meta as { gateway?: { cost?: unknown; generationId?: unknown } } | undefined)?.gateway;
+  const n = g?.cost === undefined || g?.cost === null || g?.cost === "" ? NaN : Number(g.cost);
+  return { costUsd: Number.isFinite(n) && n >= 0 ? n : null, generationId: typeof g?.generationId === "string" ? g.generationId : null };
 }
 
 /**

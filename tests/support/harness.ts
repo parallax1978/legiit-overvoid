@@ -50,7 +50,7 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Record<string, Handler>; fetch?: Fetch; credential?: (id: string) => Promise<string | null>; model?: ModelPort | null; strategies?: Partial<Strategies>; start?: string; env?: "test" | "simulation" | "staging"; seed?: number;
+export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Record<string, Handler>; fetch?: Fetch; search?: ProviderContext["search"]; credential?: (id: string) => Promise<string | null>; model?: ModelPort | null; strategies?: Partial<Strategies>; start?: string; env?: "test" | "simulation" | "staging"; seed?: number;
   /** A database installed elsewhere (by the deploy command): used as it is, never bootstrapped or dropped here. */
   db?: { name: string; url: string }; monitor?: boolean; certify?: boolean; host?: HostFacts; media?: Deps["media"]; links?: Deps["links"] }): Promise<Harness> {
   const t = opts.db ? attachDb(opts.db) : await freshDb();
@@ -67,7 +67,7 @@ export async function harness(opts: { adapters: ProviderAdapter[]; handlers: Rec
   }
   const executor = new InProcessExecutor(opts.handlers);
   const fetchImpl: Fetch = opts.fetch ?? (async () => new Response("no network in tests", { status: 599 }));
-  const providerCtx: ProviderContext = { fetch: fetchImpl, baseUrl: (k) => `https://${k}.emulator.local`, credential: opts.credential ?? (async () => "test-token"), now: clock.now };
+  const providerCtx: ProviderContext = { search: opts.search ?? null, fetch: fetchImpl, baseUrl: (k) => `https://${k}.emulator.local`, credential: opts.credential ?? (async () => "test-token"), now: clock.now };
   const deps: Deps = {
     db: withClock(t.db, () => clock.now()), clock, random: seededRandom(opts.seed ?? 7), env: { name: opts.env ?? "test", targetKind: "emulator" },
     providers: createRegistry(opts.adapters), providerCtx, model: opts.model ?? null, executor,

@@ -1,0 +1,133 @@
+/**
+ * What general web search looks for (D-054), with nobody writing a query: buyers asking for help, the places that
+ * recommend services and leave Legiit out, pages that name Legiit, and shows, events and partner programmes that
+ * invite people in. Every query is built from Legiit's verified categories or from what Legiit itself publishes about
+ * a product; staff-added listening queries are searched too. A result is only a lead: the page itself is read
+ * (robots.txt honoured) and judged from its own words before anything is made of it.
+ */
+import { findRecruitmentWording } from "../core/policy/seller-rule";
+import { namesExcludedBrand } from "../core/policy/exclusions";
+
+export type SearchLane = "demand" | "international" | "outreach" | "mentions" | "partners" | "podcasts" | "events";
+
+export interface PlannedSearch {
+  q: string;
+  recency: "month" | "year" | null;
+  include?: readonly string[];
+  exclude?: readonly string[];
+  country?: string;
+}
+
+/** The family that searches each lane, and the page reader its results go to. */
+export const LANES: Record<SearchLane, { family: string; reader: "web.demand" | "web.prospects" | "podcast.shows" | "events.speaking" }> = {
+  demand: { family: "02-research-listening", reader: "web.demand" },
+  international: { family: "21-international-experiments", reader: "web.demand" },
+  outreach: { family: "15-outreach", reader: "web.prospects" },
+  mentions: { family: "16-digital-pr", reader: "web.prospects" },
+  partners: { family: "17-partnerships", reader: "web.prospects" },
+  podcasts: { family: "10-video-podcasts", reader: "podcast.shows" },
+  events: { family: "20-events", reader: "events.speaking" },
+};
+
+/**
+ * Open communities where business owners and agencies ask for help, whose pages a signed-out reader may read: each
+ * answered this project's own crawler with its robots.txt and a thread on 2026-12-22. An unrestricted search for the
+ * same questions returns sellers' articles, not buyers (same day, same queries). Communities that refused the crawler
+ * (Indie Hackers, HubSpot, Squarespace, SitePoint, Web Hosting Talk) are left out, and networks with their own API
+ * terms (Reddit, X) are listened to only through their API with a connected account.
+ */
+export const OPEN_COMMUNITIES = ["community.shopify.com", "news.ycombinator.com", "warriorforum.com", "localsearchforum.com", "ukbusinessforums.co.uk", "community.webflow.com", "forums.digitalpoint.com", "support.google.com"] as const;
+
+/** Not prospects: Legiit itself, networks read only through their APIs, and marketplaces that sell the same services. */
+export const NOT_PROSPECTS = ["legiit.com", "legiitleads.com", "reddit.com", "quora.com", "x.com", "youtube.com", "facebook.com", "linkedin.com", "instagram.com", "pinterest.com", "tiktok.com", "fiverr.com", "upwork.com", "freelancer.com"] as const;
+
+export interface CategoryFact {
+  name: string;
+  level: string;
+}
+
+/**
+ * A category's name as somebody would say it, or null when it names no service to ask for: catch-all entries and names
+ * that are only an id. No kind of service is left out (OD-21).
+ */
+export function servicePhrase(name: string): string | null {
+  const n = name.toLowerCase().replace(/\b\d{5,}\b/g, "").replace(/\bmisc\d*\b/g, "").replace(/\s+/g, " ").trim();
+  if (!n || n.length > 60 || /^(other|by us for us|freelancing|courses)\b/.test(n)) return null;
+  return /\bservices?$/.test(n) ? n.replace(/\s+services?$/, "") : n;
+}
+
+/** Work Command Center does for owners and agencies, in the words of https://legiit.com/llms.txt (read 2026-12-22): it
+ * identifies what needs work, connects owners with freelancers, manages purchased work and tracks progress. */
+const COMMAND_CENTER_NEEDS = [
+  "how do I know what my website needs fixed first, small business owner",
+  "how do you keep track of work from several freelancers",
+  "how do agencies manage outsourced work for many clients",
+  "what should I outsource first in my small business",
+  "website traffic dropped and I do not know what to work on next",
+];
+
+/** Work Legiit Leads does (https://legiitleads.com, read 2026-12-22): finding prospects with documented problems. */
+const LEADS_NEEDS = ["how do SEO agencies find new clients who need help with their website"];
+
+const interleave = (...lists: PlannedSearch[][]): PlannedSearch[] => {
+  const out: PlannedSearch[] = [];
+  for (let i = 0; i < Math.max(0, ...lists.map((l) => l.length)); i++) for (const l of lists) if (i < l.length) out.push(l[i]!);
+  return out;
+};
+
+/** The queries of one lane, in the order they take turns. Queries that could look for sellers are never made (OD-09). */
+export function searchesFor(lane: SearchLane, categories: readonly CategoryFact[], staffQueries: readonly string[] = [], year = new Date().getUTCFullYear()): PlannedSearch[] {
+  const phrases = (level: "category" | "subcategory") => [...new Set(categories.filter((c) => (c.level === "category") === (level === "category")).map((c) => servicePhrase(c.name)).filter((p): p is string => !!p))];
+  const top = phrases("category");
+  const subs = phrases("subcategory").filter((p) => !top.includes(p));
+  const web = { exclude: NOT_PROSPECTS };
+  const open = { include: OPEN_COMMUNITIES };
+  const lists: Record<SearchLane, PlannedSearch[]> = {
+    demand: [
+      ...staffQueries.map((q) => ({ q, recency: "month" as const, ...open })),
+      // The two primary products take turns; each category is asked for before any subcategory is.
+      ...interleave(
+        [...top, ...subs].map((s) => ({ q: `looking to hire someone for ${s}, who do you recommend`, recency: "month" as const, ...open })),
+        COMMAND_CENTER_NEEDS.map((q) => ({ q, recency: "year" as const, ...open })),
+      ),
+      ...LEADS_NEEDS.map((q) => ({ q, recency: "year" as const, ...open })),
+    ],
+    international: [["GB", "UK"], ["AU", "Australia"], ["CA", "Canada"]].flatMap(([country, place]) => top.map((s) => ({ q: `${place} small business looking for help with ${s}, recommendations`, recency: "month" as const, country: country!, ...open }))),
+    outreach: interleave(
+      top.map((s) => ({ q: `best places to hire ${s} freelancers list`, recency: "year" as const, ...web })),
+      top.map((s) => ({ q: `${s} blog "write for us" guest post guidelines`, recency: null, ...web })),
+      [{ q: "alternatives to Fiverr for agencies buying SEO services", recency: "year" as const, ...web }, { q: "useful resources for digital marketing agency owners", recency: "year" as const, ...web }],
+    ),
+    mentions: [
+      { q: "Legiit marketplace review", recency: "year", ...web },
+      { q: "Legiit freelance marketplace SEO services", recency: "year", ...web },
+      { q: "\"Chris M. Walker\" Legiit", recency: "year", ...web },
+      { q: "Legiit Command Center", recency: "year", ...web },
+    ],
+    partners: [
+      { q: "marketing agency software \"partner program\" apply agencies", recency: "year", ...web },
+      { q: "small business software become a partner co-marketing programme", recency: "year", ...web },
+      { q: "agency community partnerships sponsors and partners apply", recency: "year", ...web },
+      { q: "web design tool affiliate and referral partner program for agencies", recency: "year", ...web },
+    ],
+    podcasts: [
+      { q: "podcast for digital marketing agency owners \"be a guest\" apply", recency: null, ...web },
+      { q: "small business podcast guest application form", recency: null, ...web },
+      { q: "SEO podcast looking for guests", recency: "year", ...web },
+      { q: "entrepreneur podcast accepting guest pitches", recency: "year", ...web },
+      { q: "ecommerce podcast \"be our guest\" apply", recency: null, ...web },
+    ],
+    events: [
+      { q: `digital marketing conference ${year + 1} call for speakers`, recency: null, ...web },
+      { q: `SEO conference ${year + 1} speaker application`, recency: null, ...web },
+      { q: `small business summit ${year + 1} apply to speak`, recency: null, ...web },
+      { q: `agency owners event ${year + 1} call for speakers`, recency: null, ...web },
+    ],
+  };
+  const seen = new Set<string>();
+  return lists[lane].filter((p) => {
+    if (seen.has(p.q) || namesExcludedBrand(p.q) || findRecruitmentWording({ query: p.q }).length) return false;
+    seen.add(p.q);
+    return true;
+  });
+}

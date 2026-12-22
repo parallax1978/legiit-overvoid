@@ -258,6 +258,9 @@ export interface PageLead {
   for: string;
   via: string;
   context: string;
+  /** What the finder knows of the page before it is read: its title and the date it gives. */
+  title?: string | null;
+  publishedAt?: string | null;
 }
 
 export interface FamilyModule {

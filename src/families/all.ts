@@ -53,7 +53,7 @@ const F01 = fam({
 // 02 ---------------------------------------------------------------------------------------------
 const F02 = fam({
   id: "02-research-listening", name: "Research and listening",
-  sourceKinds: [S.X_SEARCH, S.BLUESKY_SEARCH, S.REDDIT_SEARCH, S.YOUTUBE_OUTLIERS],
+  sourceKinds: [S.X_SEARCH, S.BLUESKY_SEARCH, S.REDDIT_SEARCH, S.YOUTUBE_OUTLIERS, S.WEB_SEARCH, S.WEB_DEMAND],
   triggers: ["a source cursor falls due", "a change is found", "coverage of a priority audience thins"],
   successEvent: "a finding is used by a work order inside its freshness window",
   fromFindings: (ctx, fs) =>
@@ -276,7 +276,7 @@ const F09 = fam({
 // 10 ---------------------------------------------------------------------------------------------
 const F10 = fam({
   id: "10-video-podcasts", name: "YouTube, podcasts and video",
-  sourceKinds: [S.YOUTUBE_OWN, S.PODCAST_FEED, S.PODCAST_SHOWS],
+  sourceKinds: [S.YOUTUBE_OWN, S.PODCAST_FEED, S.PODCAST_SHOWS, S.WEB_SEARCH],
   triggers: ["a new upload", "a video above or below its same-age baseline", "a new transcript", "a show that books guests"],
   successEvent: "a new video is public and processed; an approved metadata change is read back",
   fromFindings: (ctx, fs) => [
@@ -437,9 +437,9 @@ function outreachFamily(id: "15-outreach" | "16-digital-pr" | "17-partnerships",
         : planOn(ctx, opp, { channels: ["outreach", "email"], actionKind: "cold_outreach", metrics: ["reply", "placement_found", "bounces", "complaints"] }).filter((w) => w.operation === "gmail.messages.send").map((w) => ({ ...w, recipients: [{ id: String(opp.meta?.contact), address: String(opp.meta?.contact) }], meta: { ...w.meta, sequenceKind: opp.meta?.sequenceKind, pageUrl: opp.meta?.pageUrl, eligibility: opp.meta?.eligibility ?? null } })),
   });
 }
-const F15 = outreachFamily("15-outreach", "Outreach", ["resource_page_omits_legiit", "dead_link_old_host", "unlinked_mention", "contribution_invitation"], ["a prospect opportunity", "a reply", "an evidence-based follow-up time for a non-responder"], "the placement is fetched and the mention or link found", [S.WEB_PROSPECTS]);
-const F16 = outreachFamily("16-digital-pr", "Digital PR", ["press_request", "unlinked_mention", "data_story"], ["a matching request", "an unlinked mention", "a data-story opening"], "an earned placement is live; a pitch never counts", [S.PRESS_REQUESTS, S.WEB_PROSPECTS]);
-const F17 = outreachFamily("17-partnerships", "Partnerships", ["partner_candidate"], ["a candidate whose audience overlap the evidence supports", "partner activity"], "the partner asset or listing is live", [S.WEB_PROSPECTS]);
+const F15 = outreachFamily("15-outreach", "Outreach", ["resource_page_omits_legiit", "dead_link_old_host", "unlinked_mention", "contribution_invitation"], ["a prospect opportunity", "a reply", "an evidence-based follow-up time for a non-responder"], "the placement is fetched and the mention or link found", [S.WEB_PROSPECTS, S.WEB_SEARCH]);
+const F16 = outreachFamily("16-digital-pr", "Digital PR", ["press_request", "unlinked_mention", "data_story"], ["a matching request", "an unlinked mention", "a data-story opening"], "an earned placement is live; a pitch never counts", [S.PRESS_REQUESTS, S.WEB_PROSPECTS, S.WEB_SEARCH]);
+const F17 = outreachFamily("17-partnerships", "Partnerships", ["partner_candidate"], ["a candidate whose audience overlap the evidence supports", "partner activity"], "the partner asset or listing is live", [S.WEB_PROSPECTS, S.WEB_SEARCH]);
 
 // 19 ---------------------------------------------------------------------------------------------
 /**
@@ -555,7 +555,7 @@ const F18 = fam({
  */
 const F20 = fam({
   id: "20-events", name: "Events",
-  sourceKinds: [S.EVENTS_VERIFIED, S.EVENT_SPEAKING, S.YOUTUBE_LIVE],
+  sourceKinds: [S.EVENTS_VERIFIED, S.EVENT_SPEAKING, S.YOUTUBE_LIVE, S.WEB_SEARCH],
   triggers: ["a verified event record", "its milestones", "a replay", "an event that invites speakers"],
   successEvent: "invitations delivered, replay clips published",
   fromFindings: (ctx, fs) => [
@@ -607,7 +607,7 @@ const F20 = fam({
 const LOCALE: Record<string, string> = { GB: "en-GB", AU: "en-AU", NZ: "en-NZ", IE: "en-IE", CA: "en-CA", IN: "en-IN" };
 const F21 = fam({
   id: "21-international-experiments", name: "International and experiments",
-  sourceKinds: [S.INTERNATIONAL_SIGNALS],
+  sourceKinds: [S.INTERNATIONAL_SIGNALS, S.WEB_SEARCH],
   triggers: ["country or language evidence", "a new surface", "a trial's decision date"],
   successEvent: "the trial reaches a decision at the sample its own data requires",
   fromFindings: (ctx, fs) =>

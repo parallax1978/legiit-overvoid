@@ -274,6 +274,18 @@
           "operation": "youtube.search.list",
           "needsAccount": true,
           "extraction": "code"
+        },
+        {
+          "id": "web.search",
+          "operation": "web.search.query",
+          "needsAccount": false,
+          "extraction": "code"
+        },
+        {
+          "id": "web.demand",
+          "operation": "web.page.fetch",
+          "needsAccount": false,
+          "extraction": "model"
         }
       ],
       "channels": [
@@ -306,6 +318,8 @@
         "reddit.search.read",
         "threads.media.insights",
         "tiktok.video.query",
+        "web.page.fetch",
+        "web.search.query",
         "x.posts.lookup",
         "x.search.recent",
         "youtube.search.list"
@@ -944,6 +958,12 @@
           "operation": "web.page.fetch",
           "needsAccount": false,
           "extraction": "code"
+        },
+        {
+          "id": "web.search",
+          "operation": "web.search.query",
+          "needsAccount": false,
+          "extraction": "code"
         }
       ],
       "channels": [
@@ -975,6 +995,7 @@
         "rss.feed.read",
         "tiktok.video.query",
         "web.page.fetch",
+        "web.search.query",
         "youtube.channel.videos",
         "youtube.comments.read"
       ],
@@ -1351,6 +1372,12 @@
           "operation": "web.page.fetch",
           "needsAccount": false,
           "extraction": "code"
+        },
+        {
+          "id": "web.search",
+          "operation": "web.search.query",
+          "needsAccount": false,
+          "extraction": "code"
         }
       ],
       "channels": [
@@ -1362,7 +1389,8 @@
       ],
       "reads": [
         "gmail.inbox.read",
-        "web.page.fetch"
+        "web.page.fetch",
+        "web.search.query"
       ],
       "receipts": [
         {
@@ -1423,6 +1451,12 @@
           "operation": "web.page.fetch",
           "needsAccount": false,
           "extraction": "code"
+        },
+        {
+          "id": "web.search",
+          "operation": "web.search.query",
+          "needsAccount": false,
+          "extraction": "code"
         }
       ],
       "channels": [
@@ -1435,7 +1469,8 @@
       "reads": [
         "gmail.inbox.read",
         "gmail.threads.read",
-        "web.page.fetch"
+        "web.page.fetch",
+        "web.search.query"
       ],
       "receipts": [
         {
@@ -1488,6 +1523,12 @@
           "operation": "web.page.fetch",
           "needsAccount": false,
           "extraction": "code"
+        },
+        {
+          "id": "web.search",
+          "operation": "web.search.query",
+          "needsAccount": false,
+          "extraction": "code"
         }
       ],
       "channels": [
@@ -1499,7 +1540,8 @@
       ],
       "reads": [
         "gmail.inbox.read",
-        "web.page.fetch"
+        "web.page.fetch",
+        "web.search.query"
       ],
       "receipts": [
         {
@@ -1696,6 +1738,12 @@
           "operation": "youtube.live.upcoming",
           "needsAccount": true,
           "extraction": "code"
+        },
+        {
+          "id": "web.search",
+          "operation": "web.search.query",
+          "needsAccount": false,
+          "extraction": "code"
         }
       ],
       "channels": [
@@ -1745,6 +1793,7 @@
         "threads.replies.read",
         "tiktok.video.query",
         "web.page.fetch",
+        "web.search.query",
         "x.mentions.read",
         "x.posts.lookup",
         "youtube.live.upcoming"
@@ -1816,6 +1865,12 @@
           "operation": null,
           "needsAccount": false,
           "extraction": "code"
+        },
+        {
+          "id": "web.search",
+          "operation": "web.search.query",
+          "needsAccount": false,
+          "extraction": "code"
         }
       ],
       "channels": [
@@ -1846,6 +1901,7 @@
         "pinterest.pins.analytics",
         "threads.media.insights",
         "tiktok.video.query",
+        "web.search.query",
         "x.posts.lookup"
       ],
       "receipts": [
@@ -2234,7 +2290,8 @@
         "gmail.inbox.read",
         "gmail.messages.send",
         "gmail.threads.read",
-        "web.page.fetch"
+        "web.page.fetch",
+        "web.search.query"
       ],
       "coveredBy": [],
       "limitation": null
@@ -2594,6 +2651,7 @@
       },
       "code": "src/providers/blog",
       "tests": [
+        "tests/db/continuous-discovery.test.ts",
         "tests/families/04-seo.test.ts",
         "tests/families/05-ai-search.test.ts",
         "tests/families/06-editorial.test.ts",
@@ -6178,6 +6236,45 @@
       ]
     },
     {
+      "id": "web.search.query",
+      "provider": "web",
+      "kind": "read",
+      "readKind": "discovery",
+      "title": "Search the public web for demand, mentions and prospects",
+      "endpoint": {
+        "method": "POST",
+        "url": "https://ai-gateway.vercel.sh/v4/ai/language-model",
+        "docs": "https://vercel.com/docs/ai-gateway/models-and-providers/web-search"
+      },
+      "spendEffect": "none",
+      "actionKinds": [],
+      "receipt": {
+        "verification": "none",
+        "what": "none: a read"
+      },
+      "restriction": {
+        "automated": "allowed_with_conditions",
+        "summary": "General web search through the model gateway the owner configured. A result is a lead: the page it names is read separately, with robots.txt honoured, before anything is made of it.",
+        "alternative": null,
+        "sources": [
+          {
+            "url": "https://vercel.com/docs/ai-gateway/models-and-providers/web-search",
+            "readAt": "2026-12-22"
+          }
+        ]
+      },
+      "status": {
+        "coded": true,
+        "provenOnFixtures": true,
+        "acceptedBySandbox": false,
+        "verifiedLive": false
+      },
+      "code": "src/providers/web",
+      "tests": [
+        "tests/unit/runtime/web-search.test.ts"
+      ]
+    },
+    {
       "id": "x.mentions.read",
       "provider": "x",
       "kind": "read",
@@ -6431,6 +6528,7 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/db/continuous-discovery.test.ts",
         "tests/db/operating-stages.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/sources.test.ts",
@@ -6990,10 +7088,10 @@
     "networksWithOwnOperations": 28,
     "operations": {
       "write": 37,
-      "read": 53
+      "read": 54
     },
-    "coded": 90,
-    "provenOnFixtures": 90,
+    "coded": 91,
+    "provenOnFixtures": 91,
     "acceptedBySandbox": 0,
     "verifiedLive": 0
   }

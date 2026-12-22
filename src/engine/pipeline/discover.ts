@@ -75,7 +75,7 @@ export const discoverHandler: Handler = async (ctx) => {
       externalAccountId = ok.external_id;
     }
     const choices = await ctx.tx("ov_app", (c) => loadChoices(c));
-    const maxReads = numOrNull(choices, "listening.max_reads_per_cycle", [`source:${source.id}`], now, env);
+    const maxReads = numOrNull(choices, "listening.max_reads_per_cycle", [`source:${source.id}`, `source_kind:${source.kind}`], now, env);
     // A page reader's staff list is optional direction: with none it reads only the pages discovery found for it.
     const listed = !kind.readsFoundPages || (Array.isArray(source.config?.urls) && source.config.urls.length > 0);
     if (listed) {
@@ -84,8 +84,21 @@ export const discoverHandler: Handler = async (ctx) => {
         const res = await reg.adapter.read(deps.providerCtx, { operation: kind.operation, accountId: source.account_id, externalAccountId, cursor, params: { ...kind.params?.({ config: source.config, cursor, choice: (key) => numOrNull(choices, key, [`source:${source.id}`, ...(source.account_id ? [`account:${source.account_id}`] : [])], now, env) }), maxItems: maxReads ?? undefined } });
         items = res.items as DiscoveryItem[];
         cursor = res.cursor;
+        await ctx.tx("ov_app", (c) => resolveException(c, "source_setup", `operation:${kind.operation}`, now));
       } catch (e) {
-        return finishSource(ctx, source, now, { outcome: "failed", error: redact((e as Error).message).slice(0, 500) });
+        const error = redact((e as Error).message).slice(0, 500);
+        // The read cannot work until something outside it changes (a setting, a credential, credit, a plan): the source
+        // is held, not failing, and one item says what is missing. It is never recorded as a read that found nothing.
+        const cls = (e as { failure?: { class?: string } }).failure?.class;
+        const needsSetup = cls !== undefined && ["setup_required", "missing_credential", "credits_exhausted", "plan_limit"].includes(cls);
+        if (needsSetup) {
+          await ctx.tx("ov_app", (c) => openException(c, {
+            kind: "source_setup", scope: `operation:${kind.operation}`, summary: `${reg.spec.title} is waiting: ${error}`, tried: [source.id],
+            ifNoAnswer: "Only the sources that use this read wait, and each tries again at its next interval; all other sources and work continue.",
+            smallestFix: cls === "credits_exhausted" ? "The provider's prepaid credit is used up. Adding credit is the owner's own choice, made with the provider; the source resumes by itself at its next run." : cls === "missing_credential" ? "Connect or correct the account under Connections." : "Add the missing setting named here; the source resumes by itself.",
+          }));
+        }
+        return finishSource(ctx, source, now, { outcome: needsSetup ? "held" : "failed", error });
       }
     }
     if (kind.readsFoundPages) {
@@ -144,7 +157,7 @@ export const discoverHandler: Handler = async (ctx) => {
   };
   if (computed.length) add(await ctx.tx("ov_app", (c) => ingestFindings(c, family, computed.map((f) => ({ ...f, signalIds: [] })), source.id, evidenceClass, now)));
   const limits = await ctx.tx("ov_app", (c) => loadChoices(c));
-  const perRun = Math.max(fresh.length, numOrNull(limits, "listening.max_reads_per_cycle", [`source:${source.id}`], now, env) ?? CATCH_UP);
+  const perRun = Math.max(fresh.length, numOrNull(limits, "listening.max_reads_per_cycle", [`source:${source.id}`, `source_kind:${source.kind}`], now, env) ?? CATCH_UP);
   const todo = await ctx.tx("ov_app", (c) => claimSignals(c, source.id, ctx.job.id, perRun));
   let waitReason: string | null = null;
   if (todo.length && kind.extraction === "code") {

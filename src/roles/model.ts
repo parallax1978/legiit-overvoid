@@ -18,6 +18,10 @@ export interface ModelCall<T> {
 export interface ModelUsage {
   inputTokens: number | null;
   outputTokens: number | null;
+  /** The charge the provider itself reports for this call, in US dollars; absent or null when it reports none. */
+  costUsd?: number | null;
+  /** The provider's own id for the call, to reconcile the charge with its records. */
+  generationId?: string | null;
 }
 
 export interface ModelResult<T> {

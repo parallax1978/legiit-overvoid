@@ -10,6 +10,7 @@ import type pg from "pg";
 import type { DiscoveryItem } from "../providers/types";
 import type { FindingDraft, SourceKindDef } from "./types";
 import { eventSummary } from "./claims";
+import { LANES, type SearchLane } from "./search-plan";
 import { applyCategoryListing } from "../legiit/categories";
 import { loadChoices, numOrNull } from "../engine/choices";
 import { CALCULATOR_ID, specFromFacts, type PriceFact } from "../site/calculator";
@@ -532,6 +533,52 @@ export const WEB_PROSPECTS: SourceKindDef = {
       if (it.meta?.acceptsContributions) return [f({ ...base, kind: "contribution_invitation", summary: `${it.meta?.title ?? it.url} invites contributions`, quote: String(it.meta?.invitationExcerpt ?? "").slice(0, 300), evidenceStrength: 0.65, freshHours: null, dedupeKey: `${src.id}:contrib:${it.url}` })];
       return [];
     }),
+};
+
+/**
+ * General web search (D-054): one source per lane (search-plan.ts), its queries kept current by the source sync. What
+ * it returns is recorded as it was found, with its query and date; each page goes to the lane's page reader, which
+ * reads the page itself. A search result alone never becomes a finding.
+ */
+export const WEB_SEARCH: SourceKindDef = {
+  id: "web.search", operation: "web.search.query", needsAccount: false, extraction: "code",
+  params: (s) => ({ lane: s.config.lane, searches: s.config.searches }),
+  pages: (it) => {
+    const lane = LANES[it.meta?.lane as SearchLane];
+    return lane ? [{ url: it.url, for: lane.reader, via: `web_search_${String(it.meta?.lane)}`, context: String(it.meta?.query ?? "").slice(0, 300), title: String(it.meta?.title ?? "") || null, publishedAt: typeof it.meta?.publishedAt === "string" ? it.meta.publishedAt : null }] : [];
+  },
+  toFindings: () => [],
+};
+
+/** How much of a community page the extractor reads: the question opens the thread, and 12,000 characters hold it with
+ * its first replies; the rest of a long thread is other people's answers. */
+const DEMAND_PAGE_CHARS = 12_000;
+
+/**
+ * Community pages where somebody asks for help Legiit's buyers need, found by web search and read as public pages.
+ * The tool-less extractor reads the page text; code keeps only what shows a buyer's need in the page's own words:
+ * - somebody offering their own services, or looking for freelance work, is not a buyer and is dropped (OD-09);
+ * - the date is the search engine's date for the page; a page it does not date counts as weaker evidence;
+ * - a need stays usable for two weeks after it is read (a labelled starting assumption, D-054): the searches cover
+ *   threads active in the last month, and half of that leaves time to answer while the subject is still current.
+ */
+export const WEB_DEMAND: SourceKindDef = {
+  id: "web.demand", operation: "web.page.fetch", needsAccount: false, extraction: "model", params: (s) => ({ urls: s.config.urls, maxText: DEMAND_PAGE_CHARS }), readsFoundPages: true,
+  refine: (d, item) => {
+    const intent = d.meta?.buyerIntent;
+    if (intent === "not_buyer") return null;
+    if (intent !== "buyer" && !["question", "complaint"].includes(d.kind)) return null;
+    if (findRecruitmentWording({ quote: d.quote, summary: d.summary }).length) return null;
+    const found = item.meta?.found as { publishedAt?: string | null; country?: string | null } | undefined;
+    const published = found?.publishedAt ? new Date(found.publishedAt) : null;
+    return {
+      ...d,
+      url: item.url, // the page read, never an address the model wrote
+      evidenceStrength: Math.max(0.1, d.evidenceStrength - (published ? 0 : 0.2)),
+      freshUntil: new Date(d.observedAt.getTime() + 14 * DAY),
+      meta: { ...d.meta, publishedAt: published ? published.toISOString() : null },
+    };
+  },
 };
 
 // ------------------------------------------------------------------------------------------------

@@ -13,10 +13,13 @@ import { createDb, withClock, one, type Db } from "../db/pool";
 import { redact } from "../core/redact";
 import { createRegistry, type Deps, type Executor } from "../engine/deps";
 import { defaultStrategies } from "../engine/strategies";
+import { createGatewaySearch, type ProviderCharge } from "./web-search";
 import { ADAPTERS, productionProviderContext } from "../providers/registry";
 import { createAiSdkModel } from "../roles/ai-sdk-model";
 import type { ModelPort } from "../roles/model";
-import type { CreditBalance } from "../providers/types";
+import type { CreditBalance, WebSearchPort } from "../providers/types";
+import { all } from "../db/pool";
+import type { CostRates } from "../core/cost-rates";
 import type { EnvironmentName } from "../core/policy/engine";
 import { systemClock } from "../core/types";
 import { createSafeFetch } from "./safe-fetch";
@@ -75,6 +78,35 @@ export function modelPortFor(cfg: Pick<RuntimeConfig, "modelProvider">, env: Rec
   return null; // no model configured: capabilities that need one stay out of live use; the rest runs
 }
 
+/**
+ * Web search through the same gateway and identity as the models (D-054). It is carried by the approved models,
+ * cheapest first by the recorded rates, and every billed search is recorded with the charge the gateway reports.
+ */
+export function searchPortFor(cfg: Pick<RuntimeConfig, "modelProvider">, db: Db, env: Record<string, string | undefined> = process.env): WebSearchPort | null {
+  if (cfg.modelProvider !== "gateway") return null;
+  const gateway = createGateway(env.AI_GATEWAY_API_KEY ? { apiKey: env.AI_GATEWAY_API_KEY } : {});
+  return createGatewaySearch(gateway, { models: () => searchCarriers(db), onCharge: (c) => recordCharge(db, c) });
+}
+
+/** The approved models for ordinary work, cheapest input first (a search request is almost all input). */
+export async function searchCarriers(db: Db): Promise<string[]> {
+  return db.tx("ov_app", async (c) => {
+    const s = new Map((await all(c, `select key, value from ov.settings where key in ('model.candidates', 'cost.rates')`)).map((r) => [String(r.key), r.value]));
+    const list = ((s.get("model.candidates") as { extract?: string[]; default?: string[] } | undefined)?.extract ?? (s.get("model.candidates") as { default?: string[] } | undefined)?.default ?? []).map(String);
+    const rates = (s.get("cost.rates") as CostRates | undefined)?.models ?? {};
+    return list.map((id, i) => ({ id, i, price: rates[id]?.inPerMTokMinor ?? Infinity })).sort((a, b) => a.price - b.price || a.i - b.i).map((x) => x.id);
+  });
+}
+
+export async function recordCharge(db: Db, c: ProviderCharge, purpose: "live" | "gate" | "evaluation" = "live"): Promise<void> {
+  await db.tx("ov_app", (x) =>
+    x.query(
+      `insert into ov.provider_charges (provider, kind, purpose, model_id, reference, cost_usd, usage, ok, detail) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (provider, reference) where reference is not null do nothing`,
+      [c.provider, c.kind, purpose, c.modelId, c.reference, c.costUsd, c.usage, c.ok, c.detail ?? null],
+    ),
+  );
+}
+
 /** AI Gateway reports its balance as a decimal string of US dollars ("95.50"). */
 export function gatewayBalance(balance: string): CreditBalance {
   const usd = Number(balance);
@@ -102,6 +134,7 @@ export function productionDeps(ports: ProductionPorts, env: Record<string, strin
     const db = withClock(createDb(cfg.databaseUrl, { max: cfg.dbPoolMax }), () => systemClock.now());
     const { targetKind } = await checkEnvironmentIdentity(db, cfg);
     const providerCtx = productionProviderContext({ fetch: createSafeFetch(), credential: ports.credential ?? noCredentials, now: () => systemClock.now(), env, target: targetKind });
+    providerCtx.search = searchPortFor(cfg, db, env);
     const d: Deps = {
       db, clock: systemClock, random: Math.random, env: { name: cfg.env, targetKind },
       providers: createRegistry(ADAPTERS), providerCtx, model: modelPortFor(cfg, env), executor: ports.executor,

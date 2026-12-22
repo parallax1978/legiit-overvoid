@@ -15,7 +15,8 @@
  */
 import { createHash } from "node:crypto";
 import type { FailureInfo } from "../../core/recovery";
-import type { DiscoveryItem, ExecuteResult, OperationSpec, ProviderAdapter, ProviderContext, ReadResult, Restriction } from "../types";
+import type { DiscoveryItem, ExecuteResult, OperationSpec, ProviderAdapter, ProviderContext, ReadResult, Restriction, WebSearchQuery } from "../types";
+import { namesExcludedBrand } from "../../core/policy/exclusions";
 import { Crawler, crawlerUserAgent, crawlFailure, LIMITS } from "../../legiit/crawl";
 import { extractPage, type PageExtract } from "../../legiit/html";
 
@@ -38,6 +39,8 @@ const R_WEB: Restriction = {
   sources: [src(SOURCES.robots), src(SOURCES.googlebot)],
 };
 
+const SEARCH_DOCS = "https://vercel.com/docs/ai-gateway/models-and-providers/web-search";
+
 export const WEB_OPERATIONS: OperationSpec[] = [
   {
     id: "web.page.fetch", provider: "web", channel: "outreach", title: "Fetch public pages for prospect discovery", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "discovery",
@@ -45,9 +48,23 @@ export const WEB_OPERATIONS: OperationSpec[] = [
     endpoint: { method: "GET", url: "{page URL}", docs: SOURCES.robots },
     limits: { note: "Each page is read up to 2MB (uncompressed), the amount Googlebot reads.", source: src(SOURCES.googlebot) },
   },
+  {
+    id: "web.search.query", provider: "web", channel: "outreach", title: "Search the public web for demand, mentions and prospects", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "discovery",
+    restriction: {
+      summary: "General web search through the model gateway the owner configured. A result is a lead: the page it names is read separately, with robots.txt honoured, before anything is made of it.",
+      automated: "allowed_with_conditions",
+      conditions: ["Billed per search on the gateway's ordinary usage ($5 per 1,000 searches, plus the tokens of the model request that carries it).", "Results are recorded as search observations with their query, never as rankings."],
+      sources: [{ url: SEARCH_DOCS, readAt: "2026-12-22" }],
+    },
+    endpoint: { method: "POST", url: "https://ai-gateway.vercel.sh/v4/ai/language-model", docs: SEARCH_DOCS },
+    limits: { note: "At most 20 results a search and 20 domains in its filter.", source: { url: SEARCH_DOCS, readAt: "2026-12-22" } },
+  },
 ];
 
-const toError = (f: FailureInfo): Error => Object.assign(new Error(`web.page.fetch failed: ${f.class}: ${f.message}`), { failure: f });
+const toError = (f: FailureInfo, op = "web.page.fetch"): Error => Object.assign(new Error(`${op} failed: ${f.class}: ${f.message}`), { failure: f });
+
+/** Results asked for per search: the tool's documented default. The price is per search, not per result. */
+export const RESULTS_PER_SEARCH = 10;
 
 /** Phrases a site uses to invite outside articles. */
 const INVITATION = /\b(write for us|guest post(?:ing)? guidelines|submit (?:a |your )?guest post|accept(?:ing|s)? guest posts|guest posts? (?:are )?welcome|contribute (?:an article|a post|to (?:our|the) blog)|contributor guidelines|submit (?:an|your) article|become a contributor)\b/i;
@@ -132,7 +149,7 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
       skipped.push({ url, reason: `not an HTML page (${r.contentType || "no content type"})` });
       continue;
     }
-    const page = extractPage(r.text, r.finalUrl, { maxText: 50_000 });
+    const page = extractPage(r.text, r.finalUrl, { maxText: typeof p.maxText === "number" && p.maxText > 0 ? Math.min(50_000, Math.floor(p.maxText)) : 50_000 });
     const contact = contactOf(page, r.finalUrl);
     const list = resourceListOf(page, r.finalUrl);
     const inv = INVITATION.exec(page.text);
@@ -183,6 +200,51 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
   };
 }
 
+interface SearchParams {
+  lane?: string;
+  searches?: Array<{ q: string; recency?: WebSearchQuery["recency"]; include?: string[]; exclude?: string[]; country?: string }>;
+  maxItems?: number;
+}
+
+/**
+ * The next few of the source's searches, taking turns through the whole list (the cursor holds where the next run
+ * starts). `maxItems` is the recorded number of searches per run. A search that fails after others succeeded ends the
+ * run there with what was found; the next run starts at the one that failed.
+ */
+async function searchWeb(ctx: ProviderContext, input: { cursor: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult<DiscoveryItem>> {
+  const p = input.params as SearchParams;
+  const fail = (f: FailureInfo) => toError(f, "web.search.query");
+  if (!ctx.search) throw fail({ class: "setup_required", message: "no web search is configured (it runs through the model gateway: OV_MODEL_PROVIDER)" });
+  const list = (p.searches ?? []).filter((s) => typeof s?.q === "string" && s.q.trim());
+  if (!list.length) throw fail({ class: "setup_required", message: "no question to search for: Legiit's categories have not been read yet" });
+  const n = Math.min(list.length, typeof p.maxItems === "number" && p.maxItems >= 1 ? Math.floor(p.maxItems) : 1);
+  const start = typeof input.cursor.next === "number" && input.cursor.next >= 0 ? input.cursor.next % list.length : 0;
+  const at = ctx.now().toISOString();
+  const items: DiscoveryItem[] = [];
+  const ran: Array<{ q: string; results: number }> = [];
+  let error: string | null = null;
+  for (let i = 0; i < n; i++) {
+    const s = list[(start + i) % list.length]!;
+    try {
+      const r = await ctx.search.search({ query: s.q, maxResults: RESULTS_PER_SEARCH, recency: s.recency ?? null, includeDomains: s.include, excludeDomains: s.exclude, country: s.country ?? null });
+      ran.push({ q: s.q, results: r.hits.length });
+      for (const h of r.hits) {
+        if (namesExcludedBrand(h.url, h.title)) continue;
+        items.push({
+          externalId: h.url, observedAt: at, url: h.url, text: `${h.title}\n${h.snippet}`.trim(), kind: "search_result", author: null,
+          meta: { title: h.title || null, publishedAt: h.publishedAt, query: s.q, askedAs: r.askedAs, lane: p.lane ?? null, country: s.country ?? null, engine: r.engine, searchReference: r.reference },
+        });
+      }
+    } catch (e) {
+      const f = (e as { failure?: FailureInfo }).failure ?? { class: "transient" as const, message: String((e as Error).message ?? e).slice(0, 300) };
+      if (!ran.length) throw fail(f);
+      error = `${f.class}: ${f.message}`;
+      break;
+    }
+  }
+  return { items, cursor: { next: (start + ran.length) % list.length, searchedAt: at, ran, ...(error ? { error } : {}) }, usage: { reads: ran.length } };
+}
+
 export const webAdapter: ProviderAdapter = {
   id: "web",
   hostKeys: [],
@@ -195,6 +257,7 @@ export const webAdapter: ProviderAdapter = {
   },
   async read(ctx, input) {
     if (input.operation === "web.page.fetch") return fetchPages(ctx, input);
+    if (input.operation === "web.search.query") return searchWeb(ctx, input);
     throw toError({ class: "hard_refusal", message: `unknown operation ${input.operation}` });
   },
   async probe() {

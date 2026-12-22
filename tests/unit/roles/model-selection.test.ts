@@ -179,7 +179,10 @@ describe("provider failures: another model, or the whole gateway", () => {
     const r = await port.generate({ roleId: "copywriter", modelId: "provider/model-a", system: "s", prompt: "p", schema: z.object({ ok: z.boolean() }), timeoutMs: 1000 });
     expect(sdk.calls).toHaveLength(1);
     expect(sdk.calls[0]).toMatchObject({ maxRetries: 0 });
-    expect(r).toEqual({ output: { ok: true }, servedModelId: "provider/model-a", usage: { inputTokens: 12, outputTokens: 3 } });
+    expect(r).toEqual({ output: { ok: true }, servedModelId: "provider/model-a", usage: { inputTokens: 12, outputTokens: 3, costUsd: null, generationId: null } });
+    // What the gateway reports it charged, and its id for the call, are kept for the cost records.
+    sdk.answer = { output: { ok: true }, response: {}, usage: {}, providerMetadata: { gateway: { cost: "0.00012", generationId: "gen_1" } } };
+    expect((await port.generate({ roleId: "copywriter", modelId: "provider/model-a", system: "s", prompt: "p", schema: z.object({ ok: z.boolean() }), timeoutMs: 1000 })).usage).toMatchObject({ costUsd: 0.00012, generationId: "gen_1" });
     sdk.answer = { output: { ok: true }, response: {}, usage: {} };
     expect((await port.generate({ roleId: "copywriter", modelId: "provider/model-a", system: "s", prompt: "p", schema: z.object({ ok: z.boolean() }), timeoutMs: 1000 })).servedModelId).toBeNull();
   });

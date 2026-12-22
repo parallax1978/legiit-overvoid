@@ -96,6 +96,31 @@ export interface ProviderContext {
   /** Access token or key for the account, from the vault. Never logged. */
   credential(accountId: string): Promise<string | null>;
   now(): Date;
+  /** General web search, where one is configured (src/runtime/web-search.ts). Absent: a search is refused, never empty. */
+  search?: WebSearchPort | null;
+}
+
+export interface WebSearchQuery {
+  query: string;
+  maxResults: number;
+  recency?: "day" | "week" | "month" | "year" | null;
+  /** Two-letter country the results are for. */
+  country?: string | null;
+  /** At most 20 domains, one list or the other (the engine takes either). */
+  includeDomains?: readonly string[];
+  excludeDomains?: readonly string[];
+}
+
+export interface WebSearchHit {
+  url: string;
+  title: string;
+  snippet: string;
+  /** When the engine dates the page (published or last updated); null when it gives no date. */
+  publishedAt: string | null;
+}
+
+export interface WebSearchPort {
+  search(q: WebSearchQuery): Promise<{ askedAs: string; engine: string; modelId: string | null; reference: string | null; costUsd: number | null; hits: WebSearchHit[] }>;
 }
 
 export interface ExecuteInput {

@@ -372,9 +372,9 @@ async function callOnce<I, O>(deps: Deps, spec: RoleSpec<I, O>, roleId: string, 
   const run = await deps.db.tx("ov_app", (c) =>
     one<{ id: string }>(
       c,
-      `insert into ov.role_runs (role_id, role_version, capability, purpose, cert_hash, certified, model_id, served_model_id, prompt_hash, output_hash, status, defects, input_tokens, output_tokens, duration_ms, job_id, evidence_class, created_at, tier, identity, selection, task_key)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) returning id`,
-      [roleId, x.version, spec.capability, x.opts.purpose, x.certHash, x.certified, x.modelId, served, promptHash, outputHash, status, JSON.stringify(defects), usage.inputTokens, usage.outputTokens, Date.now() - started, x.opts.jobId ?? null, evidenceClass, deps.clock.now(), x.tier, identity, x.selection, x.taskKey],
+      `insert into ov.role_runs (role_id, role_version, capability, purpose, cert_hash, certified, model_id, served_model_id, prompt_hash, output_hash, status, defects, input_tokens, output_tokens, duration_ms, job_id, evidence_class, created_at, tier, identity, selection, task_key, cost_usd, generation_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) returning id`,
+      [roleId, x.version, spec.capability, x.opts.purpose, x.certHash, x.certified, x.modelId, served, promptHash, outputHash, status, JSON.stringify(defects), usage.inputTokens, usage.outputTokens, Date.now() - started, x.opts.jobId ?? null, evidenceClass, deps.clock.now(), x.tier, identity, x.selection, x.taskKey, usage.costUsd ?? null, usage.generationId ?? null],
     ),
   );
   return { runId: run!.id, status, output, defects, served, identity, usage, outputHash, failure, unavailable };

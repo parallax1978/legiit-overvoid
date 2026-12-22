@@ -144,7 +144,9 @@ describe("clean installation: the shortest setup", () => {
     const dbl = channelDouble(() => clock.now());
     const legiitSitemap: ProviderAdapter = { ...legiitAdapter, operations: legiitAdapter.operations.filter((o) => o.id === "legiit.sitemap.read") };
     let credential: (key: string) => Promise<string | null> = async () => null;
-    h = await harness({ adapters: [dbl.adapter, aiAnswersAdapter, webAdapter, legiitSitemap], handlers: coreHandlers, model: null, env: "staging", db, start: clock.now().toISOString(), fetch: router.fetch, credential: (k) => credential(k), links: { base: APP } });
+    h = await harness({ adapters: [dbl.adapter, aiAnswersAdapter, webAdapter, legiitSitemap], handlers: coreHandlers, model: null, env: "staging", db, start: clock.now().toISOString(), fetch: router.fetch, credential: (k) => credential(k), links: { base: APP },
+      // The gateway's web search answers and finds nothing here: what it finds is web-search.test.ts's subject.
+      search: { search: async (q) => ({ askedAs: q.query, engine: "test search", modelId: null, reference: null, costUsd: null, hits: [] }) } });
     const hh = h;
     hh.deps.model = createModelDouble();
     const store = vaultSecretStore(hh.deps.db);

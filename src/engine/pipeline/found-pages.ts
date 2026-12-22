@@ -5,6 +5,7 @@
  * pages that what discovery already reads points to, so new pages keep entering with every list empty:
  * - the answer panel: the pages an answer engine cites or consults for each buyer question the panel asks (questions
  *   come from Legiit's verified categories, so they need no staff input either);
+ * - general web search: the pages it returns for each lane's queries (families/search-plan.ts);
  * - prospect pages: a page that invites podcast guests or speakers in its own words goes on to the show and event
  *   readers.
  * Each page is queued once per reader (normalised URL, unique per reader), read once through the public fetcher
@@ -47,6 +48,14 @@ export function normalizePageUrl(raw: unknown): string | null {
   u.hash = "";
   const tracking = Array.from(u.searchParams.keys()).filter((k) => /^utm_/i.test(k));
   for (const k of tracking) u.searchParams.delete(k);
+  // A search result can point into the middle of a discussion. The thread itself (a Discourse topic without its post
+  // number or page) is one page however many of its posts are found; a member's profile is nobody asking for anything.
+  const thread = /^(\/t\/[^/]+\/\d+)(?:\/\d+)?\/?$/.exec(u.pathname);
+  if (thread) {
+    u.pathname = thread[1]!;
+    u.searchParams.delete("page");
+  }
+  if (/^\/u\/[^/]+\/?$/.test(u.pathname)) return null;
   return u.toString();
 }
 
@@ -67,8 +76,8 @@ export async function queueFoundPages(c: pg.PoolClient, origin: { id: string; ki
     for (const l of wanted) {
       if (l.for !== r.kind || listed.has(l.url)) continue;
       const res = await c.query(
-        `insert into ov.found_pages (source_id, url, via, via_source_id, via_signal_id, context, found_at, evidence_class) values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (source_id, url) do nothing`,
-        [r.id, l.url, l.via, origin.id, l.signalId, l.context.slice(0, 300), now, evidenceClass],
+        `insert into ov.found_pages (source_id, url, via, via_source_id, via_signal_id, context, found_at, evidence_class, title, published_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict (source_id, url) do nothing`,
+        [r.id, l.url, l.via, origin.id, l.signalId, l.context.slice(0, 300), now, evidenceClass, l.title?.slice(0, 300) ?? null, l.publishedAt ?? null],
       );
       queued += res.rowCount ?? 0;
     }
@@ -84,6 +93,8 @@ interface Waiting {
   via_signal_id: string | null;
   context: string;
   found_at: Date;
+  title: string | null;
+  published_at: Date | null;
 }
 
 /**
@@ -105,7 +116,7 @@ export async function readFoundPages(
   if (perRun === null || perRun < 1) return { items: [], read: 0 };
   const maxAttempts = numOrNull(choices, "jobs.max_attempts", ["job_class:discover"], now, env) ?? 1;
   const { waiting, topics } = await tx(async (c) => ({
-    waiting: await all<Waiting>(c, `select id, url, via, via_source_id, via_signal_id, context, found_at from ov.found_pages where source_id = $1 and read_at is null and attempts < $2 order by found_at, id limit $3`, [source.id, maxAttempts, Math.floor(perRun)]),
+    waiting: await all<Waiting>(c, `select id, url, via, via_source_id, via_signal_id, context, found_at, title, published_at from ov.found_pages where source_id = $1 and read_at is null and attempts < $2 order by found_at, id limit $3`, [source.id, maxAttempts, Math.floor(perRun)]),
     // Legiit's verified top-level categories: what a found page has to be about, in its own words, to be relevant.
     topics: (await all(c, `select value->>'name' as name from ov.facts where key like 'category:%' and status = 'verified' and coalesce(value->>'level', 'category') = 'category' and value->>'name' is not null order by key`)).map((r) => String(r.name)),
   }));
@@ -130,7 +141,7 @@ export async function readFoundPages(
   for (const it of items) {
     const w = byUrl.get(it.url);
     if (!w) continue;
-    out.push({ ...it, meta: { ...it.meta, found: { via: w.via, from: w.via_source_id, signal: w.via_signal_id, context: w.context, foundAt: new Date(w.found_at).toISOString() }, relevance: foundPageRelevance(it.text, topics) } });
+    out.push({ ...it, meta: { ...it.meta, found: { via: w.via, from: w.via_source_id, signal: w.via_signal_id, context: w.context, foundAt: new Date(w.found_at).toISOString(), title: w.title, publishedAt: w.published_at ? new Date(w.published_at).toISOString() : null }, relevance: foundPageRelevance(it.text, topics) } });
   }
   await tx(async (c) => {
     for (const w of waiting) {
