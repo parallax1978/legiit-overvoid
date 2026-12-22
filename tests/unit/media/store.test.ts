@@ -99,6 +99,10 @@ describe("media stores", () => {
     expect(await s.publishIn({ url: sent.url })).toEqual([sent.key]);
     expect(calls.filter((c) => c.method === "POST").length).toBe(uploads);
     expect(await s.publishIn({ text: "no files" })).toEqual([]);
+    // The public address is first asked after the file is there.
+    const asked = calls.findIndex((c) => c.method === "HEAD" && c.url === sent.url && !c.headers.apikey);
+    const uploaded = calls.findIndex((c) => c.method === "POST" && c.url === `${BASE}/object/overvoid-media/${sent.key}`);
+    expect(asked).toBeGreaterThan(uploaded);
     // Changed or missing bytes are never published.
     objects.set(`overvoid-media-drafts/${other.key}`, Buffer.from("something else"));
     await expect(s.publishIn({ url: other.url })).rejects.toThrow(/not the one that was checked/);

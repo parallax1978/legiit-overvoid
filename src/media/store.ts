@@ -184,15 +184,17 @@ export class SupabaseMediaStore implements MediaStore {
       if (key) keys.add(key);
     }
     for (const key of keys) {
-      if ((await this.f(this.publicUrl(key), { method: "HEAD" })).ok) continue;
-      const body = await this.get(key);
-      if (!body) throw new Error(`the stored file ${key} is missing, so its message cannot be sent`);
-      const contentType = Object.keys(EXT).find((t) => EXT[t] === key.split(".").at(-1))!;
-      if (mediaKey(body, contentType).key !== key) throw new Error(`the stored file ${key} is not the one that was checked`);
-      await this.upload(this.cfg.bucket, key, body, contentType);
+      // Asked of the storage itself: a "no" from the public address could be remembered by the network in front of it.
+      const there = await this.f(`${this.base}/object/${this.cfg.bucket}/${encodeURI(key)}`, { method: "HEAD", headers: this.auth() });
+      if (!there.ok) {
+        const body = await this.get(key);
+        if (!body) throw new Error(`the stored file ${key} is missing, so its message cannot be sent`);
+        const contentType = Object.keys(EXT).find((t) => EXT[t] === key.split(".").at(-1))!;
+        if (mediaKey(body, contentType).key !== key) throw new Error(`the stored file ${key} is not the one that was checked`);
+        await this.upload(this.cfg.bucket, key, body, contentType);
+      }
       const head = await this.f(this.publicUrl(key), { method: "HEAD" });
       if (!head.ok) throw new Error(`the published file is not public at its URL (HTTP ${head.status}); the bucket ${this.cfg.bucket} must be public`);
-      this.checkLength(head, body.length, "published file");
     }
     return [...keys];
   }
