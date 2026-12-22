@@ -196,7 +196,10 @@ export async function results(c: pg.PoolClient, now: Date) {
 }
 
 export async function learning(c: pg.PoolClient) {
-  const lessons = await all(c, `select id, scope, statement, status, created_at, (select count(*)::int from ov.lesson_applications la where la.lesson_id = l.id) as applied from ov.lessons l order by created_at desc limit 30`);
+  // Lessons in force come first, however old (D-047), then the latest of those that evidence changed; each with its
+  // latest re-evaluation, the lesson it follows and its history (aggregates only).
+  const lessons = await all(c, `select id, scope, statement, status, created_at, review, reviewed_at, supersedes, (select count(*)::int from ov.lesson_applications la where la.lesson_id = l.id) as applied from ov.lessons l order by (status = 'active') desc, created_at desc limit 30`);
+  const history = lessons.length ? await all(c, `select lesson_id, kind, at, status_before, status_after, detail->>'why' as why from ov.lesson_events where lesson_id = any($1::uuid[]) order by seq`, [lessons.map((l) => l.id)]) : [];
   const choices = await all(
     c,
     `select distinct on (key, scope) key, scope, version, value, unit, status, evidence_class, method, change_trigger, rationale, uncertainty, trial, created_at
@@ -205,7 +208,12 @@ export async function learning(c: pg.PoolClient) {
   const playbooks = await all(c, `select p.family, p.name, v.version, v.status, v.rollout_share, v.created_at from ov.playbook_versions v join ov.playbooks p on p.id = v.playbook_id where v.status in ('active', 'trial', 'rolled_back') order by v.created_at desc limit 30`);
   const experiments = await all(c, `select id, hypothesis, subject, metric, state, decision_at, result from ov.experiments order by started_at desc nulls last limit 20`);
   return {
-    lessons: lessons.map((l) => ({ id: l.id, scope: l.scope, statement: l.statement, status: l.status, applied: l.applied, at: new Date(l.created_at).toISOString() })),
+    lessons: lessons.map((l) => ({
+      id: l.id, scope: l.scope, statement: l.statement, status: l.status, applied: l.applied, at: new Date(l.created_at).toISOString(),
+      lastReview: l.review?.outcome ? { outcome: String(l.review.outcome), detail: String(l.review.detail ?? ""), at: l.reviewed_at ? new Date(l.reviewed_at).toISOString() : null } : null,
+      follows: l.supersedes ?? null,
+      history: history.filter((h) => h.lesson_id === l.id).map((h) => ({ kind: String(h.kind), at: new Date(h.at).toISOString(), from: h.status_before, to: h.status_after, why: h.why ?? "" })),
+    })),
     operatingChoices: choices.map((x) => ({ key: x.key, scope: x.scope, version: x.version, value: x.value, unit: x.unit, status: x.status, evidenceClass: x.evidence_class, method: x.method, changeTrigger: x.change_trigger, rationale: x.rationale, uncertainty: x.uncertainty, trial: x.trial })),
     playbooks: playbooks.map((p) => ({ family: p.family, name: p.name, version: p.version, status: p.status, rolloutShare: p.rollout_share === null ? null : Number(p.rollout_share), at: new Date(p.created_at).toISOString() })),
     // A decided experiment carries its measured comparison, labelled improved, losing or inconclusive.

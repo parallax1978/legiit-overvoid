@@ -51,9 +51,10 @@ export async function familyContext(c: pg.PoolClient, now: Date, liveUrls: strin
       where v.target is not null order by r.path`,
   )).map((r) => ({ path: r.path, accountId: r.accountId, target: r.target, status: Number(r.status), stateHash: r.stateHash }));
   // Accounts whose own results show a poor audience fit for a product (learning, section 1b), from the evidence
-  // class this environment learns from.
+  // class this environment learns from. A fit lesson lasts until the account's results for the product change it
+  // (D-047); planning keeps a bounded share of that work on the account (planOn), so those results keep arriving.
   const poorFit = lessonClasses.length
-    ? (await all(c, `select id, scope, prefer->>'product' as product from ov.lessons where status = 'active' and expires_at > $1 and dimension like 'fit:%' and prefer->>'arm' = 'false' and evidence_class = any($2)`, [now, lessonClasses])).map((r) => ({ accountId: String(r.scope).replace(/^account:/, ""), product: String(r.product), lessonId: String(r.id) }))
+    ? (await all(c, `select id, scope, prefer->>'product' as product from ov.lessons where status = 'active' and dimension like 'fit:%' and prefer->>'arm' = 'false' and evidence_class = any($1)`, [lessonClasses])).map((r) => ({ accountId: String(r.scope).replace(/^account:/, ""), product: String(r.product), lessonId: String(r.id) }))
     : [];
   return { now, granted, destinations, directoryProducts, poorFit, live: await latestLiveState(c, liveUrls), prices: prices.map((r) => ({ key: r.key, value: r.value ?? {}, sources: Array.isArray(r.sources) ? r.sources : [] })), sitePages, siteRedirects };
 }

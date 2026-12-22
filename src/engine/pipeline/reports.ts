@@ -119,6 +119,9 @@ async function common(c: pg.PoolClient, start: Date, end: Date) {
   const tally = (k: "kind" | "locale") => aware.reduce<Record<string, number>>((m, r) => ({ ...m, [r[k]]: (m[r[k]] ?? 0) + r.n }), {});
   const excluded = (await one(c, `select count(*)::int n from ov.outcomes where excluded and occurred_at > $1 and occurred_at <= $2`, [start, end]))!.n;
   const lessons = await all(c, `select status, count(*)::int n from ov.lessons where created_at > $1 and created_at <= $2 group by status`, [start, end]);
+  // Changes in what earlier lessons concluded (D-047): rollbacks, withdrawals, replacements, reversals and cleared fits,
+  // each with its reason in the lesson's history. Re-evaluations that left a lesson unchanged are not changes.
+  const changed = await all(c, `select kind, count(*)::int n from ov.lesson_events where at > $1 and at <= $2 and kind in ('promoted', 'rolled_back', 'withdrawn', 'replaced', 'reversed', 'fit_cleared', 'reinstated') group by kind`, [start, end]);
   const choices = await all(c, `select key, scope, version, value, status from ov.operating_choices where created_at > $1 and created_at <= $2 and version > 1 order by created_at`, [start, end]);
   const costs = await all(c, `select provider, category, sum(amount_minor)::bigint as amount, count(*) filter (where amount_minor is null)::int as unknown from ov.costs where period_end > $1 and period_end <= $2 group by 1, 2 order by 1`, [start, end]);
   const incidents = await all(c, `select kind, scope, opened_at, closed_at from ov.incidents where (opened_at > $1 and opened_at <= $2) or (closed_at > $1 and closed_at <= $2)`, [start, end]);
@@ -133,7 +136,7 @@ async function common(c: pg.PoolClient, start: Date, end: Date) {
     awareness: { verifiedMentions: awareness, byKind: tally("kind"), byLocale: tally("locale"), note: "link-free awareness (our verified link-free posts and placements without a link) is never counted as visits" },
     excludedOutcomes: { count: excluded, note: "seller registrations, recruitment leads, first listings and unclear registrations earn no credit" },
     decisionsWaiting: { count: waiting.reduce((s, w) => s + w.n, 0), byKind: waiting },
-    learning: { lessons: Object.fromEntries(lessons.map((l) => [l.status, l.n])), operatingChoicesChanged: choices },
+    learning: { lessons: Object.fromEntries(lessons.map((l) => [l.status, l.n])), lessonChanges: Object.fromEntries(changed.map((l) => [l.kind, l.n])), operatingChoicesChanged: choices },
     costs: costs.map((x) => ({ provider: x.provider, category: x.category, amountMinor: x.amount === null ? null : Number(x.amount), entriesWithUnknownAmount: x.unknown })),
     incidents,
     exceptions,
@@ -170,7 +173,7 @@ export const reportDailyHandler: Handler = async (ctx) => {
     const body = await common(c, start, now);
     const prevWaiting = prev?.body?.decisionsWaiting?.count ?? 0;
     // Material: something was delivered or learned, the waiting count changed, an incident or exception moved.
-    const material = body.delivered.count > 0 || Object.keys(body.learning.lessons).length > 0 || body.learning.operatingChoicesChanged.length > 0 || body.decisionsWaiting.count !== prevWaiting || body.incidents.length > 0 || body.exceptions.length > 0;
+    const material = body.delivered.count > 0 || Object.keys(body.learning.lessons).length > 0 || Object.keys(body.learning.lessonChanges).length > 0 || body.learning.operatingChoicesChanged.length > 0 || body.decisionsWaiting.count !== prevWaiting || body.incidents.length > 0 || body.exceptions.length > 0;
     const r = await store(c, "daily", start, now, body, material, summaryText("daily", body));
     return { kind: "done" as const, result: { report: r?.id ?? null, material } };
   });
@@ -195,7 +198,8 @@ export const reportWeeklyHandler: Handler = async (ctx) => {
       [start, now],
     );
     const missed = await all(c, `select stage, count(*)::int n from ov.missed_windows where created_at > $1 and created_at <= $2 group by stage`, [start, now]);
-    const active = await all(c, `select id, statement, scope, (select count(*)::int from ov.lesson_applications la where la.lesson_id = l.id) as applied from ov.lessons l where status = 'active' order by created_at desc limit 20`);
+    // Lessons in force, however old, with what the latest re-evaluation found (D-047).
+    const active = await all(c, `select id, statement, scope, created_at, review->>'outcome' as last_review, reviewed_at, (select count(*)::int from ov.lesson_applications la where la.lesson_id = l.id) as applied from ov.lessons l where status = 'active' order by created_at desc limit 20`);
     const next = await all(c, `select family, angle, products, deadline, score from ov.opportunities where state in ('detected', 'scored') order by score desc nulls last limit 10`);
     const review = { ...body, allocation, missedWindows: missed, activeLessons: active, humanTouches: await humanTouch(c, start, now), next };
     const r = await store(c, "weekly", start, now, review, true, summaryText("weekly", body));

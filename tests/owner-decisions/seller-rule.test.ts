@@ -114,6 +114,10 @@ async function xWorld(): Promise<FamilyWorld> {
   // (the optimization applied to its new work).
   await w.lesson("account:x-legiit", "link", true, "Posts on this account with a link brought qualified visits; link-free posts brought none.");
   await w.lesson("account:x-legiit", "hook", "question", "Posts on this account that open with a question drew more qualified visits than statements.");
+  // Lessons leave the recorded exploration share of new work to the arms they set aside (D-047). This world's subject
+  // is the seller rule, and its retry case needs a linked post, so the account records no exploration: both lessons
+  // apply to every post here. Exploration itself is tested in tests/db/lasting-lessons.test.ts.
+  await w.choice("experiment.share", "account:x-legiit", 0);
   // A buyer page whose only seller reference is the sitewide navigation.
   await w.destination({ url: SEO, product: "marketplace", title: "SEO services", navLinks: [{ text: "Become a Seller", href: SIGNUP }] });
   await w.destination({ url: CC, product: "command_center", title: "Command Center for agencies", mainOffer: "Client portal and reporting for agencies" });

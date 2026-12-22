@@ -3326,6 +3326,7 @@
       "tests": [
         "tests/db/audience-fit.test.ts",
         "tests/db/connections.test.ts",
+        "tests/db/lasting-lessons.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/families/11-brand-creative.test.ts",
         "tests/families/21-international.test.ts",
@@ -6252,6 +6253,7 @@
         "tests/db/dashboard.test.ts",
         "tests/db/frequency-steps.test.ts",
         "tests/db/grant-operations.test.ts",
+        "tests/db/lasting-lessons.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/model-escalation.test.ts",
         "tests/db/operating-stages.test.ts",

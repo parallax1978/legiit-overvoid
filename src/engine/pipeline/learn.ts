@@ -8,7 +8,7 @@
  * the comparisons that need it, and learning continues from the other verified results.
  *
  * What it changes: variant preferences per account (new lessons and playbook versions with a bounded rollout and
- * an automatic rollback trigger), measurement periods from the account's own accrual curves, and posting ceilings,
+ * an automatic rollback trigger), audience fit per account and product, measurement periods from the account's own accrual curves, and posting ceilings,
  * outreach volume and newsletter spacing from demonstrated results, fatigue and deliverability signals. Excluded
  * seller outcomes never enter any comparison (OD-11).
  *
@@ -18,6 +18,14 @@
  * longer shows the difference withdraws the lesson; and work that applied a change is judged against the arm it
  * replaced, on all of it and on its recent half, so a change whose advantage faded is rolled back. The database lets
  * the learning role record only the operating choices results tune (LEARNABLE_CHOICE_KEYS).
+ *
+ * Lessons last (D-047): marketing knowledge accumulates for the system's life. No lesson ends because time passed.
+ * Each pass re-evaluates every active lesson against the verified results in its scope over the results window and
+ * records what it found (confirmed, not contradicted, insufficient, or no recent evidence) on the lesson and in its
+ * history (lesson-history.ts). Only evidence that meets the recorded minimum sample changes a conclusion: rolled back,
+ * withdrawn, replaced, reversed or fit cleared, each kept with its reason and figures, and a later lesson on the same
+ * question names the one it follows. Lessons set aside arms and accounts only up to the recorded exploration share
+ * (chooseVariant, planOn), so evidence on the alternatives keeps arriving and an approach that lost can win later.
  *
  * A trial of one of those values is concluded only on the evidence that used it (trialEvidence): the work that reads
  * the value, for the account (and segment) the trial is for, created while this record governed that work with the
@@ -35,6 +43,7 @@ import { accrualAgeHours, compareArms, concludeTrial, frequencyStep, guardrailVe
 import { LEARNABLE_CHOICE_KEYS, type ChoiceKey, type ChoiceReader } from "../../core/operating-choices";
 import { validateNoRecruitmentSteps } from "../../core/policy/seller-rule";
 import { decideCountryTrials } from "./country-trials";
+import { changeLesson, lessonEvent, previousOnQuestion, recordReviews, Reviews, setAsideArm } from "./lesson-history";
 import { DIMENSIONS } from "./variants";
 import { poolKey } from "./capacity-pools";
 import { USABLE_CAPABILITY } from "./context";
@@ -472,10 +481,10 @@ export const learnHandler: Handler = async (ctx) => {
     // A visit counts for an action only inside its attribution window (visits.ts): coverage is needed across it alone.
     const attributionHoursFor = (ch: string) => numOrNull(choices, "attribution.window_hours", [`channel:${ch}`], now, env);
     const results = await loadResults(c, now, classes, evaluateFor, visitsAvailable, horizon, attributionHoursFor);
-    const summary = { results: results.length, lessons: 0, withdrawn: 0, rolledBack: 0, promoted: 0, expired: 0, heldBack: [] as string[], periods: 0, ceilings: 0, trials: [] as Array<{ key: string; scope: string; action: string }>, countryTrials: [] as Array<{ subject: string; action: string; why: string }>, comparisons: [] as any[] };
+    const summary = { results: results.length, lessons: 0, withdrawn: 0, rolledBack: 0, promoted: 0, reversed: 0, reviewed: {} as Record<string, number>, heldBack: [] as string[], periods: 0, ceilings: 0, trials: [] as Array<{ key: string; scope: string; action: string }>, countryTrials: [] as Array<{ subject: string; action: string; why: string }>, comparisons: [] as any[] };
 
-    const expired = await all(c, `update ov.lessons set status = 'expired' where status = 'active' and expires_at <= $1 returning id`, [now]);
-    summary.expired = expired.length;
+    // No lesson ends by time (D-047): the passes below re-evaluate each one, and only evidence changes it.
+    const reviews = new Reviews();
 
     // 0. Trials are concluded before they lapse (two learning cycles ahead), so a bounded trial never leaves a value
     //    missing: kept as verified on a comparison that meets the recorded sample, returned to the earlier value,
@@ -553,15 +562,20 @@ export const learnHandler: Handler = async (ctx) => {
       const reference = beside.length >= minSample ? { ...stats(beside), source: "the replaced arm running beside it" } : { ...(l.baseline?.loser ?? { mean: 0, sd: 0, n: 1 }), source: "the replaced arm when the lesson was made" };
       const whole = shouldRollBack(applied, reference, minSample, sign);
       const recent = shouldRollBack(applied.slice(Math.floor(applied.length / 2)), reference, minSample, sign);
+      const figures = { metric: l.metric, applied: stats(applied), reference: { mean: reference.mean, sd: reference.sd, n: reference.n, source: reference.source }, minSample };
       if (whole.rollBack || recent.rollBack) {
         const detail = whole.rollBack ? whole.detail : `recent applied work: ${recent.detail}`;
-        await c.query(`update ov.lessons set status = 'rolled_back', evidence = evidence || $2 where id = $1`, [l.id, { rollback: `${detail}, against ${reference.source}`, at: now.toISOString() }]);
+        await changeLesson(c, l, "rolled_back", "rolled_back", { why: `${detail}, against ${reference.source}`, figures }, now);
         if (l.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'rolled_back' where id = $1`, [l.playbook_version_id]);
         summary.rolledBack++;
       } else if (whole.promote && recent.promote && Number(l.baseline?.rolloutShare ?? 1) < 1) {
         await c.query(`update ov.lessons set baseline = baseline || '{"rolloutShare": 1}'::jsonb, evidence = evidence || $2 where id = $1`, [l.id, { promoted: `${whole.detail}, against ${reference.source}`, at: now.toISOString() }]);
         if (l.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'active', rollout_share = 1 where id = $1`, [l.playbook_version_id]);
+        await lessonEvent(c, { lessonId: l.id, kind: "promoted", before: "active", after: "active", detail: { why: `${whole.detail}, against ${reference.source}`, figures }, evidenceClass: l.evidence_class, at: now });
+        reviews.note(l.id, { outcome: "not_contradicted", detail: `the work that applied it held up against ${reference.source} (${whole.detail})`, figures });
         summary.promoted++;
+      } else if (applied.length >= minSample) {
+        reviews.note(l.id, { outcome: "not_contradicted", detail: `the work that applied it is not significantly below ${reference.source} (${whole.detail}; recent half: ${recent.detail})`, figures });
       }
     }
 
@@ -583,10 +597,11 @@ export const learnHandler: Handler = async (ctx) => {
         if (!verdict.trace.length) continue;
         const lead = verdict.kind === "winner" ? verdict.trace[verdict.trace.length - 1]! : verdict.trace[0]!;
         summary.comparisons.push({ acct, dim, metric: lead.metric, kind: verdict.kind === "winner" ? "winner" : lead.kind, arms: lead.arms, trace: verdict.trace });
-        const current = await one(c, `select id, prefer, metric, playbook_version_id from ov.lessons where scope = $1 and dimension = $2 and status = 'active'`, [scope, dim]);
+        const current = await one(c, `select id, status, prefer, metric, playbook_version_id, evidence_class, rollback_trigger, baseline from ov.lessons where scope = $1 and dimension = $2 and status = 'active'`, [scope, dim]);
         if (verdict.kind !== "winner") {
           if (current && verdict.noDifference.includes(current.metric)) {
-            await c.query(`update ov.lessons set status = 'superseded', evidence = evidence || $2 where id = $1`, [current.id, { withdrawn: `later readings no longer show the difference on ${current.metric}`, at: now.toISOString() }]);
+            const at = verdict.trace.find((t) => t.metric === current.metric);
+            await changeLesson(c, current, "superseded", "withdrawn", { why: `later readings no longer show the difference on ${current.metric}`, figures: { metric: current.metric, arms: at?.arms ?? [], minSample } }, now);
             if (current.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'rolled_back' where id = $1`, [current.playbook_version_id]);
             summary.withdrawn++;
           }
@@ -602,44 +617,56 @@ export const learnHandler: Handler = async (ctx) => {
         const veto = guardrailVeto(guard, cmp.winner.arm, cmp.loser.arm);
         if (veto.veto) continue;
         const arm = JSON.parse(cmp.winner.arm);
-        if (current && JSON.stringify(current.prefer?.arm) === JSON.stringify(arm)) continue;
+        if (current && JSON.stringify(current.prefer?.arm) === JSON.stringify(arm)) {
+          reviews.note(current.id, { outcome: "confirmed", detail: `${cmp.winner.arm} still beats ${cmp.loser.arm} on ${metric} (z=${cmp.z.toFixed(2)})`, figures: { metric, arms: lead.arms, z: cmp.z, minSample } });
+          continue;
+        }
         const playbookId = `${group[0]!.family}/${group[0]!.channel}/${acct}`;
         const prev = await one(c, `select id, version from ov.playbook_versions where playbook_id = $1 order by version desc limit 1`, [playbookId]);
         // The version holds the account's preferences still in force (withdrawn and rolled-back ones are left out).
         const kept = await all(c, `select dimension, prefer from ov.lessons where scope = $1 and status = 'active' and dimension is not null and dimension not like 'fit:%' and dimension <> $2`, [scope, dim]);
         const definition = { preferences: { ...Object.fromEntries(kept.map((k) => [k.dimension, k.prefer?.arm])), [dim]: arm } };
         if (!playbookDefinitionValid(definition)) continue;
+        // The lesson this one follows on the same question, active or not: a newer comparison replaces an active one, and
+        // where the new winner is the arm the earlier lesson set aside, an approach that lost is recognized as better.
+        const earlier = current ?? (await previousOnQuestion(c, scope, dim));
+        const reversal = !!earlier && setAsideArm(earlier) === cmp.winner.arm;
         if (current) {
-          await c.query(`update ov.lessons set status = 'superseded' where id = $1`, [current.id]);
+          await changeLesson(c, current, "superseded", reversal ? "reversed" : "replaced", { why: `${cmp.winner.arm} now beats ${cmp.loser.arm} on ${metric} (z=${cmp.z.toFixed(2)})`, figures: { metric, arms: lead.arms, z: cmp.z, minSample } }, now);
           if (current.playbook_version_id) await c.query(`update ov.playbook_versions set status = 'retired' where id = $1 and status in ('trial', 'active')`, [current.playbook_version_id]);
         }
+        if (reversal) summary.reversed++;
+        const followsNote = earlier ? (reversal ? ` This reverses an earlier lesson on this account that had preferred ${JSON.stringify(earlier.prefer?.arm)}.` : ` It replaces an earlier lesson that had preferred ${JSON.stringify(earlier.prefer?.arm)}.`) : "";
         await c.query(`insert into ov.playbooks (id, family, name) values ($1, $2, $3) on conflict (id) do nothing`, [playbookId, group[0]!.family, `${group[0]!.family} on ${group[0]!.channel} (${acct})`]);
         const pv = await one(c, `insert into ov.playbook_versions (playbook_id, version, definition, status, rollout_share, rollback_trigger, evidence, parent_version_id) values ($1,$2,$3,'trial',$4,$5,$6,$7) returning id`, [
           playbookId, (prev?.version ?? 0) + 1, definition, Math.min(1, rollout),
           { metric, dimension: dim, below: { arm: cmp.loser.arm, mean: cmp.loser.mean, sd: cmp.loser.sd, n: cmp.loser.n } },
           JSON.stringify([{ metric, z: cmp.z, arms: cmp.arms, evidenceClass, at: now.toISOString(), judged: verdict.trace }]), prev?.id ?? null,
         ]);
-        await c.query(
-          `insert into ov.lessons (scope, statement, evidence, status, expires_at, dimension, prefer, metric, baseline, evidence_class, rollback_trigger, playbook_version_id, created_at)
-           values ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        const made = await one(
+          c,
+          `insert into ov.lessons (scope, statement, evidence, status, dimension, prefer, metric, baseline, evidence_class, rollback_trigger, playbook_version_id, created_at, supersedes)
+           values ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`,
           [
             scope,
-            `On ${group[0]!.channel} (${acct}), ${dim} = ${cmp.winner.arm} beat ${cmp.loser.arm} on ${metric}: ${cmp.winner.mean.toFixed(2)} vs ${cmp.loser.mean.toFixed(2)} per item, week by week (n=${cmp.winner.n}/${cmp.loser.n}, z=${cmp.z.toFixed(2)}).`,
-            { arms: cmp.arms, z: cmp.z, liftShare: cmp.liftShare, actions: group.length, guardrail: veto.detail, judged: verdict.trace },
-            new Date(now.getTime() + horizon * DAY), dim, { arm }, metric,
+            `On ${group[0]!.channel} (${acct}), ${dim} = ${cmp.winner.arm} beat ${cmp.loser.arm} on ${metric}: ${cmp.winner.mean.toFixed(2)} vs ${cmp.loser.mean.toFixed(2)} per item, week by week (n=${cmp.winner.n}/${cmp.loser.n}, z=${cmp.z.toFixed(2)}).${followsNote}`,
+            { arms: cmp.arms, z: cmp.z, liftShare: cmp.liftShare, actions: group.length, guardrail: veto.detail, judged: verdict.trace, ...(earlier ? { follows: { lessonId: earlier.id, preferred: earlier.prefer?.arm ?? null, reversal } } : {}) },
+            dim, { arm }, metric,
             { winner: cmp.winner, loser: cmp.loser, rolloutShare: Math.min(1, rollout) }, evidenceClass,
-            { metric, belowArm: cmp.loser.arm, belowMean: cmp.loser.mean }, pv!.id, now,
+            { metric, belowArm: cmp.loser.arm, belowMean: cmp.loser.mean }, pv!.id, now, earlier?.id ?? null,
           ],
         );
+        await lessonEvent(c, { lessonId: made!.id, kind: "learned", before: null, after: "active", detail: { why: `${cmp.winner.arm} beat ${cmp.loser.arm} on ${metric}`, figures: { metric, arms: lead.arms, z: cmp.z, minSample }, ...(earlier ? { follows: earlier.id, reversal } : {}) }, evidenceClass, at: now });
+        reviews.note(made!.id, { outcome: "confirmed", detail: `learned in this pass: ${cmp.winner.arm} beat ${cmp.loser.arm} on ${metric} (z=${cmp.z.toFixed(2)})`, figures: { metric, arms: lead.arms, z: cmp.z, minSample } });
         summary.lessons++;
       }
     }
 
     // 2b. Audience fit per account and product: an account whose own work for one product drew significantly less of
-    //     its primary metric than its other work has a poor fit for that product, recorded as an expiring lesson that
-    //     planning reads: the product's original work goes to its other accounts, and where that account is its only
-    //     placement it ranks after same-class work there (never giving its slot to lower-priority work), so results
-    //     keep arriving and a later run can withdraw the lesson.
+    //     its primary metric than its other work has a poor fit for that product, recorded as a lesson that planning
+    //     reads: the product's original work goes to its other accounts, less the recorded exploration share, and where
+    //     that account is its only placement it ranks after same-class work there (never giving its slot to
+    //     lower-priority work), so results keep arriving and a later run can confirm or clear the lesson.
     //     Without enough results on both sides nothing is recorded: the account stays eligible, as a limited trial.
     //     The hierarchy governs learning (OD-02): a product is compared only with work of the same or a higher priority
     //     class, so lower-priority work drawing more attention (easier clicks) never makes a primary product look unfit.
@@ -656,33 +683,46 @@ export const learnHandler: Handler = async (ctx) => {
         const own = rankOf([product]);
         const arms = fitArms(measured, metric, (r) => r.products.includes(product), (r) => rankOf(r.products) <= own);
         const cmp = compareArms(arms, minSample, sign);
-        if (cmp.kind === "insufficient") continue;
+        if (cmp.kind === "insufficient") continue; // the lesson, if any, stays in force (recorded below as insufficient)
         const scope = `account:${acct}`;
         const dim = `fit:${product}`;
-        const current = await one(c, `select id from ov.lessons where scope = $1 and dimension = $2 and status = 'active'`, [scope, dim]);
+        const current = await one(c, `select id, status, evidence_class from ov.lessons where scope = $1 and dimension = $2 and status = 'active'`, [scope, dim]);
         const poor = cmp.kind === "winner" && cmp.loser.arm === "product";
+        const figures = { metric, arms: cmp.arms.map((a) => ({ arm: a.arm, n: a.n, mean: Number(a.mean.toFixed(3)) })), z: cmp.z ?? null, minSample };
         if (!poor) {
           // The evidence no longer shows a poor fit: the lesson is superseded and the account is eligible again.
-          if (current) await c.query(`update ov.lessons set status = 'superseded', evidence = evidence || $2 where id = $1`, [current.id, { superseded: `${product} work no longer below other work on ${metric}`, at: now.toISOString() }]);
+          if (current) await changeLesson(c, current, "superseded", "fit_cleared", { why: `${product} work no longer below other work on ${metric}`, figures }, now);
           continue;
         }
-        if (current) continue;
+        if (current) {
+          reviews.note(current.id, { outcome: "confirmed", detail: `${product} work still below the account's other work on ${metric} (z=${cmp.z.toFixed(2)})`, figures });
+          continue;
+        }
         const p = cmp.arms.find((a) => a.arm === "product")!;
         const o = cmp.arms.find((a) => a.arm === "other")!;
-        await c.query(
-          `insert into ov.lessons (scope, statement, evidence, status, expires_at, dimension, prefer, metric, baseline, evidence_class, rollback_trigger, created_at)
-           values ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11)`,
+        const earlier = await previousOnQuestion(c, scope, dim);
+        const made = await one(
+          c,
+          `insert into ov.lessons (scope, statement, evidence, status, dimension, prefer, metric, baseline, evidence_class, rollback_trigger, created_at, supersedes)
+           values ($1,$2,$3,'active',$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
           [
             scope,
             `On ${group[0]!.channel} (${acct}), work for ${product} drew ${p.mean.toFixed(2)} ${metric} per item against ${o.mean.toFixed(2)} for its other work of the same or a higher priority, like for like on the account's variant arms (n=${p.n}/${o.n}, z=${cmp.z.toFixed(2)}): a poor audience fit for ${product} there.`,
-            { arms: cmp.arms, z: cmp.z, actions: measured.length, comparedWith: "work of the same or a higher priority class, within the same variant arms" },
-            new Date(now.getTime() + horizon * DAY), dim, { arm: false, product }, metric,
-            { product: p, other: o }, classes[0]!, { metric, reopenAfter: "expiry or results no longer below other work" }, now,
+            { arms: cmp.arms, z: cmp.z, actions: measured.length, comparedWith: "work of the same or a higher priority class, within the same variant arms", ...(earlier ? { follows: { lessonId: earlier.id, status: earlier.status } } : {}) },
+            dim, { arm: false, product }, metric,
+            { product: p, other: o }, classes[0]!, { metric, clearedWhen: "the account's results for the product are no longer below its other work, at the recorded minimum sample" }, now, earlier?.id ?? null,
           ],
         );
+        await lessonEvent(c, { lessonId: made!.id, kind: "learned", before: null, after: "active", detail: { why: `${product} work below the account's other work on ${metric}`, figures, ...(earlier ? { follows: earlier.id } : {}) }, evidenceClass: classes[0]!, at: now });
+        reviews.note(made!.id, { outcome: "confirmed", detail: `learned in this pass: ${product} work below the account's other work on ${metric} (z=${cmp.z.toFixed(2)})`, figures });
         summary.lessons++;
       }
     }
+
+    // Every active lesson's re-evaluation is recorded, including those this pass could not judge: no verified result in
+    // its scope within the results window (no recent evidence), or results short of the recorded sample (insufficient).
+    // Neither changes the lesson.
+    summary.reviewed = await recordReviews(c, reviews, classes, new Set([...byAccount.keys()].map((a) => `account:${a}`)), horizon * 2, now);
 
     // 3. Measurement periods from the account's own accrual curves.
     const pairs = await all(c, `select distinct a.account_id, a.channel from ov.actions a where a.state = 'verified' and a.evidence_class = any($1) and a.account_id is not null`, [classes]);

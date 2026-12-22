@@ -64,6 +64,10 @@ describe("owner decision: priorities and evidence", () => {
     await w.choice("learning.min_sample", "global", 3);
     for (const a of ["x-legiit", "bsky-legiit"]) {
       await w.choice("posting.max_per_day", `account:${a}`, 6);
+      // Lessons leave the recorded exploration share of new work to the arms they set aside (D-047). This world
+      // compares the products like for like inside one arm at the minimum sample, so its accounts record no
+      // exploration and both lessons apply to every post. Exploration itself is tested in tests/db/lasting-lessons.test.ts.
+      await w.choice("experiment.share", `account:${a}`, 0);
       // Earlier results on each account already favour linked posts, so every first-round post can bring visits.
       await w.lesson(`account:${a}`, "link", true, "Posts on this account with a link brought qualified visits; link-free posts brought none.");
       // And one hook arm, so the products are compared like for like inside a single arm with the minimum sample.

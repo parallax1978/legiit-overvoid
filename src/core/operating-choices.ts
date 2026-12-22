@@ -58,8 +58,9 @@ export const CHOICE_KEYS = [
   "learning.trial_days",
   // Per account or global: the window a posting or outreach frequency step compares with the window before it.
   "learning.compare_window_days",
-  // Global or per account: the period results are read over (twice this), a lesson stands before it is re-validated,
-  // a stopped country trial waits before it is reopened, and calibration reads an account's established rate over.
+  // Global or per account: the period results are read over (twice this) when every lesson is re-evaluated, a stopped
+  // country trial waits before it is reopened, and calibration reads an account's established rate over. It does not
+  // end a lesson (D-047).
   "learning.horizon_days",
   "alerts.usage_outlier_factor",
   // Per provider or global: warn once when prepaid credits would run out within this many hours at the measured burn.

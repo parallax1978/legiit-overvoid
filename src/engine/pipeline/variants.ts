@@ -26,21 +26,51 @@ export interface LessonRef {
 
 /**
  * Choose the variant for new work. A validated lesson sets its arm for the share of new work its rollout allows
- * (bounded rollout); the rest explores. Returns the lessons actually applied, so learning can judge the change.
+ * (bounded rollout), and never for more than the share left after exploration (`explore`, the recorded
+ * experiment.share, OD-20): a lesson lasts until evidence changes it (D-047), so the arms it set aside keep receiving
+ * a bounded share of new work, and their verified results can confirm the lesson, withdraw it or reverse it.
+ * - A lesson still in its bounded rollout (share below 1) is applied at random to its share, as before; the rest of
+ *   the work goes to the arms it did not choose, so a later regression shows against them.
+ * - A lesson in full force (share 1) is applied to all new work but the exploration share, interleaved by count
+ *   (`counts`: its applications and explorations so far): the first work after it applies it, and every later item
+ *   that would put explorations below the recorded share tests an arm it set aside.
+ * Where no lesson holds, an arm is picked at random. Returns the lessons applied and those explored against.
  */
-export function chooseVariant(channel: ChannelId, form: string, lessons: LessonRef[], random: () => number): { variant: Record<string, string | boolean>; applied: string[] } {
+export function chooseVariant(
+  channel: ChannelId,
+  form: string,
+  lessons: LessonRef[],
+  random: () => number,
+  explore: number | null = null,
+  counts: ReadonlyMap<string, { applied: number; explored: number }> = new Map(),
+): { variant: Record<string, string | boolean>; applied: string[]; explored: string[] } {
   const variant: Record<string, string | boolean> = {};
   const applied: string[] = [];
+  const explored: string[] = [];
+  const share = explore !== null && explore > 0 && explore < 1 ? explore : 0;
   for (const [dim, def] of Object.entries(DIMENSIONS)) {
     if (!def.applies(channel, form)) continue;
     const lesson = lessons.find((l) => l.dimension === dim && l.prefer && def.arms.some((a) => JSON.stringify(a) === JSON.stringify(l.prefer.arm)));
-    const share = lesson ? Number(lesson.baseline?.rolloutShare ?? 1) : 0;
-    if (lesson && random() < share) {
+    if (!lesson) {
+      variant[dim] = def.arms[Math.floor(random() * def.arms.length) % def.arms.length]!;
+      continue;
+    }
+    const rollout = Number(lesson.baseline?.rolloutShare ?? 1);
+    const apply =
+      rollout < 1
+        ? random() < Math.min(rollout, 1 - share)
+        : (() => {
+            const n = counts.get(lesson.id) ?? { applied: 0, explored: 0 };
+            return !(share > 0 && n.explored + 1 <= share * (n.applied + n.explored + 1));
+          })();
+    if (apply) {
       variant[dim] = lesson.prefer.arm;
       applied.push(lesson.id);
-    } else {
-      variant[dim] = def.arms[Math.floor(random() * def.arms.length) % def.arms.length]!;
+      continue;
     }
+    const others = def.arms.filter((a) => JSON.stringify(a) !== JSON.stringify(lesson.prefer.arm));
+    variant[dim] = others[Math.floor(random() * others.length) % others.length]!;
+    explored.push(lesson.id);
   }
-  return { variant, applied };
+  return { variant, applied, explored };
 }

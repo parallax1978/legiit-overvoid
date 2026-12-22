@@ -4,6 +4,7 @@
  * triggers and checks on top. Nothing here decides priorities (the engine applies Chris's priorities) or the seller
  * rule (enforced by code gates in the engine); these helpers only describe the work.
  */
+import { createHash } from "node:crypto";
 import type { ActionKind, ChannelId, Product } from "../core/types";
 import type { Objective } from "../core/policy/seller-rule";
 import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
@@ -206,7 +207,10 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
   // the work is still planned there and marked, so selection ranks it after same-class work in that account's pool:
   // the lesson moves effort toward the better-performing work of the same priority, never hands the slot to
   // lower-priority work (OD-02), and the account keeps producing the results that can overturn it. No result yet is
-  // no evidence of poor fit.
+  // no evidence of poor fit. A fit lesson lasts until those results change it (D-047), so where the work has other
+  // accounts the poor-fit account still takes the recorded exploration share of it (experiment.share; a stable draw
+  // per opportunity and account, fitExplored on the plan): its results for the product keep arriving, and the lesson
+  // can be confirmed or cleared on them instead of holding for want of evidence.
   const products: string[] = opp.products ?? [];
   const unfit = spec.actionKind === "original" ? (ctx.poorFit ?? []).filter((x) => products.includes(x.product)) : [];
   // Restrictions Chris configured on a grant (OD-21): an account whose exclusions cover this work, or whose exclusions
@@ -220,8 +224,11 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
     .filter((x) => x.detail);
   const allowed = granted.filter((g) => !excluded.some((x) => x.accountId === g.accountId));
   const fitting = allowed.filter((g) => !unfit.some((x) => x.accountId === g.accountId));
-  const candidates = fitting.length ? fitting : allowed;
-  const fitSkipped = fitting.length ? unfit.filter((x) => granted.some((g) => g.accountId === x.accountId)) : [];
+  const share = ctx.exploreShare ?? null;
+  const fitExplored = fitting.length && share !== null && share > 0 ? unfit.filter((x) => allowed.some((g) => g.accountId === x.accountId) && stableDraw(`${opp.family}|${opp.angle}|${x.accountId}|${x.product}`) < share) : [];
+  const exploring = allowed.filter((g) => fitExplored.some((x) => x.accountId === g.accountId));
+  const candidates = fitting.length ? [...exploring, ...fitting] : allowed;
+  const fitSkipped = fitting.length ? unfit.filter((x) => granted.some((g) => g.accountId === x.accountId) && !fitExplored.some((e) => e.accountId === x.accountId)) : [];
   const poorFitOn = fitting.length ? [] : unfit.filter((x) => allowed.some((g) => g.accountId === x.accountId));
   const out: WorkOrderDraft[] = [];
   const seen = new Set<string>();
@@ -245,10 +252,19 @@ export function planOn(ctx: FamilyContext, opp: OpportunityRow, spec: PlanSpec):
       measurement: { metrics: spec.metrics, dependsOn: spec.dependsOn ?? [] },
       role: w.role,
       variant: linkFree ? { link: false } : undefined,
-      meta: { ...spec.meta, ...opp.meta?.planMeta, ...(fitSkipped.length ? { fitSkipped } : {}), ...(poorFitOn.length ? { poorFitOn } : {}), ...(excluded.length ? { excludedOn: [...new Map(excluded.map((x) => [x.accountId, x])).values()] } : {}) },
+      meta: { ...spec.meta, ...opp.meta?.planMeta, ...(fitSkipped.length ? { fitSkipped } : {}), ...(fitExplored.length ? { fitExplored } : {}), ...(poorFitOn.length ? { poorFitOn } : {}), ...(excluded.length ? { excludedOn: [...new Map(excluded.map((x) => [x.accountId, x])).values()] } : {}) },
     });
   }
   return out;
+}
+
+/**
+ * A stable draw in [0, 1) from a key: the same opportunity and account always draw the same, so a replan agrees. The key
+ * holds only what the work and the lesson's question are (family, angle, account, product), never a generated id, so a
+ * lesson recorded again on new results, a restart or a copied database draws the same way.
+ */
+function stableDraw(key: string): number {
+  return parseInt(createHash("sha256").update(key).digest("hex").slice(0, 8), 16) / 0x1_0000_0000;
 }
 
 /**

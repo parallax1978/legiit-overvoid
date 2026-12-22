@@ -608,6 +608,14 @@ export function Results({ r, outages, s, now }: { r: R<typeof read.results>; out
   );
 }
 
+/** What a lesson's latest re-evaluation found (D-047); none of these ends a lesson. */
+const REVIEW_LABEL: Record<string, string> = {
+  confirmed: "still supported by current results",
+  not_contradicted: "current results do not contradict it",
+  insufficient: "new results too few to judge; kept in force",
+  no_recent_evidence: "no recent results; kept in force",
+};
+
 export function Learning({ l, a, now, s }: { l: R<typeof read.learning>; a: R<typeof read.activity>; now: Date; s?: WebSession }) {
   return (
     <section id="learning" aria-labelledby="h-learning" className="card">
@@ -620,6 +628,25 @@ export function Learning({ l, a, now, s }: { l: R<typeof read.learning>; a: R<ty
           {l.lessons.map((x) => (
             <li key={x.id}>
               {x.statement} <span className="muted">({x.scope}, {x.status}, applied {x.applied} times, {when(x.at, now)})</span>
+              {x.lastReview && (
+                <div className="muted">
+                  Last re-evaluated{x.lastReview.at ? ` ${when(x.lastReview.at, now)}` : ""}: {REVIEW_LABEL[x.lastReview.outcome] ?? x.lastReview.outcome}. {x.lastReview.detail}
+                </div>
+              )}
+              {x.history.length > 0 && (
+                <details>
+                  <summary>History ({x.history.length})</summary>
+                  <ul>
+                    {x.history.map((h, n) => (
+                      <li key={n}>
+                        {when(h.at, now)}: {h.kind.replace(/_/g, " ")}
+                        {h.from && h.from !== h.to ? ` (${h.from} to ${h.to})` : ""}
+                        {h.why ? `: ${h.why}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </li>
           ))}
         </ul>

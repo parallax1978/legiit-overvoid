@@ -85,10 +85,12 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     // Event work states its record as it stands now: a copy written again after the record changed says the new thing.
     const eventNow = wo.meta?.event && wo.meta?.milestone ? factRows.find((f) => f.key === wo.meta.event) : null;
     if (eventNow) wo.angle = eventSummary(String(wo.meta.milestone), String(eventNow.key), eventNow.value);
+    // Lessons in force: every active lesson for this account, channel or family, whenever it was learned. Time does not
+    // end a lesson; the learning pass re-evaluates each one and changes it only on evidence (D-047).
     // OD-09/OD-10: learning never writes a lesson worded as recruitment (learn.ts validates every version), and one that
     // reaches the table by any other path is skipped here: it is never shown to a model, chosen as a variant or applied.
     const lessons = (deps.strategies.applyLessons
-      ? await all(c, `select id, statement, dimension, prefer, baseline from ov.lessons where status = 'active' and expires_at > $1 and evidence_class = $2 and scope = any($3) order by created_at desc`, [now, wo.evidence_class, [`account:${wo.account_id}`, `account:${wo.account_id}:family:${wo.family}`, `channel:${wo.channel}`, `family:${wo.family}`, "global"]])
+      ? await all(c, `select id, statement, dimension, prefer, baseline from ov.lessons where status = 'active' and evidence_class = $1 and scope = any($2) order by created_at desc`, [wo.evidence_class, [`account:${wo.account_id}`, `account:${wo.account_id}:family:${wo.family}`, `channel:${wo.channel}`, `family:${wo.family}`, "global"]])
       : []
     ).filter((l) => validateNoRecruitmentSteps([{ id: String(l.id), description: `${l.statement ?? ""} ${typeof l.prefer?.arm === "string" ? l.prefer.arm : ""}` }]).length === 0);
     const account = wo.account_id ? await one(c, `select identity, meta from ov.accounts where id = $1`, [wo.account_id]) : null;
@@ -174,10 +176,22 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       return { kind: "done", result: { retired: "paid proposal list full" } };
     }
   }
-  // Variants: a validated lesson picks its arm for its rollout share (applied learning); otherwise exploration. Chosen
-  // before the media preflight, since an arm can decide whether the item needs an image. Replies carry no variant.
-  const chosen = wo.role === "responder" ? null : chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random);
+  // Variants: a validated lesson picks its arm for its rollout share (applied learning), less the recorded exploration
+  // share, which keeps the arms it set aside under test (D-047); otherwise exploration. Chosen before the media
+  // preflight, since an arm can decide whether the item needs an image. Replies carry no variant.
+  const explore = numOrNull(choices, "experiment.share", [`account:${wo.account_id}`, `channel:${wo.channel}`, "global"], now, env);
+  const counted = lessons.filter((l) => l.dimension && !String(l.dimension).startsWith("fit:")).map((l) => String(l.id));
+  const counts = new Map<string, { applied: number; explored: number }>();
+  if (counted.length && wo.role !== "responder") {
+    for (const r of await ctx.tx("ov_app", (c) => all(c, `select l.id::text as id, (select count(*)::int from ov.lesson_applications a where a.lesson_id = l.id) as applied, (select count(*)::int from ov.lesson_explorations e where e.lesson_id = l.id) as explored from ov.lessons l where l.id = any($1::uuid[])`, [counted]))) counts.set(r.id, { applied: r.applied, explored: r.explored });
+  }
+  const chosen = wo.role === "responder" ? null : chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random, explore, counts);
   const chosenVariant: Record<string, unknown> = chosen ? { ...chosen.variant, ...wo.variant } : { ...wo.variant };
+  // Lessons this item tests an alternative to (an arm the plan fixed, such as a platform's link rule, is not one).
+  const exploredIds = (chosen?.explored ?? []).filter((id) => {
+    const d = lessons.find((l) => l.id === id)?.dimension;
+    return !(d && wo.variant?.[d] !== undefined);
+  });
   // Media the form needs: setup checks, and for video the isolated media_render job, before any model call.
   const mediaWait = await mediaPreflight(ctx, { ...wo, variant: chosenVariant });
   if (mediaWait) return mediaWait;
@@ -321,7 +335,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         opportunity: { id: wo.opportunity_id ?? wo.id, kind: opp?.work_kind ?? wo.kind, product: (wo.products?.[0] as string) ?? "unknown", topic: wo.angle, evidence: findings.map((f) => ({ quote: f.quote, url: f.url })).slice(0, 5), audience: wo.audience?.segment ?? (wo.audience?.intents ?? []).join(","), language: (wo.meta?.locale ?? "en").slice(0, 2), country: wo.meta?.country ?? null },
         facts,
         channels: [wo.channel],
-        lessons: lessons.map((l) => ({ id: l.id, statement: l.statement })),
+        // A lesson this item explores against is not given as guidance for it: the item tests the arm it set aside.
+        lessons: lessons.filter((l) => !exploredIds.includes(l.id)).map((l) => ({ id: l.id, statement: l.statement })),
         playbook: `${wo.family}/${wo.form}`,
       }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
       strat = { output: s1.output, runId: s1.runId, certHash: s1.certHash };
@@ -472,11 +487,14 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       const av = await one(
         c,
         `insert into ov.asset_versions (asset_id, version, content, content_hash, inputs, quality, quality_passed, model_cert_hash, claims, rights) values ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
+        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), ...(exploredIds.length ? { exploredAgainst: exploredIds } : {}), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
       );
       await recordClearance(c, { assetVersionId: av!.id, surfaceHash: surfaceHash(surface), classifier, review, source: "produce", actionId: null });
       for (const l of applied) {
         await c.query(`insert into ov.lesson_applications (lesson_id, work_order_id, applied_at) values ($1, $2, $3) on conflict do nothing`, [l.id, wo.id, now]);
+      }
+      for (const id of exploredIds) {
+        await c.query(`insert into ov.lesson_explorations (lesson_id, work_order_id, explored_at) values ($1, $2, $3) on conflict do nothing`, [id, wo.id, now]);
       }
       if (!qualityPassed) {
         await c.query(`update ov.work_orders set state = 'blocked', variant = $2, updated_at = $3 where id = $1`, [wo.id, variant, now]);

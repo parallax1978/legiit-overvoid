@@ -46,6 +46,7 @@ export const selectHandler: Handler = async (ctx) => {
     if (!opps.length) return { kind: "done" as const, result: { candidates: 0 } };
     // Changes to published content are planned against the latest read of the page (its revision and content).
     const fctx = await familyContext(c, now, opps.filter((o) => o.work_kind === "modify_published").map((o) => String(o.meta?.liveUrl ?? "")), learnableClasses(env, deps.env.name));
+    fctx.exploreShare = numOrNull(choices, "experiment.share", ["global"], now, env);
 
     const candidates: Candidate[] = [];
     const plans = new Map<string, WorkOrderDraft[]>();

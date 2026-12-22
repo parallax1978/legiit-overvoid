@@ -65,10 +65,10 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
   await c.query(`insert into ov.scoring_models (version, model) values (1, $1) on conflict do nothing`, [INITIAL_SCORING]);
   const products: Array<[string, string, boolean, string]> = [
     ["marketplace", "Legiit marketplace", false, "https://legiit.com"],
-    ["command_center", "Legiit Command Center", false, "https://legiit.com/command-center"],
+    ["command_center", "Legiit Command Center", false, "https://legiit.com/command-center/start"],
     ["legiit_leads", "Legiit Leads", false, "https://legiitleads.com"],
     ["courses", "Legiit courses", false, "https://legiit.com/courses"],
-    ["seller_plus", "Seller Plus", true, "https://legiit.com/seller-plus"],
+    ["seller_plus", "Seller Plus", true, "https://legiit.com/sellerplus/subscription"],
     ["seller_advertising", "Seller advertising", true, "https://legiit.com"],
     ["other_verified", "Other verified product", false, "https://legiit.com"],
   ];
@@ -89,13 +89,18 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
  * page is a seller-only destination, usable only by work aimed at verified existing sellers. Products without a page
  * of their own (seller advertising, other verified products) add none. Later pages come from the work that needs
  * them (an exact service page a family registers).
+ *
+ * Each page is the one Legiit itself names for the product in https://legiit.com/llms.txt (last updated 2026-09-24),
+ * read and rendered signed out on 2026-12-22. The earlier paths /command-center and /seller-plus now redirect to
+ * Legiit's not-found page (final URL /404, "has been deleted or never even existed"), which the destination check
+ * correctly refuses; seeded there, Command Center work had no healthy page to link to (D-048).
  */
 export const DIRECTORY_SEED: ReadonlyArray<{ url: string; product: string; destinationClass: "buyer" | "seller_only" }> = [
   { url: "https://legiit.com", product: "marketplace", destinationClass: "buyer" },
-  { url: "https://legiit.com/command-center", product: "command_center", destinationClass: "buyer" },
+  { url: "https://legiit.com/command-center/start", product: "command_center", destinationClass: "buyer" },
   { url: "https://legiitleads.com", product: "legiit_leads", destinationClass: "buyer" },
   { url: "https://legiit.com/courses", product: "courses", destinationClass: "buyer" },
-  { url: "https://legiit.com/seller-plus", product: "seller_plus", destinationClass: "seller_only" },
+  { url: "https://legiit.com/sellerplus/subscription", product: "seller_plus", destinationClass: "seller_only" },
 ];
 
 export async function seedDirectory(c: pg.PoolClient | pg.Client): Promise<void> {

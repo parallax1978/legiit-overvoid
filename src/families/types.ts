@@ -166,8 +166,12 @@ export interface FamilyContext {
   /** Products with buyer or neutral pages in the directory in any health (a product here with no healthy page above
    * has pages that are all failing now). */
   directoryProducts?: string[];
-  /** Accounts whose own verified results show a poor audience fit for a product (an active, expiring lesson). */
+  /** Accounts whose own verified results show a poor audience fit for a product (an active lesson, kept until evidence
+   * changes it). */
   poorFit?: Array<{ accountId: string; product: string; lessonId: string }>;
+  /** The recorded exploration share (experiment.share): the share of a product's work a poor-fit account still takes
+   * where other accounts fit, so the results that can change the lesson keep arriving. Null where none is recorded. */
+  exploreShare?: number | null;
   /** The latest read of each published asset a change is being planned for (by URL): its revision and what it shows.
    * A change to published content is prepared against this state, and its approval covers it. */
   live?: Map<string, LiveState>;

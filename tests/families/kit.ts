@@ -16,6 +16,7 @@ import { coreHandlers } from "../../src/engine/handlers";
 import { createModelDouble, type ModelDoubleOptions } from "../../packages/emulators/src/model-double";
 import { ADAPTERS } from "../../src/providers/registry";
 import type { DiscoveryItem, Fetch, OperationSpec, ProviderAdapter } from "../../src/providers/types";
+import type { ModelPort } from "../../src/roles/model";
 import { writeChoiceVersion } from "../../src/engine/choices";
 import type { ChoiceKey } from "../../src/core/operating-choices";
 import { ingestFindings } from "../../src/engine/pipeline/discover";
@@ -282,7 +283,12 @@ export const SHORT_LINK_BASE = "https://go.overvoid.test";
  * `adapters` and `fetch` put real adapters in front of the double for their own operations, reaching emulators through
  * `fetch` (for example the answer engines and the public web fetcher), so a case exercises their real reads.
  */
-export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string; specs?: OperationSpec[]; site?: boolean; media?: boolean | "video"; adapters?: ProviderAdapter[]; fetch?: Fetch } = {}): Promise<FamilyWorld> {
+/**
+ * `realModel` and `db` are for the real-model production evaluation only (evals/production): the world attaches to a
+ * database installed elsewhere, with the private gate's real certificates and model settings, and roles run on the
+ * configured provider through the automatic route instead of the double. Nothing is certified here.
+ */
+export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: string; specs?: OperationSpec[]; site?: boolean; media?: boolean | "video"; adapters?: ProviderAdapter[]; fetch?: Fetch; realModel?: ModelPort; db?: { name: string; url: string } } = {}): Promise<FamilyWorld> {
   let clock: () => Date = () => new Date(opts.start ?? RANDOM_TIMES.start);
   const mediaStore = new MemoryMediaStore();
   const dbl = channelDouble(() => clock(), opts.specs ?? []);
@@ -297,7 +303,8 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     },
   };
   const h = await harness({
-    adapters: [dbl.adapter, ...(opts.site ? [recordedSite] : []), ...(opts.adapters ?? [])], handlers: coreHandlers, model: createModelDouble(opts.model ?? {}), certify: true, start: opts.start,
+    adapters: [dbl.adapter, ...(opts.site ? [recordedSite] : []), ...(opts.adapters ?? [])], handlers: coreHandlers, model: opts.realModel ? null : createModelDouble(opts.model ?? {}), certify: !opts.realModel, start: opts.start,
+    ...(opts.db ? { db: opts.db } : {}),
     // Short links are served from a test host (a configured OV_SHORT_LINK_BASE in production).
     links: { base: SHORT_LINK_BASE },
     // `media: true`: rendered images go to an in-memory media store (no video tooling), as a configured store would.
@@ -306,6 +313,7 @@ export async function familyWorld(opts: { model?: ModelDoubleOptions; start?: st
     ...(opts.site ? { fetch: siteNetwork, credential: async (id: string) => siteKeys.get(id) ?? "test-token" } : opts.fetch ? { fetch: opts.fetch } : {}),
   });
   clock = h.clock.now;
+  if (opts.realModel) h.deps.model = opts.realModel;
   if (opts.site) {
     const config = readSiteConfig({ OV_SITE_ORIGIN: SITE_ORIGIN, OV_PUBLIC_URL: "https://ov.example.test" });
     // Variant assignment: the first visit of each pair sees the control, the second the variant.
