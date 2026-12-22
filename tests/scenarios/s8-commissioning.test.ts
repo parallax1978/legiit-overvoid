@@ -150,7 +150,8 @@ describe("scenario 8: commissioning", () => {
     const s = await setup();
     const r1 = await s.run();
     expect(r1.ok, JSON.stringify(r1, null, 2)).toBe(true);
-    expect(outcomes(r1)).toEqual({ preflight: "done", migrations: "done", install: "done", pulse: "done", secrets: "done", app: "done", monitor: "pending", proof: "done" });
+    // This database has no file storage, so only work that needs a rendered file waits (D-063).
+    expect(outcomes(r1)).toEqual({ preflight: "done", migrations: "done", install: "done", pulse: "done", storage: "pending", secrets: "done", app: "done", monitor: "pending", proof: "done" });
     // Installed and deployed, as sandbox evidence on staging; activation stays pending until an account is granted,
     // its operation passes its check and the models its work needs are certified. Nothing later is claimed.
     expect(r1.stages.map((x) => [x.key, x.state])).toEqual([
@@ -209,7 +210,7 @@ describe("scenario 8: commissioning", () => {
     clock.advance(30);
     const r2 = await s.run();
     expect(r2.ok).toBe(true);
-    expect(outcomes(r2)).toEqual({ preflight: "done", migrations: "unchanged", install: "unchanged", pulse: "unchanged", secrets: "unchanged", app: "unchanged", monitor: "pending", proof: "done" });
+    expect(outcomes(r2)).toEqual({ preflight: "done", migrations: "unchanged", install: "unchanged", pulse: "unchanged", storage: "pending", secrets: "unchanged", app: "unchanged", monitor: "pending", proof: "done" });
     expect(s.host.calls.filter((c) => c.call !== "project")).toHaveLength(2);
 
     // A new revision: only the app is deployed again, with the same tokens.
