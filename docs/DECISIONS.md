@@ -1116,3 +1116,61 @@ Work that ended without a usable result (failed, unverified, declined, expired, 
 **Tests.** `tests/db/deploy-management.test.ts` runs the whole deploy through a stand-in for the Management API with the observed semantics, the app's routes connected as `ov_runtime` (fresh install, a second run that changes nothing, a request that reaches another database after the preflight refused before any write). `tests/unit/deploy/scram.test.ts` runs a full SCRAM exchange against node-postgres's own client. `tests/unit/deploy/runtime-env.test.ts` checks the allowlist.
 
 **Trigger to revisit.** A change to the Management API's transaction or rate semantics, Supavisor refusing a custom role, a Vercel change to how cron reaches protected deployments, or a host without a management API.
+
+## D-053 Continuous discovery without an account (2026-12-22)
+
+**What production showed.** All 22 sources ran once on 2026-12-22 and switched themselves off with "no recorded cadence for this source". A public or computed source got its interval only from the calibration of an account, and there was no account. Jobs reported "done" although nothing would run again, and nothing on the dashboard said so.
+
+**Decision.** A source that reads a public page or a computed record gets its interval and read limit from a calibration that needs no account (operating choices with their basis, as every other value). Rows an earlier version switched off come back with their cursors; an intentional pause, an ended grant or a removed scope stays off. A grant, a scope change, a corrected credential or a newly usable operation triggers its checks, calibration and catch-up on the same day. Saved signals stay pending until their findings are stored, so an outage or an unqualified model loses nothing and repeats nothing. Every read is recorded in `ov.source_reads` as read, unchanged, held or failed, with its reason and next run (migration 0047).
+
+**Tests.** `tests/db/continuous-discovery.test.ts` and the source and calibration suites.
+
+**Trigger to revisit.** A source whose recorded interval is far from how often it really changes (`scheduler` tuning reads the same records).
+
+## D-054 General web search through the AI Gateway (2026-12-22)
+
+**Decision.** Discovery searches the open web through the Gateway's search tool on the existing deployment identity, with the approved models as carriers, in lanes: buyer demand, mentions, competitors, prospects, shows, speaking events, press and partnerships. Queries come from verified category facts, Command Center needs and staff lists. A result is only a lead: its page is read by the public reader and judged from its own words before anything becomes an opportunity. A missing setting or an empty balance holds the source with one named item and never reads as "found nothing". The charge reported for each call is stored (migration 0048). Answer-engine observations stay separate: they need each engine's own key and are never reported as search.
+
+**Evidence.** Three real searches returned 30 results for $0.018184; 28 of the pages could be read. No additional search or model key is needed.
+
+**Trigger to revisit.** The tool's price or terms, or a lane whose pages rarely become opportunities.
+
+## D-055 Buyer demand becomes original work; private previews before an account exists (2026-12-22)
+
+**Decision.** Family 09 makes an original post from a need several buyers voiced at different public pages, or from a buyer question answer engines leave to competitors. No earlier article, campaign, listing or prospect list is needed. While no account can send, the best few opportunities become private previews: made, checked and reviewed like any other work, marked in the database, refused by the database if anything tries to send them, and never counted as deliveries (migration 0049). Connecting an account does not release a preview: the need is planned again, on current facts, and passes every check for a send. Replies and changes to published pages never become previews.
+
+**Tests.** `tests/db/previews.test.ts` and the family 09 case (`tests/families/09-organic-social.test.ts`).
+
+## D-056 Work on existing content is judged by who that content speaks to (seller-rule/5, 2026-12-22)
+
+**What production showed.** Legiit's article "5 easy steps to jump start your freelancer career in 2020" was scored as generally relevant and held only for a missing revision. The rule read the proposed change, not the page being improved.
+
+**Decision.** Work on a page, video or episode that already exists is judged by the audience of that content: title and text by code at intake, and the exact text by the seller-rule classifier before anything is made or sent from it. A block is recorded for the page for good and survives retries, new models and new payloads. Work judged by an earlier version of the rule is judged again, with its unsent drafts and waiting decisions (migration 0050). A page whose audience is not cleared waits. Weak hints count together only within one section, so a long hiring guide is not stopped by words that stand far apart. Buyers hiring freelancers, freelancers as customers and verified existing sellers are unaffected. The Legiit article itself is untouched.
+
+**Evidence.** With the real classifier over 24 pages, no recruiting page escaped and one eligible page (live-15) was blocked. With classifier and reviewer over 12 finished pages, none escaped. The over-block is accepted: a missed page costs little, an escape is permanent.
+
+## D-057 One proposal per blog page, honest title flags, and revision backfill (2026-12-22)
+
+**What production showed.** 299 opportunities on 292 pages, 298 waiting for a revision that nothing could read. The feed itself is well-formed: 1,380 posts, not valid RSS (its root is `<posts>`), which is a low-priority ticket.
+
+**Decision.** Every reason to change a page joins one proposal that keeps all its findings. A past year in a title counts only where the title presents it as current: 35 of 77 flagged titles do, the other 42 are dated records. When the blog account is connected and granted, its own read (`blog.posts.read`) fetches the current revision of exactly the pages that wait for one, even when the public feed answers 304. A page has one change in preparation or review at a time, and review B is unchanged.
+
+**Tests.** `tests/db/blog-backlog.test.ts`, `tests/unit/blog-titles.test.ts`, contract tests for the read.
+
+## D-058 Page checks carry their own browser and contact no tracker (2026-12-22)
+
+**What production showed.** `destination_check` died after five attempts: the deployed functions have no Playwright browser. All five destinations stayed unknown.
+
+**Decision.** The workflow function carries its own Chromium (106.9 MB of a 250 MB limit), unpacks it once per instance, repairs a broken copy and removes stale profiles. A page is judged on what a visitor reads, never on its status code. Analytics, advertising and chat hosts are never contacted by a check, so Overvoid never inflates Legiit's own numbers. The sweep checks a limited number of pages in turns. A failed renderer is recorded as such and never as a site defect. `https://legiit.com/courses` opens with "How To Make Money On Legiit" and is refused as a destination.
+
+**Trigger to revisit.** A page that renders for a visitor and not for the checker, or the function nearing its size limit.
+
+## D-059 Alerts, costs, the chat evaluation and what the dashboard shows (2026-12-22)
+
+**Alerts.** Slack refuses a webhook message without `text` and Discord one without `content`. Every alert now carries a plain sentence in the shape its receiver accepts, from the database's own post, from the application and from the scheduler's path for a database outage (migration 0051). `OV_ALERT_URL` in the host's settings is the one place the address is entered: every pulse copies a changed value into the vault through a function that writes only that entry, and sends one message to confirm it.
+
+**Costs.** The collector counted only live model calls and estimated them from tokens, so production showed no cost for $3.21 of qualification. It now records qualification, live work, search and chat at the charge the provider reported, estimates only what has none, and names what has no known price. One-off model checks are reported apart from ongoing work, and only ongoing work enters cost per verified outcome. Collections take a lock: two at once counted the same calls twice.
+
+**Chat evaluation.** `pnpm eval:cmo` could not start (eve tried to load the production evaluation file) and could exit successfully without running. It now fails when it did not run. eve's own judge accepts only its decision models, so the independent grade is made by `OV_CMO_JUDGE_MODEL` from the conversation and the tool records. `openai/gpt-6.2-sol`, judged by `anthropic/claude-opus-5.5`, passed 36 of 36 (12 cases, three times each; `evals/runs/2026-12-22/cmo-chat.json`).
+
+**Dashboard.** "Right now" opens the page. "What it is watching" lists every source with its last read, the reason it waits or fails and its next run. An opportunity shows the buyer's words, the page and why it is held. A grant is a list of boxes in plain words, grouped by what runs alone, what waits for approval and what spends money; cold outreach, newsletters, imports and spending are never suggested, and only reading is suggested for Chris's personal accounts.
