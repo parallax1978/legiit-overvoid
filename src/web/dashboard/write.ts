@@ -26,7 +26,7 @@ import { parseKit } from "../../media/brand";
 import { parseSetupSetting, recordedPanelModels, setupSetting, type SetupSettingKey } from "../../core/setup-settings";
 import { evidenceClassOfEnv } from "../../core/types";
 import { parseCandidates } from "../../gate/candidates";
-import { parseAliases } from "../../roles/identity";
+import { aliasLines, candidateLines } from "./model-lines";
 
 export class InvalidInput extends Error {
   readonly status = 400;
@@ -636,19 +636,6 @@ export async function releaseJobClass(db: Db, s0: WebSession | null, jobClass: u
     await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'usage_outlier' and scope = $1 and state = 'open'`, [`job_class:${jc}`, now]);
     await audit(c, s, "job_class.release", jc, {});
   });
-}
-
-/** "model = name it answers with, another; where that is documented", one line per model. */
-export function aliasLines(v: unknown): string {
-  return Object.entries(parseAliases(v)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([m, a]) => `${m} = ${a.served.join(", ")}; ${a.source}`).join("\n");
-}
-/** One model id per line for every task, or "task = model id, model id" to choose the models of one task. */
-export function candidateLines(v: unknown): string {
-  if (Array.isArray(v)) return v.map(String).join("\n");
-  if (!v || typeof v !== "object") return "";
-  // The database keeps no order of its own, so the list always reads the same way: every task first, then by task.
-  const rows = Object.entries(v as Record<string, string[]>).sort(([a], [b]) => (a === "default" ? -1 : b === "default" ? 1 : a < b ? -1 : 1));
-  return rows.map(([k, xs]) => (k === "default" ? xs.join("\n") : `${k} = ${xs.join(", ")}`)).join("\n");
 }
 
 /**

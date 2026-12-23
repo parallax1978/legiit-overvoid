@@ -4,7 +4,7 @@ import { integration } from "../../../../connections/integrations";
 import { ANSWER_SURFACES } from "../../../../core/setup-settings";
 import { AI_TASKS, aiTasks, modelName } from "../../../../web/dashboard/ai";
 import { costs, models } from "../../../../web/dashboard/read";
-import { aliasLines, candidateLines } from "../../../../web/dashboard/write";
+import { aliasLines, candidateLines } from "../../../../web/dashboard/model-lines";
 import { Form, OpenTarget, Submit } from "../../../_ui/client";
 import { money } from "../../../_ui/format";
 import { CheckNow, IntegrationCard, SettingsForm, StatusBadge } from "../../../_ui/integration";
