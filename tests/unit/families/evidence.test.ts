@@ -69,6 +69,18 @@ describe("who is speaking, and what they want", () => {
     expect(demandFinding(draft("I am looking for a long-term, stable supplier."), item)).toBeNull();
   });
 
+  it("a thread where people present what they have made gives no buyer need", async () => {
+    // The maker says why they built it. That is their pitch, not a request for somebody's services.
+    const why = "We built this after the invoicing tool we paid for raised its prices and moved features behind more expensive plans.";
+    const pitch = hackerNewsComment({ id: 70000011, author: "tallyworks", at: ago(40), says: `Tallyworks, invoicing for small studios. ${why} We are still looking for feedback on the product.`, on: { id: 70000010, title: "Ask HN: What are you working on? (November 2026)" } });
+    const item = await pageItem(pitch.url, pitch.html);
+    expect(demandRejection(item, why)).toMatch(/where people present what they have made/);
+    expect(demandFinding(draft(why, { kind: "complaint" }, { service: "invoicing software" }), item)).toBeNull();
+    // The same words under an ordinary question stay a person's own complaint.
+    const asked = hackerNewsComment({ id: 70000013, author: "tallyworks", at: ago(40), says: `${why} What do other small studios use?`, on: { id: 70000012, title: "Ask HN: Which invoicing tool do you use?" } });
+    expect(demandRejection(await pageItem(asked.url, asked.html), why)).toBeNull();
+  });
+
   it("tells an offer from a request in the writer's own words", () => {
     const offers = [
       "I am a freelance developer with 6 years of experience. My portfolio is on my profile.",

@@ -6,8 +6,8 @@
  *   date. A quote is traced to the post it sits in. A quote that sits in no post (the page's navigation, a list of
  *   related topics, a machine summary) is nobody's request and is not kept.
  * - **What they want.** A person who offers their own services is not asking for any. Their post gives no buyer
- *   need, and neither does a thread they opened to advertise, nor a board where people post to be hired. A need the
- *   asker later says is met is closed.
+ *   need, and neither does a thread they opened to advertise, nor a board where people post to be hired or to present
+ *   what they have made. A need the asker later says is met is closed.
  * - **When.** Three dates are kept apart and none stands in for another: when the words were written (the post's own
  *   date), the asker's own latest post in the discussion (they still want it), and the date the search engine gave
  *   the page (often only its latest reply). A need is current for CURRENT_DAYS after the asker last wrote; an older
@@ -15,8 +15,12 @@
  */
 import type { DiscoveryItem } from "../providers/types";
 
-/** The version of these rules a finding was read under. A finding read under an earlier one is read again (evidence-recheck.ts). */
-export const EVIDENCE_RULE = 2;
+/**
+ * The version of these rules a finding was read under. A finding read under an earlier one is read again
+ * (evidence-recheck.ts). 2: the page's own content, the speaker, three dates. 3: threads where people present what
+ * they have made.
+ */
+export const EVIDENCE_RULE = 3;
 
 const DAY = 24 * 3600_000;
 
@@ -113,6 +117,12 @@ export function offersOwnServices(text: string): boolean {
 /** A board or thread where people post to be hired: everyone speaking there is offering their own work. */
 const SELLERS_BOARD = /\bwho wants to be hired\b|\bseeking work\b|\bfor hire\b|\bfreelancers? available\b|\bavailable for (?:hire|work)\b|\bhire me\b|\bjob seekers?\b/i;
 
+/**
+ * A board or thread where people present what they have made ("What are you working on?", "Show HN"): the writer
+ * is showing their own product, and why they built it is not a request for anybody's services.
+ */
+const SHOWCASE = /\bwhat are you (?:working on|building)\b|^\s*(?:show|launch) hn\b|\b(?:show(?: off)?|share|promote|post) your (?:own )?(?:side )?(?:projects?|startups?|products?|launch|work|apps?|saas)\b|\bself[- ]promo(?:tion)?\b/i;
+
 /** A later post in which the asker says the need is met. */
 const MET =
   /\b(?:found (?:some(?:one|body)|a (?:developer|designer|freelancer|writer|agency|solution)|what (?:i|we) needed)|(?:have|['’]ve) (?:now |already |since )?(?:hired|filled)|already hired|position (?:is |has been )?(?:filled|closed)|no longer (?:need|needed|looking|hiring|required)|(?:problem|issue|this|it)(?: is|['’]s| has been)? (?:now )?(?:solved|resolved|sorted)|all sorted|thanks,? (?:all )?(?:sorted|solved))\b/i;
@@ -130,8 +140,10 @@ export function demandRejection(item: DiscoveryItem, quote: string): string | nu
   if (at < 0) return "the quote is in none of the discussion's own posts (it is not a person's request on this page)";
   const board = (item.meta?.discussion as { board?: string | null } | undefined)?.board ?? null;
   if (board && SELLERS_BOARD.test(board)) return `it was posted in "${board.slice(0, 80)}", where people post to be hired`;
-  const text = (p: Span) => item.text.slice(p.start, p.end);
   const title = String((item.meta?.discussion as { title?: string | null } | undefined)?.title ?? "");
+  const showcase = [board, title].find((t) => !!t && SHOWCASE.test(t));
+  if (showcase) return `it was posted in "${showcase.slice(0, 80)}", where people present what they have made`;
+  const text = (p: Span) => item.text.slice(p.start, p.end);
   if (offersOwnServices(`${at === 0 ? `${title}\n` : ""}${text(posts[at]!)}`)) return "its writer is offering their own services, not asking for any";
   if (at !== 0 && posts[0]!.author !== posts[at]!.author && offersOwnServices(`${title}\n${text(posts[0]!)}`)) return "the thread is a seller's advertisement: a reply to it is addressed to that seller";
   return null;
