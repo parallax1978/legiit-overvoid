@@ -18,6 +18,8 @@ import { evaluateSellerRule, SELLER_RULE_VERSION, type RenderedDestination } fro
 import { pageKey, recheckOpportunity, type Open } from "../content-clearance";
 import { pagesInChange } from "./page-changes";
 import { storedGate } from "./rule-recheck";
+import { awaitingEvidence } from "../evidence-rule";
+import { standsSql } from "../../families/evidence";
 import { familyById } from "../../families/registry";
 import type { FamilyContext, OpportunityRow, WorkOrderDraft } from "../../families/types";
 import { familyContext } from "./context";
@@ -51,6 +53,13 @@ export const selectHandler: Handler = async (ctx) => {
     // Work judged by an earlier version of the seller rule is judged by the current one before it is scored.
     const stale = opps.length ? new Set((await all(c, `select o.id from ov.opportunities o join ov.seller_gate_records g on g.id = o.intake_gate_id where o.id = any($1::uuid[]) and g.rule_version <> $2`, [opps.map((o) => o.id), SELLER_RULE_VERSION])).map((r) => String(r.id))) : new Set<string>();
     for (const o of opps.filter((x) => stale.has(x.id))) if (await recheckOpportunity(c, o as unknown as Open, storedGate, now)) opps.splice(opps.indexOf(o), 1);
+    // What was kept from a public page under an earlier evidence rule is read again before anything is planned on it
+    // (evidence-rule.ts). Only the opportunities resting on it wait, and only until that reading.
+    const unread = await awaitingEvidence(c, opps.map((o) => o.id));
+    for (const o of opps.filter((x) => unread.has(x.id))) {
+      opps.splice(opps.indexOf(o), 1);
+      await c.query(`update ov.opportunities set state = 'scored', next_check_at = $2, decision = $3, updated_at = $4 where id = $1`, [o.id, new Date(now.getTime() + recheck * 1000), { reason: "not ready: its source page is being read again under the current evidence rule" }, now]);
+    }
     // One change per page at a time: a second one waits until the first is live or turned down, and is then prepared
     // against the page as it is by then, so neither undoes the other (page-changes.ts).
     if (opps.some((o) => o.work_kind === "modify_published" && o.meta?.liveUrl)) {
@@ -312,9 +321,12 @@ async function makePreviews(
 ): Promise<number> {
   const max = numOrNull(x.choices, "preview.max_per_day", ["global"], x.now, x.env);
   if (!list.length || !max) return 0;
-  const made = await all(c, `select opportunity_id, created_at > $2 as recent from ov.work_orders where preview and (opportunity_id = any($1::uuid[]) or created_at > $2)`, [list.map((p) => p.o.id), new Date(x.now.getTime() - 24 * HOUR)]);
+  // A preview retired because its evidence was read again and the opportunity changed (evidence-recheck.ts) was
+  // written from the earlier reading: the opportunity may be previewed once more as it now stands. It still counts
+  // toward the day it was made in.
+  const made = await all(c, `select opportunity_id, created_at > $2 as recent, (state = 'retired' and meta->>'retired' like 'evidence read again%') as superseded from ov.work_orders where preview and (opportunity_id = any($1::uuid[]) or created_at > $2)`, [list.map((p) => p.o.id), new Date(x.now.getTime() - 24 * HOUR)]);
   const room = max - made.filter((m) => m.recent).length;
-  const open = list.filter((p) => !made.some((m) => m.opportunity_id === p.o.id));
+  const open = list.filter((p) => !made.some((m) => m.opportunity_id === p.o.id && !m.superseded));
   if (room <= 0 || !open.length) return 0;
   const cands: Candidate[] = [];
   for (const p of open) {
@@ -493,7 +505,7 @@ async function displaceCommitted(c: pg.PoolClient, rec: PriorityRecord, cands: R
 }
 
 async function components(c: pg.PoolClient, o: OpportunityRow & { components: Record<string, number>; finding_ids: string[] }, drafts: WorkOrderDraft[], fctx: FamilyContext, now: Date, minSample: number | null, visitsAvailable: boolean): Promise<ScoreComponents & { trial: boolean }> {
-  const f = o.finding_ids.length ? await one(c, `select avg(evidence_strength)::float as e, max(observed_at) as last from ov.findings where id = any($1)`, [o.finding_ids]) : null;
+  const f = o.finding_ids.length ? await one(c, `select avg(evidence_strength)::float as e, max(observed_at) as last from ov.findings f where id = any($1) and ${standsSql("f")}`, [o.finding_ids]) : null;
   const ageH = f?.last ? (now.getTime() - new Date(f.last).getTime()) / HOUR : 0;
   const evidence = Math.max(0, Math.min(1, (o.components.evidenceStrength ?? f?.e ?? 0.5) * (ageH > 24 * 14 ? 0.7 : 1)));
   const destOk = !o.destination_url || fctx.destinations.some((d) => d.url === o.destination_url);

@@ -109,7 +109,7 @@ export async function humanTouch(c: pg.PoolClient, start: Date, end: Date) {
 }
 
 async function common(c: pg.PoolClient, start: Date, end: Date) {
-  const findings = (await one(c, `select count(*)::int n from ov.findings where created_at > $1 and created_at <= $2`, [start, end]))!.n;
+  const findings = (await one(c, `select count(*)::int n from ov.findings where created_at > $1 and created_at <= $2 and not (meta ? 'withdrawn')`, [start, end]))!.n;
   const opps = await all(c, `select state, count(*)::int n from ov.opportunities where updated_at > $1 and updated_at <= $2 group by state`, [start, end]);
   const declined = await all(c, `select decision->>'reason' as reason, count(*)::int n from ov.opportunities where state = 'declined' and updated_at > $1 and updated_at <= $2 group by 1 order by 2 desc limit 5`, [start, end]);
   const delivered = await all(c, `select a.channel, a.kind, w.family, a.public_url as url, a.verified_at, w.products from ov.actions a left join ov.work_orders w on w.id = a.work_order_id where a.state in ('verified', 'delivered_not_public') and a.verified_at > $1 and a.verified_at <= $2 order by a.verified_at desc limit 100`, [start, end]);

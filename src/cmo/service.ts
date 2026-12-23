@@ -240,7 +240,7 @@ export async function opportunities(db: Db, s: WebSession, input: unknown) {
       c,
       `select o.id, o.family, o.origin, o.products, o.objective, o.angle, o.channel, o.state, o.score_value, o.deadline, o.decision, o.trial_candidate, o.updated_at,
               (select coalesce(jsonb_agg(jsonb_build_object('kind', f.kind, 'summary', f.summary, 'quote', f.quote, 'url', f.url, 'observedAt', f.observed_at, 'baseline', f.baseline)), '[]')
-                 from ov.findings f where f.id = any(o.finding_ids)) as evidence
+                 from ov.findings f where f.id = any(o.finding_ids) and not (f.meta ? 'withdrawn')) as evidence
          from ov.opportunities o
         where ($1::text is null or o.family = $1) and ($2::text is null or $2 = any(o.products)) and ($3::text is null or o.state = $3)
         order by o.updated_at desc limit $4`,

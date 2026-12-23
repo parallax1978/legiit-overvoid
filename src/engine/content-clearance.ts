@@ -161,6 +161,23 @@ export async function retireOpportunity(c: pg.PoolClient, o: { id: string; dedup
   if (items.length) await c.query(`update ov.decision_items set state = 'expired', resolved_at = $2 where id = any($1::uuid[]) and state = 'waiting'`, [items, now]);
 }
 
+/**
+ * Stop everything made from an opportunity that has not been sent: its open work orders, their unsent actions and the
+ * decisions waiting on those. The records and the reason stay; nothing already sent is touched. Returns how many work
+ * orders were stopped.
+ */
+export async function retireUnsentWork(c: pg.PoolClient, opportunityId: string, reason: string, now: Date): Promise<number> {
+  const work = await all(c, `update ov.work_orders w set state = 'retired', meta = meta || $2, updated_at = $3 where w.opportunity_id = $1 and ${OPEN_WORK_SQL} returning w.id`, [opportunityId, { retired: reason }, now]);
+  if (!work.length) return 0;
+  const held = await all(c, `update ov.actions set state = 'retired', state_reason = $3 where work_order_id = any($1::uuid[]) and state = any($2) returning decision_item_id`, [work.map((w) => w.id), UNSENT, reason.slice(0, 1000)]);
+  const items = held.map((a) => a.decision_item_id).filter(Boolean);
+  if (items.length) await c.query(`update ov.decision_items set state = 'expired', resolved_at = $2 where id = any($1::uuid[]) and state = 'waiting'`, [items, now]);
+  return work.length;
+}
+
+/** SQL over an opportunity `o`: still open, or acted on by work that has not gone out. */
+export const OPEN_OPPORTUNITY_SQL = OPEN_SQL;
+
 export type Open = { id: string; dedupe_key: string | null; objective: string; products: string[]; angle: string; destination_url: string | null; audience_intents: string[]; meta: Record<string, any> | null };
 
 /**

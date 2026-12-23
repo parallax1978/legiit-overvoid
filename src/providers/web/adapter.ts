@@ -20,6 +20,7 @@ import { countryOf } from "../../core/policy/contact-eligibility";
 import { namesExcludedBrand } from "../../core/policy/exclusions";
 import { Crawler, crawlerUserAgent, crawlFailure, LIMITS } from "../../legiit/crawl";
 import { extractPage, type PageExtract } from "../../legiit/html";
+import { readPage, renderDiscussion } from "../../legiit/page-content";
 
 const READ_AT = "2026-12-19";
 export const SOURCES = {
@@ -73,7 +74,7 @@ const INVITATION = /\b(write for us|guest post(?:ing)? guidelines|submit (?:a |y
 const GUEST_INVITATION = /\b(be (?:a|our) guest|guest (?:applications?|requests?|submissions?|inquir(?:y|ies)|form|pitches)|apply to (?:be|appear as|come on as) (?:a |our )?guest|(?:looking for|booking|accepting|seeking|now booking) (?:podcast |show )?guests|pitch (?:a guest|yourself as a guest)|want to (?:be|come) on (?:the|our) (?:show|podcast)|appear on (?:the|our) (?:show|podcast))\b/i;
 const SHOW_CONTEXT = /\b(podcast|episodes?|the show|our show|live stream|livestream|interview series)\b/i;
 /** A page that publicly invites speakers or talk proposals for an event (a call for speakers or papers). */
-const SPEAKER_INVITATION = /\b(call for (?:speakers|papers|proposals|presenters|talks)|(?:speaker|talk|session) (?:applications?|submissions?|proposals?|enquir(?:y|ies)|inquir(?:y|ies))|apply to (?:speak|present)|become a speaker|(?:looking for|seeking|accepting|now accepting|inviting) (?:speakers|presenters|panell?ists|talk proposals|session proposals)|submit (?:a|your) (?:talk|session|presentation)(?: proposal| idea)?|pitch (?:a|your) (?:talk|session))\b/i;
+const SPEAKER_INVITATION = /\b(call for (?:speakers|papers|proposals|presenters|talks)|(?:speaker|talk|session) (?:applications?|submissions?|proposals?|nominations?|enquir(?:y|ies)|inquir(?:y|ies))|apply to (?:speak|present)|become a speaker|(?:looking for|seeking|accepting|now accepting|inviting) (?:speakers|presenters|panell?ists|talk proposals|session proposals)|submit (?:a|your) (?:talk|session|presentation)(?: proposal| idea)?|pitch (?:a|your) (?:talk|session))\b/i;
 const EVENT_CONTEXT = /\b(conference|summit|meetup|meet-up|workshop|webinar|expo|convention|festival|panel|keynote|event)\b/i;
 /** A page that publicly invites partnerships: a partner, affiliate, integration or co-marketing programme. */
 const PARTNER_INVITATION = /\b(become an? (?:partner|affiliate|integration partner)|(?:join|apply to) (?:our|the) (?:partner|affiliate|referral|integration) (?:program(?:me)?|network)|partner(?:ship)? (?:program(?:me)?|inquir(?:y|ies)|enquir(?:y|ies)|requests?)|co-marketing|newsletter (?:sponsorships?|swaps?)|cross-promotion|integration partners? (?:program(?:me)?|wanted|welcome))\b/i;
@@ -176,16 +177,26 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
       skipped.push({ url, reason: `not an HTML page (${r.contentType || "no content type"})` });
       continue;
     }
-    const page = extractPage(r.text, r.finalUrl, { maxText: typeof p.maxText === "number" && p.maxText > 0 ? Math.min(50_000, Math.floor(p.maxText)) : 50_000 });
+    const maxText = typeof p.maxText === "number" && p.maxText > 0 ? Math.min(50_000, Math.floor(p.maxText)) : 50_000;
+    const page = readPage(r.text, r.finalUrl, { maxText, readAt: ctx.now() });
+    // What the page is read for is its own content (D-067): a discussion's posts, each with its writer and date, or the
+    // page's text without navigation, sidebars, footers and lists of related or recommended pages. An invitation, a
+    // mention or a request found only in those parts is not something this page says. The whole page is still read
+    // where it protects somebody: the address that tells the owner's country, a refusal of unsolicited messages.
+    const shown = page.discussion ? renderDiscussion(page.discussion, maxText) : null;
+    // The page's title is the page's own word for what it is: it is read with the content when the content does not
+    // already carry it (a page whose heading sits in its banner).
+    const titled = page.title && !page.content.toLowerCase().includes(page.title.toLowerCase().slice(0, 60)) ? `${page.title}\n${page.content}`.slice(0, maxText) : page.content;
+    const own = shown?.text ?? titled;
     const published = contactOf(page, r.finalUrl);
     const list = resourceListOf(page, r.finalUrl);
-    const inv = INVITATION.exec(page.text);
-    const guest = SHOW_CONTEXT.test(page.text) ? GUEST_INVITATION.exec(page.text) : null;
-    const partner = PARTNER_INVITATION.exec(page.text);
-    const speakers = EVENT_CONTEXT.test(page.text) ? SPEAKER_INVITATION.exec(page.text) : null;
+    const inv = INVITATION.exec(own);
+    const guest = SHOW_CONTEXT.test(own) ? GUEST_INVITATION.exec(own) : null;
+    const partner = PARTNER_INVITATION.exec(own);
+    const speakers = EVENT_CONTEXT.test(own) ? SPEAKER_INVITATION.exec(own) : null;
     // A page worth writing to that gives no address, or not where its owner is (the rules for a first message depend on
     // the country): the site's own contact page may.
-    const worthWriting = !!(inv || guest || partner || speakers || list.isResourceList || /\blegiit\b/i.test(page.text));
+    const worthWriting = !!(inv || guest || partner || speakers || list.isResourceList || /\blegiit\b/i.test(own));
     const link = worthWriting && (published?.contactType !== "email" || countryOf(r.finalUrl, page.text).country === null) ? contactLinkOf(page, r.finalUrl) : null;
     const via = link ? await readContactPage(crawler, link, r.finalUrl) : null;
     const contact = published?.contactType !== "email" && via?.contact ? { contact: via.contact, contactType: "email" as const } : published;
@@ -193,11 +204,15 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
       externalId: `${url}#${createHash("sha256").update(r.text).digest("hex").slice(0, 16)}`,
       observedAt,
       url,
-      text: page.text,
+      text: own,
       kind: "page",
       author: null,
       meta: {
         title: page.title || null,
+        evidenceFrom: shown ? "the discussion's own posts" : "the page's own content",
+        ...(shown && page.discussion ? { posts: shown.posts.slice(0, 80), discussion: { title: page.discussion.title, board: page.discussion.board, from: page.discussion.from, posts: page.discussion.posts.length, lastPostAt: page.dates.modified } } : {}),
+        pageDates: page.dates,
+        ...(page.rest ? { pageRest: page.rest.slice(0, 6_000) } : {}),
         finalUrl: r.finalUrl,
         redirectChain: r.redirectChain,
         status: r.status,
@@ -212,13 +227,13 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
         isResourceList: list.isResourceList,
         listExcerpt: list.listExcerpt,
         acceptsContributions: !!inv,
-        invitationExcerpt: inv ? sentenceAround(page.text, inv.index) : null,
+        invitationExcerpt: inv ? sentenceAround(own, inv.index) : null,
         acceptsGuests: !!guest,
-        guestInvitationExcerpt: guest ? sentenceAround(page.text, guest.index) : null,
+        guestInvitationExcerpt: guest ? sentenceAround(own, guest.index) : null,
         acceptsSpeakers: !!speakers,
-        speakerInvitationExcerpt: speakers ? sentenceAround(page.text, speakers.index) : null,
+        speakerInvitationExcerpt: speakers ? sentenceAround(own, speakers.index) : null,
         acceptsPartners: !!partner,
-        partnerExcerpt: partner ? sentenceAround(page.text, partner.index) : null,
+        partnerExcerpt: partner ? sentenceAround(own, partner.index) : null,
         truncated: r.truncated,
       },
     });

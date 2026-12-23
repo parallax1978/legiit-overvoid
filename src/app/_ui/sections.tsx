@@ -418,6 +418,27 @@ export function MediaFiles({ list }: { list: read.MediaView[] }) {
 }
 
 /** Finished work nobody outside the team has seen, with what is missing before work like it can go out (D-055). */
+const DEMAND_LABEL: Record<string, string> = {
+  current: "a current request",
+  older: "an older discussion, used as a lasting topic and not as a current request",
+  undated: "no date on the page, used as a lasting topic and not as a current request",
+  closed: "the writer says the need is met, used as a lasting topic and not as a current request",
+};
+
+/** The dates of a preview's evidence, each named for what it is: the request is never dated by the search engine. */
+function evidenceDates(p: { saidAt: string | null; speakerLastActiveAt: string | null; lastPostAt: string | null; lastPostBy: string | null; searchEngineAt: string | null; freshness: string | null; seenAt: string | null }, now: Date): string {
+  const parts: string[] = [];
+  if (p.saidAt) parts.push(`written ${fullDate(p.saidAt)}`);
+  if (p.saidAt && p.speakerLastActiveAt && p.speakerLastActiveAt > p.saidAt) parts.push(`the writer last posted there ${fullDate(p.speakerLastActiveAt)}`);
+  if (p.lastPostAt && p.lastPostBy === "somebody else" && p.lastPostAt > (p.speakerLastActiveAt ?? p.saidAt ?? "")) parts.push(`latest reply, by somebody else, ${fullDate(p.lastPostAt)}`);
+  if (!p.saidAt) parts.push("the page gives no date for these words");
+  if (p.searchEngineAt) parts.push(`the search engine dated the page ${fullDate(p.searchEngineAt)}`);
+  if (p.seenAt) parts.push(`read ${when(p.seenAt, now)}`);
+  if (p.freshness && DEMAND_LABEL[p.freshness]) parts.push(DEMAND_LABEL[p.freshness]!);
+  return parts.length ? ` · ${parts.join(" · ")}` : "";
+}
+const fullDate = (isoDate: string) => new Date(isoDate).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
 export function Previews({ list, now }: { list: R<typeof read.previews>; now: Date }) {
   const ready = list.filter((p) => p.ready);
   const making = list.filter((p) => ["queued", "producing", "repairing"].includes(p.state)).length;
@@ -436,13 +457,13 @@ export function Previews({ list, now }: { list: R<typeof read.previews>; now: Da
           </h3>
           {p.quote && (
             <p>
-              A buyer wrote: “{p.quote}”{" "}
+              {p.speaker ? `${p.speaker.name}, who ${p.speaker.role},` : "A buyer"} wrote: “{p.quote}”{" "}
               {p.sourceUrl && (
                 <a href={p.sourceUrl} rel="noreferrer nofollow">
                   read the source
                 </a>
               )}
-              {p.publishedAt ? ` · written ${when(p.publishedAt, now)}` : p.seenAt ? ` · seen ${when(p.seenAt, now)}, no date on the page` : ""}
+              {evidenceDates(p, now)}
             </p>
           )}
           <blockquote className="preview">

@@ -26,12 +26,22 @@ describe("a need found by web search", () => {
     expect(read({ context: CC }, ["marketplace"]).products).toEqual(["marketplace"]);
     expect(read({ context: "shopify speed help" }).products).toEqual([]);
   });
-  it("weighs less the older the discussion is, down to an undated one", () => {
-    const w = (publishedAt: string | null) => read({ context: CC, publishedAt }).evidenceStrength;
-    expect(w("2026-12-20T00:00:00Z")).toBeCloseTo(0.8, 2);
-    expect(w("2026-06-22T12:00:00Z")).toBeCloseTo(0.7, 2);
-    expect(w("2025-06-01T00:00:00Z")).toBeCloseTo(0.6, 5);
-    expect(w(null)).toBeCloseTo(0.6, 5);
+  it("weighs less the older the page's own date is, down to an undated one; the search engine's date changes nothing", () => {
+    // The page's own date for the words (pageDates.published), with a search-engine date that says "last week" each time.
+    const w = (published: string | null) =>
+      WEB_DEMAND.refine!(
+        { kind: "question", summary: "What to fix first on a store", quote: "What should I fix first?", url: "https://model.example/", observedAt: NOW, products: [], evidenceStrength: 0.8, freshUntil: null, meta: { buyerIntent: "buyer" } } as unknown as FindingDraft,
+        { externalId: "x", observedAt: NOW.toISOString(), url: "https://community.example/t/1", text: "What should I fix first?", author: null, kind: "page", metrics: {}, meta: { found: { context: CC, publishedAt: "2026-12-18T00:00:00Z" }, pageDates: { published, modified: published, from: published ? "the page's meta tags" : null } } } as never,
+        { id: "02-research-listening:web.demand", config: {} } as never,
+      )!;
+    expect(w("2026-12-20T00:00:00Z").evidenceStrength).toBeCloseTo(0.8, 2);
+    expect(w("2026-12-20T00:00:00Z").meta).toMatchObject({ freshness: "current" });
+    expect(w("2026-06-22T12:00:00Z").evidenceStrength).toBeCloseTo(0.7, 2);
+    expect(w("2026-06-22T12:00:00Z").meta).toMatchObject({ freshness: "older", dates: { said: "2026-06-22T12:00:00.000Z", searchEngine: "2026-12-18T00:00:00.000Z" } });
+    expect(w("2025-06-01T00:00:00Z").evidenceStrength).toBeCloseTo(0.6, 5);
+    expect(w(null).evidenceStrength).toBeCloseTo(0.6, 5);
+    expect(w(null).meta).toMatchObject({ freshness: "undated" });
+    expect(w(null).freshUntil).toBeNull();
   });
   it("every planned demand query names its product", () => {
     const cats = [{ name: "seo", level: "category" }, { name: "logo design", level: "subcategory" }];

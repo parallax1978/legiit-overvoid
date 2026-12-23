@@ -6305,6 +6305,7 @@
       "tests": [
         "tests/db/continuous-discovery.test.ts",
         "tests/db/product-claims.test.ts",
+        "tests/unit/families/evidence.test.ts",
         "tests/unit/providers/web.test.ts"
       ]
     },

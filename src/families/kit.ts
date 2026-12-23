@@ -9,6 +9,8 @@ import type { ActionKind, ChannelId, Product } from "../core/types";
 import type { AudienceIntent, Objective } from "../core/policy/seller-rule";
 import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
 import { statedDeadline } from "../core/stated-deadline";
+import { matchService, tradesInAccess } from "./service-match";
+import { olderNote, type Freshness, type SourceDates } from "./evidence";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyId, FindingRow, GrantedOperation, OpportunityDraft, OpportunityRow, WorkKind, WorkOrderDraft } from "./types";
 
 const HOUR = 3600_000;
@@ -44,58 +46,24 @@ export function planPreview(plan: (ctx: FamilyContext, opp: OpportunityRow) => W
   return first ? { ...first, accountId: null } : null;
 }
 
-const GENERIC_WORDS = new Set(["service", "services", "help", "expert", "experts", "freelancer", "freelancers", "agency", "and", "for", "the", "a", "an", "of", "other", "work", "someone", "specialist"]);
-const wordsOf = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").split(" ").filter((w) => w && !GENERIC_WORDS.has(w)).map((w) => (w.length > 4 ? w.replace(/(?:ers|er|ing|s)$/, "") : w));
-
 /**
- * Directory names that join two different services ("Shopify & WooCommerce"; the directory's own names carry no "&").
- * Naming either one is enough. A name that leaves the directory leaves this list without effect.
+ * Whether the verified directory shows Legiit can do the service a buyer names (service-match.ts): a whole category,
+ * or a subject Legiit has a category for named with work on it. One shared word is not enough, and a request to be
+ * supplied with accounts or licences is turned away. True without a directory or a named service: nothing is known to
+ * be missing.
  */
-const EITHER_OF: Record<string, readonly string[]> = {
-  "shopify woocommerce": ["shopify", "woocommerce"],
-  "editing proofreading": ["proofreading"],
-  "resumes cover letters": ["resume", "cover letter"],
-  "producers composers": ["producer", "composer"],
-  "session musicians singers": ["musician", "singer"],
-  "cartoons characters": ["cartoon"],
-  "mixing and mastering": ["mixing", "mastering"],
-};
-
-/** Two words with the same stem: the same word, or one that begins like the other (translator, translation). */
-const sameStem = (a: string, b: string) => {
-  if (a === b) return true;
-  let n = 0;
-  while (n < a.length && a[n] === b[n]) n++;
-  return n >= 5 || (n >= 4 && n === Math.min(a.length, b.length));
-};
-
-/**
- * Whether Legiit lists anything to do with the service a buyer names: one word of it is a word of some category. Read
- * loosely on purpose, so only a need the directory has nothing for (a warehouse, a delivery company) is turned away.
- * True without a directory: nothing is known to be missing.
- */
-export function offersService(ctx: Pick<FamilyContext, "servicePages">, service: string | null | undefined): boolean {
-  const asked = wordsOf(String(service ?? ""));
-  if (!asked.length || !ctx.servicePages?.length) return true;
-  return ctx.servicePages.some((p) => wordsOf(p.name).some((w) => asked.some((a) => sameStem(a, w))));
+export function offersService(ctx: Pick<FamilyContext, "servicePages">, service: string | null | undefined, quote?: string | null): boolean {
+  return matchService(ctx.servicePages, service, quote).offered;
 }
 
 /**
- * The Legiit category page for the service a finding names: every word of the category's name is in the service, and
- * the most specific such category wins. None matches: null, and the work links the product's own page.
+ * The Legiit category page for the service a finding names: the category the match rests on, the most specific one
+ * the request covers. None matches: null, and the work links the product's own page.
  */
 export function servicePageFor(ctx: Pick<FamilyContext, "servicePages">, service: string | null | undefined): string | null {
-  if (!service) return null;
-  const asked = new Set(wordsOf(service));
-  let best: { url: string; n: number; top: boolean } | null = null;
-  for (const p of ctx.servicePages ?? []) {
-    const either = EITHER_OF[p.name.toLowerCase()]?.map(wordsOf).find((x) => x.every((y) => asked.has(y)));
-    const w = either ?? [...new Set(wordsOf(p.name))];
-    if (!w.length || !w.every((x) => asked.has(x))) continue;
-    const top = p.level === "category";
-    if (!best || w.length > best.n || (w.length === best.n && top && !best.top)) best = { url: p.url, n: w.length, top };
-  }
-  return best?.url ?? null;
+  if (!service || !ctx.servicePages?.length) return null;
+  const m = matchService(ctx.servicePages, service);
+  return m.offered ? (m.category?.url ?? null) : null;
 }
 
 /**
@@ -158,10 +126,19 @@ const NOT_OFFERED_RELEVANCE = 0.2;
 
 export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: FindingOppOptions): OpportunityDraft {
   const products = productsFrom(f);
+  // A need read from a public page carries how current it is, from the page's own dates (evidence.ts). One that is
+  // not current (an older discussion, a closed one, a page with no date) is a lasting topic: it has no window to act
+  // in, and its angle says so, so nothing made from it reads as a request somebody is making now.
+  const freshness = typeof f.meta?.freshness === "string" ? (f.meta.freshness as Freshness) : null;
+  const dates = (f.meta?.dates ?? null) as SourceDates | null;
+  const lasting = freshness !== null && freshness !== "current";
+  const note = freshness && dates ? olderNote(freshness, dates) : null;
   const fresh = f.fresh_until ? new Date(f.fresh_until) : null;
-  const window = fresh ?? (o.windowHours ? new Date(new Date(f.observed_at).getTime() + o.windowHours * HOUR) : null);
+  const window = lasting ? null : (fresh ?? (o.windowHours ? new Date(new Date(f.observed_at).getTime() + o.windowHours * HOUR) : null));
   // A need the writer dated in their own words closes the window when that time passes (latest reading), if sooner.
-  const stated = typeof f.meta?.statedTimeframe === "string" ? statedDeadline(f.meta.statedTimeframe, new Date(f.observed_at)) : null;
+  // The time runs from when they wrote it (the page's date for their words), not from when Overvoid read the page.
+  const saidAt = dates?.said ? new Date(dates.said) : new Date(f.observed_at);
+  const stated = !lasting && typeof f.meta?.statedTimeframe === "string" ? statedDeadline(f.meta.statedTimeframe, saidAt) : null;
   const deadline = stated && (!window || stated < window) ? stated : window;
   const dest = o.linkFree ? null : destinationFor(ctx, products, f.meta?.service ?? null);
   // The product has pages in the directory but none renders healthy now: the work waits for one (a failing page is
@@ -171,12 +148,18 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
   // A buyer who names a service is sent to that service's own category page once it renders healthy with services
   // listed; until then (or if it never does) the product's page stands. A page not in the directory yet is added and
   // rendered now, and the work is planned after that check instead of before it.
-  const servicePage = !o.linkFree && f.meta?.buyerIntent === "buyer" && products.includes("marketplace") ? servicePageFor(ctx, f.meta?.service as string | null) : null;
-  const known = !!servicePage && ctx.destinations.some((d) => d.url === servicePage);
   // Demand for something Legiit does not list is not demand for the marketplace, whoever asks. It stays on record as
-  // considered, below the relevance every item needs, and is never answered with an unrelated category.
+  // considered, below the relevance every item needs, and is never answered with an unrelated category. The verified
+  // directory has to show the service itself (service-match.ts); a request to be supplied with accounts, logins or
+  // licences is not demand for any Legiit product.
   const service = f.meta?.service as string | null | undefined;
-  const notOffered = products.length === 1 && products[0] === "marketplace" && !offersService(ctx, service);
+  const match = products.length === 1 && products[0] === "marketplace" ? matchService(ctx.servicePages, service, f.quote) : null;
+  const trade = !match && tradesInAccess(String(service ?? "").trim() || f.quote);
+  const notOffered = trade || (!!match && !match.offered);
+  const notOfferedWhy = trade ? "a request to be supplied with accounts, logins, licences or credits, which Legiit does not sell" : match && !match.offered ? match.reason : null;
+  const servicePage = !o.linkFree && !notOffered && f.meta?.buyerIntent === "buyer" && products.includes("marketplace") ? servicePageFor(ctx, service) : null;
+  const known = !!servicePage && ctx.destinations.some((d) => d.url === servicePage);
+  const angle = o.angle ? o.angle(f) : f.summary;
   return {
     family: o.family,
     origin: o.origin,
@@ -186,7 +169,7 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
     // Targeting, not classification: the finding's buyer intent stays recorded (unknown stays unknown) while work
     // with no evidenced buyer intent is aimed at the account's own relevant audience.
     audienceIntents: o.intents ?? (f.meta?.buyerIntent === "buyer" ? buyerAudience(products) : ["general_relevant"]),
-    angle: o.angle ? o.angle(f) : f.summary,
+    angle: note ? `${note}: ${angle}` : angle,
     workKind: o.workKind ?? "original",
     channel: o.channel ?? null,
     accountId: o.accountId ?? null,
@@ -199,7 +182,16 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
     ownerRole: "strategist",
     dedupeKey: `${o.family}:${o.origin}:${f.id}`,
     components: { evidenceStrength: f.evidence_strength, audienceRelevance: notOffered ? Math.min(NOT_OFFERED_RELEVANCE, relevanceFrom(f)) : relevanceFrom(f) },
-    meta: { findingKind: f.kind, sourceUrl: f.url, ...(servicePage ? { servicePage } : {}), ...(notOffered ? { notOffered: service } : {}), ...(awaiting ? { awaitingDestination: awaiting } : {}), ...(o.meta ? o.meta(f) : {}) },
+    meta: {
+      findingKind: f.kind, sourceUrl: f.url,
+      ...(servicePage ? { servicePage } : {}),
+      ...(match?.offered && match.category ? { serviceEvidence: match.reason } : {}),
+      ...(notOffered ? { notOffered: service ?? f.quote.slice(0, 120), notOfferedWhy } : {}),
+      ...(freshness ? { demand: freshness, saidAt: dates?.said ?? null, speakerLastActive: dates?.speakerLastActive ?? null } : {}),
+      ...(typeof f.meta?.evidenceRule === "number" ? { evidenceRule: f.meta.evidenceRule } : {}),
+      ...(awaiting ? { awaitingDestination: awaiting } : {}),
+      ...(o.meta ? o.meta(f) : {}),
+    },
   };
 }
 

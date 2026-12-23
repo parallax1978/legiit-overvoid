@@ -1,0 +1,225 @@
+/**
+ * What was kept from public pages under an earlier evidence rule is read again (D-067): each page is fetched once more
+ * through the public reader, what was kept is judged by code against the page's own posts and dates, no model is asked
+ * again, and every opportunity and unsent piece of work resting on it is brought in line. Until that reading nothing
+ * is planned, written or sent from it. The four cases follow what production held on 2026-12-22: two "requests" read
+ * from a seller's Related topics list, a request for accounts on a board for people seeking work, an eleven-month-old
+ * request dated by its latest reply, and a request its asker had just come back to.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { harness, type Harness } from "../support/harness";
+import { simAdapters, simWorld } from "../support/sim-adapters";
+import { discourseTopic, hackerNewsComment, serving, sitePage } from "../support/forum-pages";
+import directory from "../fixtures/legiit-directory.json";
+import { coreHandlers } from "../../src/engine/handlers";
+import { createModelDouble } from "../../packages/emulators/src/model-double";
+import { webAdapter } from "../../src/providers/web";
+import { insertOpportunity } from "../../src/engine/pipeline/discover";
+import { awaitingEvidence, outdatedCount, workAwaitsEvidence } from "../../src/engine/evidence-rule";
+import { EVIDENCE_RULE } from "../../src/families/evidence";
+import { previews } from "../../src/web/dashboard/read";
+
+let h: Harness | undefined;
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+const START = "2026-12-23T03:00:00Z";
+const DAY = 86_400_000;
+const ago = (days: number) => new Date(Date.parse(START) - days * DAY).toISOString();
+const SHOPIFY = "https://legiit.com/categories/ecommerce/shopify-woocommerce";
+const MARKET = "https://legiit.com/marketplace";
+
+const ASK_OLD = "I’m looking for an experienced developer for theme customization and store optimization.";
+const ASK_NOW = "I’m looking for a Shopify developer to work with on an ongoing basis.";
+const ASK_ACCOUNTS = "I am looking for a long-term, stable supplier. I need account resources for several AI services.";
+const advert = discourseTopic({
+  id: 930001, title: "Full store design for candle and tea brands, from $600", board: "Ask & Offer",
+  posts: [{ author: "Lumen_Studio", at: ago(7), says: ["Hi everyone, I am Mara from Lumen, a small studio that designs full stores for product brands.", "Pricing, clearly: a full store design starts at $600, fixed."] }],
+  related: [{ title: "Want help with designing a store", board: "Store Design", activity: "December 3, 2025" }, { title: "I would like to have my store checked for correct performance.", board: "Technical Q&A", activity: "April 14, 2025" }],
+});
+const old = discourseTopic({
+  id: 930002, title: "Looking to hire a developer", board: "Ask & Offer", question: true,
+  posts: [{ author: "Tessa_Shop", at: ago(338), says: ["Hi everyone!", ASK_OLD] }, { author: "DevForYou", at: ago(338), says: ["Hey, I would be happy to help you out with your store."] }, { author: "LateSeller", at: ago(9), says: ["Hi! I’m a freelance developer working with themes."] }],
+});
+const board = hackerNewsComment({ id: 70000001, author: "quietfox", at: ago(9), says: ASK_ACCOUNTS, on: { id: 70000000, title: "Ask HN: Who wants to be hired? (December 2026)" } });
+const current = discourseTopic({
+  id: 930003, title: "Looking for a Shopify developer", board: "Ask & Offer", question: true,
+  posts: [{ author: "Zed_Store", at: ago(202), says: ["Hey everyone", ASK_NOW] }, { author: "DevForYou", at: ago(120), says: ["Hi Zed, I’d be interested in working with you long-term."] }, { author: "Zed_Store", at: ago(6), says: ["Thanks for reaching out. Could you share your CV?"] }],
+});
+const GONE = "https://community.shopify.com/t/need-a-store-audit/930004";
+const NAV = "https://blog.example/suppliers";
+const GUESTS = "https://agencyblog.example/write-for-us";
+const PAGES: Record<string, string> = {
+  // This page invites articles in its own words. What was kept from it was a list in its side box.
+  [GUESTS]: sitePage({ title: "Write for us", main: "<p>We accept guest posts from people who run marketing agencies. Send a short outline and two samples.</p>", aside: `<h3>Popular tools</h3><ul><li><a href="https://a.example/">Rank tracker</a></li><li><a href="https://b.example/">Invoice maker</a></li></ul>` }),
+  [advert.url]: advert.html, [old.url]: old.html, [board.url]: board.html, [current.url]: current.html,
+  // "Write for us" is a link in this page's menu, not something the page says.
+  [NAV]: sitePage({ title: "How we choose suppliers", nav: `<a href="/">Home</a> <a href="/write-for-us">Write for us: we accept guest posts</a>`, main: "<p>We buy packaging from three suppliers and review them every spring.</p>" }),
+};
+
+/** One finding as production stored it under the earlier rule: the search engine's date as its date, no page dates. */
+async function stored(source: string, url: string, quote: string, over: { kind?: string; service?: string | null; summary?: string; searchDate?: string; meta?: Record<string, unknown> } = {}) {
+  const now = h!.clock.now();
+  const key = `${source}:${url}:${quote.slice(0, 24)}`;
+  await h!.su(
+    `insert into ov.findings (signal_ids, source_id, family, kind, summary, quote, url, observed_at, products, evidence_strength, fresh_until, meta, dedupe_key)
+     values ('{}', $1, split_part($1, ':', 1), $2, $3, $4, $5, $6, $7, 0.8, $8, $9, $10)`,
+    [source, over.kind ?? "demand", over.summary ?? "A buyer asks for help", quote, url, now, source.endsWith("web.demand") ? ["marketplace"] : [], new Date(now.getTime() + 14 * DAY),
+      { buyerIntent: "buyer", service: over.service ?? "Shopify developer", itemKind: "page", publishedAt: over.searchDate ?? ago(9), found: { via: "web_search_demand", context: "looking to hire a shopify developer", publishedAt: over.searchDate ?? ago(9) }, evidenceRule: EVIDENCE_RULE, ...over.meta }, key],
+  );
+  return String((await h!.su(`select id from ov.findings where dedupe_key = $1`, [key]))[0].id);
+}
+/** The opportunity discovery made from those findings at the time: a current request, open for two weeks, linking the
+ * marketplace with the service's category page on record (as production's were). */
+async function opportunity(key: string, findingIds: string[], angle: string, sourceUrl: string, servicePage: string | null = SHOPIFY) {
+  const now = h!.clock.now();
+  const c = await h!.t.su.connect();
+  try {
+    expect(await insertOpportunity(c, { family: "02-research-listening", origin: "listening", findingIds, products: ["marketplace"], objective: "buyer_acquisition", audienceIntents: ["buyers_of_services"], angle, workKind: "original", destinationUrl: MARKET, deadline: new Date(now.getTime() + 14 * DAY), nextCheckAt: now, ownerRole: "strategist", dedupeKey: key, components: { evidenceStrength: 0.8, audienceRelevance: 0.8 }, meta: { sourceUrl, findingKind: "demand", ...(servicePage ? { servicePage } : {}) } }, "live", now)).toBe("inserted");
+  } finally {
+    c.release();
+  }
+  return String((await h!.su(`select id from ov.opportunities where dedupe_key = $1`, [key]))[0].id);
+}
+const run = async (cls: string) => h!.su(`insert into ov.jobs (key, class, payload, due_at) values ($1, $2, '{}', $3)`, [`now:${cls}:${h!.clock.now().toISOString()}`, cls, h!.clock.now()]);
+const pulses = async (k: number, until?: () => Promise<boolean>) => {
+  for (let i = 0; i < k; i++) {
+    if (until && (await until())) return;
+    await h!.tick();
+    h!.clock.advance(300);
+  }
+};
+const one = async (sql: string, params: unknown[] = []) => (await h!.su(sql, params))[0] as any;
+const finding = (id: string) => one(`select evidence_strength::float as strength, fresh_until, meta from ov.findings where id = $1`, [id]);
+const opp = (id: string) => one(`select state, angle, deadline, decision, finding_ids, meta from ov.opportunities where id = $1`, [id]);
+const work = (oppId: string) => h!.su(`select id, state, preview, angle, meta->>'retired' as retired from ov.work_orders where opportunity_id = $1 order by created_at`, [oppId]);
+
+describe("re-reading what was kept under an earlier evidence rule (D-067)", () => {
+  it("withdraws what the page does not say, keeps real requests with their own dates, and brings opportunities and previews in line without asking a model again", async () => {
+    const web = serving(PAGES);
+    const w = simWorld();
+    h = await harness({ adapters: [...simAdapters(w).filter((a) => a.id !== "simweb"), webAdapter], handlers: coreHandlers, model: createModelDouble(), certify: true, fetch: web.fetch as never, start: START });
+    for (const d of directory as Array<{ name: string; level: string; parent: string | null; url: string }>) await h.su(`insert into ov.facts (key, value, status, verified_at) values ($1, $2, 'verified', $3)`, [`category:${d.parent ? `${d.parent}/` : ""}${d.name}`, d, h.clock.now()]);
+    for (const url of [SHOPIFY, MARKET]) await h.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', 'legiit_com', 'marketplace', 'healthy', 'Hire freelancers', 'Services', $2)`, [url, h.clock.now()]);
+    const DEMAND = "02-research-listening:web.demand";
+    const PROSPECTS = "15-outreach:web.prospects";
+    await h.su(`insert into ov.sources (id, family, kind, config, active) values ($1, '02-research-listening', 'web.demand', '{}', false), ($2, '15-outreach', 'web.prospects', '{}', false)`, [DEMAND, PROSPECTS]);
+
+    // What production held.
+    const a1 = await stored(DEMAND, advert.url, "Want help with designing a store", { service: "Shopify store design", searchDate: ago(7) });
+    const a2 = await stored(DEMAND, advert.url, "I would like to have my store checked for correct performance.", { service: "Shopify store performance review", searchDate: ago(7) });
+    const b1 = await stored(DEMAND, old.url, ASK_OLD, { service: "Shopify development: theme customization and store optimization", summary: "Hiring a Shopify developer for theme customization" });
+    const c1 = await stored(DEMAND, board.url, ASK_ACCOUNTS, { service: "Supply of account resources for AI services", summary: "Buyer seeking a long-term supplier of AI account resources" });
+    const d1 = await stored(DEMAND, current.url, ASK_NOW, { service: "Ongoing Shopify developer for store development", summary: "Ongoing Shopify developer hire", searchDate: ago(6) });
+    const e1 = await stored(DEMAND, GONE, "We need someone to audit our store this month.", { service: "Shopify store audit" });
+    const n1 = await stored(PROSPECTS, NAV, "Write for us: we accept guest posts", { kind: "contribution_invitation", service: null, summary: "How we choose suppliers invites contributions", meta: { buyerIntent: undefined, itemKind: undefined } });
+    const g1 = await stored(PROSPECTS, GUESTS, "Popular tools - Rank tracker - Invoice maker", { kind: "resource_page_omits_legiit", service: null, summary: "Write for us lists resources in Legiit's categories without Legiit", meta: { buyerIntent: undefined, itemKind: undefined } });
+    const B = await opportunity("b", [b1], "Hiring a Shopify developer for theme customization", old.url);
+    const C = await opportunity("c", [c1], "Buyer seeking a long-term supplier of AI account resources", board.url, null);
+    const D = await opportunity("d", [d1], "Ongoing Shopify developer hire", current.url);
+
+    // Private previews were written from three of them, by the real path (the day's ceiling is three).
+    await run("select");
+    await pulses(40, async () => (await one(`select count(*)::int n from ov.work_orders where preview and state = 'preview'`)).n >= 3);
+    expect((await h.su(`select opportunity_id from ov.work_orders where preview and state = 'preview'`)).map((r: any) => r.opportunity_id).sort()).toEqual([B, C, D].sort());
+    const A = await opportunity("a", [a1, a2], "Help designing a store", advert.url);
+    const E = await opportunity("e", [e1], "A store audit this month", GONE);
+
+    // The records as they were before the rule: none carries the rule it was read under.
+    await h.su(`update ov.findings set meta = meta - 'evidenceRule'`);
+    const before = { extractor: (await one(`select count(*)::int n from ov.role_runs where role_id = 'extractor'`)).n, fetched: web.asked.length };
+    const c = await h.t.su.connect();
+    try {
+      // Until they are read again nothing is planned on them and nothing made from them is written or sent.
+      expect([...(await awaitingEvidence(c, [A, B, C, D, E]))].sort()).toEqual([A, B, C, D, E].sort());
+      const wo = (await work(B))[0] as any;
+      expect(await workAwaitsEvidence(c, wo.id)).toBe(true);
+    } finally {
+      c.release();
+    }
+
+    // The scheduler notices and reads every page again, by itself.
+    await pulses(6, async () => (await one(`select count(*)::int n from ov.jobs where class = 'evidence_recheck' and state = 'succeeded'`)).n > 0);
+    const job = await one(`select result from ov.jobs where class = 'evidence_recheck' and state = 'succeeded' order by updated_at limit 1`);
+    expect(job.result).toMatchObject({ rule: EVIDENCE_RULE, pages: 7, kept: 3, withdrawn: 4, unread: 1 });
+
+    // 1. The two "requests" were titles in the seller's Related topics list: withdrawn, and their opportunity retired.
+    for (const id of [a1, a2]) expect((await finding(id)).meta.withdrawn.reason).toMatch(/not in the page's own content/);
+    expect(await opp(A)).toMatchObject({ state: "retired", decision: { reason: expect.stringMatching(/evidence did not stand/), evidenceRule: EVIDENCE_RULE } });
+
+    // 2. The request for accounts was posted where people post to be hired: withdrawn, its preview retired, nothing sent.
+    expect((await finding(c1)).meta.withdrawn.reason).toMatch(/where people post to be hired/);
+    expect((await opp(C)).state).toBe("retired");
+    expect(await work(C)).toMatchObject([{ state: "retired", retired: expect.stringMatching(/evidence did not stand/) }]);
+
+    // 3. The eleven-month-old request stands as what it is: written in January, last touched by somebody else, the
+    // search engine's date recorded as that. It has no window, its angle says so, and the preview written as if it were
+    // fresh demand is retired.
+    const fb = await finding(b1);
+    expect(fb.meta).toMatchObject({ freshness: "older", evidenceRule: EVIDENCE_RULE, publishedAt: ago(338), dates: { said: ago(338), speakerLastActive: ago(338), lastPost: ago(9), lastPostBy: "somebody else", searchEngine: ago(9) }, speaker: { name: "Tessa_Shop", role: "opened the discussion" } });
+    expect(fb.fresh_until).toBeNull();
+    expect(fb.strength).toBeLessThan(0.7);
+    const ob = await opp(B);
+    expect(ob.angle).toMatch(/^A lasting topic from an older discussion \(January 2026\), not a current request: Hiring a Shopify developer/);
+    expect(ob.deadline).toBeNull();
+    expect(ob.meta).toMatchObject({ demand: "older", saidAt: ago(338), sourceUrl: old.url });
+    expect((await work(B))[0]).toMatchObject({ state: "retired", retired: expect.stringMatching(/^evidence read again/) });
+
+    // 4. The request its asker came back to last week is current, from the asker's own last post. Its preview stands.
+    const fd = await finding(d1);
+    expect(fd.meta).toMatchObject({ freshness: "current", dates: { said: ago(202), speakerLastActive: ago(6), lastPostBy: "the person quoted" } });
+    expect(new Date(fd.fresh_until).toISOString()).toBe(new Date(Date.parse(ago(6)) + 30 * DAY).toISOString());
+    expect(await opp(D)).toMatchObject({ angle: "Ongoing Shopify developer hire", meta: { demand: "current" } });
+    expect(await work(D)).toMatchObject([{ state: "preview", retired: null }]);
+
+    // A reading taken from the page's menu is withdrawn too.
+    expect((await finding(n1)).meta.withdrawn.reason).toMatch(/navigation|not its content/);
+    // A page whose own content shows something else than was kept from its side box keeps its finding as what it shows.
+    const g = await one(`select kind, dedupe_key, quote, meta from ov.findings where id = $1`, [g1]);
+    expect(g).toMatchObject({ kind: "contribution_invitation", dedupe_key: `${PROSPECTS}:contrib:${GUESTS}` });
+    expect(g.quote).toMatch(/accept guest posts/i);
+    expect(g.meta.withdrawn).toBeUndefined();
+    expect(g.meta.reread).toMatchObject({ was: "resource_page_omits_legiit" });
+
+    // No model was asked to read anything again, and each page was fetched once.
+    expect((await one(`select count(*)::int n from ov.role_runs where role_id = 'extractor'`)).n).toBe(before.extractor);
+    expect(web.asked.length - before.fetched).toBe(7);
+    expect(w.writes).toEqual([]);
+
+    // A page that cannot be read stays unevaluated and holds only its own opportunity, then is withdrawn as unverifiable.
+    expect((await finding(e1)).meta.withdrawn).toBeUndefined();
+    expect((await finding(e1)).meta.evidenceRecheck).toMatchObject({ tries: 1, last: "HTTP 404" });
+    const c2 = await h.t.su.connect();
+    try {
+      expect([...(await awaitingEvidence(c2, [A, B, C, D, E]))]).toEqual([E]);
+    } finally {
+      c2.release();
+    }
+    await pulses(40, async () => !!(await finding(e1)).meta.withdrawn);
+    expect((await finding(e1)).meta.withdrawn.reason).toMatch(/could not be read again/);
+    expect((await opp(E)).state).toBe("retired");
+
+    // The older discussion is previewed again as what it is, once the day's ceiling allows, and the dashboard says so.
+    h.clock.advance(25 * 3600);
+    await h.su(`update ov.opportunities set next_check_at = $1 where id = $2`, [h.clock.now(), B]);
+    await run("select");
+    await pulses(40, async () => (await one(`select count(*)::int n from ov.work_orders where opportunity_id = $1 and preview and state = 'preview'`, [B])).n > 0);
+    const again = (await work(B)) as any[];
+    expect(again.map((x) => x.state)).toEqual(["retired", "preview"]);
+    expect(again[1].angle).toMatch(/^A lasting topic from an older discussion/);
+    const c3 = await h.t.su.connect();
+    try {
+      const seen = (await previews(c3)).find((p) => p.sourceUrl === old.url)!;
+      expect(seen).toMatchObject({ freshness: "older", saidAt: ago(338), lastPostAt: ago(9), lastPostBy: "somebody else", searchEngineAt: ago(9), speaker: { name: "Tessa_Shop", role: "opened the discussion" } });
+      expect(await outdatedCount(c3)).toBe(0);
+    } finally {
+      c3.release();
+    }
+    // Nothing waits any more, so nothing more is queued.
+    const queued = (await one(`select count(*)::int n from ov.jobs where class = 'evidence_recheck'`)).n;
+    await pulses(14);
+    expect((await one(`select count(*)::int n from ov.jobs where class = 'evidence_recheck'`)).n).toBe(queued);
+  }, 240_000);
+});

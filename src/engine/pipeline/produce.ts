@@ -8,6 +8,8 @@
 import { spacingScopes } from "./newsletter-spacing";
 import { linkField, promiseDefects, reachDefects, textWithDestination } from "../../providers/link-delivery";
 import { evidenceStateSql } from "./exploration";
+import { workAwaitsEvidence } from "../evidence-rule";
+import { standsSql } from "../../families/evidence";
 import { textLength, type LengthRule } from "../../providers/text-length";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
@@ -74,16 +76,20 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     // dead job resumes the work order its last attempt blocked.
     const resumes = w?.producing_job === ctx.job.id && (w.state === "producing" || (w.state === "blocked" && w.meta?.blocked?.job === ctx.job.id));
     if (!w || !(["queued", "repairing"].includes(w.state) || resumes)) return null;
+    // What was kept from a public page under an earlier evidence rule is read again before anything is written from
+    // it (evidence-rule.ts): this work order waits for that reading, unclaimed.
+    if (await workAwaitsEvidence(c, woId)) return { waits: num(await loadChoices(c), "scheduler.pulse_interval_seconds", [], now, env) };
     await c.query(`update ov.work_orders set state = 'producing', producing_job = $3, updated_at = $2 where id = $1`, [woId, now, ctx.job.id]);
     return w;
   });
   if (!wo) return { kind: "done", result: { skipped: "not queued" } };
+  if (typeof wo.waits === "number") return { kind: "defer", dueAt: new Date(now.getTime() + wo.waits * 4 * 1000), wake: "evidence", reason: "its source page is being read again under the current evidence rule" };
   const family = familyById(wo.family);
   if (!family) return { kind: "dead", error: `unknown family ${wo.family}` };
 
   const loaded = await ctx.tx("ov_app", async (c) => {
     const opp = wo.opportunity_id ? await one(c, `select * from ov.opportunities where id = $1`, [wo.opportunity_id]) : null;
-    const findings = opp?.finding_ids?.length ? await all(c, `select kind, quote, url from ov.findings where id = any($1)`, [opp.finding_ids]) : [];
+    const findings = opp?.finding_ids?.length ? await all(c, `select kind, quote, url from ov.findings f where id = any($1) and ${standsSql("f")}`, [opp.finding_ids]) : [];
     const { factRows, facts } = await verifiedFactsFor(c, wo, now);
     const factValues = new Map<string, unknown>(factRows.map((f) => [f.key as string, f.value]));
     // Event work states its record as it stands now: a copy written again after the record changed says the new thing.
@@ -811,7 +817,7 @@ export async function verifiedFactsFor(c: pg.PoolClient, wo: { angle?: string | 
   const factRows = (await all(c, `select key, value from ov.facts where status = 'verified' order by key`)).filter((f) => materialFact(f.key, wo.meta?.event));
   // A coupon whose offer has expired is never given to a writer; one stated anyway is removed by repair (offerDefects).
   const ids = Array.isArray(wo.evidence?.findingIds) ? wo.evidence.findingIds : [];
-  const evidence = ids.length ? await all(c, `select summary, quote from ov.findings where id = any($1)`, [ids]) : [];
+  const evidence = ids.length ? await all(c, `select summary, quote from ov.findings f where id = any($1) and ${standsSql("f")}`, [ids]) : [];
   const topic = topicWords([wo.angle, wo.destination_url, wo.meta?.service, wo.meta?.requestedTopic, ...evidence.flatMap((e) => [e.summary, e.quote])]);
   const concerns = (f: { key: string; value: any }) => !String(f.key).startsWith("category:") || f.value?.level !== "subcategory" || !wo.angle || subcategoryConcerns(String(f.value?.name ?? ""), topic);
   const facts = factRows.filter((f) => !offerExpired(f.value, now) && concerns(f as { key: string; value: any })).map((f) => ({ id: f.key as string, statement: factStatement(f.key, f.value), source: namedSource(f.value?.source) }));

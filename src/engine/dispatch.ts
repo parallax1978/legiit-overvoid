@@ -6,6 +6,7 @@
 import type pg from "pg";
 import type { Handler, JobCtx } from "./runner";
 import { envClass } from "./deps";
+import { workAwaitsEvidence } from "./evidence-rule";
 import { all, one } from "../db/pool";
 import { prepareAgain } from "./pipeline/live-state";
 import { evaluatePolicy, type DispatchFacts, type PolicyResult } from "../core/policy/engine";
@@ -121,6 +122,12 @@ export const dispatchHandler: Handler = async (ctx) => {
     if (closed) {
       await c.query(`update ov.actions set state = 'retired', state_reason = $2 where id = $1`, [a.id, closed]);
       return { stop: "window closed" as const };
+    }
+    // What was kept from a public page under an earlier evidence rule is read again before anything made from it is
+    // sent (evidence-rule.ts). This send waits for that reading; nothing else does.
+    if (await workAwaitsEvidence(c, a.work_order_id)) {
+      await c.query(`update ov.actions set state = 'deferred', wake_at = $2, state_reason = $3 where id = $1`, [a.id, await nextCheck(c, now, env), "evidence: its source page is being read again under the current evidence rule"]);
+      return { stop: "evidence being read again" as const };
     }
     // A coupon that expired after this copy was written is removed before sending: the action is voided and its work
     // order written again (writers never receive an expired coupon, and the offer check repairs one stated anyway).

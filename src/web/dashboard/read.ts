@@ -160,6 +160,8 @@ export async function status(c: pg.PoolClient, now: Date) {
   };
 }
 
+const isoOrNull = (x: unknown): string | null => (typeof x === "string" && Number.isFinite(Date.parse(x)) ? new Date(x).toISOString() : null);
+
 /** Words a reader sees instead of a channel id. */
 export const CHANNEL_NAMES: Record<string, string> = { bluesky: "Bluesky", x: "X", linkedin: "LinkedIn", facebook: "Facebook", threads: "Threads", instagram: "Instagram", tiktok: "TikTok", pinterest: "Pinterest", youtube: "YouTube", legiit_blog: "the Legiit blog" };
 
@@ -171,12 +173,13 @@ export const CHANNEL_NAMES: Record<string, string> = { bluesky: "Bluesky", x: "X
 export async function previews(c: pg.PoolClient, limit = 12) {
   const rows = await all(
     c,
-    `select w.id, w.channel, w.state, w.angle, w.destination_url, w.created_at, w.meta->'blocked'->>'reason' as blocked, o.score_value, o.products, o.meta->>'sourceUrl' as source_url, o.family,
-            f.quote, f.observed_at, f.meta->>'publishedAt' as published_at, f.summary,
+    `select w.id, w.channel, w.state, w.angle, w.destination_url, w.created_at, w.meta->'blocked'->>'reason' as blocked, w.meta->>'retired' as retired, o.score_value, o.products, o.meta->>'sourceUrl' as source_url, o.family,
+            f.quote, f.observed_at, f.summary, f.meta->'dates' as dates, f.meta->>'freshness' as freshness, f.meta->'speaker' as speaker, f.meta->>'evidenceRule' as evidence_rule,
+            case when f.meta ? 'dates' then null else f.meta->>'publishedAt' end as search_date_only,
             v.content, v.quality_passed
        from ov.work_orders w
        left join ov.opportunities o on o.id = w.opportunity_id
-       left join lateral (select quote, observed_at, meta, summary from ov.findings where id = any(o.finding_ids) order by evidence_strength desc limit 1) f on true
+       left join lateral (select quote, observed_at, meta, summary from ov.findings where id = any(o.finding_ids) and not (meta ? 'withdrawn') order by evidence_strength desc limit 1) f on true
        left join lateral (select v.content, v.quality_passed from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = w.id order by v.created_at desc limit 1) v on true
       where w.preview order by (w.state = 'preview') desc, w.created_at desc limit $1`,
     [limit],
@@ -188,7 +191,11 @@ export async function previews(c: pg.PoolClient, limit = 12) {
     id: String(r.id), channel: String(r.channel), channelName: CHANNEL_NAMES[r.channel] ?? String(r.channel), state: String(r.state), ready: r.state === "preview", family: r.family as string | null, angle: String(r.angle),
     text: r.content?.text ? String(r.content.text) : null, title: r.content?.title ? String(r.content.title) : null, destination: (r.destination_url as string | null) ?? null, products: (r.products ?? []) as string[],
     score: r.score_value === null || r.score_value === undefined ? null : Number(r.score_value), sourceUrl: (r.source_url as string | null) ?? null, quote: (r.quote as string | null) ?? null, need: (r.summary as string | null) ?? null,
-    publishedAt: r.published_at ? new Date(r.published_at).toISOString() : null, seenAt: r.observed_at ? new Date(r.observed_at).toISOString() : null, madeAt: new Date(r.created_at).toISOString(), blocked: (r.blocked as string | null) ?? null,
+    // The dates of the evidence, each under its own name (D-067): when the words were written and when their writer
+    // last posted (from the page), the search engine's date for the page, and when Overvoid read it.
+    saidAt: isoOrNull(r.dates?.said), speakerLastActiveAt: isoOrNull(r.dates?.speakerLastActive), lastPostAt: isoOrNull(r.dates?.lastPost), lastPostBy: (r.dates?.lastPostBy as string | null) ?? null,
+    searchEngineAt: isoOrNull(r.dates?.searchEngine ?? r.search_date_only), freshness: (r.freshness as string | null) ?? null, speaker: r.speaker?.name ? { name: String(r.speaker.name), role: String(r.speaker.role ?? "") } : null,
+    seenAt: r.observed_at ? new Date(r.observed_at).toISOString() : null, madeAt: new Date(r.created_at).toISOString(), blocked: (r.blocked as string | null) ?? null, retired: (r.retired as string | null) ?? null,
     missing: granted.has(String(r.channel)) ? null : `No ${CHANNEL_NAMES[r.channel] ?? r.channel} account is connected and granted.`,
   }));
 }
@@ -206,7 +213,7 @@ export async function openings(c: pg.PoolClient, now: Date, limit = 12) {
     c,
     `select distinct on (url) url, kind, summary, quote, meta->>'title' as title, meta->>'contact' as contact, meta->'eligibility'->'reasons' as reasons, observed_at
        from ov.findings
-      where kind = any($1) and observed_at > $2 and (nullif(meta->>'contact', '') is null or coalesce(meta->'eligibility'->>'status', 'unknown') <> 'eligible')
+      where kind = any($1) and observed_at > $2 and not (meta ? 'withdrawn') and (nullif(meta->>'contact', '') is null or coalesce(meta->'eligibility'->>'status', 'unknown') <> 'eligible')
       order by url, observed_at desc`,
     [Object.keys(OPENING_KINDS), new Date(now.getTime() - 30 * DAY)],
   );
@@ -244,7 +251,7 @@ export async function activity(c: pg.PoolClient, now: Date) {
   const opportunities = await all(
     c,
     `select o.id, o.family, o.angle, o.products, o.channel, o.state, o.work_kind, o.score_value, o.deadline, o.created_at, o.decision->>'reason' as reason, f.quote, f.url, f.observed_at
-       from ov.opportunities o left join lateral (select x.quote, x.url, x.observed_at from ov.findings x where x.id = any(o.finding_ids) order by x.evidence_strength desc, x.observed_at desc limit 1) f on true
+       from ov.opportunities o left join lateral (select x.quote, x.url, x.observed_at from ov.findings x where x.id = any(o.finding_ids) and not (x.meta ? 'withdrawn') order by x.evidence_strength desc, x.observed_at desc limit 1) f on true
       where o.state in ('detected', 'scored', 'selected') order by (o.work_kind = 'modify_published'), o.score_value desc nulls last, o.created_at desc limit 20`,
   );
   const considered = await one(c, `select count(*)::int as n, (count(*) filter (where work_kind = 'modify_published'))::int as page_changes from ov.opportunities where state in ('detected', 'scored', 'selected')`);

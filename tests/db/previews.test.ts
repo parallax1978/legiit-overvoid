@@ -14,6 +14,7 @@ import { familyById } from "../../src/families/registry";
 import { needOf, SOCIAL_NEEDS } from "../../src/families/sources";
 import { previews } from "../../src/web/dashboard/read";
 import { insertOpportunity } from "../../src/engine/pipeline/discover";
+import { EVIDENCE_RULE } from "../../src/families/evidence";
 import type { FamilyContext, OpportunityRow } from "../../src/families/types";
 
 let h: Harness | undefined;
@@ -38,7 +39,7 @@ async function need(service: string, quote: string, at = h!.clock.now()) {
   await h!.su(
     `insert into ov.findings (signal_ids, source_id, family, kind, summary, quote, url, observed_at, products, evidence_strength, fresh_until, meta, dedupe_key)
      values ('{}', '02-research-listening:web.demand', '02-research-listening', 'demand', $1, $2, $3, $4, '{marketplace}', 0.8, $5, $6, $7)`,
-    [`A buyer needs help with ${service}`, quote, url, at, new Date(at.getTime() + 14 * 86400_000), { buyerIntent: "buyer", service }, `need-${n}`],
+    [`A buyer needs help with ${service}`, quote, url, at, new Date(at.getTime() + 14 * 86400_000), { buyerIntent: "buyer", service, itemKind: "page", freshness: "current", evidenceRule: EVIDENCE_RULE }, `need-${n}`],
   );
   return url;
 }

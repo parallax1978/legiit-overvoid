@@ -1,0 +1,1058 @@
+[
+{
+"name": "ai marketplace",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/ai-marketplace"
+},
+{
+"name": "audio services",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/audio-services"
+},
+{
+"name": "by us for us",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/by-us-for-us"
+},
+{
+"name": "consulting",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/consulting"
+},
+{
+"name": "ecommerce",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/ecommerce"
+},
+{
+"name": "graphics design",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/graphics-design"
+},
+{
+"name": "internet marketing",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/internet-marketing"
+},
+{
+"name": "lifestyle",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/lifestyle"
+},
+{
+"name": "linkedin marketing",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/linkedin-marketing"
+},
+{
+"name": "online businesses for sale",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/online-businesses-for-sale"
+},
+{
+"name": "programming technology",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/programming-technology"
+},
+{
+"name": "seo",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/seo"
+},
+{
+"name": "tiktok marketing",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/tiktok-marketing"
+},
+{
+"name": "video",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/video"
+},
+{
+"name": "virtual assistant",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/virtual-assistant"
+},
+{
+"name": "writing",
+"level": "category",
+"parent": null,
+"url": "https://legiit.com/categories/writing"
+},
+{
+"name": "ai agents automation",
+"level": "subcategory",
+"parent": "ai marketplace",
+"url": "https://legiit.com/categories/ai-marketplace/ai-agents-automation"
+},
+{
+"name": "ai application development",
+"level": "subcategory",
+"parent": "ai marketplace",
+"url": "https://legiit.com/categories/ai-marketplace/ai-application-development"
+},
+{
+"name": "ai art",
+"level": "subcategory",
+"parent": "ai marketplace",
+"url": "https://legiit.com/categories/ai-marketplace/ai-art"
+},
+{
+"name": "ai content creation",
+"level": "subcategory",
+"parent": "ai marketplace",
+"url": "https://legiit.com/categories/ai-marketplace/ai-content-creation"
+},
+{
+"name": "chatgpt prompt engineering",
+"level": "subcategory",
+"parent": "ai marketplace",
+"url": "https://legiit.com/categories/ai-marketplace/chatgpt-prompt-engineering"
+},
+{
+"name": "chatgpt writing services",
+"level": "subcategory",
+"parent": "ai marketplace",
+"url": "https://legiit.com/categories/ai-marketplace/chatgpt-writing-services"
+},
+{
+"name": "claude skills",
+"level": "subcategory",
+"parent": "ai marketplace",
+"url": "https://legiit.com/categories/ai-marketplace/claude-skills"
+},
+{
+"name": "grok bot templates",
+"level": "subcategory",
+"parent": "ai marketplace",
+"url": "https://legiit.com/categories/ai-marketplace/grok-bot-templates"
+},
+{
+"name": "audio transcription",
+"level": "subcategory",
+"parent": "audio services",
+"url": "https://legiit.com/categories/audio-services/audio-transcription"
+},
+{
+"name": "jingles drops",
+"level": "subcategory",
+"parent": "audio services",
+"url": "https://legiit.com/categories/audio-services/jingles-drops"
+},
+{
+"name": "misc 1537163372",
+"level": "subcategory",
+"parent": "audio services",
+"url": "https://legiit.com/categories/audio-services/misc-1537163372"
+},
+{
+"name": "mixing and mastering",
+"level": "subcategory",
+"parent": "audio services",
+"url": "https://legiit.com/categories/audio-services/mixing-and-mastering"
+},
+{
+"name": "other audio services",
+"level": "subcategory",
+"parent": "audio services",
+"url": "https://legiit.com/categories/audio-services/other-audio-services"
+},
+{
+"name": "producers composers",
+"level": "subcategory",
+"parent": "audio services",
+"url": "https://legiit.com/categories/audio-services/producers-composers"
+},
+{
+"name": "session musicians singers",
+"level": "subcategory",
+"parent": "audio services",
+"url": "https://legiit.com/categories/audio-services/session-musicians-singers"
+},
+{
+"name": "songwriters",
+"level": "subcategory",
+"parent": "audio services",
+"url": "https://legiit.com/categories/audio-services/songwriters"
+},
+{
+"name": "sound effects",
+"level": "subcategory",
+"parent": "audio services",
+"url": "https://legiit.com/categories/audio-services/sound-effects"
+},
+{
+"name": "voice overs",
+"level": "subcategory",
+"parent": "audio services",
+"url": "https://legiit.com/categories/audio-services/voice-overs"
+},
+{
+"name": "by us for us",
+"level": "subcategory",
+"parent": "by us for us",
+"url": "https://legiit.com/categories/by-us-for-us/by-us-for-us"
+},
+{
+"name": "web development 1642503162",
+"level": "subcategory",
+"parent": "development",
+"url": "https://legiit.com/categories/development/web-development-1642503162"
+},
+{
+"name": "digital marketing agency",
+"level": "subcategory",
+"parent": "digital marketing",
+"url": "https://legiit.com/categories/digital-marketing/digital-marketing-agency"
+},
+{
+"name": "seo",
+"level": "subcategory",
+"parent": "digital marketing",
+"url": "https://legiit.com/categories/digital-marketing/seo"
+},
+{
+"name": "social media marketing",
+"level": "subcategory",
+"parent": "digital marketing",
+"url": "https://legiit.com/categories/digital-marketing/social-media-marketing"
+},
+{
+"name": "conversion optimization",
+"level": "subcategory",
+"parent": "ecommerce",
+"url": "https://legiit.com/categories/ecommerce/conversion-optimization"
+},
+{
+"name": "ecommerce seo",
+"level": "subcategory",
+"parent": "ecommerce",
+"url": "https://legiit.com/categories/ecommerce/ecommerce-seo"
+},
+{
+"name": "market research 1593185350",
+"level": "subcategory",
+"parent": "ecommerce",
+"url": "https://legiit.com/categories/ecommerce/market-research-1593185350"
+},
+{
+"name": "product descriptions",
+"level": "subcategory",
+"parent": "ecommerce",
+"url": "https://legiit.com/categories/ecommerce/product-descriptions"
+},
+{
+"name": "product photo editing",
+"level": "subcategory",
+"parent": "ecommerce",
+"url": "https://legiit.com/categories/ecommerce/product-photo-editing"
+},
+{
+"name": "product research",
+"level": "subcategory",
+"parent": "ecommerce",
+"url": "https://legiit.com/categories/ecommerce/product-research"
+},
+{
+"name": "shopify woocommerce",
+"level": "subcategory",
+"parent": "ecommerce",
+"url": "https://legiit.com/categories/ecommerce/shopify-woocommerce"
+},
+{
+"name": "freelancing",
+"level": "subcategory",
+"parent": "freelancing",
+"url": "https://legiit.com/categories/freelancing/freelancing"
+},
+{
+"name": "make money online",
+"level": "subcategory",
+"parent": "freelancing",
+"url": "https://legiit.com/categories/freelancing/make-money-online"
+},
+{
+"name": "3d models product design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/3d-models-product-design"
+},
+{
+"name": "banner ads design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/banner-ads-design"
+},
+{
+"name": "book covers ebook covers",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/book-covers-ebook-covers"
+},
+{
+"name": "brand style guides",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/brand-style-guides"
+},
+{
+"name": "brochure design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/brochure-design"
+},
+{
+"name": "business card design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/business-card-design"
+},
+{
+"name": "cartoons characters",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/cartoons-characters"
+},
+{
+"name": "design templates",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/design-templates"
+},
+{
+"name": "email signature design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/email-signature-design"
+},
+{
+"name": "flyer design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/flyer-design"
+},
+{
+"name": "graphics for streamers",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/graphics-for-streamers"
+},
+{
+"name": "illustration",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/illustration"
+},
+{
+"name": "image editing",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/image-editing"
+},
+{
+"name": "infographics design services",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/infographics-design-services"
+},
+{
+"name": "landing page design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/landing-page-design"
+},
+{
+"name": "logo design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/logo-design"
+},
+{
+"name": "misc",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/misc"
+},
+{
+"name": "nft design services",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/nft-design-services"
+},
+{
+"name": "packaging label design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/packaging-label-design"
+},
+{
+"name": "podcast cover art",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/podcast-cover-art"
+},
+{
+"name": "poster design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/poster-design"
+},
+{
+"name": "print design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/print-design"
+},
+{
+"name": "qr codes",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/qr-codes"
+},
+{
+"name": "resume design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/resume-design"
+},
+{
+"name": "social media design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/social-media-design"
+},
+{
+"name": "t shirt designers",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/t-shirt-designers"
+},
+{
+"name": "web mobile design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/web-mobile-design"
+},
+{
+"name": "youtube thumbnail design",
+"level": "subcategory",
+"parent": "graphics design",
+"url": "https://legiit.com/categories/graphics-design/youtube-thumbnail-design"
+},
+{
+"name": "courses",
+"level": "subcategory",
+"parent": "internet marketing",
+"url": "https://legiit.com/categories/internet-marketing/courses"
+},
+{
+"name": "email marketplace",
+"level": "subcategory",
+"parent": "internet marketing",
+"url": "https://legiit.com/categories/internet-marketing/email-marketplace"
+},
+{
+"name": "facebook ads",
+"level": "subcategory",
+"parent": "internet marketing",
+"url": "https://legiit.com/categories/internet-marketing/facebook-ads"
+},
+{
+"name": "influencer marketing",
+"level": "subcategory",
+"parent": "internet marketing",
+"url": "https://legiit.com/categories/internet-marketing/influencer-marketing"
+},
+{
+"name": "misc1",
+"level": "subcategory",
+"parent": "internet marketing",
+"url": "https://legiit.com/categories/internet-marketing/misc1"
+},
+{
+"name": "ppc",
+"level": "subcategory",
+"parent": "internet marketing",
+"url": "https://legiit.com/categories/internet-marketing/ppc"
+},
+{
+"name": "social media management",
+"level": "subcategory",
+"parent": "internet marketing",
+"url": "https://legiit.com/categories/internet-marketing/social-media-management"
+},
+{
+"name": "video marketing",
+"level": "subcategory",
+"parent": "internet marketing",
+"url": "https://legiit.com/categories/internet-marketing/video-marketing"
+},
+{
+"name": "web design",
+"level": "subcategory",
+"parent": "internet marketing",
+"url": "https://legiit.com/categories/internet-marketing/web-design"
+},
+{
+"name": "astrology psychic services online legiit",
+"level": "subcategory",
+"parent": "lifestyle",
+"url": "https://legiit.com/categories/lifestyle/astrology-psychic-services-online-legiit"
+},
+{
+"name": "linkedin ad campaigns",
+"level": "subcategory",
+"parent": "linkedin marketing",
+"url": "https://legiit.com/categories/linkedin-marketing/linkedin-ad-campaigns"
+},
+{
+"name": "linkedin content services",
+"level": "subcategory",
+"parent": "linkedin marketing",
+"url": "https://legiit.com/categories/linkedin-marketing/linkedin-content-services"
+},
+{
+"name": "linkedin profile optimization",
+"level": "subcategory",
+"parent": "linkedin marketing",
+"url": "https://legiit.com/categories/linkedin-marketing/linkedin-profile-optimization"
+},
+{
+"name": "linkedin seo services",
+"level": "subcategory",
+"parent": "linkedin marketing",
+"url": "https://legiit.com/categories/linkedin-marketing/linkedin-seo-services"
+},
+{
+"name": "affiliate sites",
+"level": "subcategory",
+"parent": "online businesses for sale",
+"url": "https://legiit.com/categories/online-businesses-for-sale/affiliate-sites"
+},
+{
+"name": "lead generation sites",
+"level": "subcategory",
+"parent": "online businesses for sale",
+"url": "https://legiit.com/categories/online-businesses-for-sale/lead-generation-sites"
+},
+{
+"name": "make money vibe coding",
+"level": "subcategory",
+"parent": "online businesses for sale",
+"url": "https://legiit.com/categories/online-businesses-for-sale/make-money-vibe-coding"
+},
+{
+"name": "life coaching",
+"level": "subcategory",
+"parent": "personal development",
+"url": "https://legiit.com/categories/personal-development/life-coaching"
+},
+{
+"name": "self development",
+"level": "subcategory",
+"parent": "personal development",
+"url": "https://legiit.com/categories/personal-development/self-development"
+},
+{
+"name": "chatbots",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/chatbots"
+},
+{
+"name": "database",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/database"
+},
+{
+"name": "desktop applications",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/desktop-applications"
+},
+{
+"name": "desktop software",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/desktop-software"
+},
+{
+"name": "ecommerce",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/ecommerce"
+},
+{
+"name": "hosting",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/hosting"
+},
+{
+"name": "mobile apps",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/mobile-apps"
+},
+{
+"name": "page speed optimization",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/page-speed-optimization"
+},
+{
+"name": "plugins",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/plugins"
+},
+{
+"name": "qa testing",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/qa-testing"
+},
+{
+"name": "technical support",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/technical-support"
+},
+{
+"name": "video games",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/video-games"
+},
+{
+"name": "web 30 development",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/web-30-development"
+},
+{
+"name": "web designer marketplace",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/web-designer-marketplace"
+},
+{
+"name": "web development",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/web-development"
+},
+{
+"name": "web software",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/web-software"
+},
+{
+"name": "website security",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/website-security"
+},
+{
+"name": "wordpress",
+"level": "subcategory",
+"parent": "programming technology",
+"url": "https://legiit.com/categories/programming-technology/wordpress"
+},
+{
+"name": "backlinks",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/backlinks"
+},
+{
+"name": "buy pbn domains",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/buy-pbn-domains"
+},
+{
+"name": "content creating",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/content-creating"
+},
+{
+"name": "core web vitals",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/core-web-vitals"
+},
+{
+"name": "generative engine optimization",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/generative-engine-optimization"
+},
+{
+"name": "guest posts",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/guest-posts"
+},
+{
+"name": "haro links",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/haro-links"
+},
+{
+"name": "keyword research",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/keyword-research"
+},
+{
+"name": "local seo",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/local-seo"
+},
+{
+"name": "managed seo services",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/managed-seo-services"
+},
+{
+"name": "misc 1537163374",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/misc-1537163374"
+},
+{
+"name": "niche edits",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/niche-edits"
+},
+{
+"name": "on page seo service",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/on-page-seo-service"
+},
+{
+"name": "pbn links",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/pbn-links"
+},
+{
+"name": "pbn setup",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/pbn-setup"
+},
+{
+"name": "pr links",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/pr-links"
+},
+{
+"name": "press release distribution",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/press-release-distribution"
+},
+{
+"name": "reputation management",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/reputation-management"
+},
+{
+"name": "social signals",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/social-signals"
+},
+{
+"name": "technical seo",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/technical-seo"
+},
+{
+"name": "traffic",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/traffic"
+},
+{
+"name": "video seo",
+"level": "subcategory",
+"parent": "seo",
+"url": "https://legiit.com/categories/seo/video-seo"
+},
+{
+"name": "tiktok ads manager",
+"level": "subcategory",
+"parent": "tiktok marketing",
+"url": "https://legiit.com/categories/tiktok-marketing/tiktok-ads-manager"
+},
+{
+"name": "tiktok affiliate marketing",
+"level": "subcategory",
+"parent": "tiktok marketing",
+"url": "https://legiit.com/categories/tiktok-marketing/tiktok-affiliate-marketing"
+},
+{
+"name": "tiktok influencer marketing",
+"level": "subcategory",
+"parent": "tiktok marketing",
+"url": "https://legiit.com/categories/tiktok-marketing/tiktok-influencer-marketing"
+},
+{
+"name": "tiktok seo",
+"level": "subcategory",
+"parent": "tiktok marketing",
+"url": "https://legiit.com/categories/tiktok-marketing/tiktok-seo"
+},
+{
+"name": "tiktok shop creator",
+"level": "subcategory",
+"parent": "tiktok marketing",
+"url": "https://legiit.com/categories/tiktok-marketing/tiktok-shop-creator"
+},
+{
+"name": "animated videos",
+"level": "subcategory",
+"parent": "video",
+"url": "https://legiit.com/categories/video/animated-videos"
+},
+{
+"name": "explainer videos",
+"level": "subcategory",
+"parent": "video",
+"url": "https://legiit.com/categories/video/explainer-videos"
+},
+{
+"name": "intros animated logos",
+"level": "subcategory",
+"parent": "video",
+"url": "https://legiit.com/categories/video/intros-animated-logos"
+},
+{
+"name": "live action video",
+"level": "subcategory",
+"parent": "video",
+"url": "https://legiit.com/categories/video/live-action-video"
+},
+{
+"name": "misc 1537163371",
+"level": "subcategory",
+"parent": "video",
+"url": "https://legiit.com/categories/video/misc-1537163371"
+},
+{
+"name": "ugc videos",
+"level": "subcategory",
+"parent": "video",
+"url": "https://legiit.com/categories/video/ugc-videos"
+},
+{
+"name": "video captioning",
+"level": "subcategory",
+"parent": "video",
+"url": "https://legiit.com/categories/video/video-captioning"
+},
+{
+"name": "video editing",
+"level": "subcategory",
+"parent": "video",
+"url": "https://legiit.com/categories/video/video-editing"
+},
+{
+"name": "video spokesperson services",
+"level": "subcategory",
+"parent": "video",
+"url": "https://legiit.com/categories/video/video-spokesperson-services"
+},
+{
+"name": "whiteboard videos",
+"level": "subcategory",
+"parent": "video",
+"url": "https://legiit.com/categories/video/whiteboard-videos"
+},
+{
+"name": "accounting and bookkeeping virtual assistant",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/accounting-and-bookkeeping-virtual-assistant"
+},
+{
+"name": "consulting",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/consulting"
+},
+{
+"name": "general virtual assistant",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/general-virtual-assistant"
+},
+{
+"name": "graphic design virtual assistant",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/graphic-design-virtual-assistant"
+},
+{
+"name": "lead generation",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/lead-generation"
+},
+{
+"name": "legal virtual assistant",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/legal-virtual-assistant"
+},
+{
+"name": "market research",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/market-research"
+},
+{
+"name": "misc 1537163373",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/misc-1537163373"
+},
+{
+"name": "presentations",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/presentations"
+},
+{
+"name": "social media virtual assistant",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/social-media-virtual-assistant"
+},
+{
+"name": "white label services",
+"level": "subcategory",
+"parent": "virtual assistant",
+"url": "https://legiit.com/categories/virtual-assistant/white-label-services"
+},
+{
+"name": "graphic design courses",
+"level": "subcategory",
+"parent": "visual design",
+"url": "https://legiit.com/categories/visual-design/graphic-design-courses"
+},
+{
+"name": "photography",
+"level": "subcategory",
+"parent": "visual design",
+"url": "https://legiit.com/categories/visual-design/photography"
+},
+{
+"name": "blog post content services",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/blog-post-content-services"
+},
+{
+"name": "copywriting",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/copywriting"
+},
+{
+"name": "creative writing",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/creative-writing"
+},
+{
+"name": "editing proofreading",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/editing-proofreading"
+},
+{
+"name": "film tv screenplays",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/film-tv-screenplays"
+},
+{
+"name": "misc2",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/misc2"
+},
+{
+"name": "press releases",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/press-releases"
+},
+{
+"name": "resumes cover letters",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/resumes-cover-letters"
+},
+{
+"name": "surfer seo content",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/surfer-seo-content"
+},
+{
+"name": "translation services",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/translation-services"
+},
+{
+"name": "twitter ghostwriting",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/twitter-ghostwriting"
+},
+{
+"name": "web content",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/web-content"
+},
+{
+"name": "youtube scriptwriting",
+"level": "subcategory",
+"parent": "writing",
+"url": "https://legiit.com/categories/writing/youtube-scriptwriting"
+}
+]

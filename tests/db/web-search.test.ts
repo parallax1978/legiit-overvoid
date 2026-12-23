@@ -11,6 +11,7 @@ import { webAdapter } from "../../src/providers/web";
 import { NOT_PROSPECTS, OPEN_COMMUNITIES, searchesFor, servicePhrase, type SearchLane } from "../../src/families/search-plan";
 import { findRecruitmentWording } from "../../src/core/policy/seller-rule";
 import { normalizePageUrl } from "../../src/engine/pipeline/found-pages";
+import { EVIDENCE_RULE } from "../../src/families/evidence";
 import type { WebSearchHit, WebSearchPort, WebSearchQuery } from "../../src/providers/types";
 
 let h: Harness | undefined;
@@ -19,9 +20,10 @@ afterEach(async () => {
   h = undefined;
 });
 
-const page = (title: string, body: string) => `<html lang="en"><head><title>${title}</title></head><body><main>${body}</main></body></html>`;
+const page = (title: string, body: string, head = "") => `<html lang="en"><head><title>${title}</title>${head}</head><body><main>${body}</main></body></html>`;
 const PAGES: Record<string, string> = {
-  "https://community.shopify.com/t/need-seo/101": page("Need SEO help", "<p>We need to hire an SEO freelancer for our store, who do you recommend?</p>"),
+  // The page says when it was written; the search engine gives it another date (hit(), below).
+  "https://community.shopify.com/t/need-seo/101": page("Need SEO help", "<p>We need to hire an SEO freelancer for our store, who do you recommend?</p>", `<meta property="article:published_time" content="2026-12-20T09:00:00Z">`),
   "https://community.shopify.com/t/offer-seo/102": page("[Offer] SEO", "<p>I am a freelance writer looking for work and I offer my services to stores.</p>"),
   "https://show.example/guest": page("Agency Talk podcast", "<p>Agency Talk is a podcast for marketing agency owners. Apply to be a guest on our show about SEO and marketing.</p>"),
 };
@@ -100,7 +102,10 @@ describe("from a search to an opportunity", () => {
     expect(found.length).toBe(1);
     expect(found[0]).toMatchObject({ url: "https://community.shopify.com/t/need-seo/101" });
     expect(found[0].quote).toContain("hire an SEO freelancer");
-    expect(found[0].meta.publishedAt).toBe("2026-12-28T00:00:00.000Z");
+    // The request is dated by the page's own date. The search engine's date is kept as that and nothing else (D-067).
+    expect(found[0].meta.publishedAt).toBe("2026-12-20T09:00:00.000Z");
+    expect(found[0].meta).toMatchObject({ freshness: "current", evidenceRule: EVIDENCE_RULE, dates: { said: "2026-12-20T09:00:00.000Z", searchEngine: "2026-12-28T00:00:00.000Z" } });
+    expect(new Date(found[0].fresh_until).toISOString()).toBe("2027-01-19T09:00:00.000Z");
     expect(found[0].meta.found).toMatchObject({ via: "web_search_demand" });
     const opps = await h!.su(`select family, products, state, meta from ov.opportunities where family = '02-research-listening'`);
     expect(opps.length).toBe(1);

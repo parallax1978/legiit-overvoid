@@ -14,6 +14,7 @@ import type { FindingDraft, FindingRow, SourceKindDef } from "./types";
 import { productsFrom } from "./kit";
 import { eventSummary } from "./claims";
 import { LANES, productOfNeed, type SearchLane } from "./search-plan";
+import { EVIDENCE_RULE, currentSql, demandRejection, offersOwnServices, readDemand, standsSql } from "./evidence";
 import { applyCategoryListing } from "../legiit/categories";
 import { loadChoices, numOrNull } from "../engine/choices";
 import { CALCULATOR_ID, specFromFacts, type PriceFact } from "../site/calculator";
@@ -71,10 +72,19 @@ function f(d: Omit<FindingDraft, "observedAt" | "freshUntil" | "baseline" | "met
 
 // ------------------------------------------------------------------------------------------------
 // Provider-backed listening (raw text → extractor)
-export const X_SEARCH: SourceKindDef = { id: "x.search", operation: "x.search.recent", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }) };
-export const BLUESKY_SEARCH: SourceKindDef = { id: "bluesky.search", operation: "bluesky.search.posts", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }) };
-export const REDDIT_SEARCH: SourceKindDef = { id: "reddit.search", operation: "reddit.search.read", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query, subreddits: s.config.subreddits }) };
-export const DISCOURSE_TOPICS: SourceKindDef = { id: "discourse.topics", operation: "discourse.latest.read", needsAccount: true, extraction: "model", params: (s) => ({ noPromotionCategories: s.config.noPromotionCategories ?? [] }) };
+/**
+ * A post read through a network's own interface is one person's words with that person's own date. Code checks who is
+ * speaking before a buyer need is kept from it (D-067): a writer offering their own services is not asking for any,
+ * whatever the reading says. The finding is stamped with the evidence rule it was read under.
+ */
+const heardPost: NonNullable<SourceKindDef["refine"]> = (d, item) => {
+  if (d.meta?.buyerIntent === "buyer" && offersOwnServices(item.text)) return null;
+  return { ...d, meta: { ...d.meta, evidenceRule: EVIDENCE_RULE } };
+};
+export const X_SEARCH: SourceKindDef = { id: "x.search", operation: "x.search.recent", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }), refine: heardPost };
+export const BLUESKY_SEARCH: SourceKindDef = { id: "bluesky.search", operation: "bluesky.search.posts", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }), refine: heardPost };
+export const REDDIT_SEARCH: SourceKindDef = { id: "reddit.search", operation: "reddit.search.read", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query, subreddits: s.config.subreddits }), refine: heardPost };
+export const DISCOURSE_TOPICS: SourceKindDef = { id: "discourse.topics", operation: "discourse.latest.read", needsAccount: true, extraction: "model", params: (s) => ({ noPromotionCategories: s.config.noPromotionCategories ?? [] }), refine: heardPost };
 /**
  * Press requests arrive as emails under a label the owner chooses (a press-request service he subscribes to).
  * The extractor reads them as text; code then decides what can be answered:
@@ -403,7 +413,8 @@ export const PODCAST_FEED: SourceKindDef = {
  */
 function publishedContact(it: DiscoveryItem) {
   const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
-  const other = typeof it.meta?.contactPageText === "string" ? `\n${it.meta.contactPageText}` : "";
+  // The page's own content, the rest of the page (a footer's address or refusal counts here) and its contact page.
+  const other = `${typeof it.meta?.pageRest === "string" ? `\n${it.meta.pageRest}` : ""}${typeof it.meta?.contactPageText === "string" ? `\n${it.meta.contactPageText}` : ""}`;
   const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: `${it.text}${other}`, relevantToRecipientsWork: true }) : null;
   return { contact, eligibility };
 }
@@ -415,15 +426,18 @@ function publishedContact(it: DiscoveryItem) {
  * prospect readings (a pitch for a mention, under the outreach rules). A found page is taken up only where its own
  * words make it relevant.
  */
+/** What a page reader made of a page, marked with the evidence rule it was read under (evidence.ts). */
+const underCurrentRule = (fs: FindingDraft[]): FindingDraft[] => fs.map((x) => ({ ...x, meta: { ...x.meta, evidenceRule: EVIDENCE_RULE } }));
+
 export const PODCAST_SHOWS: SourceKindDef = {
   id: "podcast.shows", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }), readsFoundPages: true,
   toFindings: (items, src, now) =>
-    items.flatMap((it) => {
+    underCurrentRule(items.flatMap((it) => {
       if (!it.meta?.acceptsGuests) return WEB_PROSPECTS.toFindings!([it], src, now);
       if (unqualified(it)) return [];
       const { contact, eligibility } = publishedContact(it);
       return [f({ kind: "podcast_guest_invitation", summary: `${it.meta?.title ?? it.url} is booking guests`, quote: `${String(it.meta?.guestInvitationExcerpt ?? "")} ${it.text.slice(0, 240)}`.trim().slice(0, 400), url: it.url, observedAt: it.observedAt, products: [], evidenceStrength: 0.7, freshHours: null, meta: { contact, contactBasis: eligibility?.status ?? null, eligibility, title: it.meta?.title ?? null, country: eligibility?.country ?? null, ...foundMeta(it) }, dedupeKey: `${src.id}:guest:${it.url}` })];
-    }),
+    })),
 };
 
 /**
@@ -437,7 +451,7 @@ export const PODCAST_SHOWS: SourceKindDef = {
 export const EVENT_SPEAKING: SourceKindDef = {
   id: "events.speaking", operation: "web.page.fetch", needsAccount: false, extraction: "code", params: (s) => ({ urls: s.config.urls }), readsFoundPages: true,
   toFindings: (items, src) =>
-    items.flatMap((it) => {
+    underCurrentRule(items.flatMap((it) => {
       if (!it.meta?.acceptsSpeakers || unqualified(it)) return [];
       const { contact, eligibility } = publishedContact(it);
       const overlap = audienceOverlap(it.text);
@@ -467,7 +481,7 @@ export const EVENT_SPEAKING: SourceKindDef = {
           dedupeKey: `${src.id}:speak:${it.url}`,
         }),
       ];
-    }),
+    })),
 };
 
 /**
@@ -540,7 +554,7 @@ export const WEB_PROSPECTS: SourceKindDef = {
     ...(it.meta?.acceptsSpeakers ? [{ url: it.url, for: EVENT_SPEAKING.id, via: "page_invites_speakers", context: String(it.meta?.speakerInvitationExcerpt ?? "").slice(0, 300) }] : []),
   ],
   toFindings: (items, src) =>
-    items.flatMap((it) => {
+    underCurrentRule(items.flatMap((it) => {
       const text = it.text.toLowerCase();
       const links = (it.meta?.links as string[] | undefined) ?? [];
       const legiitLink = links.some((l) => /(^|\/\/)(www\.)?legiit\.com/i.test(l));
@@ -561,7 +575,7 @@ export const WEB_PROSPECTS: SourceKindDef = {
       if (it.meta?.isResourceList && !legiitLink) return [f({ ...base, kind: "resource_page_omits_legiit", summary: `${it.meta?.title ?? it.url} lists resources in Legiit's categories without Legiit`, quote: String(it.meta?.listExcerpt ?? it.text.slice(0, 300)), evidenceStrength: 0.7, freshHours: null, dedupeKey: `${src.id}:resource:${it.url}` })];
       if (it.meta?.acceptsContributions) return [f({ ...base, kind: "contribution_invitation", summary: `${it.meta?.title ?? it.url} invites contributions`, quote: String(it.meta?.invitationExcerpt ?? "").slice(0, 300), evidenceStrength: 0.65, freshHours: null, dedupeKey: `${src.id}:contrib:${it.url}` })];
       return [];
-    }),
+    })),
 };
 
 /**
@@ -584,34 +598,55 @@ export const WEB_SEARCH: SourceKindDef = {
 const DEMAND_PAGE_CHARS = 12_000;
 
 /**
- * Community pages where somebody asks for help Legiit's buyers need, found by web search and read as public pages.
- * The tool-less extractor reads the page text; code keeps only what shows a buyer's need in the page's own words:
+ * What code makes of one buyer-need reading of a community page (D-067), for a page just read and for one read again
+ * later (evidence-recheck.ts). Null: not kept.
  * - somebody offering their own services, or looking for freelance work, is not a buyer and is dropped (OD-09);
- * - the date is the search engine's date for the page; a page it does not date counts as weaker evidence;
- * - a need stays usable for two weeks after it is read (a labelled starting assumption, D-054): the searches cover
- *   threads active in the last month, and half of that leaves time to answer while the subject is still current.
+ * - the quote must be a person's own words in the discussion: nothing from the page's navigation, its lists of
+ *   related or recommended topics or a machine summary, and nothing from a seller's advertisement (evidence.ts);
+ * - three dates are kept apart: when the words were written and the writer's own latest post (from the page), and the
+ *   search engine's date for the page, which is recorded as that and never as the date of the request;
+ * - a need is current for a month after its writer last wrote (CURRENT_DAYS, a labelled starting assumption). An older
+ *   one, a closed one or one on a page that gives no date is kept as a lasting topic with no deadline, weighs less the
+ *   older it is, and is never presented as a current request.
+ */
+export function demandFinding(d: FindingDraft, item: DiscoveryItem): FindingDraft | null {
+  const intent = d.meta?.buyerIntent;
+  if (intent === "not_buyer") return null;
+  if (intent !== "buyer" && !["question", "complaint"].includes(d.kind)) return null;
+  if (findRecruitmentWording({ quote: d.quote, summary: d.summary }).length) return null;
+  if (demandRejection(item, d.quote)) return null;
+  const found = item.meta?.found as { publishedAt?: string | null; country?: string | null; context?: string | null } | undefined;
+  const reading = readDemand(item, d.quote, found?.publishedAt ?? null, d.observedAt);
+  const searchedFor = d.products.length ? null : productOfNeed(found?.context ?? "");
+  return {
+    ...d,
+    products: searchedFor ? [searchedFor] : d.products,
+    url: item.url, // the page read, never an address the model wrote
+    // An older discussion says less about what buyers want now: a year old weighs as little as an undated one.
+    evidenceStrength: Math.max(0.1, d.evidenceStrength - 0.2 * reading.age),
+    freshUntil: reading.freshUntil,
+    meta: {
+      ...d.meta,
+      // When the words were written, from the page itself. The search engine's date is under dates.searchEngine.
+      publishedAt: reading.dates.said,
+      dates: reading.dates,
+      freshness: reading.freshness,
+      speaker: reading.speaker ? { name: reading.speaker.name, role: reading.speaker.role } : null,
+      evidenceFrom: item.meta?.evidenceFrom ?? null,
+      evidenceRule: EVIDENCE_RULE,
+      ...(searchedFor ? { productFrom: "the need it was searched under" } : {}),
+    },
+  };
+}
+
+/**
+ * Community pages where somebody asks for help Legiit's buyers need, found by web search and read as public pages.
+ * The page reader gives the discussion's own posts, each under its writer and date; the tool-less extractor reads
+ * that text; code then keeps only what a buyer says there in their own words (demandFinding).
  */
 export const WEB_DEMAND: SourceKindDef = {
   id: "web.demand", operation: "web.page.fetch", needsAccount: false, extraction: "model", params: (s) => ({ urls: s.config.urls, maxText: DEMAND_PAGE_CHARS }), readsFoundPages: true, asksFirst: true,
-  refine: (d, item) => {
-    const intent = d.meta?.buyerIntent;
-    if (intent === "not_buyer") return null;
-    if (intent !== "buyer" && !["question", "complaint"].includes(d.kind)) return null;
-    if (findRecruitmentWording({ quote: d.quote, summary: d.summary }).length) return null;
-    const found = item.meta?.found as { publishedAt?: string | null; country?: string | null; context?: string | null } | undefined;
-    const published = found?.publishedAt ? new Date(found.publishedAt) : null;
-    // An older discussion says less about what buyers want now: a year old weighs as little as an undated one.
-    const age = published ? Math.min(1, Math.max(0, (d.observedAt.getTime() - published.getTime()) / (365 * DAY))) : 1;
-    const searchedFor = d.products.length ? null : productOfNeed(found?.context ?? "");
-    return {
-      ...d,
-      products: searchedFor ? [searchedFor] : d.products,
-      url: item.url, // the page read, never an address the model wrote
-      evidenceStrength: Math.max(0.1, d.evidenceStrength - 0.2 * age),
-      freshUntil: new Date(d.observedAt.getTime() + 14 * DAY),
-      meta: { ...d.meta, publishedAt: published ? published.toISOString() : null, ...(searchedFor ? { productFrom: "the need it was searched under" } : {}) },
-    };
-  },
+  refine: (d, item) => demandFinding(d, item),
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -936,7 +971,7 @@ export const INTERNATIONAL_SIGNALS: SourceKindDef = {
     // assumed country). Every other country with corroborated demand is an international opportunity. This source's
     // own conclusions are not evidence: counting them would let a country's opportunities make it the home market.
     const rows = (await c.query(
-      `with w as (select * from ov.findings where observed_at > $1 and meta->>'country' is not null and meta->>'country' <> 'unknown' and kind <> 'country_opportunity'),
+      `with w as (select * from ov.findings f where observed_at > $1 and meta->>'country' is not null and meta->>'country' <> 'unknown' and kind <> 'country_opportunity' and ${standsSql("f")}),
             home as (select meta->>'country' as country from w group by 1 order by count(*) desc, 1 limit 1)
        select id, meta->>'country' as country, coalesce(source_id, url) as src, summary, quote, meta->>'buyerIntent' as intent
          from w where (kind = 'country_signal' or meta->>'country' is distinct from (select country from home)) order by observed_at, id`,
@@ -974,7 +1009,7 @@ export const EDITORIAL_GAPS: SourceKindDef = {
               coalesce(array_agg(distinct f.meta->>'buyerIntent') filter (where f.meta->>'buyerIntent' in ('buyer', 'not_buyer')), '{}') intents,
               coalesce(array_agg(distinct f.meta->>'service') filter (where coalesce(f.meta->>'service', '') <> ''), '{}') services
          from ov.findings f left join lateral unnest(f.products) p on true
-        where f.kind in ('question', 'demand', 'complaint', 'comparison') and f.observed_at > $1
+        where f.kind in ('question', 'demand', 'complaint', 'comparison') and f.observed_at > $1 and ${standsSql("f")}
         group by 1 having count(distinct coalesce(f.source_id, f.url)) >= 2`,
       [new Date(now.getTime() - 30 * DAY)],
     )).rows;
@@ -1028,8 +1063,9 @@ export const SOCIAL_NEEDS: SourceKindDef = {
     const since = new Date(now.getTime() - NEED_DAYS * DAY);
     const rows = (await c.query(
       `select summary, quote, url, products, meta, evidence_strength::float as strength
-         from ov.findings
+         from ov.findings f
         where kind in ('question', 'demand', 'complaint', 'request') and meta->>'buyerIntent' = 'buyer' and observed_at > $1
+          and ${standsSql("f")} and ${currentSql("f")}
         order by evidence_strength desc, observed_at desc, id`,
       [since],
     )).rows.filter((r) => findRecruitmentWording({ summary: r.summary, quote: r.quote }).length === 0);
@@ -1064,7 +1100,7 @@ export const SOCIAL_NEEDS: SourceKindDef = {
 export const COMPUTABLE_QUESTIONS: SourceKindDef = {
   id: "tools.computable", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, src, now) => {
-    const rows = (await c.query(`select id, summary, quote, url, products, meta->>'buyerIntent' as intent from ov.findings where kind in ('question', 'demand') and observed_at > $1 and (summary ~* '(how much|cost|price|pricing|budget|rate)' or quote ~* '(how much does|what does .* cost|what should i pay)') order by observed_at, id`, [new Date(now.getTime() - 30 * DAY)])).rows;
+    const rows = (await c.query(`select id, summary, quote, url, products, meta->>'buyerIntent' as intent from ov.findings f where kind in ('question', 'demand') and observed_at > $1 and ${standsSql("f")} and (summary ~* '(how much|cost|price|pricing|budget|rate)' or quote ~* '(how much does|what does .* cost|what should i pay)') order by observed_at, id`, [new Date(now.getTime() - 30 * DAY)])).rows;
     // What buying SEO work costs, asked by people who are not known to be anything but buyers. A question about what
     // a seller can earn on Legiit is never buyer demand for this tool, however often it is asked (OD-09, OD-11); the
     // extractor's "not a buyer" stays out too.

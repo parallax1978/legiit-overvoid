@@ -32,6 +32,8 @@ import { queueFoundPages, readFoundPages } from "./found-pages";
 import { claimSignals, markDone, pendingCount, queuePending, recordRead, release, type ReadOutcome, type SavedSignal } from "./signals";
 import { NO_CADENCE, requestSchedules } from "./sources-sync";
 import { evidenceClassOfEnv } from "../../core/types";
+import { EVIDENCE_RULE } from "../../families/evidence";
+import { PAGE_OPERATION } from "../evidence-rule";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -172,7 +174,7 @@ export const discoverHandler: Handler = async (ctx) => {
     add(await ctx.tx("ov_app", async (c) => {
       const drafts = (kind.toFindings?.(todo.map((x) => x.item), { id: source.id, config: source.config }, now) ?? []).map((f) => {
         const sig = todo.find((x) => x.item.url === f.url || f.dedupeKey.includes(x.item.externalId));
-        return { ...f, signalIds: sig ? [sig.id] : [] };
+        return { ...underRule(kind, f), signalIds: sig ? [sig.id] : [] };
       });
       const r = await ingestFindings(c, family, drafts, source.id, evidenceClass, now);
       // Open proposals for the pages just read follow the page as it stands now (page-changes.ts).
@@ -191,6 +193,17 @@ export const discoverHandler: Handler = async (ctx) => {
     found: total.findings, opportunities: total.opportunities, retired: total.retired,
   });
 };
+
+/**
+ * A finding read from a public page records the evidence rule it was read under (families/evidence.ts), without the
+ * page reader's working data (the positions of the page's posts, the text of its other parts), which stays with the
+ * saved signal.
+ */
+export function underRule<T extends FindingDraft>(kind: Pick<SourceKindDef, "operation">, f: T): T {
+  if (kind.operation !== PAGE_OPERATION) return f;
+  const { posts: _posts, pageRest: _rest, contactPageText: _contact, ...meta } = (f.meta ?? {}) as Record<string, unknown>;
+  return { ...f, meta: { ...meta, evidenceRule: EVIDENCE_RULE } };
+}
 
 /** Saved signals one run takes where the source has no recorded read limit (it is about to get one). */
 const CATCH_UP = 25;
@@ -220,7 +233,7 @@ async function extractSignals(ctx: JobCtx, source: any, kind: SourceKindDef, fam
       const drafts: Array<FindingDraft & { signalIds: string[] }> = [];
       for (const extracted of findingDraftsFrom(run, item, source.id)) {
         const refined = kind.refine ? kind.refine(extracted, item, { id: source.id, config: source.config }) : extracted;
-        if (refined) drafts.push({ ...refined, signalIds: [id] });
+        if (refined) drafts.push({ ...underRule(kind, refined), signalIds: [id] });
       }
       add(await ctx.tx("ov_app", async (c) => {
         const r = await ingestFindings(c, family, drafts, source.id, evidenceClass, now);
@@ -325,7 +338,7 @@ export function findingDraftsFrom(run: Pick<RoleRun<RoleOutput<"extractor">>, "o
   return out;
 }
 
-function evidenceStrengthOf(item: DiscoveryItem, statedTimeframe: string | null = null): number {
+export function evidenceStrengthOf(item: DiscoveryItem, statedTimeframe: string | null = null): number {
   const m = item.metrics ?? {};
   const engagement = Number(m.replies ?? 0) + Number(m.likes ?? 0) + Number(m.views ?? 0) / 100;
   return Math.min(1, 0.5 + Math.min(0.4, engagement / 50) + (item.kind === "query" || item.kind === "page" ? 0.1 : 0) + (statedTimeframe ? 0.1 : 0));
@@ -338,6 +351,15 @@ export function intakeGate(o: Pick<OpportunityDraft, "objective" | "products" | 
 
 /** What a planned article is about, where the opportunity records it. */
 export const topicIn = (meta: Record<string, unknown> | null | undefined): string | null => (typeof meta?.topic === "string" && meta.topic.trim() ? meta.topic : null);
+
+/** The exact pages an opportunity's work will link to enter the directory unrendered and are rendered right away. */
+export async function registerDestinations(c: pg.PoolClient, o: Pick<OpportunityDraft, "registerDestinations">, now: Date): Promise<void> {
+  for (const d of o.registerDestinations ?? []) {
+    const r = await c.query(`insert into ov.destinations (url, destination_class, destination_group, product, status) values ($1, $2, $3, $4, 'unknown') on conflict (url) do nothing`, [d.url, d.destinationClass, destinationGroup(d.url), d.product]);
+    // Rendered right away and alone: the six-hourly sweep keeps the whole directory current.
+    if (r.rowCount) await enqueue(c, { key: `destination_check:registered:${d.url}`, class: "destination_check", payload: { via: "registered", urls: [d.url] }, dueAt: now, fairnessKey: "destination_check" });
+  }
+}
 
 export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, evidenceClass: string, now: Date = o.nextCheckAt): Promise<"inserted" | "duplicate" | "retired" | "merged"> {
   const exists = await one(c, `select id from ov.opportunities where dedupe_key = $1`, [o.dedupeKey]);
@@ -357,13 +379,7 @@ export async function insertOpportunity(c: pg.PoolClient, o: OpportunityDraft, e
   const state = gate.outcome === "retire" ? "retired" : gate.outcome === "skip" ? "declined" : "detected";
   // Exact pages the work will link to enter the directory unrendered; the destination check renders them (final URL,
   // offer, recruitment, parameters kept through redirects) before anything can link to them.
-  if (state === "detected" && o.registerDestinations?.length) {
-    for (const d of o.registerDestinations) {
-      const r = await c.query(`insert into ov.destinations (url, destination_class, destination_group, product, status) values ($1, $2, $3, $4, 'unknown') on conflict (url) do nothing`, [d.url, d.destinationClass, destinationGroup(d.url), d.product]);
-      // Rendered right away and alone: the six-hourly sweep keeps the whole directory current.
-      if (r.rowCount) await enqueue(c, { key: `destination_check:registered:${d.url}`, class: "destination_check", payload: { via: "registered", urls: [d.url] }, dueAt: now, fairnessKey: "destination_check" });
-    }
-  }
+  if (state === "detected") await registerDestinations(c, o, now);
   await c.query(
     `insert into ov.opportunities (family, origin, finding_ids, products, objective, audience_intents, angle, channel, account_id, destination_url, mention_target, locale, deadline, next_check_at, state, owner_role, intake_gate_id, dedupe_key, evidence_class, work_kind, meta, components, decision)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) on conflict (dedupe_key) do nothing`,

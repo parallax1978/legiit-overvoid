@@ -518,7 +518,12 @@
         "src/measurement/visit-sources.ts",
         "src/engine/pipeline/learn.ts",
         "src/engine/pipeline/paid.ts",
-        "src/web/dashboard/write.ts"
+        "src/web/dashboard/write.ts",
+        "src/legiit/page-content.ts",
+        "src/families/evidence.ts",
+        "src/families/service-match.ts",
+        "src/engine/evidence-rule.ts",
+        "src/engine/pipeline/evidence-recheck.ts"
       ],
       "tests": [
         "tests/families/02-research-listening.test.ts",
@@ -533,7 +538,12 @@
         "tests/unit/providers/x.test.ts",
         "tests/db/visit-sources.test.ts",
         "tests/unit/providers/ga4.test.ts",
-        "tests/unit/providers/clicky.test.ts"
+        "tests/unit/providers/clicky.test.ts",
+        "tests/unit/legiit/page-content.test.ts",
+        "tests/unit/families/evidence.test.ts",
+        "tests/unit/families/service-match.test.ts",
+        "tests/db/evidence-recheck.test.ts",
+        "tests/db/web-search.test.ts"
       ],
       "status": "tested"
     },

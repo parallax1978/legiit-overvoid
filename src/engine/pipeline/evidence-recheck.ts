@@ -1,0 +1,259 @@
+/**
+ * Re-reading of what was kept from public pages under an earlier evidence rule (D-067; evidence-rule.ts).
+ *
+ * Each page is fetched again through the public page reader, which costs nothing, and what was kept from it is judged
+ * again by code against the page's own content, posts and dates. No model is asked again: the stored reading of each
+ * finding (its quote, kind, intent and service) is what is judged.
+ *
+ * - A buyer need whose quote is not in the discussion's own posts, whose writer is offering their own services, or
+ *   whose page can no longer be read to check, is withdrawn with its reason. One that stands gets the page's own dates
+ *   and how current it is.
+ * - A reading made by code from the page (an invitation, a mention, a resource list) is made again from the page's
+ *   own content; one the page's own content no longer gives is withdrawn.
+ * - Every open opportunity resting on those findings is rebuilt from what still stands, by its own family. With
+ *   nothing left it is retired with the reason. Where what it says or links to changed, the unsent work made from the
+ *   earlier reading is retired and the opportunity is planned again. Nothing already sent is touched and nothing is
+ *   deleted.
+ */
+import type pg from "pg";
+import type { Handler } from "../runner";
+import { enqueue } from "../jobs";
+import { all, one } from "../../db/pool";
+import { redact } from "../../core/redact";
+import { EVIDENCE_RULE, demandRejection, quoteAt } from "../../families/evidence";
+import { familyById, sourceKindById } from "../../families/registry";
+import { foundPageRelevance } from "../../families/sources";
+import type { FamilyContext, FindingDraft, FindingRow, OpportunityDraft, SourceKindDef } from "../../families/types";
+import type { DiscoveryItem } from "../../providers/types";
+import { OUTDATED_FINDING, PAGE_OPERATION, outdatedCount, pageKinds } from "../evidence-rule";
+import { OPEN_OPPORTUNITY_SQL, retireOpportunity, retireUnsentWork, type Open } from "../content-clearance";
+import { loadChoices, numOrNull } from "../choices";
+import { envClass } from "../deps";
+import { familyContext } from "./context";
+import { evidenceStrengthOf, intakeGate, registerDestinations, topicIn, underRule } from "./discover";
+
+/** A page that cannot be read is tried at this many runs before what was kept from it is withdrawn as unverifiable. */
+const TRIES = 3;
+
+interface Tally {
+  pages: number;
+  kept: number;
+  withdrawn: number;
+  unread: number;
+  opportunities: number;
+  retired: number;
+  workRetired: number;
+}
+
+export const evidenceRecheckHandler: Handler = async (ctx) => {
+  const { deps, now } = ctx;
+  const reg = deps.providers.op(PAGE_OPERATION);
+  if (!reg?.adapter.read) return { kind: "done", result: { rule: EVIDENCE_RULE, skipped: "no public page reader is registered" } };
+  const read = reg.adapter.read.bind(reg.adapter);
+  const kinds = pageKinds();
+  const env = envClass(deps);
+  const leaseUntil = ctx.job.lease_until ? new Date(ctx.job.lease_until).getTime() : null;
+  const tally: Tally = { pages: 0, kept: 0, withdrawn: 0, unread: 0, opportunities: 0, retired: 0, workRetired: 0 };
+  const done: string[] = [];
+  for (;;) {
+    // Stop with a third of the lease left; what is left continues in the next run.
+    if (leaseUntil !== null && leaseUntil - deps.clock.now().getTime() < (leaseUntil - now.getTime()) / 3) break;
+    const next = await ctx.tx("ov_app", (c) =>
+      one(c, `select f.source_id, f.url from ov.findings f join ov.sources s on s.id = f.source_id where ${OUTDATED_FINDING} and not ((f.source_id || ' ' || f.url) = any($3::text[])) order by f.created_at, f.id limit 1`, [EVIDENCE_RULE, kinds, done]),
+    );
+    if (!next) break;
+    done.push(`${next.source_id} ${next.url}`);
+    const source = await ctx.tx("ov_app", (c) => one(c, `select * from ov.sources where id = $1`, [next.source_id]));
+    const kind = source ? sourceKindById(source.kind) : undefined;
+    if (!source || !kind) continue;
+    let item: DiscoveryItem | null = null;
+    let failure: string | null = null;
+    try {
+      ctx.usage.providerCalls++;
+      const choices = await ctx.tx("ov_app", (c) => loadChoices(c));
+      const params = { ...kind.params?.({ config: { ...source.config, urls: [next.url] }, cursor: {}, choice: (key) => numOrNull(choices, key, [`source:${source.id}`], now, env) }), urls: [next.url], maxItems: 1 };
+      const res = await read(deps.providerCtx, { operation: PAGE_OPERATION, accountId: source.account_id, externalAccountId: null, cursor: {}, params });
+      item = (res.items as DiscoveryItem[]).find((it) => it.url === next.url) ?? null;
+      if (!item) {
+        const skipped = (Array.isArray(res.cursor?.skipped) ? res.cursor.skipped : []) as Array<{ url: string; reason: string }>;
+        const errors = (Array.isArray(res.cursor?.errors) ? res.cursor.errors : []) as Array<{ url: string; failure: string }>;
+        failure = String(skipped.find((x) => x.url === next.url)?.reason ?? errors.find((x) => x.url === next.url)?.failure ?? "the page reader returned nothing for it").slice(0, 300);
+      }
+    } catch (e) {
+      failure = redact((e as Error).message).slice(0, 300);
+    }
+    const r = await ctx.tx("ov_app", (c) => recheckPage(c, { source, kind, url: String(next.url), item, failure, now }));
+    tally.pages++;
+    for (const k of ["kept", "withdrawn", "unread", "opportunities", "retired", "workRetired"] as const) tally[k] += r[k];
+  }
+  const left = await ctx.tx("ov_app", async (c) => {
+    const n = await outdatedCount(c);
+    // What one run could not finish continues right away; a page that could not be read is tried again at the next hour.
+    if (n > tally.unread && tally.pages) await enqueue(c, { key: `evidence_recheck:${EVIDENCE_RULE}:${now.toISOString()}`, class: "evidence_recheck", payload: { rule: EVIDENCE_RULE, continued: true }, dueAt: now, fairnessKey: "evidence_recheck" });
+    if (tally.opportunities) await enqueue(c, { key: `select:${Math.floor(now.getTime() / 60_000)}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" });
+    return n;
+  });
+  return { kind: "done", result: { rule: EVIDENCE_RULE, ...tally, left } };
+};
+
+type PageCheck = { source: any; kind: SourceKindDef; url: string; item: DiscoveryItem | null; failure: string | null; now: Date };
+
+/** Everything kept from one page under an earlier rule, judged again, with the opportunities that rest on it. */
+async function recheckPage(c: pg.PoolClient, p: PageCheck): Promise<Omit<Tally, "pages">> {
+  const out = { kept: 0, withdrawn: 0, unread: 0, opportunities: 0, retired: 0, workRetired: 0 };
+  const { source, kind, now } = p;
+  const rows = await all<FindingRow & { dedupe_key: string }>(c, `select f.* from ov.findings f join ov.sources s on s.id = f.source_id where f.source_id = $3 and f.url = $4 and ${OUTDATED_FINDING} order by f.created_at, f.id for update of f`, [EVIDENCE_RULE, pageKinds(), source.id, p.url]);
+  if (!rows.length) return out;
+  const withdraw = async (f: FindingRow, reason: string) => {
+    await c.query(`update ov.findings set evidence_strength = 0, fresh_until = $2, meta = meta || $3 where id = $1`, [f.id, now, { withdrawn: { reason, at: now.toISOString(), rule: EVIDENCE_RULE }, evidenceRule: EVIDENCE_RULE }]);
+    out.withdrawn++;
+  };
+  if (!p.item) {
+    for (const f of rows) {
+      const tries = Number(f.meta?.evidenceRecheck?.tries ?? 0) + 1;
+      if (tries >= TRIES) await withdraw(f, `the page could not be read again to check it (${p.failure ?? "no reason given"})`);
+      else {
+        await c.query(`update ov.findings set meta = meta || $2 where id = $1`, [f.id, { evidenceRecheck: { tries, last: p.failure, at: now.toISOString() } }]);
+        out.unread++;
+      }
+    }
+  } else {
+    // The page as its reader was given it: with how it was found, and its relevance from its own content.
+    const found = rows.map((f) => f.meta?.found).find((x) => x && typeof x === "object") ?? null;
+    const topics = found ? (await all(c, `select value->>'name' as name from ov.facts where key like 'category:%' and status = 'verified' and coalesce(value->>'level', 'category') = 'category' and value->>'name' is not null order by key`)).map((r) => String(r.name)) : [];
+    const item: DiscoveryItem = found ? { ...p.item, meta: { ...p.item.meta, found, relevance: foundPageRelevance(p.item.text, topics) } } : p.item;
+    const again = kind.extraction === "code" ? (kind.toFindings?.([item], { id: source.id, config: source.config ?? {} }, now) ?? []) : [];
+    // What the page's own content shows now, matched to what was kept: the same reading, else the same kind. A page
+    // whose content shows something else than was kept (a "resource list" that was its menu, on a page that in fact
+    // invites articles) keeps its finding as what the page does show, with what it was recorded.
+    const same = new Map<string, FindingDraft>();
+    const taken = new Set<FindingDraft>();
+    for (const f of rows) {
+      const d = again.find((x) => !taken.has(x) && x.dedupeKey === f.dedupe_key) ?? again.find((x) => !taken.has(x) && x.kind === f.kind);
+      if (d) {
+        same.set(f.id, d);
+        taken.add(d);
+      }
+    }
+    for (const f of rows) {
+      let kept: FindingDraft | null = null;
+      let reason = "";
+      let was: string | null = null;
+      if (kind.extraction === "code") {
+        kept = same.get(f.id) ?? null;
+        if (!kept) {
+          const other = again.find((x) => !taken.has(x) && !!x.dedupeKey);
+          if (other && !(await one(c, `select 1 from ov.findings where dedupe_key = $1`, [other.dedupeKey]))) {
+            kept = other;
+            taken.add(other);
+            was = f.kind;
+          }
+        }
+        if (!kept) reason = "the page's own content does not show this: it was read from the page's navigation, a list of related pages or another part that is not its content, or the page has changed";
+      } else if (quoteAt(item.text, f.quote) < 0) {
+        reason = "the quote is not in the page's own content: it was read from a list of related topics or another part of the page that is not the discussion, or the page has changed";
+      } else {
+        reason = demandRejection(item, f.quote) ?? "";
+        if (!reason) {
+          const stored = f.meta ?? {};
+          const draft: FindingDraft = {
+            kind: f.kind, summary: f.summary, quote: f.quote, url: f.url, observedAt: now,
+            // A product taken from the search it was found under is worked out again from that search.
+            products: typeof stored.productFrom === "string" ? [] : f.products,
+            evidenceStrength: evidenceStrengthOf(item, typeof stored.statedTimeframe === "string" ? stored.statedTimeframe : null),
+            freshUntil: null,
+            meta: { buyerIntent: stored.buyerIntent, language: stored.language, country: stored.country, service: stored.service, statedTimeframe: stored.statedTimeframe ?? null, author: item.author ?? null, itemKind: item.kind, metrics: item.metrics ?? {}, ...item.meta },
+            dedupeKey: f.dedupe_key,
+          };
+          kept = kind.refine ? kind.refine(draft, item, { id: source.id, config: source.config ?? {} }) : draft;
+          if (!kept) reason = "it is not a buyer's own request under the current rules";
+        }
+      }
+      if (!kept) {
+        await withdraw(f, reason);
+        continue;
+      }
+      const k = underRule(kind, kept);
+      await c.query(`update ov.findings set summary = $2, quote = $3, products = $4, evidence_strength = $5, fresh_until = $6, meta = $7, kind = $8, dedupe_key = $9 where id = $1`, [
+        f.id, k.summary.slice(0, 500), k.quote.slice(0, 2000), k.products, k.evidenceStrength, k.freshUntil,
+        { ...k.meta, rereadAt: now.toISOString(), ...(was ? { reread: { was, why: "the page's own content shows this, not what was first kept from another part of the page" } } : {}) },
+        was ? k.kind : f.kind, was ? k.dedupeKey : f.dedupe_key,
+      ]);
+      out.kept++;
+    }
+  }
+
+  // The open opportunities resting on these findings, each rebuilt by its own family from what still stands.
+  const opps = await all<Open & { family: string; origin: string; state: string; finding_ids: string[]; deadline: string | Date | null }>(c, `select o.* from ov.opportunities o where o.finding_ids && $1::uuid[] and ${OPEN_OPPORTUNITY_SQL} order by o.created_at, o.id for update of o`, [rows.map((f) => f.id)]);
+  let fctx: FamilyContext | null = null;
+  for (const o of opps) {
+    out.opportunities++;
+    const fs = await all<FindingRow>(c, `select * from ov.findings where id = any($1::uuid[]) order by created_at, id`, [o.finding_ids]);
+    // Its other findings still wait to be read again: it is rebuilt when the last of them has been.
+    if ((await one(c, `select 1 from ov.findings f join ov.sources s on s.id = f.source_id where f.id = any($3::uuid[]) and ${OUTDATED_FINDING} limit 1`, [EVIDENCE_RULE, pageKinds(), o.finding_ids]))) continue;
+    const stands = fs.filter((f) => !f.meta?.withdrawn);
+    const family = familyById(o.family);
+    fctx ??= await familyContext(c, now);
+    const draft = stands.length && family ? (family.fromFindings(fctx, stands).find((d) => d.origin === o.origin && d.findingIds.some((id) => o.finding_ids.includes(id))) ?? null) : null;
+    if (!draft) {
+      const why = fs.map((f) => f.meta?.withdrawn?.reason).find((x) => typeof x === "string") ?? "nothing its family acts on is left of its evidence";
+      out.workRetired += await retireForEvidence(c, o, `its evidence did not stand when the page was read again: ${why}`, now);
+      out.retired++;
+      continue;
+    }
+    const gate = intakeGate({ ...draft, topic: topicIn(draft.meta) });
+    if (gate.outcome === "retire") {
+      await retireOpportunity(c, o, gate, now);
+      out.retired++;
+      continue;
+    }
+    out.workRetired += await rebuild(c, o, draft, gate, now);
+  }
+  return out;
+}
+
+/** Retire an opportunity whose evidence did not stand, with everything unsent made from it. */
+async function retireForEvidence(c: pg.PoolClient, o: { id: string }, reason: string, now: Date): Promise<number> {
+  const n = await retireUnsentWork(c, o.id, reason, now);
+  await c.query(
+    `update ov.opportunities o set state = 'retired', updated_at = $2, decision = jsonb_strip_nulls(jsonb_build_object('reason', $3::text, 'at', $4::text, 'evidenceRule', $5::int, 'earlier', decision))
+      where o.id = $1 and (o.state in ('detected', 'scored', 'selected') or (o.state = 'acted' and not exists (select 1 from ov.work_orders w where w.opportunity_id = o.id and w.state <> 'retired')))`,
+    [o.id, now, reason, now.toISOString(), EVIDENCE_RULE],
+  );
+  return n;
+}
+
+/** Keys an opportunity's record takes from its evidence: replaced by what the evidence says now. */
+const FROM_EVIDENCE = ["notOffered", "notOfferedWhy", "servicePage", "serviceEvidence", "demand", "saidAt", "speakerLastActive", "evidenceRule", "awaitingDestination"];
+
+/**
+ * Bring an open opportunity in line with its evidence as it stands now. Where what it says, whom it is for or where
+ * it links changed, the unsent work made from the earlier reading is retired and the opportunity is planned again from
+ * the start; otherwise its work stays. Returns the work orders retired.
+ */
+async function rebuild(c: pg.PoolClient, o: Open & { state: string; deadline: string | Date | null }, d: OpportunityDraft, gate: ReturnType<typeof intakeGate>, now: Date): Promise<number> {
+  const before = o.meta ?? {};
+  const meta: Record<string, unknown> = Object.fromEntries(Object.entries(before).filter(([k]) => !FROM_EVIDENCE.includes(k)));
+  Object.assign(meta, d.meta ?? {});
+  // What work made from it would say, link to or be aimed at: its angle (an older discussion's says so), its page, its
+  // products, whether Legiit has the service at all, and whether it is a request somebody is making now.
+  const lasting = (x: unknown) => typeof x === "string" && x !== "current";
+  const changed = d.angle !== o.angle || (d.destinationUrl ?? null) !== (o.destination_url ?? null) || (meta.servicePage ?? null) !== (before.servicePage ?? null) || d.products.join() !== (o.products ?? []).join() || !!meta.notOffered !== !!before.notOffered || lasting(meta.demand) !== lasting(before.demand);
+  let retired = 0;
+  let gateId: string | null = null;
+  if (changed) {
+    retired = await retireUnsentWork(c, o.id, "evidence read again: the opportunity changed and is planned again from its current evidence", now);
+    gateId = (await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('intake', 'opportunity', $1, $2, $3, $4, $5, $6) returning id`, [o.dedupe_key ?? o.id, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]))!.id;
+    await registerDestinations(c, d, now);
+  }
+  // Planned again where it changed and nothing made from it remains; an opportunity with work still standing keeps its state.
+  const replan = changed && !(await one(c, `select 1 from ov.work_orders w where w.opportunity_id = $1 and w.state <> 'retired' limit 1`, [o.id]));
+  await c.query(
+    `update ov.opportunities set finding_ids = $2, products = $3, objective = $4, audience_intents = $5, angle = $6, destination_url = $7, locale = $8, deadline = $9, components = $10, meta = $11,
+            intake_gate_id = coalesce($12, intake_gate_id), next_check_at = case when state in ('detected', 'scored') or $13 then $14 else next_check_at end,
+            state = case when $13 then 'detected' else state end, updated_at = $15
+      where id = $1`,
+    [o.id, d.findingIds, d.products, d.objective, d.audienceIntents, d.angle, d.destinationUrl ?? null, d.locale ?? null, d.deadline ?? null, d.components, meta, gateId, replan, d.nextCheckAt > now ? d.nextCheckAt : now, now],
+  );
+  return retired;
+}

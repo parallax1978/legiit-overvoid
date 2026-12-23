@@ -119,17 +119,20 @@ export const find = (el: XmlElement, pred: (e: XmlElement) => boolean): XmlEleme
 };
 export const findAll = (el: XmlElement, pred: (e: XmlElement) => boolean): XmlElement[] => [...walk(el)].filter(pred);
 
-const isHidden = (e: XmlElement) => HIDDEN_CONTENT.has(e.name) || "hidden" in e.attrs || e.attrs["aria-hidden"] === "true" || /display\s*:\s*none|visibility\s*:\s*hidden/i.test(e.attrs.style ?? "");
+export const isHidden = (e: XmlElement) => HIDDEN_CONTENT.has(e.name) || "hidden" in e.attrs || e.attrs["aria-hidden"] === "true" || /display\s*:\s*none|visibility\s*:\s*hidden/i.test(e.attrs.style ?? "");
 
-/** Visible text of an element: hidden subtrees and raw-text elements are skipped; block elements break lines. */
-export function visibleText(el: XmlElement): string {
+/**
+ * Visible text of an element: hidden subtrees and raw-text elements are skipped; block elements break lines. `skip`
+ * leaves further subtrees out (page-content.ts: the parts of a page that are not its own content).
+ */
+export function visibleText(el: XmlElement, skip?: (e: XmlElement) => boolean): string {
   const parts: string[] = [];
   const rec = (node: XmlNode) => {
     if (typeof node === "string") {
       parts.push(node);
       return;
     }
-    if (isHidden(node)) return;
+    if (isHidden(node) || skip?.(node)) return;
     const block = BLOCK.has(node.name);
     if (block) parts.push("\n");
     if (node.name === "img" && node.attrs.alt) parts.push(` ${node.attrs.alt} `);
@@ -170,8 +173,8 @@ export interface PageExtract {
 }
 
 /** Extract the fields discovery uses from served HTML. `baseUrl` is the page's final URL. */
-export function extractPage(html: string, baseUrl: string, opts: { maxText?: number; maxLinks?: number } = {}): PageExtract {
-  const doc = parseHtml(html);
+export function extractPage(html: string, baseUrl: string, opts: { maxText?: number; maxLinks?: number; doc?: XmlElement; notContent?: (e: XmlElement) => boolean } = {}): PageExtract {
+  const doc = opts.doc ?? parseHtml(html);
   const baseEl = find(doc, (e) => e.name === "base" && !!e.attrs.href);
   const base = (baseEl && absoluteUrl(baseEl.attrs.href!, baseUrl)) || baseUrl;
   const titleEl = find(doc, (e) => e.name === "title");
@@ -200,7 +203,8 @@ export function extractPage(html: string, baseUrl: string, opts: { maxText?: num
   let lastHeading: string | null = null;
   const rec = (el: XmlElement) => {
     for (const c of el.children) {
-      if (typeof c === "string" || isHidden(c)) continue;
+      // Headings and lists are read from the page's own content: a list of other pages is not one of its lists.
+      if (typeof c === "string" || isHidden(c) || opts.notContent?.(c)) continue;
       const h = /^h([1-6])$/.exec(c.name);
       if (h) {
         const t = plainText(c).slice(0, 300);
