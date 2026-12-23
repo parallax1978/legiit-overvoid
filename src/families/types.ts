@@ -179,6 +179,8 @@ export interface FamilyContext {
   live?: Map<string, LiveState>;
   /** Legiit's verified category pages, by the name buyers would use (facts `category:<slug>`). */
   servicePages?: Array<{ name: string; url: string; level: string }>;
+  /** The names of the individual services legiit.com lists now, from its services sitemap (legiit/listed-services.ts). */
+  servicesListed?: ReadonlyArray<string>;
   /** Verified Legiit catalogue prices (facts `price:seo:<service>` with their sources), for the cost calculator. */
   prices?: Array<{ key: string; value: Record<string, unknown>; sources: Array<Record<string, unknown>> }>;
   /** Pages live on Overvoid's own site, with the state hash a change to them binds to. */

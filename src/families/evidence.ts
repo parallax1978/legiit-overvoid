@@ -18,9 +18,10 @@ import type { DiscoveryItem } from "../providers/types";
 /**
  * The version of these rules a finding was read under. A finding read under an earlier one is read again
  * (evidence-recheck.ts). 2: the page's own content, the speaker, three dates. 3: threads where people present what
- * they have made.
+ * they have made. 4: what is asked for is matched to what Legiit does as a whole (service-match.ts), each product is
+ * held to its own evidence, and a question put to the person asking is not a need.
  */
-export const EVIDENCE_RULE = 3;
+export const EVIDENCE_RULE = 4;
 
 const DAY = 24 * 3600_000;
 
@@ -102,13 +103,18 @@ const OFFER: readonly RegExp[] = [
   /\b(?:hire me|seeking work|book a (?:free )?(?:call|consultation) with (?:me|us))\b/i,
 ];
 
+/** Whether a sentence states its writer's own need: nothing before the words that state it addresses the reader. */
+function ownNeed(sentence: string): boolean {
+  const need = NEED.exec(sentence);
+  return !!need && !SECOND_PERSON.test(sentence.slice(0, need.index));
+}
+
 /** Whether a post is its writer offering their own services, not asking for somebody's. */
 export function offersOwnServices(text: string): boolean {
   let needs = 0;
   let offers = 0;
   for (const s of text.split(SENTENCE)) {
-    const need = NEED.exec(s);
-    if (need && !SECOND_PERSON.test(s.slice(0, need.index))) needs++;
+    if (ownNeed(s)) needs++;
     if (OFFER.some((re) => re.test(s))) offers++;
   }
   return (offers >= 1 && needs === 0) || (offers >= 2 && offers > needs);
@@ -145,6 +151,8 @@ export function demandRejection(item: DiscoveryItem, quote: string): string | nu
   if (showcase) return `it was posted in "${showcase.slice(0, 80)}", where people present what they have made`;
   const text = (p: Span) => item.text.slice(p.start, p.end);
   if (offersOwnServices(`${at === 0 ? `${title}\n` : ""}${text(posts[at]!)}`)) return "its writer is offering their own services, not asking for any";
+  // "What role are you hiring for?": somebody else asking the asker about their need, not a need of their own.
+  if (at !== 0 && posts[0]!.author !== posts[at]!.author && quote.trim().endsWith("?") && SECOND_PERSON.test(quote) && !ownNeed(quote)) return "a reply putting a question to the person who opened the discussion, not a need of its writer's own";
   if (at !== 0 && posts[0]!.author !== posts[at]!.author && offersOwnServices(`${title}\n${text(posts[0]!)}`)) return "the thread is a seller's advertisement: a reply to it is addressed to that seller";
   return null;
 }

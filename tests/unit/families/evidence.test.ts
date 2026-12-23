@@ -45,6 +45,22 @@ describe("who is speaking, and what they want", () => {
     expect(item.meta).toMatchObject({ evidenceFrom: "the discussion's own posts", discussion: { board: "Ask & Offer", posts: 1 } });
   });
 
+  it("somebody asking the asker about their need has no need of their own", async () => {
+    const t = discourseTopic({
+      id: 910011, title: "Hiring support staff abroad", board: "Ask & Offer",
+      posts: [
+        { author: "Iris_Shop", at: ago(9), says: ["I plan to hire two assistants for customer support. How do you handle this in your own store?"] },
+        { author: "Passing_By", at: ago(8), says: ["what role are you hiring for?"] },
+        { author: "Same_Boat", at: ago(7), says: ["I am in the same position and need help with support emails. Who do you use for this?"] },
+      ],
+    });
+    const item = await pageItem(t.url, t.html);
+    expect(demandRejection(item, "what role are you hiring for?")).toMatch(/question to the person who opened/);
+    // The person who opened the discussion may ask everybody, and somebody else there may have the same need.
+    expect(demandRejection(item, "How do you handle this in your own store?")).toBeNull();
+    expect(demandRejection(item, "Who do you use for this?")).toBeNull();
+  });
+
   it("a reply to a seller's advertisement is addressed to that seller", async () => {
     const t = discourseTopic({ id: 910002, title: "Store design from $600", board: "Ask & Offer", posts: [SELLER, { author: "Olive_Shop", at: ago(5), says: ["I need help with my product pages, can you send your portfolio?"] }] });
     const item = await pageItem(t.url, t.html);

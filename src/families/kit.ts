@@ -9,7 +9,7 @@ import type { ActionKind, ChannelId, Product } from "../core/types";
 import type { AudienceIntent, Objective } from "../core/policy/seller-rule";
 import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
 import { statedDeadline } from "../core/stated-deadline";
-import { matchService, tradesInAccess } from "./service-match";
+import { matchService, productDoes, tradesInAccess } from "./service-match";
 import { olderNote, type Freshness, type SourceDates } from "./evidence";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyId, FindingRow, GrantedOperation, OpportunityDraft, OpportunityRow, WorkKind, WorkOrderDraft } from "./types";
 
@@ -47,20 +47,20 @@ export function planPreview(plan: (ctx: FamilyContext, opp: OpportunityRow) => W
 }
 
 /**
- * Whether the verified directory shows Legiit can do the service a buyer names (service-match.ts): a whole category,
- * or a subject Legiit has a category for named with work on it. One shared word is not enough, and a request to be
- * supplied with accounts or licences is turned away. True without a directory or a named service: nothing is known to
+ * Whether Legiit's own directory shows it can do the service a buyer names (service-match.ts): a whole category, a
+ * subject Legiit has a category for named with work on it, or services listed there now that do it. One shared word is
+ * not enough, and a request to be supplied with accounts or licences is turned away. True without a directory or a named service: nothing is known to
  * be missing.
  */
-export function offersService(ctx: Pick<FamilyContext, "servicePages">, service: string | null | undefined, quote?: string | null): boolean {
-  return matchService(ctx.servicePages, service, quote).offered;
+export function offersService(ctx: Pick<FamilyContext, "servicePages" | "servicesListed">, service: string | null | undefined, quote?: string | null): boolean {
+  return matchService(ctx.servicePages, service, quote, ctx.servicesListed).offered;
 }
 
 /**
  * The Legiit category page for the service a finding names: the category the match rests on, the most specific one
  * the request covers. None matches: null, and the work links the product's own page.
  */
-export function servicePageFor(ctx: Pick<FamilyContext, "servicePages">, service: string | null | undefined): string | null {
+export function servicePageFor(ctx: Pick<FamilyContext, "servicePages" | "servicesListed">, service: string | null | undefined): string | null {
   if (!service || !ctx.servicePages?.length) return null;
   const m = matchService(ctx.servicePages, service);
   return m.offered ? (m.category?.url ?? null) : null;
@@ -124,8 +124,23 @@ export function buyerAudience(products: ReadonlyArray<Product>): AudienceIntent[
 /** The relevance of a buyer whose need Legiit has nothing for: under the bar every item has to clear (scoring.ts). */
 const NOT_OFFERED_RELEVANCE = 0.2;
 
+/**
+ * Which of a finding's products can do what it asks for, and why none can. Each product is held to its own evidence:
+ * the marketplace to its verified directory, the software to what its own pages say it does (for a buyer who names a
+ * service). A product that cannot do it is left out where another can; where none can, the need is not offered.
+ */
+export function offerFor(ctx: Pick<FamilyContext, "servicePages" | "servicesListed">, f: FindingRow): { products: Product[]; notOffered: boolean; why: string | null; evidence: string | null } {
+  const tagged = productsFrom(f);
+  const service = f.meta?.service as string | null | undefined;
+  if (tradesInAccess(String(service ?? "").trim() || f.quote)) return { products: tagged, notOffered: true, why: "a request to be supplied with accounts, logins, licences or credits, which Legiit does not sell", evidence: null };
+  const match = tagged.includes("marketplace") ? matchService(ctx.servicePages, service, f.quote, ctx.servicesListed) : null;
+  const can = tagged.filter((p) => (p === "marketplace" ? match!.offered : f.meta?.buyerIntent !== "buyer" || productDoes(p, service)));
+  if (tagged.length && !can.length) return { products: tagged, notOffered: true, why: match ? match.reason : `nothing on the product's own pages says it does this ("${String(service).slice(0, 120)}")`, evidence: null };
+  return { products: can, notOffered: false, why: null, evidence: can.includes("marketplace") && (match?.category || match?.basis === "services listed") ? match.reason : null };
+}
+
 export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: FindingOppOptions): OpportunityDraft {
-  const products = productsFrom(f);
+  const { products, notOffered, why: notOfferedWhy, evidence: serviceEvidence } = offerFor(ctx, f);
   // A need read from a public page carries how current it is, from the page's own dates (evidence.ts). One that is
   // not current (an older discussion, a closed one, a page with no date) is a lasting topic: it has no window to act
   // in, and its angle says so, so nothing made from it reads as a request somebody is making now.
@@ -149,14 +164,8 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
   // listed; until then (or if it never does) the product's page stands. A page not in the directory yet is added and
   // rendered now, and the work is planned after that check instead of before it.
   // Demand for something Legiit does not list is not demand for the marketplace, whoever asks. It stays on record as
-  // considered, below the relevance every item needs, and is never answered with an unrelated category. The verified
-  // directory has to show the service itself (service-match.ts); a request to be supplied with accounts, logins or
-  // licences is not demand for any Legiit product.
+  // considered, below the relevance every item needs, and is never answered with an unrelated category (offerFor).
   const service = f.meta?.service as string | null | undefined;
-  const match = products.length === 1 && products[0] === "marketplace" ? matchService(ctx.servicePages, service, f.quote) : null;
-  const trade = !match && tradesInAccess(String(service ?? "").trim() || f.quote);
-  const notOffered = trade || (!!match && !match.offered);
-  const notOfferedWhy = trade ? "a request to be supplied with accounts, logins, licences or credits, which Legiit does not sell" : match && !match.offered ? match.reason : null;
   const servicePage = !o.linkFree && !notOffered && f.meta?.buyerIntent === "buyer" && products.includes("marketplace") ? servicePageFor(ctx, service) : null;
   const known = !!servicePage && ctx.destinations.some((d) => d.url === servicePage);
   const angle = o.angle ? o.angle(f) : f.summary;
@@ -185,7 +194,7 @@ export function opportunityFromFinding(ctx: FamilyContext, f: FindingRow, o: Fin
     meta: {
       findingKind: f.kind, sourceUrl: f.url,
       ...(servicePage ? { servicePage } : {}),
-      ...(match?.offered && match.category ? { serviceEvidence: match.reason } : {}),
+      ...(serviceEvidence ? { serviceEvidence } : {}),
       ...(notOffered ? { notOffered: service ?? f.quote.slice(0, 120), notOfferedWhy } : {}),
       ...(freshness ? { demand: freshness, saidAt: dates?.said ?? null, speakerLastActive: dates?.speakerLastActive ?? null } : {}),
       ...(typeof f.meta?.evidenceRule === "number" ? { evidenceRule: f.meta.evidenceRule } : {}),

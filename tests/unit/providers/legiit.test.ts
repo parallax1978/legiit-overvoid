@@ -9,6 +9,7 @@ import { createLegiitEmulator, type LegiitEmulator } from "../../../packages/emu
 import { createLegiitAdapter, LEGIIT_OPERATIONS, legiitAdapter, pageIssues } from "@/providers/legiit";
 import { HOSTS } from "@/providers/legiit";
 import type { DiscoveryItem, ProviderContext, ReadResult } from "@/providers/types";
+import { decodeServices } from "@/legiit/listed-services";
 import { playwrightBrowser, type BrowserPort } from "@/legiit/render";
 import { checkDestination } from "@/core/policy/seller-rule";
 import { destinationHealth, type RenderedPage } from "@/engine/pipeline/ops";
@@ -104,6 +105,22 @@ describe("legiit.sitemap.read", () => {
 
     const third = await changes({ maxItems: 50 }, second.cursor);
     expect(third.items).toEqual([]);
+  });
+
+  it("holds the names of the services listed, reading the file in full once when it has none, and keeps them while it is unchanged", async () => {
+    const child = (r: ReadResult<DiscoveryItem>) => (r.cursor.children as Record<string, any>)[`${L}/services.xml`];
+    const first = await changes({});
+    expect(decodeServices(child(first).services)).toEqual(["blog article", "guest post outreach", "local seo setup", "technical seo audit"]);
+    // A state kept before names were held: the file is fetched whole although it has not changed, and nothing is news.
+    const { services: _s, servicesAt: _a, ...earlier } = child(first);
+    const before = { ...first.cursor, children: { ...(first.cursor.children as object), [`${L}/services.xml`]: earlier } };
+    const again = await changes({}, before);
+    expect(again.items).toEqual([]);
+    expect(decodeServices(child(again).services)).toHaveLength(4);
+    site.addService({ user: "SuperstarSEO", slug: "map-citations", title: "Map citations", category: "seo", subcategory: null });
+    site.addService({ user: "sellerfour", slug: "schema-markup-1797417952", title: "Schema markup", category: "seo", subcategory: null });
+    // The words of the service only: no seller, no number, and nothing of the excluded brand's.
+    expect(decodeServices(child(await changes({}, again.cursor)).services)).toEqual(["blog article", "guest post outreach", "local seo setup", "schema markup", "technical seo audit"]);
   });
 
   it("honours maxItems: the remainder is reported by the next call", async () => {

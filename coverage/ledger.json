@@ -522,6 +522,7 @@
         "src/legiit/page-content.ts",
         "src/families/evidence.ts",
         "src/families/service-match.ts",
+        "src/legiit/listed-services.ts",
         "src/engine/evidence-rule.ts",
         "src/engine/pipeline/evidence-recheck.ts"
       ],
@@ -543,6 +544,7 @@
         "tests/unit/families/evidence.test.ts",
         "tests/unit/families/service-match.test.ts",
         "tests/db/evidence-recheck.test.ts",
+        "tests/db/listed-services.test.ts",
         "tests/db/web-search.test.ts"
       ],
       "status": "tested"

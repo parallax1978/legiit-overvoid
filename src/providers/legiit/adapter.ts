@@ -19,6 +19,7 @@ import type { FailureInfo } from "../../core/recovery";
 import type { DiscoveryItem, OperationSpec, ProviderAdapter, ProviderContext, ReadResult, Restriction } from "../types";
 import { Crawler, crawlerUserAgent, crawlFailure, isLegiitUrl, LEGIIT_HOST_MAPS, LEGIIT_PUBLIC_ORIGIN, LIMITS } from "../../legiit/crawl";
 import { playwrightBrowser, RendererUnavailable, type BrowserPort, type BrowserSession, type RenderResult } from "../../legiit/render";
+import { SERVICES_SECTION, encodeServices } from "../../legiit/listed-services";
 import { FingerprintSet, fingerprint, lastmodIsGenerationStamp, normaliseUrl, parseSitemap } from "../../legiit/sitemap";
 
 const READ_AT = "2026-12-19";
@@ -90,7 +91,12 @@ interface ChildState {
   lastModified: string | null;
   /** The file is listed as a sitemap but is not one (recorded once; not read again while listed). */
   notSitemap?: string;
+  /** For the services sitemap: the names of the services it listed at its last complete reading, and when. */
+  services?: string;
+  servicesAt?: string;
 }
+
+const sectionOf = (childUrl: string) => new URL(childUrl).pathname.replace(/^\/+/, "").replace(/\.xml(\.gz)?$/i, "") || "sitemap";
 
 /**
  * Sections whose full listing is Legiit's category directory. Every read of one (not a 304) reports each listed URL as
@@ -143,9 +149,12 @@ async function readSitemap(ctx: ProviderContext, input: { cursor: Record<string,
       issues.push(`${childUrl}: not on legiit.com; not read`);
       continue;
     }
+    const section = sectionOf(childUrl);
     const conditional: Record<string, string> = {};
-    if (prev?.etag) conditional["if-none-match"] = prev.etag;
-    if (prev?.lastModified) conditional["if-modified-since"] = prev.lastModified;
+    // A services sitemap whose names are not held yet is read in full once, changed or not.
+    const whole = section === SERVICES_SECTION && !!prev && !prev.services;
+    if (prev?.etag && !whole) conditional["if-none-match"] = prev.etag;
+    if (prev?.lastModified && !whole) conditional["if-modified-since"] = prev.lastModified;
     const r = childUrl === indexUrl ? idx : await crawler.get(childUrl, { maxBytes: LIMITS.sitemapBytes.value, accept, headers: conditional });
     if (r.kind === "ok" && r.status === 304 && prev) {
       nextChildren[childUrl] = prev;
@@ -166,13 +175,14 @@ async function readSitemap(ctx: ProviderContext, input: { cursor: Record<string,
       continue;
     }
     if (r.truncated) issues.push(`${childUrl}: cut at ${LIMITS.sitemapBytes.value} bytes; URLs after the cut are not seen`);
-    const section = new URL(childUrl).pathname.replace(/^\/+/, "").replace(/\.xml(\.gz)?$/i, "") || "sitemap";
     const entries = sm.entries.slice(0, LIMITS.sitemapUrls.value).map((e) => ({ loc: normaliseUrl(e.loc), lastmod: e.lastmod })).filter((e) => isLegiitUrl(e.loc) && !excluded(e.loc));
     const reliable = entries.some((e) => e.lastmod) && !lastmodIsGenerationStamp(entries);
     const etag = r.headers.get("etag");
     const lastModified = r.headers.get("last-modified");
+    const complete = !r.truncated && sm.entries.length <= LIMITS.sitemapUrls.value;
+    // A partial reading leaves the names of the last complete one standing.
+    const named = section !== SERVICES_SECTION ? {} : complete && entries.length ? { services: encodeServices(entries.map((e) => e.loc)), servicesAt: observedAt } : prev?.services ? { services: prev.services, servicesAt: prev.servicesAt } : {};
     if (DIRECTORY_SECTIONS.has(section)) {
-      const complete = !r.truncated && sm.entries.length <= LIMITS.sitemapUrls.value;
       for (const e of entries) listings.push({ externalId: `listed:${e.loc}`, observedAt, url: e.loc, text: new URL(e.loc).pathname, kind: "listing", author: null, meta: { sitemap: childUrl, section, change: "listed", complete } });
     }
     if (!prev) {
@@ -183,7 +193,7 @@ async function readSitemap(ctx: ProviderContext, input: { cursor: Record<string,
         urls.add(fingerprint(e.loc));
         if (e.lastmod) versions.add(fingerprint(`${e.loc} ${e.lastmod}`));
       }
-      nextChildren[childUrl] = { urls: urls.encode(), versions: reliable ? versions.encode() : null, lastmodReliable: reliable, count: entries.length, baselineAt: observedAt, readAt: observedAt, etag, lastModified };
+      nextChildren[childUrl] = { urls: urls.encode(), versions: reliable ? versions.encode() : null, lastmodReliable: reliable, count: entries.length, baselineAt: observedAt, readAt: observedAt, etag, lastModified, ...named };
       continue;
     }
     const oldUrls = new FingerprintSet(prev.urls);
@@ -214,7 +224,7 @@ async function readSitemap(ctx: ProviderContext, input: { cursor: Record<string,
       }
       versions.add(fv);
     }
-    nextChildren[childUrl] = { urls: urls.encode(), versions: reliable ? versions.encode() : null, lastmodReliable: reliable, count: entries.length, baselineAt: prev.baselineAt, readAt: observedAt, etag, lastModified };
+    nextChildren[childUrl] = { urls: urls.encode(), versions: reliable ? versions.encode() : null, lastmodReliable: reliable, count: entries.length, baselineAt: prev.baselineAt, readAt: observedAt, etag, lastModified, ...named };
   }
   if (errors.length && errors.length === children.length) throw toError(op, { class: "transient", message: `no child sitemap could be read: ${errors.map((e) => e.failure).join("; ").slice(0, 300)}` });
   return {

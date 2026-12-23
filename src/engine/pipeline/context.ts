@@ -5,6 +5,7 @@
 import type pg from "pg";
 import { all } from "../../db/pool";
 import type { FamilyContext, GrantedOperation, LiveState, SitePageSummary } from "../../families/types";
+import { listedServices } from "../../legiit/listed-services";
 import { contentHash } from "../../site/document";
 
 export const USABLE_CAPABILITY = ["implemented_unverified", "tested_in_sandbox", "verified_live"] as const;
@@ -25,6 +26,7 @@ export async function familyContext(c: pg.PoolClient, now: Date, liveUrls: strin
   // are all failing waits for one to heal instead of going out link-free as awareness.
   const directoryProducts = (await all(c, `select distinct product from ov.destinations where product is not null and destination_class in ('buyer', 'neutral')`)).map((r) => String(r.product));
   const servicePages = (await all(c, `select value from ov.facts where status = 'verified' and key like 'category:%' and value->>'url' is not null and value->>'name' is not null order by key`)).map((r) => ({ name: String(r.value.name), url: String(r.value.url), level: String(r.value.level ?? "category") }));
+  const servicesListed = await listedServices(c);
   const prices = await all(c, `select key, value, sources from ov.facts where status = 'verified' and key like 'price:seo:%' order by key`);
   const pages = await all(
     c,
@@ -57,7 +59,7 @@ export async function familyContext(c: pg.PoolClient, now: Date, liveUrls: strin
   const poorFit = lessonClasses.length
     ? (await all(c, `select id, scope, prefer->>'product' as product from ov.lessons where status = 'active' and dimension like 'fit:%' and prefer->>'arm' = 'false' and evidence_class = any($1)`, [lessonClasses])).map((r) => ({ accountId: String(r.scope).replace(/^account:/, ""), product: String(r.product), lessonId: String(r.id) }))
     : [];
-  return { now, granted, destinations, directoryProducts, servicePages, poorFit, live: await latestLiveState(c, liveUrls), prices: prices.map((r) => ({ key: r.key, value: r.value ?? {}, sources: Array.isArray(r.sources) ? r.sources : [] })), sitePages, siteRedirects };
+  return { now, granted, destinations, directoryProducts, servicePages, servicesListed, poorFit, live: await latestLiveState(c, liveUrls), prices: prices.map((r) => ({ key: r.key, value: r.value ?? {}, sources: Array.isArray(r.sources) ? r.sources : [] })), sitePages, siteRedirects };
 }
 
 /**

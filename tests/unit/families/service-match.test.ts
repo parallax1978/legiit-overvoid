@@ -5,8 +5,10 @@
  */
 import { describe, expect, it } from "vitest";
 import directory from "../../fixtures/legiit-directory.json";
+import listedNames from "../../fixtures/legiit-listed-services.json";
 import { matchService, tradesInAccess } from "@/families/service-match";
-import { offersService, opportunityFromFinding, servicePageFor } from "@/families/kit";
+import { offerFor, offersService, opportunityFromFinding, servicePageFor } from "@/families/kit";
+import { familyById } from "@/families/registry";
 import type { FindingRow } from "@/families/types";
 
 const pages = directory as Array<{ name: string; level: string; url: string }>;
@@ -72,9 +74,59 @@ describe("requests production has not seen", () => {
   it("says what it rests on, and assumes nothing without a directory or a named service", () => {
     expect(m("Technical SEO audit")).toMatchObject({ basis: "category", category: { name: "technical seo" } });
     expect(m("AI consulting for a small business")).toMatchObject({ basis: "category", category: { name: "consulting" } });
-    expect(m("Custom GPT development")).toMatchObject({ basis: "subject with work", category: { name: "ai marketplace" } });
+    expect(m("Custom GPT development")).toMatchObject({ basis: "category", category: { name: "ai agents automation" } });
+    expect(m("Fine-tuning and evaluation work on an LLM, set up by an engineer")).toMatchObject({ basis: "subject with work", category: { name: "ai marketplace" } });
     expect(m(null)).toMatchObject({ offered: true, basis: "no service named" });
     expect(matchService([], "3PL provider")).toMatchObject({ offered: true, basis: "no directory" });
+  });
+});
+
+describe("what is asked for decides, not the words around it", () => {
+  // Each shares its words with a category, and asks for something else: a good, a trade, equipment, a loan.
+  const context = [
+    "Software to manage our AI vendor contracts", "Data labeling and annotation for AI training data", "Video game console repair", "Security camera video installation", "Someone to drive traffic cones to a site",
+    "Car audio installation", "Factory for product design prototypes and manufacturing", "Logo embroidery on 500 polo shirts", "Translation headset rental", "Merchant cash advance for ecommerce store",
+    "Business insurance for an online store", "Shipping boxes with our logo", "GPU servers to rent for AI training", "Banner printing and delivery", "Full-time software engineer in Berlin, onsite",
+    "Payroll and benefits administration for employees", "Employer of Record in the Philippines", "Aged Gmail accounts in bulk", "Resell ChatGPT Team licences", "SMS verified PVA accounts",
+  ];
+  // The same words where they are what is asked for, or where the trade is only whom the work is for.
+  const real = [
+    "Redesign of a WordPress site for a car rental company", "SEO for a plumbing company", "Logo for a cleaning business", "Website for a catering business", "Fix checkout errors on our WooCommerce store",
+    "Google Business Profile optimization", "Editing a 60,000 word memoir", "Social media graphics, 30 per month", "Instagram content calendar", "Podcast intro music", "App UI redesign", "Discord bot developer",
+    "Executive assistant, remote, 10 hours a week", "Influencer outreach on Instagram", "Online reputation repair", "WordPress malware removal", "Product page copy for a jewellery shop", "Audiobook narration",
+    "Train our staff to use AI tools", "AI readiness assessment and roadmap", "Help rolling out AI across our accounting department", "Integrate Claude into our help desk", "AI strategy for a real estate brokerage",
+    "On-site SEO for a dental practice", "Ecommerce store redesign",
+  ];
+  it("turns away what only shares words with a category", () => {
+    for (const s of context) expect([s, matchService(pages, s, s, listedNames).offered]).toEqual([s, false]);
+  });
+  it("keeps the same words where they are the work asked for", () => {
+    for (const s of real) expect([s, matchService(pages, s, s, listedNames).offered]).toEqual([s, true]);
+  });
+  it("leads to the category of what is asked for, not of what it is for", () => {
+    expect(m("Write articles for my website").category?.name).toBe("blog post content services");
+    expect(m("SEO audit for my Shopify store").category?.name).toBe("seo");
+    expect(m("Contract software engineers for AI coding projects").category?.name).toBe("programming technology");
+    // Buying a running store is its own category and is never answered with web development.
+    expect(m("Buy an established ecommerce store").category?.name).toBe("online businesses for sale");
+    expect(m("Ecommerce store design and development").category?.name).toBe("web development");
+  });
+});
+
+describe("services legiit.com lists now", () => {
+  const l = (s: string) => matchService(pages, s, s, listedNames);
+  it("a listed service is evidence where no category is named after it", () => {
+    for (const s of ["Figma to HTML conversion", "Schema markup for a recipe site", "Remove negative reviews from search results", "Menu design for a restaurant", "Google Analytics 4 setup", "Voice agent for a clinic's phone line", "Vector tracing of an old logo", "Someone to manage our Amazon product listings"]) {
+      expect([s, m(s).offered]).toEqual([s, false]); // the category names alone do not show it
+      expect(l(s)).toMatchObject({ offered: true, basis: "services listed", category: null, reason: expect.stringMatching(/listed on legiit\.com, such as/) });
+    }
+  });
+  it("a listing made for somebody, or one that only mentions the word, is not that service", () => {
+    // Listings here build sites for solar installers and law firms, retouch mannequins and fix merchant centers.
+    for (const s of ["Solar panel installation", "Divorce lawyer", "Electrician for a shop fit-out", "Mannequins for our store", "Merchant account for CBD store", "Point of sale hardware for a shop", "Plugins for my espresso machine"]) expect([s, l(s).offered]).toEqual([s, false]);
+  });
+  it("trade in accounts is turned away whatever is listed", () => {
+    expect(matchService(pages, "Aged Gmail accounts in bulk", null, ["aged gmail accounts in bulk"])).toMatchObject({ offered: false, basis: "trade in access" });
   });
 });
 
@@ -92,6 +144,29 @@ describe("what an opportunity records", () => {
     expect(o.registerDestinations).toBeUndefined();
     // The same request is no demand for the other products either.
     expect(opp("Supply of ChatGPT accounts", "Looking for a supplier of ChatGPT accounts.", ["command_center"]).meta).toMatchObject({ notOffered: expect.any(String) });
+  });
+  it("holds each product to its own evidence, and leaves out one that cannot do what is asked", () => {
+    const offer = (service: string, products: string[]) => offerFor({ servicePages: pages, servicesListed: [] }, row(service, "We are looking for this.", products));
+    // Command Center is where a business manages the work it buys. It is no time tracker and no employer of record.
+    expect(offer("Time tracking software", ["command_center"])).toMatchObject({ notOffered: true, why: expect.stringMatching(/own pages/) });
+    expect(offer("One place to manage several freelancers", ["command_center"])).toMatchObject({ notOffered: false, products: ["command_center"] });
+    expect(offer("Client reporting for our agency", ["command_center"])).toMatchObject({ notOffered: false });
+    // A second product tag does not excuse the first from showing it.
+    expect(offer("Employer of Record", ["marketplace", "command_center"])).toMatchObject({ notOffered: true });
+    expect(offer("Technical SEO audit", ["marketplace", "legiit_leads"])).toMatchObject({ notOffered: false, products: ["marketplace"], evidence: expect.stringMatching(/technical seo/) });
+  });
+  it("a request in the same thread for something Legiit does not do is no evidence for the work it does", () => {
+    const at = (id: string, service: string | null, quote: string, over: Partial<FindingRow> = {}) => ({ ...row(service ?? "", quote), id, meta: { buyerIntent: "buyer", service }, ...over }) as FindingRow;
+    const vas = at("va", "Virtual assistants for customer support", "We want to bring in two assistants first.");
+    const eor = at("eor", "Employer of Record", "An EOR would be our first choice.", { evidence_strength: 0.95 });
+    const none = at("none", null, "It is a small team.", { meta: { buyerIntent: "unknown", service: null } });
+    const listening = familyById("02-research-listening")!;
+    const [one, ...more] = listening.fromFindings(ctx, [eor, vas, none]);
+    expect(more).toEqual([]);
+    expect(one!.findingIds.sort()).toEqual(["none", "va"]);
+    expect(one!.meta).toMatchObject({ service: "Virtual assistants for customer support", serviceEvidence: expect.stringMatching(/virtual assistant/) });
+    // Alone, it stays on record as considered and not offered.
+    expect(listening.fromFindings(ctx, [eor])[0]).toMatchObject({ findingIds: ["eor"], meta: { notOffered: "Employer of Record" } });
   });
   it("AI implementation and consulting keeps its relevance and its category", () => {
     const o = opp("AI implementation and consulting", "We need help implementing AI in our support workflow, any consultants?");
