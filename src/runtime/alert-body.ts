@@ -6,8 +6,8 @@
 export interface DirectAlert {
   source: string;
   path: string;
-  kind: "database_unreachable" | "monitor_missing";
-  state: "opened" | "closed";
+  kind: "database_unreachable" | "monitor_missing" | "test";
+  state: "opened" | "closed" | "test";
   detail: Record<string, unknown>;
   at: string;
 }
@@ -21,10 +21,11 @@ const TEXT = {
     opened: "Legiit Overvoid's independent monitor has stopped checking. The scheduler itself is still running.",
     closed: "Legiit Overvoid's independent monitor is checking again.",
   },
-} as const;
+  test: { test: "Test from Legiit Overvoid: alerts will arrive here. Nothing is wrong." },
+} as const satisfies Record<DirectAlert["kind"], Partial<Record<DirectAlert["state"], string>>>;
 
 export function directAlertBody(url: string, a: DirectAlert): Record<string, unknown> {
-  const text = TEXT[a.kind][a.state];
+  const text = (TEXT[a.kind] as Partial<Record<DirectAlert["state"], string>>)[a.state] ?? "";
   const host = new URL(url).hostname;
   if (host === "hooks.slack.com") return { text };
   if (/^(?:[a-z]+\.)?discord(?:app)?\.com$/.test(host)) return { content: text };

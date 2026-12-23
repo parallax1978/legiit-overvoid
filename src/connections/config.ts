@@ -1,6 +1,6 @@
 /**
- * Connection settings from the host's environment. Names only appear here and in the report; values live in the
- * host's secret store and are never logged or returned.
+ * Connection settings: what the owner entered on the dashboard laid over the host's environment
+ * (src/connections/settings.ts). Values are never logged or returned.
  *
  *   OV_PUBLIC_URL                          the deployment's public origin (redirect URIs are built from it)
  *   OV_STATE_SECRET                        HMAC key for OAuth state and PKCE verifiers (at least 32 characters)
@@ -29,9 +29,8 @@ export function oauthClientFromEnv(env: Env, signIn: SignInId): OAuthClient | nu
 
 export function requireClient(env: Env, signIn: SignInId): OAuthClient {
   const c = oauthClientFromEnv(env, signIn);
-  const k = SIGN_INS[signIn].envKey;
-  if (!c) throw new ConnectNotConfigured(`${SIGN_INS[signIn].title} is not configured: set OV_OAUTH_${k}_CLIENT_ID and OV_OAUTH_${k}_CLIENT_SECRET`);
-  if (signIn === "meta" && !c.configId) throw new ConnectNotConfigured("Meta is not configured: set OV_OAUTH_META_CONFIG_ID to the Facebook Login for Business configuration id");
+  if (!c) throw new ConnectNotConfigured(`${SIGN_INS[signIn].title} needs its app details first: open its setup under Accounts and enter the app's ID and secret.`);
+  if (signIn === "meta" && !c.configId) throw new ConnectNotConfigured("Meta needs its configuration ID first: open Facebook and Instagram under Accounts and enter the number of the Facebook Login for Business configuration.");
   return c;
 }
 

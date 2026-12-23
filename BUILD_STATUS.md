@@ -1,6 +1,18 @@
 # BUILD_STATUS.md
 
-Updated: 2026-12-23, after the second pass of the buyer-need correction (D-067). **Production runs revision `d8e642e`**, deployed 06:40 UTC through Chris's Vercel account on his authorization: a request is matched by what it asks for, with the services legiit.com lists as evidence beside its categories. On exactly this revision the unit (2,275) and database (473) tests pass; the simulated months, the production build and the browser tests of the same complete check were still running when this was written (07:15 UTC). Before that: revision `8e99cf2` (06:03 UTC) and `87a53ff` (04:34 UTC). A buyer need is now a person's own request, on its own date, for something Legiit does; everything production had kept from public pages was read again by code, with no model call. Discovery kept running throughout. One complete `pnpm verify` passed on exactly this revision (exit 0: 2,265 unit, 472 database, 69 scenario tests, the production build, 52 browser tests with 2 phone-only skips). Before that: revision `c7a3cc7` (2026-12-22 17:21 UTC, the finish-and-activate pass, D-053 to D-066), on which one complete `pnpm verify` passed (2,230 unit, 471 database, 69 scenario tests, the production build, 52 browser tests with 2 phone-only skips).
+Updated: 2026-12-23, with the dashboard redesign (D-068) and dashboard-managed integrations (D-069).
+
+**Resume here.** The redesign and the Integrations Center are complete in this revision: every screen of Chris's design document, guided setup for every integration with keys kept in the vault, the AI providers and models screen, readiness by capability and by provider. The live revision and the result of its checks are recorded under "Redesign release" below. What is left is Chris's: sign in, choose an account to connect, allow what it may do.
+
+Before the redesign: production ran revision `d8e642e`, deployed 06:40 UTC on 2026-12-23 through Chris's Vercel account on his authorization: a request is matched by what it asks for, with the services legiit.com lists as evidence beside its categories. One complete `pnpm verify` passed on exactly that revision (exit 0: 2,275 unit, 473 database, 69 scenario tests, the production build, the browser tests on phone and desktop). The first daily cost record was written at 09:09 UTC. Before that: revision `8e99cf2` (06:03 UTC) and `87a53ff` (04:34 UTC). A buyer need is now a person's own request, on its own date, for something Legiit does; everything production had kept from public pages was read again by code, with no model call. Discovery kept running throughout. One complete `pnpm verify` passed on exactly this revision (exit 0: 2,265 unit, 472 database, 69 scenario tests, the production build, 52 browser tests with 2 phone-only skips). Before that: revision `c7a3cc7` (2026-12-22 17:21 UTC, the finish-and-activate pass, D-053 to D-066), on which one complete `pnpm verify` passed (2,230 unit, 471 database, 69 scenario tests, the production build, 52 browser tests with 2 phone-only skips).
+
+## Redesign release
+
+- **Screens:** Overview, Needs attention, Opportunities, Content, Activity, Results, Learning, Spending, Accounts (Integrations Center, one screen per integration, AI providers and models), Ask Overvoid, Settings. Old bookmarks open the screen that now holds the section.
+- **Database:** migration 0052 (`integration_settings`, `integration_checks`, `integration_steps`). It adds tables and functions only.
+- **Rollback:** revision `d8e642e`. The added tables do not affect it; settings entered on the dashboard are ignored by it.
+- **Tested with stand-in providers only:** connecting, a refused key, replacement, renewal, disconnecting, removal. No real provider was contacted and nothing was granted, sent or bought.
+- **Pending Chris:** the first sign-in, the first real account, the alert destination.
 
 ## Stage report
 

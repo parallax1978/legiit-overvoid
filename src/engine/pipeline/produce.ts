@@ -752,7 +752,7 @@ async function waitForModel(ctx: JobCtx, wo: { id: string }, e: RoleRefused, now
     await openException(c, {
       kind: "capability", scope: `capability:${e.code}`, summary: `Production waits: ${e.message}`, tried: [wo.id],
       ifNoAnswer: "This work waits for a qualified model; discovery, measurement and work other models can take continue.",
-      smallestFix: e.code === "no_qualified_model" ? "Add a stronger model to the configured candidates (OV_MODEL_CANDIDATES) so the private gate can certify it for this tier of work." : "Configure a model provider; the private model check runs automatically.",
+      smallestFix: e.code === "no_qualified_model" ? "Add a stronger model under Accounts → AI providers and models, so the private check can approve it for this level of work." : "Configure a model provider; the private model check runs automatically.",
     });
   });
   const wait = num(await ctx.tx("ov_app", (c) => loadChoices(c)), "scheduler.pulse_interval_seconds", [], now, env);

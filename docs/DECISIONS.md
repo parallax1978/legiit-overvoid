@@ -1323,8 +1323,51 @@ The fourth row is the honest estimate for requests nobody has seen. Of the 7 "un
 
 Run on a private copy of the 137 page findings held at 05:55 UTC, the re-evaluation keeps 123, withdraws 1 (the question above; 13 were withdrawn before), retires nothing and leaves the kept draft alone; the virtual-assistant opportunity rests on its own request instead of four mixed ones.
 
+**Full check.** One complete `pnpm verify` passed on `d8e642e` (exit 0): 2,275 unit, 473 database and 69 scenario tests, the production build and the browser tests on phone and desktop.
+
 **In production (2026-12-23), second pass.** Revision `8e99cf2` was deployed at 06:03 UTC and `d8e642e` (the buyer's own words in the product check) at 06:40. At 06:05 the scheduler read every stored page finding again with no model call: 119 kept, 1 withdrawn, none retired, the private draft untouched; four findings on two pages waited because the site limited the request rate, and were read and kept at 07:04. The virtual-assistant opportunity rests on its own request instead of four mixed ones. Since 06:19 production holds the names of 20,720 listed services. At 06:29 discovery found a new current request by itself (a store owner looking for a Meta ads specialist, written 2026-12-12, last reply 2026-12-21 by somebody else, search engine 2026-12-15), matched to the category "facebook ads".
 
 **Known limits.** The match reads words: a request worded unlike any category or listing is turned away. A page that marks no posts gets the furniture filter and the offer check on the quote, with no speaker. A page with no machine-readable date is treated as undated. An older discussion that still qualifies is drafted again under its labelled angle, which costs one small writing run. An article that reviews platforms in prose under headings is not recognised as a resource list (the rule wants a list of outbound links), so the two such articles withdrawn above are not picked up again by this reading. An employer's post on a hiring board counts as a buyer looking to hire.
 
 **Trigger to revisit.** A real buyer request turned away, or a wrong one kept; a community whose markup the reader does not separate; evidence on how long a need stays open that differs from 30 days.
+
+## D-068 The dashboard is one application with a screen per job (2026-12-23)
+
+**Why.** Chris's design document of 2026-12-23 is the specification for the interface. The old page held 18 sections in one column (12,196 px on a desktop, 16,474 px on a phone, wider than the phone's screen) and assumed a reader who knew the system.
+
+**Decision.**
+
+- **Screens, not sections.** Overview, Needs attention, Opportunities, Content, Activity, Results, Learning, Spending, Accounts, Ask Overvoid and Settings are separate addresses under one frame (`src/app/(app)`). Each reads only what it shows, as the signed-in person, under the same database role and row rules as before. Every old anchor (`/#connections`, `/#previews`, `/#dead-letter` and the rest) opens the screen that now holds it.
+- **The rules did not move.** Server actions, field names, version checks, purchase fingerprints, role checks and the second sign-in step are the existing ones. The screens call them; they decide nothing themselves. A private preview has no send or publish control anywhere, and viewing a screen starts no job, model call or cost.
+- **Status labels are derived.** "Discovery active", "Publishing off", the count beside Needs attention and every reason come from stored state. A figure without a source shows a dash and says why. Unknown is never shown as zero.
+- **Design system.** Plain CSS with shared tokens (`src/app/globals.css`), Legiit purple #8A12DC, #101828, Inter served by the app itself, one outline icon set and provider marks from Simple Icons (CC0). Light and dark follow the system. No component library was added.
+- **Sign-in returns to the screen that was asked for.** The address is kept in a cookie for the length of the sign-in, and only an address inside this app is followed (`src/web/return-path.ts`).
+- **An answer to a form stays in view.** It follows the page while the person scrolls: a confirmation for ten seconds, a refusal until it is dismissed.
+
+**Evidence.** `tests/browser/views.spec.ts` opens every screen at 1440, 1280, 390 and 320 px, in light and dark, and checks that nothing overflows and that the axe accessibility rules pass; it also covers the first visit, old bookmarks, keyboard use, roles and that viewing changes nothing. The earlier browser tests keep their assertions; only where they click changed.
+
+**Trigger to revisit.** A task Chris cannot finish on a phone, or a screen that needs explaining.
+
+## D-069 Every marketing integration is set up on the dashboard (2026-12-23)
+
+**Why.** Connecting an account needed values in Vercel (`OV_OAUTH_*`, `OV_OAUTH_META_CONFIG_ID`, `OV_ALERT_URL`, `OV_HOST_*`, `OV_EVENT_ORIGINS` and others). Chris asked that setup and management of every marketing integration happen on the dashboard alone, and authorized the backend change.
+
+**Decision.**
+
+1. **One store, extended.** Secrets go to the existing Supabase vault through the existing `src/connections/secret-store.ts`. The dashboard's database role can store and delete a secret and can never read one. Values that are not secret (addresses, ids, origins, model lists) go to `ov.integration_settings` (migration 0052). Checks and finished setup steps have a table each.
+2. **The dashboard wins, and so does a removal.** A setting recorded on the dashboard replaces the host's value. Removing it leaves a record that says "removed", so an old environment value cannot come back into use. A host value serves only a setting that the dashboard has never recorded. If the database cannot be read, the last records read stay in force; the host's value is not used in their place.
+3. **Read where the work happens.** OAuth start, callback, exchange and refresh, account discovery, the scheduler's jobs, publishing, measurement, health checks, recovery and the direct alert all resolve their settings through one overlay (`src/connections/settings.ts`), read again every five seconds and always fresh on the connect routes. No deploy is needed.
+4. **Checked before saved.** A key or app secret is tried with the provider first. A refused one is not stored and does not replace a working one. Where a provider offers no way to check, the screen says so instead of claiming success.
+5. **Addresses are held to a rule each.** A setting that names a server must be https, public and of the kind that provider uses (an ActiveCampaign address must be ActiveCampaign's, Legiit's own interfaces must be on legiit.com, an alert webhook may be any public https address, is sent one test message when it is entered, and is not kept if the service refuses it). Provider sign-in and token addresses stay in code.
+6. **Owner only, and audited.** Application credentials, settings and removals need the owner, in the server action and again in the database. Staff with the operator role still handle Legiit's own connections and grants as before. The audit log names what changed and never holds the value.
+7. **One description per integration.** `src/connections/integrations.ts` holds what each of them enables, needs, costs and restricts, its setup steps and links. The setup screens and `docs/OWNER-CONNECTIONS.md` are both made from it. The nine statuses are derived from stored state (`src/web/dashboard/integrations.ts`).
+8. **Models.** The AI screen shows the certified routes, what each model handles, fallbacks, usage, cost and failures. Changing the candidates there writes the same records the qualification gate already reads: a new model still has to pass before it handles anything live. Nothing about the current model configuration changed with this work.
+9. **Connecting is still not permission.** A connected account with no grant can do nothing. Reviews, purchase approvals and the ban on recruiting sellers are untouched.
+
+**What stays with the host.** Database addresses and passwords, the scheduler and recovery secrets, the state-signing key, the sign-in system, the deploy target, the media bucket and the public address. They are infrastructure, not integrations.
+
+**Evidence.** `tests/db/integration-settings.test.ts` (from nothing to connected, a refused key, replacement, persistence across a restart, renewal by a background job, removal with the old host value still present, roles, audit without values), `tests/unit/connections/integrations.test.ts`, `tests/browser/integrations.spec.ts` (the X setup in a real browser, on phone and desktop: a wrong secret explained, corrected, a cancelled sign-in resumed, connected, still unable to publish). All of it runs against stand-in providers. No real provider was contacted, so no real connection is claimed.
+
+**Known limits.** Setup steps were read from the providers' own documentation, except where a provider's pages could not be read automatically (Reddit). Provider consoles rename things; each step links to the official page. LinkedIn, TikTok, Pinterest and the ads platforms decide for themselves whether to approve an app.
+
+**Trigger to revisit.** A provider that needs a value no screen asks for, or a console that no longer matches its steps.

@@ -69,12 +69,12 @@ export function dashboardChatAuth(getDb: () => Promise<Db> = async () => (await 
 export async function recordChatCharge(
   e: { principal: { authenticator?: string } | null; usage: { inputTokens?: number; outputTokens?: number; costUsd?: number }; reference: string },
   getDb: () => Promise<Db> = async () => (await runtime()).db,
-  env: Record<string, string | undefined> = process.env,
+  env?: Record<string, string | undefined>,
 ): Promise<boolean> {
   if (e.principal?.authenticator !== CHAT_AUTHENTICATOR) return false; // a development or evaluation session
   try {
     await recordCharge(await getDb(), {
-      provider: "ai_gateway", kind: "chat", modelId: env.OV_CMO_MODEL ?? "unnamed", reference: e.reference, costUsd: e.usage.costUsd ?? null, ok: true,
+      provider: "ai_gateway", kind: "chat", modelId: (env ?? (await runtime()).settings ?? process.env).OV_CMO_MODEL ?? "unnamed", reference: e.reference, costUsd: e.usage.costUsd ?? null, ok: true,
       usage: { inputTokens: e.usage.inputTokens ?? null, outputTokens: e.usage.outputTokens ?? null },
     });
     return true;

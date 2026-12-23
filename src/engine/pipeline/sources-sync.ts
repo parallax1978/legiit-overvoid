@@ -16,7 +16,7 @@ import { USABLE_CAPABILITY } from "./context";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import { LANES, searchesFor, type SearchLane } from "../../families/search-plan";
 import { STAFF_LISTS, type StaffListKey } from "../../core/staff-lists";
-import { ANSWER_SURFACES, SETUP_PATH, recordedPanelModels } from "../../core/setup-settings";
+import { ANSWER_SURFACES, PANEL_PATH, recordedPanelModels } from "../../core/setup-settings";
 import { openException } from "../exceptions";
 import { enqueue } from "../jobs";
 import { loadChoices, numOrNull } from "../choices";
@@ -66,7 +66,7 @@ export async function panelConfig(c: pg.PoolClient): Promise<{ questions: Array<
   return { questions, checks, facts, models, panelVersion };
 }
 
-/** The model recorded per answer surface (Setup settings → Answer-panel models; setting ai.panel.models). */
+/** The model recorded per answer surface (Accounts → AI providers and models; setting ai.panel.models). */
 async function panelModels(c: pg.PoolClient): Promise<Record<string, string>> {
   return recordedPanelModels((await all(c, `select value from ov.settings where key = 'ai.panel.models'`))[0]?.value);
 }
@@ -86,7 +86,7 @@ async function panelModelNotices(c: pg.PoolClient, now: Date): Promise<void> {
       summary: `The AI answer panel on ${surface} waits: no model is recorded for it, so it asks no question and finds no page through it.`,
       tried: [],
       ifNoAnswer: "The panel on this surface, and the pages it would find, wait; every other source and all other work continue.",
-      smallestFix: `${SETUP_PATH} → Answer-panel models: add the line "${surface} = <model id>" for a ${surface} model that answers with its web search tool.`,
+      smallestFix: `${PANEL_PATH}: name the ${surface} model that answers with its web search tool.`,
     });
   }
   await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'setup_setting' and scope like 'ai.panel.models:%' and state = 'open' and not (scope = any($1))`, [waiting.map((x) => `ai.panel.models:${x}`), now]);

@@ -14,7 +14,7 @@ import { redact } from "../core/redact";
 import { createRegistry, type Deps, type Executor } from "../engine/deps";
 import { defaultStrategies } from "../engine/strategies";
 import { createGatewaySearch, type ProviderCharge } from "./web-search";
-import { ADAPTERS, productionProviderContext } from "../providers/registry";
+import { ADAPTERS, productionBaseUrl, productionProviderContext } from "../providers/registry";
 import { createAiSdkModel } from "../roles/ai-sdk-model";
 import type { ModelPort } from "../roles/model";
 import type { CreditBalance, WebSearchPort } from "../providers/types";
@@ -122,6 +122,22 @@ export function jsonLog(event: string, detail?: Record<string, unknown>): void {
 export interface ProductionPorts {
   executor: Executor;
   credential?: CredentialResolver;
+}
+
+/**
+ * The same dependencies with the integration settings in force now (D-069): provider addresses, the short-link
+ * address and, only where the owner entered one, an AI Gateway key. Everything that is not an integration setting
+ * (the database, media, identity checks) stays as it was assembled.
+ */
+export function withIntegrationSettings(base: Deps, settings: Record<string, string | undefined>, hostEnv: Record<string, string | undefined> = process.env): Deps {
+  const providerCtx = { ...base.providerCtx, baseUrl: (k: string) => productionBaseUrl(k, settings, base.env.targetKind) };
+  const deps: Deps = { ...base, providerCtx, settings, links: { base: shortLinkBase(settings) } };
+  if (settings.AI_GATEWAY_API_KEY !== hostEnv.AI_GATEWAY_API_KEY) {
+    const mp: Pick<RuntimeConfig, "modelProvider"> = { modelProvider: hostEnv.OV_MODEL_PROVIDER === "gateway" ? "gateway" : null };
+    deps.model = modelPortFor(mp, settings);
+    providerCtx.search = searchPortFor(mp, base.db, settings);
+  }
+  return deps;
 }
 
 let cached: { key: string; deps: Promise<Deps> } | null = null;

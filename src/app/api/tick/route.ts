@@ -11,7 +11,7 @@ import { workflowExecutor } from "../../../runtime/workflow-executor";
 import { bearerMatches } from "../../../runtime/bearer";
 import { raiseDirectAlert } from "../../../runtime/direct-alert";
 import { jsonLog } from "../../../runtime/production";
-import { syncAlertDestination } from "../../../runtime/alert-destination";
+import { keepAlertDestination } from "../../../runtime/alert-destination";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -29,7 +29,7 @@ export async function GET(req: Request): Promise<Response> {
   }
   const gate = await pulseDue(deps);
   if (!gate.due) return Response.json({ ok: true, skipped: "before the recorded pulse interval", nextInSeconds: gate.nextInSeconds });
-  await syncAlertDestination(deps.db, process.env.OV_ALERT_URL);
+  await keepAlertDestination(deps.db, (deps.settings ?? process.env).OV_ALERT_URL);
   const r = await tick(deps, req.headers.has(MANUAL_PULSE_HEADER) ? "manual" : "pulse");
   if (r.monitorStale) await raiseDirectAlert("monitor_missing", {});
   jsonLog("tick", { ...r });

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { seeOther } from "../../../web/http";
 import { cookies } from "next/headers";
 import { LOCAL_SESSION_COOKIE, localAuthAllowed, signLocalSession } from "../../../web/auth-local";
+import { safeReturn } from "../../../web/return-path";
 import type { EnvironmentName } from "../../../core/policy/engine";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +18,6 @@ export async function POST(req: NextRequest) {
   const form = await req.formData();
   const email = String(form.get("email") ?? "").trim();
   const aal = form.get("aal") === "aal2" ? "aal2" : "aal1";
-  const next = String(form.get("next") ?? "/");
   (await cookies()).set(LOCAL_SESSION_COOKIE, signLocalSession({ email, aal }, secret), { httpOnly: true, sameSite: "lax", path: "/", secure: req.nextUrl.protocol === "https:" });
-  return seeOther(next.startsWith("/") && !next.startsWith("//") ? next : "/");
+  return seeOther(safeReturn(form.get("next")));
 }

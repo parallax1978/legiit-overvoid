@@ -22,6 +22,7 @@ import { purchaseView, type PurchaseView } from "../../engine/pipeline/paid-term
 import type { WebSession } from "../session";
 import type { SitePreview } from "../../site/preview";
 import { longContextStarts, modelUsageMinor, type CostRates } from "../../core/cost-rates";
+import { fixFor } from "./fixes";
 
 const DAY = 86_400_000;
 
@@ -414,7 +415,10 @@ export async function models(c: pg.PoolClient, now: Date) {
 
 export async function exceptions(c: pg.PoolClient) {
   const rows = await all(c, `select id, kind, scope, summary, tried, if_no_answer, smallest_fix, created_at from ov.exceptions where state = 'open' order by created_at`);
-  return rows.map((e) => ({ id: e.id, kind: e.kind, scope: e.scope, summary: e.summary, tried: e.tried, ifNoAnswer: e.if_no_answer, smallestFix: e.smallest_fix, at: new Date(e.created_at).toISOString() }));
+  return rows.map((e) => {
+    const fix = fixFor(e.kind, e.scope, e.smallest_fix);
+    return { id: e.id, kind: e.kind, scope: e.scope, summary: e.summary, tried: e.tried, ifNoAnswer: e.if_no_answer, smallestFix: fix.text, link: fix.link, at: new Date(e.created_at).toISOString() };
+  });
 }
 
 /** Accounts, their identity, grant, connection health and per-operation status. */
@@ -458,7 +462,7 @@ export async function staffLists(c: pg.PoolClient) {
 }
 
 /**
- * Setup settings (Accounts, permissions and connections → Setup settings): each one's value, what reads it, who last
+ * Setup settings (Settings → Brand and sender, Accounts → AI providers and models): each one's value, what reads it, who last
  * set it, and what is waiting on it now (the open "Needs attention" items it would close). None holds a credential.
  */
 export async function setupSettings(c: pg.PoolClient) {
@@ -562,7 +566,7 @@ export interface MediaView {
 }
 
 /** The files these work orders carry now. Earlier renders of the same work are left out. */
-async function mediaOf(c: pg.PoolClient, workOrderIds: readonly string[]): Promise<Map<string, MediaView[]>> {
+export async function mediaOf(c: pg.PoolClient, workOrderIds: readonly string[]): Promise<Map<string, MediaView[]>> {
   const out = new Map<string, MediaView[]>();
   if (!workOrderIds.length) return out;
   const rows = await all(
@@ -620,7 +624,7 @@ const OPERATIONS = new Map(ADAPTERS.flatMap((a) => a.operations.map((o) => [o.id
  * gate. A grant on one account and a check on another, a check on an operation the grant does not cover, or a
  * certificate for an unrelated capability activate nothing.
  */
-async function activationProof(c: pg.PoolClient, now: Date): Promise<{ done: boolean; evidence: string | null; waitingOn: string | null }> {
+export async function activationProof(c: pg.PoolClient, now: Date): Promise<{ done: boolean; evidence: string | null; waitingOn: string | null }> {
   const granted = (await one(c, `select count(*)::int n from ov.grants where revoked_at is null and (expires_at is null or expires_at > $1)`, [now]))!.n;
   if (!granted) return { done: false, evidence: null, waitingOn: "an account grant" };
   const rows = await all(

@@ -475,7 +475,8 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
         recoveryToken ??= (await vaultGet(c, VAULT.recovery))?.value ?? randomBytes(32).toString("hex");
         secretsChanged = (await vaultPut(c, VAULT.cron, cronSecret, "Overvoid: the host scheduler's bearer token for the pulse")) || secretsChanged;
         secretsChanged = (await vaultPut(c, VAULT.recovery, recoveryToken, "Overvoid: the database monitor's bearer token for the recovery route")) || secretsChanged;
-        if (input.alertUrl) {
+        // The dashboard's own entry (or its removal) stands: a deploy never writes the host's address over it (D-069).
+        if (input.alertUrl && !(await c.query(`select 1 from ov.integration_settings where name = 'OV_ALERT_URL'`)).rowCount) {
           secretsChanged = (await vaultPut(c, VAULT.alert, input.alertUrl, "Overvoid: the alert destination Chris chose")) || secretsChanged;
           const r = await c.query(`insert into ov.alert_destinations (id, kind, secret_ref) values ('owner', 'webhook', $1) on conflict (id) do update set secret_ref = excluded.secret_ref where ov.alert_destinations.secret_ref is distinct from excluded.secret_ref`, [VAULT.alert]);
           secretsChanged = !!r.rowCount || secretsChanged;
@@ -485,20 +486,22 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
         pending.push("the database has no vault, so the independent monitor cannot call the recovery route or post alerts from the database; the host scheduler's own alert path still works");
       }
       if (cronSecret.length < 32 || recoveryToken.length < 32) throw new DeployRefused("CRON_SECRET and OV_RECOVERY_TOKEN must be at least 32 characters");
-      if (!input.alertUrl && !(await c.query(`select 1 from ov.alert_destinations where active`)).rowCount) pending.push("no alert destination (OV_ALERT_URL in the host's settings): an outage would raise no alert until one is set");
+      if (!input.alertUrl && !(await c.query(`select 1 from ov.alert_destinations where active`)).rowCount) pending.push("no alert destination: an outage would raise no alert until the owner sets one on the dashboard (Accounts, Alerts)");
       secretsChanged = (await putSetting(c, "recovery_url", `${t.appUrl}/api/recover`)) || secretsChanged;
-      if (input.modelCandidates?.trim()) {
+      if ((await setting(c, "model.candidates.managed_on")) !== null) {
+        // The owner manages the model list on the dashboard; the deploy's own list no longer applies (D-069).
+      } else if (input.modelCandidates?.trim()) {
         const value = parseCandidates(input.modelCandidates);
         await tx(c, async () => {
           await c.query("set local role ov_gate");
           secretsChanged = (await putSetting(c, "model.candidates", value)) || secretsChanged;
         });
       } else if ((await setting(c, "model.candidates")) === null) {
-        pending.push("no model candidates (OV_MODEL_CANDIDATES): the private model gate cannot certify a model, so capabilities that need one stay out of live use");
+        pending.push("no model candidates (choose them on the dashboard under AI providers and models, or give OV_MODEL_CANDIDATES): the private model gate cannot certify a model, so capabilities that need one stay out of live use");
       }
       // Documented aliases are optional: without them a served id must equal the requested one (a served id the
       // provider did not name is recorded as unverified; a different one is a mismatch and never used).
-      if (input.modelAliases?.trim()) {
+      if (input.modelAliases?.trim() && (await setting(c, "model.aliases.managed_on")) === null) {
         let parsed: unknown;
         try {
           parsed = JSON.parse(input.modelAliases);

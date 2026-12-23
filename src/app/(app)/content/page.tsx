@@ -1,0 +1,56 @@
+import { context, integrationsNow, one, read, type Query } from "../../_lib/data";
+import { publishingAccounts } from "../../../web/dashboard/integrations";
+import { workCounts, workList, type WorkFilter } from "../../../web/dashboard/work";
+import { Icon } from "../../_ui/icons";
+import { Empty, More, PageHead, Pager, Tabs } from "../../_ui/kit";
+import { WorkItem } from "../../_ui/rows";
+
+export const metadata = { title: "Content" };
+
+const SIZE = 12;
+const TABS: Array<{ id: WorkFilter; label: string; none: string }> = [
+  { id: "previews", label: "Private previews", none: "When Overvoid finds a real buyer need that fits, it writes a private draft here." },
+  { id: "making", label: "In progress", none: "Nothing is being written at this moment." },
+  { id: "approval", label: "Waiting for approval", none: "No finished work is waiting for a person." },
+  { id: "scheduled", label: "Scheduled", none: "Nothing is scheduled to go out." },
+  { id: "sent", label: "Sent", none: "Nothing has been sent yet." },
+  { id: "stopped", label: "Stopped", none: "Nothing has been stopped by the checks." },
+];
+
+/** Every piece of work, shown the way it would look where it goes. */
+export default async function Content({ searchParams }: { searchParams: Query }) {
+  const q = await searchParams;
+  const { now, zone } = await context();
+  const { views } = await integrationsNow();
+  const page = Math.max(1, Math.trunc(Number(one(q.page)) || 1));
+  const d = await read(async (c) => {
+    const counts = await workCounts(c);
+    const tab = TABS.find((t) => t.id === one(q.show)) ?? TABS.find((t) => counts[t.id] > 0) ?? TABS[0]!;
+    return { counts, tab, list: await workList(c, tab.id, SIZE, (page - 1) * SIZE) };
+  });
+  const allowed = publishingAccounts(views).allowed > 0;
+  return (
+    <div className="page">
+      <PageHead title="Content">What Overvoid has written, is writing and has sent.</PageHead>
+      <Tabs label="Kind of work" current={d.tab.id} items={TABS.map((t) => ({ id: t.id, label: t.label, count: d.counts[t.id], href: `/content?show=${t.id}` }))} />
+      {d.tab.id === "previews" && (
+        <p className="notice" id="previews">
+          <Icon name="lock" size={16} /> Private previews are examples for you to read. They can never be sent.{" "}
+          {allowed ? "The same need is planned again on an account you allowed, and checked from the start." : <More href="/accounts?show=publishing">See publishing options</More>}
+        </p>
+      )}
+      {d.list.rows.length === 0 ? (
+        <div className="card">
+          <Empty title="Nothing here yet">{d.tab.none}</Empty>
+        </div>
+      ) : (
+        <ul className="grid grid-2">
+          {d.list.rows.map((w) => (
+            <WorkItem key={w.id} w={w} now={now} zone={zone} />
+          ))}
+        </ul>
+      )}
+      <Pager page={page} size={SIZE} total={d.list.total} noun="pieces" href={(p) => `/content?show=${d.tab.id}&page=${p}`} />
+    </div>
+  );
+}

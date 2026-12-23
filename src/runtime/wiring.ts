@@ -3,7 +3,8 @@
  * their own Deps through tests/support/harness.ts and never come here.
  */
 import type { Deps, Executor } from "../engine/deps";
-import { productionDeps } from "./production";
+import { productionDeps, withIntegrationSettings } from "./production";
+import { integrationEnv } from "../connections/settings";
 import type { CredentialResolver } from "../connections/types";
 import { connectionsCredentialFactory } from "../connections/runtime";
 
@@ -14,7 +15,7 @@ export const noNestedStarts: Executor = {
   },
 };
 
-type CredentialDeps = Pick<Deps, "db" | "clock" | "env" | "log" | "providerCtx">;
+type CredentialDeps = Pick<Deps, "db" | "clock" | "env" | "log" | "providerCtx" | "settings">;
 
 let credentialFactory: ((d: CredentialDeps) => CredentialResolver) | null = null;
 
@@ -23,10 +24,14 @@ export function registerCredentialResolver(f: (d: CredentialDeps) => CredentialR
   credentialFactory = f;
 }
 
-export async function runtime(executor: Executor = noNestedStarts): Promise<Deps> {
+/**
+ * `fresh` reads the integration settings again even if this instance read them a moment ago: the connect and setup
+ * routes use it, so what was just saved is what the next step uses.
+ */
+export async function runtime(executor: Executor = noNestedStarts, opts: { fresh?: boolean } = {}): Promise<Deps> {
   const base = await productionDeps({ executor });
-  const deps: Deps = { ...base, executor };
-  if (credentialFactory) deps.providerCtx = { ...base.providerCtx, credential: credentialFactory(base) };
+  const deps: Deps = { ...withIntegrationSettings(base, await integrationEnv(base.db, process.env, opts)), executor };
+  if (credentialFactory) deps.providerCtx = { ...deps.providerCtx, credential: credentialFactory(deps) };
   return deps;
 }
 

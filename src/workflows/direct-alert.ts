@@ -2,11 +2,13 @@
  * The scheduler's own alert path (plan section 11): used when the database is unreachable or the database timer
  * (the independent monitor) has stopped, so the database cannot deliver the alert itself. One run per condition
  * holds the start key `ov-alert:<kind>` until the condition clears, so repeats are consolidated into one alert and
- * one recovery notice. The destination URL comes from the host's secret store (OV_ALERT_URL), never from code.
+ * one recovery notice. The destination is the one set on the dashboard; when the database is down it comes from the
+ * sealed standby copy the durable-run service holds (src/runtime/alert-standby.ts), never from code.
  */
 import { sleep, RetryableError, FatalError } from "workflow";
 import { createSafeFetch } from "../runtime/safe-fetch";
 import { runtime } from "../runtime/wiring";
+import { schedulerAlertUrl } from "../runtime/alert-standby";
 import { one } from "../db/pool";
 import { directAlertBody } from "../runtime/alert-body";
 
@@ -25,8 +27,8 @@ export async function directAlertWorkflow(kind: DirectAlertKind, detail: Record<
 
 async function postAlertStep(kind: DirectAlertKind, state: "opened" | "closed", detail: Record<string, unknown>) {
   "use step";
-  const url = process.env.OV_ALERT_URL;
-  if (!url) throw new FatalError("OV_ALERT_URL is not set on the host");
+  const url = await schedulerAlertUrl(async () => (await runtime(undefined, { fresh: true })).settings ?? process.env);
+  if (!url) throw new FatalError("no alert destination is set: add one on the dashboard, Accounts, Alerts");
   const res = await createSafeFetch()(url, {
     method: "POST",
     headers: { "content-type": "application/json" },

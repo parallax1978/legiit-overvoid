@@ -32,5 +32,5 @@ export const cryptoRandom = (): number => randomInt(0, 2 ** 48) / 2 ** 48;
 export async function sitePort(): Promise<SitePort> {
   if (provided) return provided();
   const deps = await runtime();
-  return { db: deps.db, now: () => deps.clock.now(), config: readSiteConfig(process.env), credential: (id) => deps.providerCtx.credential(id), random: cryptoRandom, log: deps.log };
+  return { db: deps.db, now: () => deps.clock.now(), config: readSiteConfig(deps.settings ?? process.env), credential: (id) => deps.providerCtx.credential(id), random: cryptoRandom, log: deps.log };
 }

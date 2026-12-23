@@ -2,7 +2,7 @@
 // that need several approvals, the second sign-in step for purchases, owner-only controls, pause everything, the
 // before-and-after preview, and accessibility.
 import { test, expect, type Page } from "@playwright/test";
-import { AxeBuilder } from "@axe-core/playwright";
+import { accessible, answer, fits, openAs, openMenu, pauseAll, refusal, signIn } from "./person";
 import { startApp, type App } from "./support";
 
 let app: App & { items: Record<string, string> };
@@ -12,169 +12,202 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => app?.stop());
 
-async function signIn(page: Page, who: string) {
-  await page.context().clearCookies();
-  await page.goto(`${app.url}/sign-in`);
-  await page.getByLabel("Email").fill(`${who}@example.test`);
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
-
-const noHorizontalScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+const decision = (page: Page, text: string | RegExp) => page.locator("li.item", { hasText: text });
 
 test("signed out, the dashboard sends you to sign-in; an address that is not invited gets nothing", async ({ page }) => {
   await page.goto(app.url);
   await expect(page).toHaveURL(/\/sign-in$/);
-  await signIn(page, "stranger");
+  await accessible(page);
+  await signIn(page, app, "stranger");
   await expect(page).toHaveURL(/\/sign-in$/);
   await expect(page.getByText("Decisions waiting")).toHaveCount(0);
+  await expect(page.getByText("Needs attention")).toHaveCount(0);
 });
 
-test("a reviewer approves review A on a guest reply; the entry keeps waiting for Chris", async ({ page }, info) => {
-  await signIn(page, "reviewer");
-  await expect(page.getByRole("heading", { name: /Decisions waiting \(3\)/ })).toBeVisible();
+test("a reviewer approves the reply in a guest pitch; the entry keeps waiting for Chris", async ({ page }, info) => {
+  await signIn(page, app, "reviewer");
+  // One tap from the first screen to the decisions.
+  await page.locator("#needs").getByRole("link", { name: "Review now" }).click();
+  await expect(page.getByRole("heading", { name: "Decisions waiting (3)" })).toBeVisible();
   const guest = page.locator("li.item", { has: page.getByRole("link", { name: /Pitch proposing Chris/ }) });
-  await expect(guest.getByText("Rule C · pitch proposing Chris (owner only)")).toBeVisible();
-  await guest.getByRole("button", { name: /^Approve review A$/ }).click();
-  await expect(page.getByRole("status")).toContainText("Still waiting for: Chris (rule C)");
-  await expect(page.getByRole("heading", { name: /Decisions waiting \(3\)/ })).toBeVisible();
-  await expect(page.locator("#controls").getByRole("button", { name: /Turn (off|on)/ })).toHaveCount(0);
-  expect(await noHorizontalScroll(page)).toBe(true);
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  await expect(guest.locator(".req", { hasText: "Your approval of a speaking pitch" })).toContainText("decided by Chris");
+  await guest.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(answer(page)).toContainText("Approved. Still waiting for: Chris's own approval.");
+  await expect(page.getByRole("heading", { name: "Decisions waiting (3)" })).toBeVisible();
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
   if (info.project.name === "phone") await page.screenshot({ path: test.info().outputPath("reviewer-phone.png"), fullPage: false });
+  await page.goto(`${app.url}/settings/controls`);
+  await expect(page.locator("#reviews")).toContainText("Only the owner can change a review.");
+  await expect(page.locator("#reviews").getByRole("button")).toHaveCount(0);
+  await accessible(page);
 });
 
 test("the before-and-after preview of a change to published content", async ({ page }) => {
-  await signIn(page, "reviewer");
-  await page.goto(`${app.url}/items/${app.items.refresh}`);
+  await openAs(page, app, "reviewer", `/items/${app.items.refresh}`);
   await expect(page.getByRole("heading", { name: "Live now" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "After approval" })).toBeVisible();
   await expect(page.getByText("Updated intro with verified facts.")).toBeVisible();
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => v.id)).toEqual([]);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
 });
 
 test("a purchase approval needs the second sign-in step first", async ({ page }) => {
-  await signIn(page, "approver");
-  const fee = page.locator("li.item", { hasText: "$500 placement fee" });
-  await fee.getByRole("button", { name: /second sign-in step first/ }).click();
+  await openAs(page, app, "approver", "/attention");
+  await decision(page, "$500 placement fee").getByRole("button", { name: /second sign-in step first/ }).click();
   await expect(page).toHaveURL(/\/auth\/mfa/);
+  await accessible(page);
   await page.getByRole("button", { name: "Complete second step" }).click();
-  await expect(page.getByText("second step done")).toBeVisible();
-  await page.locator("li.item", { hasText: "$500 placement fee" }).getByRole("button", { name: /^Approve purchase$/ }).click();
-  await expect(page.getByRole("status")).toContainText("Still waiting for: review A");
+  // Back at the decision, with the step recorded for this sign-in.
+  await expect(page).toHaveURL(/\/attention$/);
+  await openMenu(page);
+  await page.locator("details.account summary").click();
+  await expect(page.getByText("Second sign-in step done")).toBeVisible();
+  await page.goto(`${app.url}/attention`);
+  await decision(page, "$500 placement fee").getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(answer(page)).toContainText("Still waiting for: a reviewer's approval of the reply.");
 });
 
 test("the owner decides rule C, switches review B off and on, and can pause everything", async ({ page }) => {
-  await signIn(page, "owner");
-  const guest = page.locator("li.item", { has: page.getByRole("link", { name: /Pitch proposing Chris/ }) });
-  if ((await guest.count()) > 0) {
-    await guest.getByRole("button", { name: /^Approve/ }).click();
-    await expect(page.getByRole("status")).toHaveText("Approved.");
-  }
+  await openAs(page, app, "owner", "/attention");
+  await page.locator("li.item", { has: page.getByRole("link", { name: /Pitch proposing Chris/ }) }).getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(answer(page)).toHaveText("Approved.");
+  await expect(page.getByRole("heading", { name: "Decisions waiting (2)" })).toBeVisible();
   await expect(page.getByRole("link", { name: /Pitch proposing Chris/ })).toHaveCount(0);
-  const b = page.locator("#controls li", { hasText: "Review B" });
+
+  await page.goto(`${app.url}/settings/controls`);
+  const review = (title: string) => page.locator("#reviews .setting-row", { hasText: title });
+  const b = review("Review changes to published content");
   await b.getByRole("button", { name: "Turn off" }).click();
-  await expect(page.getByRole("status")).toHaveText("Review B is now off.");
-  await expect(page.locator("#controls li", { hasText: "Review A" })).toContainText("on");
-  await page.locator("#controls li", { hasText: "Review B" }).getByRole("button", { name: "Turn on" }).click();
-  await expect(page.getByRole("status")).toHaveText("Review B is now on.");
-  await page.getByRole("button", { name: "Pause everything" }).click();
+  await expect(answer(page)).toHaveText("Review changes to published content is now off.");
+  await expect(review("Review replies").locator(".badge")).toHaveText("On");
+  await expect(b.locator(".badge")).toHaveText("Off");
+  await b.getByRole("button", { name: "Turn on" }).click();
+  await expect(answer(page)).toHaveText("Review changes to published content is now on.");
+  await pauseAll(page, true);
   await expect(page.getByText("Everything is paused.")).toBeVisible();
-  await page.getByRole("button", { name: "Resume everything" }).click();
-  await expect(page.getByText("Running.")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "People and roles (owner only)" })).toBeVisible();
-  expect(await noHorizontalScroll(page)).toBe(true);
+  await expect(page.locator("#pause")).toContainText("Nothing is searched, written or sent.");
+  await pauseAll(page, false);
+  await expect(answer(page)).toHaveText("Resumed.");
+  await expect(page.getByText("Everything is paused.")).toHaveCount(0);
+  await expect(page.locator("#pause .badge").first()).toHaveText("Running");
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+  await page.goto(`${app.url}/settings/people`);
+  await expect(page.getByText("Only you see this screen.")).toBeVisible();
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
 });
 
 test("a viewer sees everything but can change nothing", async ({ page }) => {
-  await signIn(page, "viewer");
+  await signIn(page, app, "viewer");
+  await expect(page.getByRole("heading", { name: "Marketing overview" })).toBeVisible();
+  // No visit has a source yet: the figure is a gap and says why, never zero.
+  const visits = page.getByRole("link", { name: /^Site visits/ });
+  await expect(visits).toContainText("—");
+  await expect(visits).toContainText("Tracking off");
+  await expect(page.getByRole("banner").getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
+  await page.goto(`${app.url}/attention`);
   await expect(page.getByRole("heading", { name: /Decisions waiting/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Pause everything" })).toHaveCount(0);
+  await page.goto(`${app.url}/settings/controls`);
   await expect(page.getByText("Pausing needs the operator role.")).toBeVisible();
-  await expect(page.getByRole("heading", { name: /People and roles/ })).toHaveCount(0);
-  await expect(page.getByText("Visits: unknown.").first()).toBeVisible();
-  await expect(page.locator("#chat")).toContainText("Off: no chat model is configured (OV_CMO_MODEL).");
+  await expect(page.locator("main").getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "People" })).toHaveCount(0);
+  await page.goto(`${app.url}/settings/people`);
+  await expect(page.getByRole("heading", { name: "Nothing here" })).toBeVisible();
+  await expect(page.getByText("@example.test")).toHaveCount(0);
+  await page.goto(`${app.url}/ask`);
+  await expect(page.locator("#chat")).toContainText("The chat is off");
+  await expect(page.locator("#chat")).toContainText("No chat model is chosen.");
 });
 
 test("an operator binds an account a sign-in found; Chris's personal accounts and keys are his alone", async ({ page }) => {
-  await signIn(page, "operator");
-  const acc = page.locator("#connections");
-  const legiit = acc.locator("li.item", { hasText: "Legiit on YouTube" });
-  const chris = acc.locator("li.item", { hasText: "Chris on YouTube" });
-  await expect(chris).toBeVisible();
-  await expect(chris.getByRole("button", { name: /^Bind/ })).toHaveCount(0);
-  await acc.getByText("Connect an account").click();
-  await expect(acc.getByRole("link", { name: "Connect for Legiit" })).toHaveAttribute("href", "/api/connect/x/start?identity=legiit");
-  await expect(acc.getByRole("link", { name: "Connect for Chris personal" })).toHaveCount(0);
-  await expect(acc.getByText(/needs OV_OAUTH_GOOGLE_CLIENT_ID/)).toBeVisible();
-  await expect(acc.getByRole("combobox", { name: "For" }).locator("option")).toHaveText(["Legiit"]);
+  // Google's own app details are the owner's to enter; without them no sign-in is offered.
+  await openAs(page, app, "operator", "/accounts/youtube");
+  await expect(page.locator("#step-enter_app")).toContainText("Only the owner can enter these details. They are not saved yet.");
+  await expect(page.locator('a[href^="/api/connect/google/start"]')).toHaveCount(0);
+  const legiit = page.locator("#account li", { hasText: "Legiit on YouTube" });
+  const chris = page.locator("#account li", { hasText: "Chris on YouTube" });
+  await expect(chris.first()).toBeVisible();
+  await expect(chris.getByRole("button")).toHaveCount(0);
+
+  await page.goto(`${app.url}/accounts/x`);
+  await expect(page.locator("main").getByRole("link", { name: "Connect with X", exact: true })).toHaveAttribute("href", /^\/api\/connect\/x\/start\?identity=legiit&/);
+  await expect(page.locator('a[href*="identity=chris_personal"]')).toHaveCount(0);
+
   // Without a vault nothing can be stored, and the page says so instead of failing.
-  await acc.getByLabel("Provider").selectOption("bluesky");
-  await acc.getByLabel(/^Account/).fill("legiit.example.test");
-  await acc.getByLabel("Key, token or app password").fill("not-a-real-app-password");
-  await acc.getByRole("button", { name: "Store in the vault" }).click();
-  await expect(page.locator("p.error")).toContainText("no vault");
-  await legiit.getByRole("button", { name: "Bind for Legiit" }).click();
-  await expect(page.getByRole("status")).toContainText("Bound youtube:UC-legiit. Tick what it may do below and press Grant; until then nothing runs on it.");
-  await expect(acc.locator("li.item", { hasText: "Legiit on YouTube" }).getByText("Not granted: nothing runs on this account.")).toBeVisible();
-  expect(await noHorizontalScroll(page)).toBe(true);
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  await page.goto(`${app.url}/accounts/bluesky`);
+  const key = page.locator("form", { has: page.locator('input[name="secret"]') });
+  await key.getByText("More options").click();
+  await expect(key.getByRole("combobox", { name: "Whose account is it?" }).locator("option")).toHaveText(["Legiit"]);
+  await key.locator('input[name="externalId"]').fill("legiit.example.test");
+  await key.locator('input[name="secret"]').fill("not-a-real-app-password");
+  await key.getByRole("button", { name: "Connect Bluesky" }).click();
+  await expect(refusal(page)).toContainText("no vault");
+
+  await page.goto(`${app.url}/accounts/youtube`);
+  await legiit.getByRole("button", { name: /^Use this account/ }).click();
+  await expect(answer(page)).toContainText("until you save that, nothing runs on it");
+  await expect(page.locator("#account li", { hasText: "Legiit on YouTube" }).locator(".badge").first()).toHaveText("No permission yet");
+  expect((await app.t.su.query(`select identity from ov.accounts where external_id = 'UC-legiit'`)).rows).toEqual([{ identity: "legiit" }]);
+  expect((await app.t.su.query(`select count(*)::int as n from ov.grants g join ov.accounts a on a.id = g.account_id where a.external_id = 'UC-legiit'`)).rows[0].n).toBe(0);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
 });
 
 test("the owner can bind his own account", async ({ page }) => {
-  await signIn(page, "owner");
-  const chris = page.locator("#connections li.item", { hasText: "Chris on YouTube" }).first();
-  await chris.getByRole("button", { name: "Bind for Chris personal" }).click();
-  await expect(page.getByRole("status")).toContainText("Bound youtube:UC-chris.");
+  await openAs(page, app, "owner", "/accounts/youtube");
+  await page.locator("#account li", { hasText: "Chris on YouTube" }).first().getByRole("button", { name: /^Use this account/ }).click();
+  await expect(answer(page)).toContainText("until you save that, nothing runs on it");
+  expect((await app.t.su.query(`select identity from ov.accounts where external_id = 'UC-chris'`)).rows).toEqual([{ identity: "chris_personal" }]);
 });
 
-
 test("the owner records an event; it is listed as unverified until a job reads its page", async ({ page }) => {
-  await signIn(page, "owner");
-  const facts = page.locator("#facts");
-  await facts.getByText("Record an event").click();
-  const form = facts.locator("form", { has: page.getByRole("button", { name: "Record event" }) });
-  await form.getByLabel("Title, as the page shows it").fill("Agency Growth Live");
+  await openAs(page, app, "owner", "/settings/facts?show=event");
+  await page.locator("#new-event summary").click();
+  const form = page.getByRole("form", { name: "Add an event" });
+  await form.getByLabel("Title, as its page shows it").fill("Agency Growth Live");
   await form.getByLabel("Starts at").fill("2027-03-04T17:00:00Z");
   await form.getByLabel("Source page").fill("https://events.example.org/agency-growth-live");
-  await form.getByLabel("Excerpt copied from the page").fill("Join us online on 4 March 2027");
+  await form.getByLabel("The words on that page that prove it").fill("Join us online on 4 March 2027");
   await form.getByLabel("Legiit Command Center").check();
+  await accessible(page);
   await form.getByRole("button", { name: "Record event" }).click();
-  await expect(page.getByRole("status")).toContainText("Recorded event.agency-growth-live-2027-03-04 as unverified.");
+  await expect(answer(page)).toContainText("Recorded event.agency-growth-live-2027-03-04 as unverified.");
+  await page.goto(`${app.url}/settings/facts?show=event`);
   const item = page.locator("#facts li.item", { hasText: "Agency Growth Live" });
-  await expect(item).toContainText("starts 2027-03-04T17:00:00Z");
-  await expect(item).toContainText("Status: unverified · last verified never");
-  await expect(item.getByRole("link", { name: "https://events.example.org/agency-growth-live" })).toBeVisible();
+  await expect(item).toContainText(/Starts (4 Mar|Mar 4).*2027/);
+  await expect(item).toContainText("Not checked yet");
+  await expect(item).toContainText("Never confirmed");
+  await expect(item.getByRole("link", { name: "events.example.org" })).toHaveAttribute("href", "https://events.example.org/agency-growth-live");
   await expect(item).toContainText("its source page has not been read yet");
-  expect(await noHorizontalScroll(page)).toBe(true);
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
   // A viewer sees it and cannot record.
-  await signIn(page, "viewer");
-  await expect(page.locator("#facts li.item", { hasText: "Agency Growth Live" })).toContainText("Status: unverified");
-  await expect(page.locator("#facts").getByText("Record an event")).toHaveCount(0);
+  await openAs(page, app, "viewer", "/settings/facts?show=event");
+  await expect(page.locator("#facts li.item", { hasText: "Agency Growth Live" })).toContainText("Not checked yet");
+  await expect(page.locator("#new-event")).toHaveCount(0);
+  await expect(page.locator("#new-claim")).toHaveCount(0);
 });
 
 test("the owner records an operating value only with its basis; staff cannot", async ({ page }) => {
-  await signIn(page, "owner");
-  const learning = page.locator("#learning");
-  await learning.getByText(/Operating choices and their basis/).click();
-  const form = learning.locator("form", { has: page.getByRole("button", { name: "Record this version" }) });
+  await openAs(page, app, "owner", "/learning?view=values");
+  const form = page.getByRole("form", { name: "Record an operating value" });
+  await page.locator("#record-form > summary").click();
   await form.getByLabel("Choice", { exact: true }).selectOption("scheduler.pulse_interval_seconds");
   await form.getByLabel("Value", { exact: true }).fill("300");
   await form.getByLabel("Unit", { exact: true }).fill("seconds");
-  await form.getByLabel("Method", { exact: true }).fill("every five minutes");
-  await form.getByLabel("Changes when", { exact: true }).fill("observed latency");
-  await form.getByLabel("Rationale", { exact: true }).fill("a common default");
-  await form.getByLabel("Uncertainty", { exact: true }).fill("high");
-  await form.getByLabel("Applies to", { exact: true }).fill("this deployment");
+  await form.getByLabel("How you worked it out", { exact: true }).fill("every five minutes");
+  await form.getByLabel("What would change it", { exact: true }).fill("observed latency");
+  await form.getByLabel("Reason", { exact: true }).fill("a common default");
+  await form.getByLabel("How uncertain it is", { exact: true }).fill("high");
+  await form.getByLabel("Where it holds", { exact: true }).fill("this deployment");
   await form.getByRole("button", { name: "Record this version" }).click();
-  await expect(page.locator("p.error[role=alert]")).toContainText("the scheduler interval needs the selected host's documented scheduling");
+  await expect(refusal(page)).toContainText("the scheduler interval needs the selected host's documented scheduling");
 
-  await learning.getByText(/Operating choices and their basis/).click();
+  // What was typed is still there, so it is corrected and not entered again.
+  await expect(form.getByLabel("Reason", { exact: true })).toHaveValue("a common default");
   await form.getByLabel("Choice", { exact: true }).selectOption("scheduler.pulse_interval_seconds");
   await form.getByLabel("Value", { exact: true }).fill("120");
   await form.getByLabel("Unit", { exact: true }).fill("seconds");
@@ -185,57 +218,52 @@ test("the owner records an operating value only with its basis; staff cannot", a
   await form.getByLabel("Window", { exact: true }).fill("last 7 days");
   await form.getByLabel("Observations", { exact: true }).fill("2016");
   await form.getByLabel("What it showed", { exact: true }).fill("p95 412 seconds against a 300-second need");
-  await form.getByLabel("Method", { exact: true }).fill("tightest pickup need within the host minimum");
-  await form.getByLabel("Changes when", { exact: true }).fill("p95 pickup latency, missed windows, empty runs");
-  await form.getByLabel("Rationale", { exact: true }).fill("Dispatch pickups ran late at 300 seconds; the host supports one minute.");
-  await form.getByLabel("Uncertainty", { exact: true }).fill("medium: one week of runs");
-  await form.getByLabel("Applies to", { exact: true }).fill("this deployment");
+  await form.getByLabel("How you worked it out", { exact: true }).fill("tightest pickup need within the host minimum");
+  await form.getByLabel("What would change it", { exact: true }).fill("p95 pickup latency, missed windows, empty runs");
+  await form.getByLabel("Reason", { exact: true }).fill("Dispatch pickups ran late at 300 seconds; the host supports one minute.");
+  await form.getByLabel("How uncertain it is", { exact: true }).fill("medium: one week of runs");
+  await form.getByLabel("Where it holds", { exact: true }).fill("this deployment");
   await form.getByRole("button", { name: "Record this version" }).click();
-  await expect(page.getByRole("status")).toContainText(/Recorded version \d+\./);
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  await expect(answer(page)).toContainText(/Recorded version \d+\./);
+  await accessible(page);
   // Staff see the values and their basis, and no form.
-  await signIn(page, "reviewer");
-  await expect(page.locator("#learning").getByRole("button", { name: "Record this version" })).toHaveCount(0);
+  await openAs(page, app, "reviewer", "/learning?view=values");
+  await expect(page.getByText("Dispatch pickups ran late at 300 seconds; the host supports one minute.")).toBeAttached();
+  await expect(page.getByRole("button", { name: "Record this version" })).toHaveCount(0);
 });
 
 test("the dead-letter list: everyone sees it, only an operator replays a job", async ({ page }) => {
-  await signIn(page, "viewer");
+  await openAs(page, app, "viewer", "/settings/diagnostics");
   const dl = page.locator("#dead-letter");
-  await dl.locator("summary").click();
-  await expect(dl).toContainText("produce");
+  await expect(dl).toContainText("Produce");
   await expect(dl).toContainText("model call timed out");
-  await expect(dl.getByRole("button", { name: "Replay" })).toHaveCount(0);
-  await signIn(page, "operator");
-  await page.locator("#dead-letter summary").click();
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
-  await page.locator("#dead-letter").getByRole("button", { name: "Replay" }).click();
-  await expect(page.getByRole("status")).toContainText("Replayed: the produce job");
-  await expect(page.locator("#dead-letter")).toHaveCount(0);
+  await expect(dl.getByRole("button")).toHaveCount(0);
+  // The old address of the list still opens it.
+  await openAs(page, app, "operator", "/#dead-letter");
+  await expect(page).toHaveURL(/\/settings\/diagnostics#dead-letter$/);
+  await accessible(page);
+  await dl.getByRole("button", { name: "Run again" }).click();
+  await expect(answer(page)).toContainText(/produce job/i);
+  await expect(dl).toContainText("Nothing has stopped");
   expect((await app.t.su.query(`select state, replays from ov.jobs where key = 'produce:browser-dead'`)).rows[0]).toEqual({ state: "queued", replays: 1 });
 });
 
 test("staff lists: everyone sees them; an instruction editor saves one and discovery reads it", async ({ page }) => {
-  await signIn(page, "viewer");
-  const seen = page.locator("#instructions details", { has: page.locator("summary", { hasText: "Watched pages" }) });
-  await seen.locator("summary").click();
-  await expect(seen.getByText("None yet.")).toBeVisible();
-  await expect(page.locator("#instructions").getByRole("button", { name: "Save watched pages" })).toHaveCount(0);
-  await signIn(page, "owner");
-  const watched = page.locator("#instructions details", { has: page.locator("summary", { hasText: "Watched pages" }) });
-  await watched.locator("summary").click();
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
-  await watched.getByLabel("Watched pages").fill("https://example.org/resources\nnot a page");
+  await openAs(page, app, "viewer", "/settings/lists");
+  const watched = page.locator("#list-watched_pages");
+  await expect(watched).toContainText("None yet.");
+  await expect(page.locator("main").getByRole("button")).toHaveCount(0);
+  await openAs(page, app, "owner", "/settings/lists");
+  await accessible(page);
+  await watched.getByRole("textbox", { name: "Watched pages" }).fill("https://example.org/resources\nnot a page");
   await watched.getByRole("button", { name: "Save watched pages" }).click();
-  await expect(page.locator('p.error[role="alert"]')).toContainText("Line 2 is not a web address");
-  const again = page.locator("#instructions details", { has: page.locator("summary", { hasText: "Watched pages" }) });
-  if (!(await again.getAttribute("open"))) await again.locator("summary").click();
-  await again.getByLabel("Watched pages").fill("https://example.org/resources\nhttps://example.net/best-seo-tools");
-  await again.getByRole("button", { name: "Save watched pages" }).click();
-  await expect(page.getByRole("status")).toContainText("Watched pages saved (2)");
-  await expect(page.locator("#instructions summary", { hasText: "Watched pages" })).toContainText("2 items");
+  await expect(refusal(page)).toContainText("Line 2 is not a web address");
+  // The list as typed is kept for the correction.
+  await expect(watched.getByRole("textbox", { name: "Watched pages" })).toHaveValue("https://example.org/resources\nnot a page");
+  await watched.getByRole("textbox", { name: "Watched pages" }).fill("https://example.org/resources\nhttps://example.net/best-seo-tools");
+  await watched.getByRole("button", { name: "Save watched pages" }).click();
+  await expect(answer(page)).toContainText("Watched pages saved (2)");
+  await expect(watched.locator(".badge")).toHaveText("2 items");
   expect((await app.t.su.query(`select items from ov.staff_lists where key = 'watched_pages'`)).rows[0].items).toEqual(["https://example.org/resources", "https://example.net/best-seo-tools"]);
 });
 
@@ -245,8 +273,8 @@ test("exports: the activity CSV keeps formulas inert, an article's CMS export ca
     expect(r.status()).toBe(401);
     expect(await r.text()).not.toContain("HYPERLINK");
   }
-  await signIn(page, "viewer");
-  const [csv] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: /Download every action of the last 7 days/ }).click()]);
+  await openAs(page, app, "viewer", "/activity");
+  const [csv] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Last 7 days" }).click()]);
   expect(csv.suggestedFilename()).toMatch(/^overvoid-activity-\d{4}-\d{2}-\d{2}-7d\.csv$/);
   const text = await (await import("node:fs/promises")).readFile((await csv.path())!, "utf8");
   expect(text.startsWith("\uFEFFUpdated (UTC),Channel,Operation,")).toBe(true);
@@ -255,9 +283,8 @@ test("exports: the activity CSV keeps formulas inert, an article's CMS export ca
   expect(text).toContain("blog.posts.create,original,scheduled");
 
   await page.goto(`${app.url}/work/${app.items.article}`);
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
-  expect(await noHorizontalScroll(page)).toBe(true);
+  await accessible(page);
+  expect(await fits(page)).toBe(true);
   const [cms] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "CMS export (JSON)" }).click()]);
   expect(cms.suggestedFilename()).toBe("how-to-hire-an-seo-freelancer-v1.cms.json");
   const doc = JSON.parse(await (await import("node:fs/promises")).readFile((await cms.path())!, "utf8"));

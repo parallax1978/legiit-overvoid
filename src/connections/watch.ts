@@ -19,12 +19,12 @@ import { connectionTitle, identityName, markConnection, openReconnect, refreshCo
 import { vaultSecretStore } from "./secret-store";
 
 /** Production ports from the job's own dependencies: the vault, the job's fetcher, the configured OAuth clients. */
-export type PortDeps = Pick<Deps, "db" | "clock" | "env" | "log" | "providerCtx">;
+export type PortDeps = Pick<Deps, "db" | "clock" | "env" | "log" | "providerCtx" | "settings">;
 
 export function defaultPorts(deps: PortDeps): ConnectionsPorts {
   return {
     db: deps.db, clock: deps.clock, store: vaultSecretStore(deps.db), fetch: deps.providerCtx.fetch, envClass: envClass(deps), log: deps.log,
-    client: (s: SignInId) => oauthClientFromEnv(process.env, s),
+    client: (s: SignInId) => oauthClientFromEnv(deps.settings ?? process.env, s),
   };
 }
 

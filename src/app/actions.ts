@@ -3,6 +3,7 @@
  * Dashboard form actions. Each one resolves the signed-in person, calls the checked service function and returns to
  * the page with a short notice. A purchase approval without the second sign-in step goes to that step first.
  */
+import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { currentSession } from "../web/current";
@@ -11,23 +12,29 @@ import { AuthRequired, Forbidden, StepUpRequired } from "../web/session";
 import * as w from "../web/dashboard/write";
 import { connectContext } from "../connections/routes";
 import { ConnectNotConfigured } from "../connections/config";
-import { BindRefused, ConnectInputError, StateRejected, bindCandidate, disconnect, rediscover, storeApiKey, storeAppKey } from "../connections/service";
-import { API_KEY_PROVIDERS, APP_KEYS } from "../connections/catalog";
+import { BindRefused, ConnectInputError, StateRejected, bindCandidate, disconnect, rediscover, removeAppKey } from "../connections/service";
+import { API_KEY_PROVIDERS, APP_KEYS, SIGN_IN_IDS, type SignInId } from "../connections/catalog";
+import { CredentialRefused, applyApiKey, applyAppKey, applySettings, clearSettings, markStep, recheck } from "../connections/manage";
+import { SettingRefused, forgetIntegrationSettings } from "../connections/settings";
+import { integration, integrationFor } from "../connections/integrations";
 import { parseExclusionLines } from "../core/policy/exclusions";
 import { parseAudienceLines } from "../core/email-audience";
-import { parsePanelModelLines } from "../core/setup-settings";
+import { ANSWER_SURFACES, parsePanelModelLines } from "../core/setup-settings";
 import { brandKitFrom } from "../media/brand";
 
 type Done = { notice: string; anchor?: string };
-const label = (k: string) => ({ review_a: "review A", review_b: "review B", rule_c: "Chris (rule C)", purchase: "a purchase approval" })[k] ?? k;
+const label = (k: string) => ({ review_a: "a reviewer's approval of the reply", review_b: "a reviewer's approval of the change", rule_c: "Chris's own approval", purchase: "a purchase approval" })[k] ?? k;
 
+/** Back to the screen the form was on, with the result and, where it helps, the part of the page that changed. */
 function back(path: string, q: Record<string, string>, anchor?: string): never {
-  const qs = new URLSearchParams(q).toString();
-  redirect(`${path}${qs ? `?${qs}` : ""}${anchor ? `#${anchor}` : ""}`);
+  const u = new URL(path, "http://x");
+  for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
+  redirect(`${u.pathname}${u.search}${anchor ? `#${anchor}` : ""}`);
 }
 
-async function run(form: FormData, fn: (ctx: { db: Awaited<ReturnType<typeof runtime>>["db"]; now: Date; s: Awaited<ReturnType<typeof currentSession>> }) => Promise<Done>): Promise<never> {
-  const path = safePath(String(form.get("returnTo") ?? "/"));
+/** `home` is the screen that holds the form, for a request that names no other place to return to. */
+async function run(form: FormData, home: string, fn: (ctx: { db: Awaited<ReturnType<typeof runtime>>["db"]; now: Date; s: Awaited<ReturnType<typeof currentSession>> }) => Promise<Done>): Promise<never> {
+  const path = safePath(form.has("returnTo") ? String(form.get("returnTo")) : home);
   let done: Done;
   try {
     const deps = await runtime();
@@ -36,15 +43,21 @@ async function run(form: FormData, fn: (ctx: { db: Awaited<ReturnType<typeof run
     if (e instanceof AuthRequired) redirect("/sign-in");
     if (e instanceof StepUpRequired) redirect(`/auth/mfa?next=${encodeURIComponent(path)}`);
     if (e instanceof Forbidden || e instanceof w.InvalidInput) back(path, { error: e.message });
-    if (e instanceof ConnectInputError || e instanceof BindRefused || e instanceof StateRejected || e instanceof ConnectNotConfigured) back(path, { error: e.message }, "connections");
+    if (e instanceof ConnectInputError || e instanceof BindRefused || e instanceof StateRejected || e instanceof ConnectNotConfigured || e instanceof CredentialRefused || e instanceof SettingRefused) back(path, { error: e.message });
     throw e;
   }
-  revalidatePath("/");
+  revalidatePath("/", "layout");
   back(path, { notice: done.notice }, done.anchor);
 }
 
+/** Only a place inside this app, and only the view parts of its address: never a notice someone else wrote. */
 function safePath(p: string): string {
-  return p.startsWith("/") && !p.startsWith("//") ? p.split("#")[0]!.split("?")[0]! : "/";
+  if (!p.startsWith("/") || p.startsWith("//") || p.includes("\\")) return "/";
+  const u = new URL(p, "http://x");
+  if (u.origin !== "http://x") return "/";
+  u.searchParams.delete("notice");
+  u.searchParams.delete("error");
+  return `${u.pathname}${u.search}`;
 }
 
 const str = (f: FormData, k: string) => {
@@ -55,7 +68,7 @@ const list = (f: FormData, k: string) => f.getAll(k).filter((x): x is string => 
 const optInt = (f: FormData, k: string) => (str(f, k) ? Number(str(f, k)) : undefined);
 
 export async function decideAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/attention", async ({ db, now, s }) => {
     const verdict = str(form, "verdict");
     // Every form names the draft it showed for each entry ("<entry id>:<action id>"): a decision covers exactly it.
     const itemIds = list(form, "itemId");
@@ -66,30 +79,30 @@ export async function decideAction(form: FormData) {
     const r = await w.decide(db, s, { itemIds, verdict, kinds: list(form, "kind").length ? list(form, "kind") : undefined, note: str(form, "note") || undefined, shown, purchase }, now);
     const open = r.flatMap((x) => x.stillOpen);
     const what = verdict === "approve" ? "Approved" : "Rejected";
-    return { notice: open.length ? `${what}. Still waiting for: ${[...new Set(open)].map(label).join(", ")}.` : `${what}.`, anchor: "decisions" };
+    return { notice: open.length ? `${what}. Still waiting for: ${[...new Set(open)].map(label).join(", ")}.` : `${what}.` };
   });
 }
 
 export async function reviewControlAction(form: FormData) {
-  return run(form, async ({ db, s }) => {
+  return run(form, "/settings/controls", async ({ db, s }) => {
     const control = str(form, "control");
     const on = str(form, "enabled") === "true";
     await w.setReviewControl(db, s, control, on);
-    return { notice: `${control === "review_a" ? "Review A" : "Review B"} is now ${on ? "on" : "off"}.`, anchor: "controls" };
+    return { notice: `${control === "review_a" ? "Review replies" : "Review changes to published content"} is now ${on ? "on" : "off"}.` };
   });
 }
 
 export async function pauseAction(form: FormData) {
-  return run(form, async ({ db, s }) => {
+  return run(form, "/settings/controls", async ({ db, s }) => {
     const paused = str(form, "paused") === "true";
     await w.setPause(db, s, { scopeKind: str(form, "scopeKind"), scopeId: str(form, "scopeId") || "*", paused, reason: str(form, "reason") || undefined });
     // What a pause does is unchanged: it holds queued work and stops no ad already running on a platform (D-036).
-    return { notice: paused ? "Paused. Approved ads already running are not stopped by a pause: Status lists any that can still spend, with how to stop each." : "Resumed.", anchor: "status" };
+    return { notice: paused ? "Paused. Approved ads already running are not stopped by a pause: Spending lists any that can still spend, with how to stop each." : "Resumed." };
   });
 }
 
 export async function paidValuesAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/attention", async ({ db, now, s }) => {
     const locations = str(form, "locations").split(/[\s,]+/).filter(Boolean).map((x) => x.toUpperCase());
     const amount = str(form, "amount");
     await w.setPaidValues(
@@ -104,47 +117,47 @@ export async function paidValuesAction(form: FormData) {
       },
       now,
     );
-    return { notice: "Values recorded. The new version will appear in Decisions waiting for its purchase approval.", anchor: "decisions" };
+    return { notice: "Values recorded. The new version will appear under Needs attention for its purchase approval." };
   });
 }
 
 export async function revokePurchaseAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/spending", async ({ db, now, s }) => {
     const r = await w.revokePurchase(db, s, str(form, "launchActionId"), str(form, "note") || undefined, now);
     return {
       notice: r.running
         ? "Approval revoked. The campaign is being paused at the platform and shows as pausing until the platform confirms it."
-        : "Approval revoked. This launch will not be sent.",
-      anchor: "costs",
-    };
+        : "Approval revoked. This launch will not be sent." };
   });
 }
 
 export async function instructionAction(form: FormData) {
-  return run(form, async ({ db, s }) => {
+  return run(form, "/settings/instructions", async ({ db, s }) => {
     const id = str(form, "id");
     if (id) {
       await w.setSharedInstructionActive(db, s, id, str(form, "active") === "true");
-      return { notice: "Instruction updated.", anchor: "instructions" };
+      return { notice: "Instruction updated." };
     }
     await w.addSharedInstruction(db, s, { scope: str(form, "scope") || "global", text: str(form, "text") });
-    return { notice: "Instruction added.", anchor: "instructions" };
+    return { notice: "Instruction added." };
   });
 }
 
 export async function staffListAction(form: FormData) {
-  return run(form, async ({ db, s }) => {
+  return run(form, "/settings/lists", async ({ db, s }) => {
     const r = await w.setStaffList(db, s, str(form, "key"), str(form, "items"));
-    return { notice: r.changed ? `${r.title} saved (${r.count}). Discovery uses it from the next pulse.` : `${r.title} is unchanged.`, anchor: "lists" };
+    return { notice: r.changed ? `${r.title} saved (${r.count}). Discovery uses it within a few minutes.` : `${r.title} is unchanged.` };
   });
 }
 
-/** Setup settings: the outreach sender identity, the answer-panel models as "surface = model id" lines, or the brand kit. */
+/** Brand, sender and answer-panel settings: the outreach sender identity, the answer-panel models as "surface = model id" lines, or the brand kit. */
 export async function setupSettingAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/settings/brand", async ({ db, now, s }) => {
     const key = str(form, "key");
     let value: unknown;
-    if (key === "ai.panel.models") {
+    if (key === "ai.panel.models" && ANSWER_SURFACES.some((x) => form.has(`panel:${x}`))) {
+      value = Object.fromEntries(ANSWER_SURFACES.map((x) => [x, str(form, `panel:${x}`)]).filter(([, v]) => v));
+    } else if (key === "ai.panel.models") {
       const lines = parsePanelModelLines(typeof form.get("models") === "string" ? String(form.get("models")) : "");
       if (!lines.ok) throw new w.InvalidInput(`Answer-panel models: ${lines.errors.join(" ")}`);
       value = lines.value;
@@ -163,44 +176,44 @@ export async function setupSettingAction(form: FormData) {
       value = { name: str(form, "name"), postalAddress: str(form, "postalAddress") || null, replyAddress: str(form, "replyAddress") || null };
     }
     const r = await w.setSetupSetting(db, s, key, value, now);
-    return { notice: r.changed ? `${r.title} saved. Work waiting on it picks it up from the next pulse.` : `${r.title} is unchanged.`, anchor: "setup" };
+    return { notice: r.changed ? `${r.title} saved. Work waiting on it picks it up within a few minutes.` : `${r.title} is unchanged.` };
   });
 }
 
 /** A confirmed outage of a visits source (Results → Record a tracking outage). */
 export async function visitOutageAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/results", async ({ db, now, s }) => {
     const r = await w.recordVisitSourceOutage(db, s, { source: str(form, "source"), site: str(form, "site") || null, from: str(form, "from"), to: str(form, "to"), reason: str(form, "reason") }, now);
-    return { notice: r.queued ? `Outage recorded for ${r.site ?? "every site"} from ${r.from} to ${r.to}. The affected days are decided again at the next pulse.` : "That outage is already recorded.", anchor: "outages" };
+    return { notice: r.queued ? `Outage recorded for ${r.site ?? "every site"} from ${r.from} to ${r.to}. The affected days are worked out again within a few minutes.` : "That outage is already recorded.", anchor: "outages" };
   });
 }
 
 export async function directionAction(form: FormData) {
-  return run(form, async ({ db, s }) => {
+  return run(form, "/settings/direction", async ({ db, s }) => {
     const id = str(form, "id");
     if (id) {
       await w.setDirectionStatus(db, s, id, str(form, "status"));
-      return { notice: "Direction updated.", anchor: "instructions" };
+      return { notice: "Direction updated." };
     }
     await w.addDirection(db, s, str(form, "text"));
-    return { notice: "Direction recorded. The CMO reads it on its next planning run.", anchor: "instructions" };
+    return { notice: "Direction recorded. The CMO reads it on its next planning run." };
   });
 }
 
 export async function factAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/settings/facts", async ({ db, now, s }) => {
     const common = { key: str(form, "key") || undefined, sourceUrl: str(form, "sourceUrl"), excerpt: str(form, "excerpt") };
     const input =
       str(form, "kind") === "event"
         ? { kind: "event", ...common, title: str(form, "title"), startsAt: str(form, "startsAt"), products: list(form, "product"), speakerChris: str(form, "speakerChris") === "true", audience: str(form, "audience") || undefined }
         : { kind: "claim", ...common, statement: str(form, "statement") };
     const r = await w.recordFactEntry(db, s, input, now);
-    return { notice: `Recorded ${r.key} as unverified. Nothing uses it until its source page is read and shows the excerpt${input.kind === "event" ? " and the title" : ""}.`, anchor: "facts" };
+    return { notice: `Recorded ${r.key} as unverified. Nothing uses it until its source page is read and shows the excerpt${input.kind === "event" ? " and the title" : ""}.` };
   });
 }
 
 export async function prioritiesAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/settings/priorities", async ({ db, now, s }) => {
     const n = (k: string) => Number(str(form, k));
     const classes = Object.fromEntries(list(form, "product").map((p) => [p, str(form, `class:${p}`)]));
     await w.setPriorities(
@@ -214,12 +227,12 @@ export async function prioritiesAction(form: FormData) {
       },
       now,
     );
-    return { notice: "Priorities saved as a new version.", anchor: "controls" };
+    return { notice: "Priorities saved as a new version." };
   });
 }
 
 export async function choiceAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/learning", async ({ db, now, s }) => {
     const raw = str(form, "value");
     let value: unknown = raw;
     try {
@@ -242,29 +255,29 @@ export async function choiceAction(form: FormData) {
       },
       now,
     );
-    return { notice: r.written ? `Recorded version ${r.version}.` : "Unchanged: the value in force already says this.", anchor: "learning" };
+    return { notice: r.written ? `Recorded version ${r.version}.` : "Unchanged: the value in force already says this." };
   });
 }
 
 export async function personAction(form: FormData) {
-  return run(form, async ({ db, s }) => {
+  return run(form, "/settings/people", async ({ db, s }) => {
     const id = str(form, "userId");
     const op = str(form, "op");
     if (op === "invite") {
       await w.invitePerson(db, s, { email: str(form, "email"), name: str(form, "name"), roles: list(form, "role") });
-      return { notice: "Invitation recorded. They can sign in with that address.", anchor: "people" };
+      return { notice: "Invitation recorded. They can sign in with that address." };
     }
     if (op === "roles") {
       await w.setPersonRoles(db, s, id, list(form, "role"));
-      return { notice: "Roles updated.", anchor: "people" };
+      return { notice: "Roles updated." };
     }
     await w.setPersonActive(db, s, id, op === "activate");
-    return { notice: op === "activate" ? "Reactivated." : "Deactivated.", anchor: "people" };
+    return { notice: op === "activate" ? "Reactivated." : "Deactivated." };
   });
 }
 
 export async function importContactsAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/accounts", async ({ db, now, s }) => {
     const contacts = str(form, "contacts")
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -274,75 +287,143 @@ export async function importContactsAction(form: FormData) {
         return { email: (email ?? "").trim(), name: rest.join(",").trim() || null };
       });
     await w.requestContactsImport(db, s, { accountId: str(form, "accountId"), listRef: str(form, "listRef"), contacts, consent: str(form, "consent") }, now);
-    return { notice: "Import requested. Only new, unsuppressed addresses are sent; an import that would cross the plan's contact tier is blocked and reported.", anchor: "connections" };
+    return { notice: "Import requested. Only new, unsuppressed addresses are sent; an import that would cross the plan's contact tier is blocked and reported." };
   });
 }
 
 export async function grantAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/accounts", async ({ db, now, s }) => {
     const accountId = str(form, "accountId");
     if (str(form, "op") === "revoke") {
       await w.revokeGrant(db, s, accountId, now);
-      return { notice: "Grant revoked. Queued work for this account stops at once.", anchor: "connections" };
+      return { notice: "Permission removed. Queued work for this account stops at once.", anchor: "permissions" };
     }
     const operations = list(form, "operations").flatMap((x) => x.split(/[\s,]+/)).filter(Boolean);
-    if (!operations.length) throw new w.InvalidInput("Tick at least one thing this account may do, or press Revoke to stop it.");
+    if (!operations.length) throw new w.InvalidInput("Tick at least one thing this account may do, or press Remove permission to stop it.");
     const ex = parseExclusionLines(str(form, "exclusions"));
     if (ex.errors.length) throw new w.InvalidInput(`Exclusions not recorded: ${ex.errors.join("; ")}`);
     // Email accounts carry their audiences (lists, intents, first-party records); other accounts have no such field.
     const au = form.has("audiences") ? parseAudienceLines(str(form, "audiences")) : null;
     if (au?.errors.length) throw new w.InvalidInput(`Audiences not recorded: ${au.errors.join("; ")}`);
     await w.grantAccount(db, s, { accountId, operations, expiresAt: str(form, "expiresAt") ? new Date(str(form, "expiresAt")).toISOString() : undefined, exclusions: ex.list, ...(au ? { audiences: au.list } : {}) }, now);
-    return { notice: "Grant recorded. Eligible work starts once each operation's checks pass.", anchor: "connections" };
+    return { notice: "Permission saved. Work starts once each check passes; your reviews still apply.", anchor: "permissions" };
   });
 }
 
 export async function releaseJobClassAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/settings/diagnostics", async ({ db, now, s }) => {
     await w.releaseJobClass(db, s, str(form, "jobClass"), now);
-    return { notice: "Released. The job class runs again and is isolated again if its usage runs far outside its range.", anchor: "status" };
+    return { notice: "Released. This kind of work runs again and is held again if its usage runs far outside its range." };
   });
 }
 
 export async function replayJobAction(form: FormData) {
-  return run(form, async ({ db, now, s }) => {
+  return run(form, "/settings/diagnostics", async ({ db, now, s }) => {
     const r = await w.replayJob(db, s, str(form, "jobId"), now);
-    return { notice: `Replayed: the ${r.jobClass} job runs at the next pulse and is checked as it always is.`, anchor: "dead-letter" };
+    return { notice: `Replayed: the ${r.jobClass} job runs within a few minutes and is checked as it always is.`, anchor: "dead-letter" };
   });
 }
 
-// Connections. The value of a key is never echoed back; binding records the account for an identity and grants nothing.
+// Integrations. The value of a key is never echoed back; choosing an account records it and grants nothing.
+
+/** The screen of the integration a form belongs to: only ids this app knows. */
+const integrationOf = (form: FormData) => {
+  const i = integration(str(form, "integration"));
+  if (!i) throw new w.InvalidInput("Open the integration again and repeat this step.");
+  return i;
+};
 
 export async function storeKeyAction(form: FormData) {
-  return run(form, async ({ s }) => {
+  return run(form, "/accounts", async ({ s }) => {
     const provider = str(form, "provider");
-    if (APP_KEYS[provider]) {
-      await storeAppKey(await connectContext(), s, { key: provider, secret: str(form, "secret") });
-      return { notice: `Stored ${APP_KEYS[provider]?.title ?? provider}.`, anchor: "connections" };
+    const i = integrationFor(APP_KEYS[provider] ? { appKey: provider } : { provider });
+    const id = i?.id ?? provider.replace(/[^a-z0-9_:]/g, "_");
+    if (APP_KEYS[provider]) return { notice: await applyAppKey(await connectContext(), s, id, provider, str(form, "secret")) };
+    // Overvoid's own page interface has no provider to issue a key: the app makes one, stores it and never shows it.
+    const secret = provider === "site" && str(form, "create") === "true" ? randomBytes(32).toString("hex") : str(form, "secret");
+    const meta = Object.fromEntries(Object.keys(API_KEY_PROVIDERS[provider]?.meta ?? {}).map((k) => [k, str(form, k)]));
+    const r = await applyApiKey(await connectContext(), s, id, { provider, identity: str(form, "identity"), externalId: str(form, "externalId"), displayName: str(form, "displayName") || undefined, secret, meta });
+    return { notice: r.message, anchor: "account" };
+  });
+}
+
+/** Saves an integration's details (application ids and secrets, provider addresses, tracking ids). Owner only. */
+export async function saveIntegrationAction(form: FormData) {
+  return run(form, "/accounts", async ({ db, s }) => {
+    const i = integrationOf(form);
+    const signIn = SIGN_IN_IDS.find((x) => x === str(form, "signIn")) as SignInId | undefined;
+    const values = Object.fromEntries(list(form, "setting").map((n) => [n, str(form, n)]));
+    const notice = await applySettings(await connectContext(), s, signIn ? `app_${signIn}` : i.id, values);
+    forgetIntegrationSettings(db);
+    return { notice };
+  });
+}
+
+export async function removeIntegrationSettingsAction(form: FormData) {
+  return run(form, "/accounts", async ({ db, s }) => {
+    const i = integrationOf(form);
+    const names = list(form, "setting");
+    const keys = list(form, "appKey");
+    const signIn = SIGN_IN_IDS.find((x) => x === str(form, "signIn")) as SignInId | undefined;
+    const said: string[] = [];
+    if (names.length) {
+      await clearSettings(await connectContext(), s, signIn ? `app_${signIn}` : i.id, names);
+      said.push("Removed. Overvoid no longer uses these details, whatever is set on the server.");
     }
-    await storeApiKey(await connectContext(), s, { provider, identity: str(form, "identity"), externalId: str(form, "externalId"), displayName: str(form, "displayName") || undefined, secret: str(form, "secret"), meta: { x_domain: str(form, "x_domain") } });
-    return { notice: `Stored the ${API_KEY_PROVIDERS[provider]?.title ?? provider} key. Bind the account below to use it; binding grants nothing.`, anchor: "connections" };
+    for (const k of keys) {
+      await removeAppKey(await connectContext(), s, k);
+      said.push(`Removed the ${APP_KEYS[k]?.title ?? "key"}.`);
+    }
+    forgetIntegrationSettings(db);
+    return { notice: said.join(" ") || "Nothing to remove." };
+  });
+}
+
+export async function recheckAction(form: FormData) {
+  return run(form, "/accounts", async ({ s }) => {
+    const i = integrationOf(form);
+    const r = await recheck(await connectContext(), s, i.id, { signIn: i.signIn, settings: (i.settings ?? []).map((x) => x.name), appKeys: (i.appKeys ?? []).map((x) => x.key), provider: i.keyProvider });
+    if (r.outcome === "refused") throw new CredentialRefused(r.detail);
+    return { notice: r.detail };
+  });
+}
+
+export async function stepAction(form: FormData) {
+  return run(form, "/accounts", async ({ s }) => {
+    const i = integrationOf(form);
+    const step = i.steps.find((x) => x.id === str(form, "step"));
+    if (!step) throw new w.InvalidInput("Open the integration again and repeat this step.");
+    const done = str(form, "done") === "true";
+    await markStep(await connectContext(), s, i.id, step.id, done);
+    return { notice: done ? "Step marked as done. You can leave and come back at any time." : "Step reopened.", anchor: "setup" };
   });
 }
 
 export async function bindAction(form: FormData) {
-  return run(form, async ({ s }) => {
-    const r = await bindCandidate(await connectContext(), s, { candidateId: str(form, "candidateId"), identity: str(form, "identity") });
-    return { notice: `Bound ${r.accountId}. Tick what it may do below and press Grant; until then nothing runs on it.`, anchor: `account-${r.accountId}` };
+  return run(form, "/accounts", async ({ s }) => {
+    await bindCandidate(await connectContext(), s, { candidateId: str(form, "candidateId"), identity: str(form, "identity") });
+    return { notice: `Account chosen. Now choose what Overvoid may do with it; until you save that, nothing runs on it.`, anchor: "permissions" };
   });
 }
 
 export async function rediscoverAction(form: FormData) {
-  return run(form, async ({ s }) => {
+  return run(form, "/accounts", async ({ s }) => {
     const r = await rediscover(await connectContext(), s, str(form, "connectionId"));
-    return { notice: `Looked again: ${r.candidates} account${r.candidates === 1 ? "" : "s"} found.${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`, anchor: "connections" };
+    return { notice: `Looked again: ${r.candidates} account${r.candidates === 1 ? "" : "s"} found.${r.notes.length ? ` ${r.notes.join(" ")}` : ""}`, anchor: "account" };
   });
 }
 
 export async function disconnectAction(form: FormData) {
-  return run(form, async ({ s }) => {
+  return run(form, "/accounts", async ({ s }) => {
     const r = await disconnect(await connectContext(), s, { connectionId: str(form, "connectionId") });
-    return { notice: `Disconnected. ${r.accounts} bound account${r.accounts === 1 ? "" : "s"} now need${r.accounts === 1 ? "s" : ""} a reconnection; nothing else changed.`, anchor: "connections" };
+    return { notice: `Disconnected and its stored credentials deleted.${r.accounts ? ` ${r.accounts} account${r.accounts === 1 ? "" : "s"} can do nothing until you connect again.` : ""}` };
   });
 }
 
+/** The model candidates and their provider-side names (AI Providers and Models). Owner only; each is tested before use. */
+export async function modelConfigurationAction(form: FormData) {
+  return run(form, "/accounts/ai", async ({ db, s }) => {
+    const r = await w.setModelConfiguration(db, s, { candidates: str(form, "candidates"), aliases: str(form, "aliases") });
+    return { notice: r.changed ? "Saved. Overvoid tests any new model before it is used; the models in use now keep working until then." : "Unchanged: that is already the configuration." };
+  });
+}

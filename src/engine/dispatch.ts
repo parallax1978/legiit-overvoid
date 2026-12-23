@@ -92,7 +92,7 @@ export const dispatchHandler: Handler = async (ctx) => {
           await openException(c, {
             kind: "capability", scope: `capability:${e.code}`, summary: `A send waits for its model checks: ${e.message}`, tried: [pending.a.id],
             ifNoAnswer: "Only sends whose message needs checking again wait; everything else continues.",
-            smallestFix: "Add a model the private gate can certify for this check to the configured candidates (OV_MODEL_CANDIDATES).",
+            smallestFix: "Add a model for this check under Accounts → AI providers and models; the private check tests it by itself.",
           });
         }
         return (r.rowCount ?? 0) > 0;

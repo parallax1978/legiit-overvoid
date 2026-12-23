@@ -40,6 +40,8 @@ export interface Deps {
   media?: import("../media/pipeline").MediaDeps;
   /** Short links (src/measurement/links.ts): the public base they are served from; absent or null means not configured. */
   links?: { base: string | null };
+  /** The host's settings with the dashboard's integration settings laid over them (src/connections/settings.ts). */
+  settings?: Record<string, string | undefined>;
 }
 
 export function envClass(d: Pick<Deps, "env">): "production" | "other" {

@@ -76,7 +76,7 @@ export function nextStep(f: FailureInfo, ctx: { attempt: number; sideEffect: boo
       return { kind: "retire", reason: `${f.class}: ${f.message}` };
     case "auth_expired":
     case "missing_credential":
-      return { kind: "degrade_channel", reason: f.class, exception: "Reconnect the account (smallest fix: sign in again on the Connections screen)." };
+      return { kind: "degrade_channel", reason: f.class, exception: "Reconnect the account (smallest fix: sign in again under Accounts)." };
     case "setup_required":
       return { kind: "degrade_channel", reason: f.class, exception: `The provider says this account or app is not set up for this operation: ${f.message}` };
     case "credits_exhausted":

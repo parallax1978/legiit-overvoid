@@ -3,7 +3,7 @@
 // that were not shown (a tampered form) or of an earlier version; and the pause controls and the status screen say
 // that approved ads already running keep spending, with how to stop them.
 import { test, expect, type Page } from "@playwright/test";
-import { AxeBuilder } from "@axe-core/playwright";
+import { accessible, answer, fits, openAs, pauseAll, refusal, signIn } from "./person";
 import { startApp, type App } from "./support";
 import { holdForReview } from "../../src/engine/decisions";
 import { writeChoiceVersion } from "../../src/engine/choices";
@@ -82,24 +82,15 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => app?.stop());
 
-async function signIn(page: Page, who: string) {
-  await page.context().clearCookies();
-  await page.goto(`${app.url}/sign-in`);
-  await page.getByLabel("Email").fill(`${who}@example.test`);
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
 async function stepUp(page: Page) {
-  await page.goto(`${app.url}/auth/mfa?next=/`);
+  await page.goto(`${app.url}/auth/mfa?next=/attention`);
   await page.getByRole("button", { name: "Complete second step" }).click();
-  await expect(page.getByText("second step done")).toBeVisible();
+  await expect(page).toHaveURL(/\/attention$/);
 }
-const noHorizontalScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
-/** The page's own refusal message (Next's route announcer is an alert region too). */
-const refusal = (page: Page) => page.locator('main > p[role="alert"]');
 const entry = (page: Page, marker: string) => page.locator("li.item", { hasText: `${marker} Compare reviewed` });
 
 test("the full fixed proposal is shown before a purchase can be approved; terms not shown, or an earlier version, are refused", async ({ page }) => {
-  await signIn(page, "approver");
+  await signIn(page, app, "approver");
   await stepUp(page);
   const e = entry(page, "LISTPATH");
   const terms = e.getByRole("region", { name: "Purchase terms, version 1" });
@@ -123,32 +114,34 @@ test("the full fixed proposal is shown before a purchase can be approved; terms 
   await expect(terms).toContainText("$83.34 · charges billed on top at most $83.34 (20% of ad spend)");
   await expect(terms).toContainText("Ads account billing settings: taxes and fees (https://ads.example.test/billing/taxes, read 2026-12-20)");
   await expect(terms).toContainText("Maximum guaranteed now: platform cap 416.66 USD + charges billed on top of at most 83.34 USD");
-  expect(await noHorizontalScroll(page)).toBe(true);
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+
+  // The button names the most that can be spent.
+  await expect(e.getByRole("button", { name: "Approve up to $500.00", exact: true })).toBeVisible();
 
   // A form that names other terms than those shown is refused by the server.
   await e.locator('input[name="purchase"]').evaluate((el) => ((el as HTMLInputElement).value = (el as HTMLInputElement).value.replace(/:[0-9a-f]{64}$/, `:${"0".repeat(64)}`)));
-  await e.getByRole("button", { name: /^Approve purchase$/ }).click();
+  await e.getByRole("button", { name: /^Approve up to / }).click();
   await expect(refusal(page)).toContainText("full proposal");
   await expect(entry(page, "LISTPATH")).toBeVisible();
 
   // The amount changes while the page is open: a new version replaces the one on screen, and approving what is on
   // screen is refused.
   await version(P.list!, 40_000, "LISTPATH");
-  await entry(page, "LISTPATH").getByRole("button", { name: /^Approve purchase$/ }).click();
+  await entry(page, "LISTPATH").getByRole("button", { name: /^Approve up to / }).click();
   await expect(refusal(page)).toContainText("newer draft");
   // The new version is shown in full and approved as shown.
   const v2 = entry(page, "LISTPATH").getByRole("region", { name: "Purchase terms, version 2" });
   await expect(v2).toContainText("$400.00 including tax and other charges billed on top of ad spend");
   await expect(v2).toContainText("$333.33 of ad spend");
-  await entry(page, "LISTPATH").getByRole("button", { name: /^Approve purchase$/ }).click();
-  await expect(page.getByRole("status")).toHaveText("Approved.");
+  await entry(page, "LISTPATH").getByRole("button", { name: /^Approve up to / }).click();
+  await expect(answer(page)).toHaveText("Approved.");
   await expect(entry(page, "LISTPATH")).toHaveCount(0);
 });
 
 test("the item page shows the same full proposal and approves it as shown", async ({ page }) => {
-  await signIn(page, "approver");
+  await signIn(page, app, "approver");
   await stepUp(page);
   await page.goto(`${app.url}/items/${P.itemItem}`);
   const terms = page.getByRole("region", { name: "Purchase terms, version 1" });
@@ -157,23 +150,27 @@ test("the item page shows the same full proposal and approves it as shown", asyn
   await expect(terms).toContainText("Legiit Google Ads (gads) · platform account 123-456-7890");
   for (const h of ["ITEMPATH SEO", ...HEADLINES]) await expect(terms.getByText(h, { exact: true })).toBeVisible();
   for (const d of DESCRIPTIONS) await expect(terms.getByText(d, { exact: true })).toBeVisible();
-  expect(await noHorizontalScroll(page)).toBe(true);
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
   // Without the terms the form displayed, the item page's approval is refused too.
   await page.locator('input[name="purchase"]').evaluate((el) => el.remove());
-  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await page.getByRole("button", { name: "Approve up to $300.00", exact: true }).click();
   await expect(refusal(page)).toContainText("full proposal");
-  await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByRole("status")).toHaveText("Approved.");
+  await page.reload();
+  await page.getByRole("button", { name: "Approve up to $300.00", exact: true }).click();
+  await expect(answer(page)).toHaveText("Approved.");
 });
 
 test("a proposal waiting for the charges billed on top says why, and offers no way round the evidence", async ({ page }) => {
-  await signIn(page, "approver");
-  const form = page.locator("form", { hasText: "needs charges" });
-  await expect(form).toContainText("cannot be guaranteed");
-  await expect(form).toContainText("paid.charges_on_top for account:gads2");
-  await expect(form.getByRole("button", { name: "Record values" })).toHaveCount(0);
+  await openAs(page, app, "approver", "/attention#values");
+  const waiting = page.locator("#values .card");
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting).toContainText("Needs values");
+  await expect(waiting).toContainText("cannot be guaranteed");
+  await expect(waiting).toContainText("paid.charges_on_top for account:gads2");
+  await expect(waiting.getByRole("button", { name: "Record values" })).toHaveCount(0);
+  // The one way forward is the billing evidence, on the form that holds this account's value.
+  await expect(waiting.getByRole("link", { name: "Record the charges" })).toHaveAttribute("href", "/learning?view=values&key=paid.charges_on_top&scope=account%3Agads2#record");
 });
 
 test("pausing says approved ads already running keep spending, and how to stop them; the stop works while paused", async ({ page }) => {
@@ -186,33 +183,40 @@ test("pausing says approved ads already running keep spending, and how to stop t
      values ('google_ads', 'gads', 'cmp-running', 'created', false, false, $1, 'active', $2, $3, 'USD', 30000, 25000, 12000, now(), now() + interval '10 days')`,
     [v.v, P.itemAction, v.p],
   );
-  await signIn(page, "operator");
-  const status = page.locator("#status");
-  const running = status.getByRole("region", { name: "Approved ads still running" });
+  await openAs(page, app, "operator", "/spending");
+  const running = page.locator("#running").getByRole("region", { name: "Approved ads still running" });
   await expect(running).toContainText("1 approved ad can still spend.");
   await expect(running).toContainText("campaign cmp-running · spent $120.00");
   await expect(running).toContainText("platform cap of $250.00 (approved maximum $300.00 with charges)");
   // The operator cannot revoke a purchase; the screen says who can.
   await expect(running).toContainText("a purchase approver or the owner uses Revoke approval and stop");
-  await expect(status).toContainText("It does not stop approved ads already running on a platform: 1 can keep spending up to its platform cap");
-  await expect(page.locator("#controls")).toContainText("It does not stop approved ads already running on a platform (1 now)");
-  await page.getByRole("button", { name: "Pause everything" }).click();
-  await expect(page.getByRole("status")).toContainText("Approved ads already running are not stopped by a pause");
-  await expect(page.getByText("Everything is paused.", { exact: true })).toBeVisible();
+  await expect(running.getByRole("button")).toHaveCount(0);
+  await expect(running).toContainText("It does not stop a campaign already running on a platform, which keeps spending up to its platform cap");
+  // Beside the pause itself, before it is pressed, on the controls screen and in the header's dialog.
+  await page.goto(`${app.url}/settings/controls`);
+  await expect(page.locator("#pause")).toContainText("It does not stop approved ads already running on a platform (1 ad now)");
+  await page.getByRole("banner").getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("1 approved ad can keep spending. A pause does not stop ads already running on a platform.");
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await pauseAll(page, true);
+  await expect(answer(page)).toContainText("Approved ads already running are not stopped by a pause");
+  const banner = page.locator("p.paused");
+  await expect(banner).toContainText("Everything is paused.");
+  await expect(banner).toContainText("1 approved ad can still spend.");
+  await banner.getByRole("link", { name: "See running ads" }).click();
   await expect(running).toContainText("1 approved ad can still spend although everything is paused.");
   await expect(running).toContainText("scheduled waste and cap checks on it wait while everything is paused");
-  expect(await noHorizontalScroll(page)).toBe(true);
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((x) => `${x.id}: ${x.nodes.length}`)).toEqual([]);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
 
-  // The stop it points to: a purchase approver revokes the approval from the status screen, while everything is paused.
-  await signIn(page, "approver");
-  const stop = page.locator("#status").getByRole("region", { name: "Approved ads still running" });
-  await stop.getByRole("button", { name: "Revoke approval and stop" }).click();
-  await expect(page.getByRole("status")).toContainText("The campaign is being paused at the platform");
-  await expect(page.locator("#status").getByRole("region", { name: "Approved ads still running" })).toContainText("stopping: approval revoked, pausing at the platform");
+  // The stop it points to: a purchase approver revokes the approval there, while everything is paused.
+  await openAs(page, app, "approver", "/spending");
+  await running.getByRole("button", { name: "Revoke approval and stop" }).click();
+  await expect(answer(page)).toContainText("The campaign is being paused at the platform");
+  await expect(running).toContainText("stopping: approval revoked, pausing at the platform");
 
-  await signIn(page, "operator");
-  await page.getByRole("button", { name: "Resume everything" }).click();
-  await expect(page.getByText("Running.", { exact: true })).toBeVisible();
+  await openAs(page, app, "operator", "/settings/controls");
+  await pauseAll(page, false);
+  await expect(answer(page)).toHaveText("Resumed.");
+  await expect(page.locator("p.paused")).toHaveCount(0);
 });

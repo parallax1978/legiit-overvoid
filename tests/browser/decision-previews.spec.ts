@@ -1,8 +1,8 @@
 // What a decider is shown before approving, in a real browser on phone and desktop sizes: approving pitches proposing
 // Chris in bulk shows each exact pitch, whole, with its named recipients (rule C); a requested item is shown whole,
 // exactly as it will be sent, with whether the outgoing message carries it once (review A).
-import { test, expect, type Page } from "@playwright/test";
-import { AxeBuilder } from "@axe-core/playwright";
+import { test, expect } from "@playwright/test";
+import { accessible, answer, fits, openAs } from "./person";
 import { holdForReview } from "../../src/engine/decisions";
 import { contentHashOf } from "../../src/engine/outbox";
 import { startApp, type App } from "./support";
@@ -53,16 +53,9 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => app?.stop());
 
-async function signIn(page: Page, who: string) {
-  await page.context().clearCookies();
-  await page.goto(`${app.url}/sign-in`);
-  await page.getByLabel("Email").fill(`${who}@example.test`);
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
-
 test("approving pitches in bulk shows each exact pitch, whole, and its named recipients", async ({ page }) => {
-  await signIn(page, "owner");
-  const bulk = page.locator("form.batch", { has: page.getByText("Approve several pitches proposing you at once") });
+  await openAs(page, app, "owner", "/attention");
+  const bulk = page.locator("form.batch", { has: page.getByText("Each approval covers the exact pitch and the people named in it.") });
   await expect(bulk).toBeVisible();
   const pitch = (name: RegExp) => bulk.locator("div.pitch", { has: page.getByRole("checkbox") }).filter({ hasText: name });
   const long = pitch(/Agency Growth Radio/);
@@ -80,27 +73,26 @@ test("approving pitches in bulk shows each exact pitch, whole, and its named rec
   }
   // The same pitch in the list is shown whole too.
   const listed = page.locator("li.item", { has: page.getByText("Agency Growth Radio", { exact: false }) }).first();
-  expect(await listed.locator("blockquote").first().innerText()).toBe(LONG_PITCH);
-  const a11y = await new AxeBuilder({ page }).include("form.batch").withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  expect(await listed.locator(".post-text").first().innerText()).toBe(LONG_PITCH);
+  await accessible(page, "form.batch");
 
   // Approving the two selected pitches decides exactly those.
   await bulk.locator(`input[type=checkbox][value="${extra.long}"]`).check();
   await bulk.locator(`input[type=checkbox][value="${extra.short}"]`).check();
   await bulk.getByRole("button", { name: "Approve selected pitches" }).click();
-  await expect(page.getByRole("status")).toBeVisible();
+  await expect(answer(page)).toHaveText("Approved.");
   await expect(page.locator("form.batch")).toHaveCount(0);
 });
 
 test("a requested item is shown whole to the reviewer, exactly as it will be sent, with whether the message carries it", async ({ page }) => {
-  await signIn(page, "reviewer");
+  await openAs(page, app, "reviewer", "/attention");
   const entry = page.locator("li.item", { has: page.getByText(`Requested article: ${ARTICLE.title}`) });
-  await expect(entry).toContainText("in the message once, exactly as shown");
+  await expect(entry).toContainText("In the message once, exactly as shown.");
   expect(await entry.locator(".requested-item blockquote").innerText()).toBe(ARTICLE.body);
   await page.goto(`${app.url}/items/${extra.article}`);
-  await expect(page.getByRole("heading", { name: "Requested item, exactly as it will be sent" })).toBeVisible();
+  await expect(page.locator(".requested-item")).toContainText(`Requested article: ${ARTICLE.title}`);
   expect(await page.locator(".requested-item blockquote").innerText()).toBe(ARTICLE.body);
-  await expect(page.locator(".requested-item")).toContainText("in the message once, exactly as shown");
-  const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
-  expect(a11y.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  await expect(page.locator(".requested-item")).toContainText("In the message once, exactly as shown.");
+  await accessible(page);
+  expect(await fits(page)).toBe(true);
 });

@@ -59,7 +59,7 @@ export async function emptyDb(): Promise<EmptyDb> {
 }
 
 /** The database vault's documented SQL surface. Secrets are stored in the clear here: it is a test double. */
-export async function installVaultDouble(db: EmptyDb): Promise<void> {
+export async function installVaultDouble(db: Pick<EmptyDb, "su">): Promise<void> {
   await db.su.query(`
     create schema vault;
     create table vault.secrets (id uuid primary key default gen_random_uuid(), name text unique, description text not null default '', secret text not null, created_at timestamptz not null default now(), updated_at timestamptz not null default now());

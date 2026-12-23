@@ -78,7 +78,7 @@ describe("discovery with empty staff lists", () => {
     await w.account("ai-openai", "ai_search", ["ai.answers.query"]);
     await w.h.su(`update ov.accounts set external_id = 'openai' where id = 'ai-openai'`);
     // The answer surface's model and the outreach sender identity are recorded as the owner records them: on the
-    // dashboard (Accounts, permissions and connections → Setup settings), through the same checked write.
+    // dashboard (Settings → Brand and sender; Accounts → AI providers and models), through the same checked write.
     const owner = await w.session("owner");
     await write.setSetupSetting(w.h.t.db, owner, "ai.panel.models", { openai: PANEL_MODEL }, w.h.clock.now());
     await w.h.su(`insert into ov.facts (key, value, status, verified_at) values ('category:seo', '{"name":"SEO"}', 'verified', $1)`, [w.h.clock.now()]);

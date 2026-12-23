@@ -5,7 +5,7 @@
  * what a given person sees.
  *
  * One operation, one account per surface. The account's external id names the surface; its credential is that
- * provider's API key. The model asked is recorded per surface on the dashboard (Setup settings → Answer-panel models,
+ * provider's API key. The model asked is recorded per surface on the dashboard (Accounts → AI providers and models,
  * setting ai.panel.models, carried in the source config `models`); with none recorded the read is refused before any
  * provider call rather than a model assumed.
  *
@@ -23,7 +23,7 @@
  *   from Grounded Results, which is what a panel does. A gemini account is refused with that reason.
  */
 import type { FailureInfo } from "../../core/recovery";
-import { ANSWER_SURFACES, SETUP_PATH } from "../../core/setup-settings";
+import { ANSWER_SURFACES, PANEL_PATH } from "../../core/setup-settings";
 import { failureOf, missingCredential, okResponse, request, sha256Hex, type HttpResult } from "../http";
 import type { DiscoveryItem, OperationSpec, ProviderAdapter, ProviderContext, ReadResult, Restriction } from "../types";
 
@@ -215,7 +215,7 @@ export const aiAnswersAdapter: ProviderAdapter = {
     if (!(SURFACES as readonly string[]).includes(surface)) throw Object.assign(new Error(`ai_answers: unknown surface ${surface}`), { failure: { class: "setup_required", message: `unknown answer surface "${surface}"; expected one of ${SURFACES.join(", ")}` } satisfies FailureInfo });
     const models = (input.params.models ?? {}) as Record<string, string>;
     const model = typeof models[surface] === "string" ? models[surface]!.trim() : "";
-    if (!model) throw Object.assign(new Error(`${surface}: no panel model recorded`), { failure: { class: "setup_required", message: `no model recorded for the ${surface} panel: record one under ${SETUP_PATH} → Answer-panel models (setting ai.panel.models)` } satisfies FailureInfo });
+    if (!model) throw Object.assign(new Error(`${surface}: no panel model recorded`), { failure: { class: "setup_required", message: `no model recorded for the ${surface} panel: record one under ${PANEL_PATH} (setting ai.panel.models)` } satisfies FailureInfo });
     const questions = ((input.params.questions ?? []) as PanelQuestion[]).filter((q) => q?.id && q?.text);
     const panelVersion = String(input.params.panelVersion ?? "");
     const checks = (input.params.checks ?? []) as Array<{ key: string; pattern: string }>;

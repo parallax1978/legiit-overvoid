@@ -274,7 +274,7 @@ describe("credential resolver: every key form", () => {
   beforeAll(async () => {
     w = await world();
     for (const sc of ["oauth2.googleapis.com"]) w.f.grantedScopes[sc] = Object.values(SIGN_INS.google.products).flat().join(" ");
-    await storeAppKey(w.x, w.operator, { key: "app:microsoftads", secret: "dev-token" });
+    await storeAppKey(w.x, w.owner, { key: "app:microsoftads", secret: "dev-token" });
     ids = {};
     for (const s of ["google", "meta", "threads", "x", "linkedin", "tiktok", "pinterest", "microsoft"] as SignInId[]) Object.assign(ids, await bindAll(w, (await connect(w, s)).connectionId));
     for (const [provider, externalId, meta] of [["bing", "https://legiit.com/", {}], ["clicky", "101", {}], ["discourse", "overvoid", {}], ["getresponse", "legiit-max", { x_domain: "max.legiit.example" }], ["activecampaign", "legiit-ac", {}], ["bluesky", "legiit.bsky.social", {}], ["blog", "legiit-blog", {}], ["ai_answers", "openai", {}]] as const) {
@@ -333,11 +333,13 @@ describe("credential resolver: every key form", () => {
     expect(await resolve("app:microsoftads")).toBe("dev-token");
     expect(await resolve("app:facebook")).toBe("meta-id|meta-secret");
     for (const k of ["app:x", "app:youtube", "app:googleads", "ai:openai", "ai:anthropic", "ai:perplexity"]) expect(await resolve(k), k).toBeNull();
-    for (const k of ["app:x", "app:facebook", "app:youtube", "app:googleads", "ai:openai", "ai:anthropic", "ai:perplexity"]) await storeAppKey(w.x, w.operator, { key: k, secret: `${k}-value` });
+    for (const k of ["app:x", "app:facebook", "app:youtube", "app:googleads", "ai:openai", "ai:anthropic", "ai:perplexity"]) await storeAppKey(w.x, w.owner, { key: k, secret: `${k}-value` });
     for (const k of ["app:x", "app:facebook", "app:youtube", "app:googleads", "ai:openai", "ai:anthropic", "ai:perplexity"]) expect(await resolve(k), k).toBe(`${k}-value`);
-    await expect(storeAppKey(w.x, w.viewer, { key: "app:x", secret: "v" })).rejects.toThrow(Forbidden);
-    await expect(storeAppKey(w.x, w.operator, { key: "app:reddit", secret: "v" })).rejects.toThrow(ConnectInputError);
-    expect(await removeAppKey(w.x, w.operator, "app:x")).toEqual({ removed: true });
+    // An application's own key belongs to every account that uses it: the owner's alone.
+    for (const who of [w.viewer, w.operator]) await expect(storeAppKey(w.x, who, { key: "app:x", secret: "v" })).rejects.toThrow(Forbidden);
+    await expect(removeAppKey(w.x, w.operator, "app:x")).rejects.toThrow(Forbidden);
+    await expect(storeAppKey(w.x, w.owner, { key: "app:reddit", secret: "v" })).rejects.toThrow(ConnectInputError);
+    expect(await removeAppKey(w.x, w.owner, "app:x")).toEqual({ removed: true });
     expect(await resolve("app:x")).toBeNull();
   });
 
@@ -448,7 +450,7 @@ describe("refresh", () => {
     expect(caps[1].fix).toMatch(/Reconnect Google for Legiit/);
     const ex = await q(w, `select * from ov.exceptions where kind = 'connection_reconnect' and scope = $1`, [`connection:${googleConn}`]);
     expect(ex).toHaveLength(1);
-    expect(ex[0].smallest_fix).toBe("Reconnect Google for Legiit from the dashboard (GET /api/connect/google/start?identity=legiit).");
+    expect(ex[0].smallest_fix).toBe("Reconnect Google for Legiit under Accounts.");
     const text = JSON.stringify([conn, caps, ex, w.logs]);
     expect(text).not.toMatch(/oauth2\.googleapis\.com-(access|refresh)-|bad token/);
     // Expired stays expired: no further renewal attempts.

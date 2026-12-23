@@ -198,7 +198,7 @@ Reproduce with `pnpm eval:gate --fresh`, `pnpm eval:recruitment`, `pnpm eval:rec
 Each step is described in docs/OWNER-GUIDE.md, "Shortest first activation":
 
 1. **Sign in** at https://legiit-overvoid.vercel.app/sign-in with the address on the Vercel account, and open the emailed link in the same browser.
-2. **Connect** one publishing account and one analytics source on the same page (docs/OWNER-CONNECTIONS.md lists what each needs), and add the alert destination as `OV_ALERT_URL` in the Vercel project's settings.
+2. **Connect** one publishing account and one analytics source under Accounts (each screen says what it needs and where to get it; docs/OWNER-CONNECTIONS.md is the same text on paper), and set the alert destination under Accounts → Alerts. Nothing is entered in Vercel.
 3. **Grant** the operations each account may run. Eligible work starts by itself after each operation's checks pass. Replies, edits to published content and speaking pitches wait for their decisions. Purchases wait for approval.
 4. **Leave.** The operating proof then accumulates on its own: the missed-run check, the first real delivery and its confirmation, its measured results, and the first later action that used a lesson. Each is reported as its own stage on the dashboard.
 

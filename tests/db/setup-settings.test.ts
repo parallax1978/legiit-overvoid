@@ -1,5 +1,5 @@
 /**
- * Setup settings on the dashboard (Accounts, permissions and connections → Setup settings): the two non-secret values
+ * Setup settings on the dashboard (Settings → Brand and sender; Accounts → AI providers and models): the two non-secret values
  * the engine reads that had no owner-facing path, the outreach sender identity and the answer-panel models.
  * - The owner (and operators) record each through the same checked write the dashboard form calls; nobody else can,
  *   a value shaped like an API key is refused, and every change is attributed and audited.
@@ -91,7 +91,7 @@ describe("setup settings (owner-facing path)", () => {
     expect(emu.calls).toEqual([]);
     const item = (await attention(owner)).filter((e) => e.kind === "setup_setting");
     expect(item).toHaveLength(1);
-    expect(item[0]).toMatchObject({ scope: "ai.panel.models:openai", summary: expect.stringMatching(/answer panel on openai waits: no model is recorded/i), smallestFix: expect.stringMatching(/Setup settings → Answer-panel models/) });
+    expect(item[0]).toMatchObject({ scope: "ai.panel.models:openai", summary: expect.stringMatching(/answer panel on openai waits: no model is recorded/i), smallestFix: expect.stringMatching(/Accounts → AI providers and models → Questions for answer engines/) });
     expect(item[0]!.ifNoAnswer).toMatch(/every other source and all other work continue/);
     expect((await view(owner)).setup.find((x) => x.key === "ai.panel.models")).toMatchObject({ set: false, waiting: [expect.stringMatching(/openai/)] });
     // Alerted once to the owner's destinations, however many pulses pass.
@@ -165,7 +165,7 @@ describe("setup settings (owner-facing path)", () => {
     const { senderMissingException } = await import("../../src/engine/pipeline/produce");
     await h.deps.db.tx("ov_app", (c) => openException(c, senderMissingException("the sender's name (outreach.sender.name)", "wo-1")));
     const missing = await view(owner);
-    expect(missing.attention).toEqual([expect.objectContaining({ kind: "outreach_sender_identity", smallestFix: expect.stringMatching(/Setup settings → Outreach sender identity/) })]);
+    expect(missing.attention).toEqual([expect.objectContaining({ kind: "outreach_sender_identity", smallestFix: expect.stringMatching(/Settings → Brand and sender → Outreach sender identity/) })]);
     expect(missing.setup.find((x) => x.key === "outreach.sender")).toMatchObject({ set: false, waiting: [expect.stringMatching(/Cold outreach waits/)] });
     await write.setSetupSetting(h.t.db, owner, "outreach.sender", SENDER, h.clock.now());
     const done = await view(owner);

@@ -1,7 +1,7 @@
 /**
- * Setup settings: the non-secret values an owner or operator records on the dashboard (Accounts, permissions and
- * connections → Setup settings) that the engine reads from ov.settings. Credentials never go here: keys and tokens are
- * stored through "Paste a key" or a provider sign-in, in the vault.
+ * Setup settings: the non-secret values an owner or operator records on the dashboard that the engine reads from
+ * ov.settings: Settings → Brand and sender for the sender and the brand kit, Accounts → AI providers and models for the answer panel.
+ * Credentials never go here: keys and tokens are entered on an integration's own screen, into the vault.
  * - outreach.sender: the sender identity cold outreach carries in the lines each recipient's rules require (name,
  *   postal address, opt-out address; contact-eligibility.ts). Needed only where outreach runs.
  * - ai.panel.models: the model each answer surface is asked with for the AI answer panel (family 05), whose cited and
@@ -18,7 +18,8 @@ export const ANSWER_SURFACES = ["openai", "anthropic", "perplexity"] as const;
 export type AnswerSurface = (typeof ANSWER_SURFACES)[number];
 
 /** Where an owner records these, as the dashboard names it. Exceptions and adapter failures point here. */
-export const SETUP_PATH = "Accounts, permissions and connections → Setup settings";
+export const SETUP_PATH = "Settings → Brand and sender";
+export const PANEL_PATH = "Accounts → AI providers and models → Questions for answer engines";
 
 export type SetupSettingKey = "outreach.sender" | "ai.panel.models" | "brand.kit.legiit";
 
@@ -38,7 +39,7 @@ export const SenderZ = z.object({
 export type SenderSetting = z.infer<typeof SenderZ>;
 
 // A model id is a short name. A value shaped like a provider key is refused so a key pasted into the wrong box is not
-// stored in plain settings (keys go through "Paste a key", into the vault).
+// stored in plain settings (keys go on the integration's own screen, into the vault).
 const KEY_SHAPE = /^(sk-|sk_|pplx-|xai-|AIza)|^[A-Za-z0-9_-]{48,}$/;
 const ModelIdZ = z
   .string()
@@ -46,7 +47,7 @@ const ModelIdZ = z
   .min(1, "a model id is required")
   .max(120)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/, "a model id is letters, digits and . _ : / @ + -")
-  .refine((v) => !KEY_SHAPE.test(v), "that looks like an API key: keys go under Paste a key, never in a setting");
+  .refine((v) => !KEY_SHAPE.test(v), "that looks like an API key: keys go in the API key box of the integration, never in a setting");
 
 export const PanelModelsZ = z
   .record(z.string(), ModelIdZ)
@@ -84,7 +85,7 @@ export const SETUP_SETTINGS: ReadonlyArray<SetupSettingDef> = [
     key: "ai.panel.models",
     title: "Answer-panel models",
     neededFor: "the AI answer panel and the pages it finds (optional: only where an answer engine is connected and granted)",
-    help: "One line per answer surface: surface = model id, for a model of that surface that answers with its web search tool. The surface's API key goes under Paste a key (provider AI answer engine, account = the surface name).",
+    help: "One line per answer surface: surface = model id, for a model of that surface that answers with its web search tool. The surface's API key goes on its own card under Accounts.",
     schema: PanelModelsZ,
   },
   {

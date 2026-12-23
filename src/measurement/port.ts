@@ -3,7 +3,7 @@
  * Production resolves them through runtime(); tests and the simulation provide their own (an installed test database
  * and a fake clock) through provideMeasurementPort, so the exported route handlers run unchanged against them.
  *
- * Settings (names only; values live in the host's environment):
+ * Settings (entered on the dashboard, or in the host's environment; src/connections/settings.ts):
  * - OV_EVENT_ORIGINS: comma-separated exact origins allowed to send tag events, e.g. https://legiit.com. No wildcard.
  * - OV_SHORT_LINK_BASE: base URL short links are served from; falls back to OV_PUBLIC_URL.
  */
@@ -57,11 +57,11 @@ export function provideMeasurementPort(f: (() => Promise<MeasurementPort>) | nul
 export async function measurementPort(): Promise<MeasurementPort> {
   if (provided) return provided();
   const deps = await runtime();
-  return { db: deps.db, now: () => deps.clock.now(), config: readMeasurementConfig(process.env) };
+  return { db: deps.db, now: () => deps.clock.now(), config: readMeasurementConfig(deps.settings ?? process.env) };
 }
 
-/** Settings alone (preflight needs no database). */
+/** Settings alone: the allowed origins and the short-link base, from the dashboard or the host. */
 export async function measurementConfig(): Promise<MeasurementConfig> {
   if (provided) return (await provided()).config;
-  return readMeasurementConfig(process.env);
+  return (await measurementPort()).config;
 }

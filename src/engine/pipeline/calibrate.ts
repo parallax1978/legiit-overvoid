@@ -298,7 +298,7 @@ async function scheduleSources(ctx: JobCtx, accountId: string | null, now: Date)
   let reactivated = 0;
   await ctx.tx("ov_app", async (c) => {
     reactivated = await restoreScheduled(c, now);
-    for (const id of unscheduled) await openException(c, { kind: "configuration", scope: `source:${id}`, summary: `Source ${id} has no usable reading interval, so it is not scheduled.`, tried: ["calibration"], ifNoAnswer: "This source stays off and calibration tries again every hour; all other sources keep running.", smallestFix: "Record an interval for this source in Setup settings, or correct the operating choice schedule.cadence_seconds for it." });
+    for (const id of unscheduled) await openException(c, { kind: "configuration", scope: `source:${id}`, summary: `Source ${id} has no usable reading interval, so it is not scheduled.`, tried: ["calibration"], ifNoAnswer: "This source stays off and calibration tries again every hour; all other sources keep running.", smallestFix: "Record a reading interval for this source under Learning → Operating values (schedule.cadence_seconds)." });
     for (const id of scheduled) await resolveException(c, "configuration", `source:${id}`, now);
   });
   return { written, reactivated, unscheduled };

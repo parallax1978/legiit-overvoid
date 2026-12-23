@@ -22,7 +22,7 @@ import type { Clock } from "../core/types";
 import type { Fetch } from "../providers/types";
 import { loadChoices, numOrNull } from "../engine/choices";
 import { resolveException } from "../engine/exceptions";
-import { requireRole, webTx, Forbidden, type WebSession } from "../web/session";
+import { requireOwner, requireRole, webTx, Forbidden, type WebSession } from "../web/session";
 import { API_KEY_PROVIDERS, APP_KEYS, IDENTITIES, PRODUCT_CHANNEL, SIGN_INS, UNVERIFIED, grantedProducts, isIdentity, isSignIn, namesExcludedBrand, scopesFor, type IdentityId, type SignInId } from "./catalog";
 import { requireClient, redirectUri, stateSecret, type Env } from "./config";
 import { discover, type Candidate } from "./discovery";
@@ -45,6 +45,8 @@ export interface ConnectContext {
   fetch: Fetch;
   env: Env;
   envClass: "production" | "other";
+  /** Real provider hosts, or emulators outside production (src/providers/registry.ts). */
+  target?: "real" | "emulator";
   log(event: string, detail?: Record<string, unknown>): void;
 }
 
@@ -80,8 +82,8 @@ export async function startConnect(x: ConnectContext, session: WebSession | null
   const identity = identityOf(input.identity);
   requireOwnerForPersonal(s, identity);
   const covered = Object.keys(signIn.products);
-  const products = input.products?.length ? [...new Set(input.products)] : covered;
-  const unknown = products.filter((p) => !covered.includes(p));
+  const asked = input.products?.length ? [...new Set(input.products)] : covered;
+  const unknown = asked.filter((p) => !covered.includes(p));
   if (unknown.length) throw new ConnectInputError(`${signIn.title} does not cover: ${unknown.join(", ")}`);
   const client = requireClient(x.env, signIn.id);
   const secret = stateSecret(x.env);
@@ -90,6 +92,10 @@ export async function startConnect(x: ConnectContext, session: WebSession | null
   const ttl = await webTx(x.db, s, async (c) => numOrNull(await loadChoices(c), "connections.state_ttl_seconds", [], now, x.envClass));
   if (ttl === null) throw new ConnectInputError("connections.state_ttl_seconds has no operating-choice record");
   const expiresAt = new Date(now.getTime() + ttl * 1000);
+  // A provider's new token replaces the one before it, so what this identity already connected there is asked for
+  // again: adding Search Console must not take YouTube away.
+  const held = await webTx(x.db, s, (c) => all<{ products: string[] }>(c, `select products from ov.connections where provider = $1 and identity = $2 and status <> 'revoked'`, [signIn.id, identity]));
+  const products = covered.filter((p) => asked.includes(p) || held.some((h) => h.products.includes(p)));
   const id = randomUUID();
   await webTx(x.db, s, async (c) => {
     await c.query(`insert into ov.oauth_states (id, sign_in, identity, products, created_by, expires_at) values ($1, $2, $3, $4, $5, $6)`, [id, signIn.id, identity, products, s.userId, expiresAt]);
@@ -105,6 +111,8 @@ export interface CompleteResult {
   products: string[];
   candidates: number;
   relinked: number;
+  /** Of those found, how many a person had already chosen for this identity. */
+  inUse: number;
   notes: string[];
 }
 
@@ -120,13 +128,18 @@ export async function completeConnect(x: ConnectContext, session: WebSession | n
     one<{ identity: IdentityId; products: string[] }>(c, `update ov.oauth_states set used_at = $4 where id = $1 and sign_in = $2 and created_by = $3 and used_at is null and expires_at > $4 returning identity, products`, [stateId, signIn.id, s.userId, now]),
   );
   if (!st) throw new StateRejected("state already used, expired, or started by someone else");
-  if (input.error) throw new ConnectInputError(`${signIn.title} returned ${/^[a-z_]{1,64}$/.test(input.error) ? input.error : "an error"}; nothing was connected`);
+  if (input.error) {
+    const code = /^[a-z_]{1,64}$/.test(input.error) ? input.error : "an error";
+    const fix = /denied|cancel/.test(code) ? "The sign-in was cancelled there." : /scope/.test(code) ? "The app there does not have every permission Overvoid asks for: check the permissions step." : /redirect/.test(code) ? "The callback address there does not match the one on this page." : /unauthorized_client|invalid_client/.test(code) ? "The app details saved here do not match the app there." : "";
+    throw new ConnectInputError(`${signIn.title} returned ${code}; nothing was connected. ${fix ? `${fix} ` : ""}Press Connect to try again.`);
+  }
   if (!input.code) throw new ConnectInputError("the callback carried no authorization code");
   const client = requireClient(x.env, signIn.id);
   const tr = await exchangeCode(x.fetch, signIn, client, { code: input.code, redirectUri: redirectUri(x.env, signIn.id), codeVerifier: signIn.pkce ? pkceVerifier(secret, stateId) : null, products: st.products, now });
   if (tr.kind !== "ok") {
     x.log("connections.exchange_failed", { signIn: signIn.id, status: tr.status, code: tr.code });
-    throw new ConnectInputError(`${signIn.title} did not issue a token (${tr.status} ${tr.code}); nothing was connected`);
+    const fix = /invalid_client|unauthorized/.test(tr.code) ? "The client secret saved here is not accepted: replace it in the app details, then press Connect again." : /redirect/.test(tr.code) ? "The callback address registered there does not match the one on this page." : Number(tr.status) >= 500 ? "The provider is not answering properly now; try again in a few minutes." : "Press Connect to try again.";
+    throw new ConnectInputError(`${signIn.title} did not issue a token (${tr.status} ${tr.code}); nothing was connected. ${fix}`);
   }
   const t = tr.tokens;
   const products = grantedProducts(signIn, st.products, t.scopes);
@@ -146,11 +159,11 @@ export async function completeConnect(x: ConnectContext, session: WebSession | n
     await c.query(`update ov.connections set secret_ref = $2, refresh_secret_ref = $3 where id = $1`, [conn.id, secretRefs.access(conn.id), t.refreshToken ? secretRefs.refresh(conn.id) : conn.refresh_secret_ref]);
     // Page tokens derived from an earlier authorization are derived again from this one.
     await dropAccountCredentials(c, store, conn.id);
-    const { stored, relinked } = await recordCandidates(c, conn.id, st.identity, found.candidates, now);
+    const { stored, relinked, inUse } = await recordCandidates(c, conn.id, st.identity, found.candidates, now);
     await resolveException(c, "connection_reconnect", `connection:${conn.id}`, now);
     await queueProbe(c, conn.id, "connected", now);
     await audit(c, s, "connection.connect", conn.id, { signIn: signIn.id, identity: st.identity, products, candidates: stored, relinked });
-    return { connectionId: conn.id, products, candidates: stored, relinked, notes: found.notes };
+    return { connectionId: conn.id, products, candidates: stored, relinked, inUse, notes: found.notes };
   });
   x.log("connections.connected", { connection: result.connectionId, signIn: signIn.id, products, candidates: result.candidates });
   return result;
@@ -198,9 +211,10 @@ async function dropAccountCredentials(c: pg.PoolClient, store: SecretStore, conn
  * Store candidates. An asset already bound by a person to the same identity is moved onto this (newer)
  * authorization of it, which is what a reconnect is for; nothing new is bound and no grant is touched.
  */
-async function recordCandidates(c: pg.PoolClient, connectionId: string, identity: string, found: Candidate[], now: Date): Promise<{ stored: number; relinked: number }> {
+async function recordCandidates(c: pg.PoolClient, connectionId: string, identity: string, found: Candidate[], now: Date): Promise<{ stored: number; relinked: number; inUse: number }> {
   let stored = 0;
   let relinked = 0;
+  let inUse = 0;
   const left = new Set<string>();
   for (const f of found) {
     if (namesExcludedBrand(f.externalId, f.displayName)) continue;
@@ -208,6 +222,7 @@ async function recordCandidates(c: pg.PoolClient, connectionId: string, identity
     if (!channel) continue;
     const acct = await one<{ id: string; identity: string; connection_id: string | null }>(c, `select id, identity, connection_id from ov.accounts where provider = $1 and external_id = $2`, [f.provider, f.externalId]);
     const bound = acct && acct.identity === identity ? acct.id : null;
+    if (bound) inUse++;
     if (bound && acct!.connection_id !== connectionId) {
       if (acct!.connection_id) left.add(acct!.connection_id);
       await c.query(`update ov.accounts set connection_id = $2 where id = $1`, [bound, connectionId]);
@@ -226,7 +241,7 @@ async function recordCandidates(c: pg.PoolClient, connectionId: string, identity
   for (const old of left) {
     if (!(await one(c, `select 1 from ov.accounts where connection_id = $1 limit 1`, [old]))) await resolveException(c, "connection_reconnect", `connection:${old}`, now);
   }
-  return { stored, relinked };
+  return { stored, relinked, inUse };
 }
 
 export async function rediscover(x: ConnectContext, session: WebSession | null, connectionId: string): Promise<{ candidates: number; relinked: number; notes: string[] }> {
@@ -285,7 +300,7 @@ export async function storeApiKey(x: ConnectContext, session: WebSession | null,
 }
 
 export async function storeAppKey(x: ConnectContext, session: WebSession | null, input: { key: string; secret: unknown }): Promise<void> {
-  const s = requireRole(session, OPERATOR);
+  const s = requireOwner(session);
   if (UNVERIFIED[input.key] || !APP_KEYS[input.key]) throw new ConnectInputError(`${input.key} is not an application key Overvoid uses`);
   const secret = typeof input.secret === "string" ? input.secret.trim() : "";
   if (!secret) throw new ConnectInputError(`${APP_KEYS[input.key]!.title} is empty`);
@@ -300,7 +315,7 @@ export async function storeAppKey(x: ConnectContext, session: WebSession | null,
 }
 
 export async function removeAppKey(x: ConnectContext, session: WebSession | null, key: string): Promise<{ removed: boolean }> {
-  const s = requireRole(session, OPERATOR);
+  const s = requireOwner(session);
   return webTx(x.db, s, async (c) => {
     const row = await one<{ secret_ref: string }>(c, `delete from ov.app_credentials where key = $1 returning secret_ref`, [key]);
     if (!row) return { removed: false };

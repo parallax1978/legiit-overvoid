@@ -1,5 +1,5 @@
 /**
- * The shortest setup from a clean installation (docs/OWNER-GUIDE.md, "Shortest first activation"), exercised as an owner
+ * The shortest setup from a clean installation (docs/OWNER-GUIDE.md, "Your first day"), exercised as an owner
  * does it. Nothing the case proves is seeded: an empty database gets the normal migrations from the deploy command
  * (`pnpm overvoid:deploy`), and every later step goes through the owner-facing functions the dashboard, the sign-in
  * routes and the deploy call. Providers are emulators and doubles; this proves the software path, never real access.
@@ -9,9 +9,9 @@
  *    model; the owner is provisioned; alerts go to the destination);
  * 2. sign in, connect the mailbox with Google, bind it and grant its operations (its read-only checks run at the next
  *    pulse; activation follows);
- * 3. because the first channel is outreach: the sender identity (Setup settings → Outreach sender identity).
- * Optional, for page discovery through the AI answer panel: an answer engine's key under Paste a key (account = the
- * surface name), its grant, and the model to ask it with (Setup settings → Answer-panel models). Legiit's public
+ * 3. because the first channel is outreach: the sender identity (Settings → Brand and sender).
+ * Optional, for page discovery through the AI answer panel: an answer engine's key on its own card under
+ * Accounts, its grant, and the model to ask it with (Accounts → AI providers and models). Legiit's public
  * sitemap supplies the categories the panel asks about with no account at all. Staff URL lists stay empty throughout.
  *
  * What the owner sees while a setting is missing: one "Needs attention" item naming it and where to set it, and the
@@ -199,7 +199,7 @@ describe("clean installation: the shortest setup", () => {
     // nothing (no provider call), and everything else runs.
     expect(await until(6, async () => (await view()).attention.some((e) => e.kind === "setup_setting"))).toBe(true);
     const absent = await view();
-    expect(absent.attention.filter((e) => e.kind === "setup_setting")).toEqual([expect.objectContaining({ scope: "ai.panel.models:openai", smallestFix: expect.stringMatching(/Setup settings → Answer-panel models: add the line "openai = <model id>"/) })]);
+    expect(absent.attention.filter((e) => e.kind === "setup_setting")).toEqual([expect.objectContaining({ scope: "ai.panel.models:openai", smallestFix: expect.stringMatching(/Accounts → AI providers and models → Questions for answer engines: name the openai model/) })]);
     expect(absent.setup.find((s) => s.key === "ai.panel.models")).toMatchObject({ set: false, waiting: [expect.stringMatching(/answer panel on openai waits/)] });
     expect(absent.setup.find((s) => s.key === "outreach.sender")).toMatchObject({ set: false, waiting: [] });
     expect(emu.calls).toEqual([]);
@@ -222,7 +222,7 @@ describe("clean installation: the shortest setup", () => {
     const to = (addr: string) => dbl.writes.filter((w) => w.op === SEND && (w.payload as { recipients?: Array<{ address: string }> }).recipients?.some((r) => r.address === addr));
     expect(await until(24, async () => (await view()).attention.some((e) => e.kind === "outreach_sender_identity"))).toBe(true);
     const noSender = await view();
-    expect(noSender.attention.find((e) => e.kind === "outreach_sender_identity")).toMatchObject({ summary: expect.stringMatching(/Cold outreach waits: the sender's name/), smallestFix: expect.stringMatching(/Setup settings → Outreach sender identity/), ifNoAnswer: expect.stringMatching(/every other kind of work continues/) });
+    expect(noSender.attention.find((e) => e.kind === "outreach_sender_identity")).toMatchObject({ summary: expect.stringMatching(/Cold outreach waits: the sender's name/), smallestFix: expect.stringMatching(/Settings → Brand and sender → Outreach sender identity/), ifNoAnswer: expect.stringMatching(/every other kind of work continues/) });
     expect(noSender.setup.find((s) => s.key === "outreach.sender")).toMatchObject({ set: false, waiting: [expect.stringMatching(/Cold outreach waits/)] });
     expect(dbl.writes.filter((w) => w.op === SEND)).toEqual([]);
     const askedBefore = emu.calls.length;
@@ -257,7 +257,7 @@ describe("clean installation: the shortest setup", () => {
     expect((await view()).stages.find((s) => s.key === "delivery")).toMatchObject({ state: "pending" });
   }, 600_000);
 
-  it("deployed without model candidates: the owner sees which capabilities wait and the deploy setting that fixes it; deploying with it certifies them", async () => {
+  it("deployed without model candidates: the owner sees which capabilities wait and where to choose models; deploying with one certifies them", async () => {
     const db = await emptyDb();
     cleanup.push(() => db.drop());
     await installVaultDouble(db);
@@ -265,7 +265,7 @@ describe("clean installation: the shortest setup", () => {
     const input = { env: "staging" as const, authorized: target(db), adminDatabaseUrl: db.url, runtimeDatabaseUrl: db.url, runtimeEnv: { OV_DB_POOL_MAX: "2" }, cronSecret: null, recoveryToken: null, alertUrl: ALERT, ownerEmail: OWNER, costRates: RATES, revision: "rev-1" };
     const first = await deploy({ ...input, modelCandidates: null }, { host, now: () => clock.now(), fetch: host.fetch, log: () => undefined });
     expect(first.ok).toBe(true);
-    expect(first.pending.join("\n")).toMatch(/no model candidates \(OV_MODEL_CANDIDATES\)/);
+    expect(first.pending.join("\n")).toMatch(/no model candidates \(choose them on the dashboard under AI providers and models, or give OV_MODEL_CANDIDATES\)/);
     h = await harness({ adapters: [], handlers: coreHandlers, model: null, env: "staging", db, start: clock.now().toISOString() });
     const hh = h;
     hh.deps.model = createModelDouble();
@@ -278,11 +278,11 @@ describe("clean installation: the shortest setup", () => {
     };
     const owner = (await resolveSession(hh.t.db, { authUserId: "auth-owner", email: OWNER, aal: "aal1" })) as WebSession;
     const attention = () => webTx(hh.t.db, owner, (c) => read.exceptions(c));
-    // The scheduled gate has nothing to test: one item per capability, each naming the deploy setting; nothing else waits.
+    // The scheduled gate has nothing to test: one item per capability, each naming where to choose one; nothing else waits.
     for (let i = 0; i < 12 && !(await attention()).some((e) => e.kind === "model_gate_no_candidates"); i++) await run(1);
     const waiting = (await attention()).filter((e) => e.kind === "model_gate_no_candidates");
     expect(waiting.map((e) => e.scope).sort()).toEqual(GATE_ORDER.map((cap) => `capability:${cap}`).sort());
-    for (const e of waiting) expect(e.smallestFix).toMatch(/deploy setting OV_MODEL_CANDIDATES and run the deploy again/);
+    for (const e of waiting) expect(e.smallestFix).toMatch(/Choose the models under Accounts → AI providers and models/);
     expect(await hh.su(`select count(*)::int n from ov.model_certificates`)).toEqual([{ n: 0 }]);
     // The owner runs the deploy again with the setting: the gate certifies the candidate and the items close.
     const again = await deploy({ ...input, modelCandidates: MODEL_DOUBLE_ID }, { host, now: () => clock.now(), fetch: host.fetch, log: () => undefined });

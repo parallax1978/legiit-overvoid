@@ -130,7 +130,7 @@ describe("X adapter: publishing", () => {
     const v = await reconcile(r.outcome === "submitted" ? r.externalId : null, {});
     expect(v.state).toBe("submitted");
     // The reason names the token and where it is stored, so an action left unverified says what was missing.
-    expect((v.evidence as { publicCheck?: string }).publicCheck).toMatch(/X app-only bearer token is stored \(Paste a key → X app-only bearer token\)/);
+    expect((v.evidence as { publicCheck?: string }).publicCheck).toMatch(/X app-only bearer token is stored \(Accounts → X → app-only bearer token\)/);
   });
 });
 

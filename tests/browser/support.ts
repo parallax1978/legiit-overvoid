@@ -4,21 +4,26 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { createRequire } from "node:module";
 import net from "node:net";
 import { freshDb, type TestDb } from "../support/db";
 import { bootstrap } from "../../src/db/bootstrap";
 import { holdForReview } from "../../src/engine/decisions";
 import { TEST_HOST } from "../support/harness";
+import { installVaultDouble } from "../support/commissioning";
 
 export interface App {
   url: string;
   t: TestDb;
   /** The server's own output so far, for diagnosing a failed check. */
   log(): string;
+  /** Stop the server and start it again on the same database and address, as a new release does. */
+  restart(changes?: Record<string, string | undefined>): Promise<void>;
   stop(): Promise<void>;
 }
 
 const NOW = new Date();
+const require = createRequire(import.meta.url);
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -46,7 +51,18 @@ async function hold(t: TestDb, key: string, kinds: string[], payload: Record<str
 }
 const randomUuid = () => crypto.randomUUID();
 
-export async function startApp(extraEnv: Record<string, string> = {}): Promise<App & { items: Record<string, string> }> {
+/**
+ * `bare` is an installation whose owner has connected nothing yet: people only, no account, no waiting decision, no
+ * failed job. `prepare` adds records before the app starts.
+ */
+export interface StartOptions {
+  bare?: boolean;
+  prepare?: (t: TestDb) => Promise<void>;
+  /** Install the vault double, so keys and tokens can be stored as they are in production. */
+  vault?: boolean;
+}
+
+export async function startApp(extraEnv: Record<string, string> = {}, opts: StartOptions = {}): Promise<App & { items: Record<string, string> }> {
   const t = await freshDb();
   const c = await t.su.connect();
   try {
@@ -59,6 +75,78 @@ export async function startApp(extraEnv: Record<string, string> = {}): Promise<A
     const id = (await t.su.query(`insert into ov.users (email, display_name, is_owner) values ($1, $2, $3) returning id`, [`${k}@example.test`, k[0]!.toUpperCase() + k.slice(1), owner])).rows[0].id;
     for (const r of roles) await t.su.query(`insert into ov.user_roles (user_id, role) values ($1, $2)`, [id, r]);
   }
+  if (opts.vault) {
+    await installVaultDouble(t);
+    await t.su.query(`select ov.install_vault_access()`);
+  }
+  const items = opts.bare ? {} : await seedWaiting(t);
+  await opts.prepare?.(t);
+  const port = await freePort();
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: "production",
+    PORT: String(port),
+    // The chat's own server beside the app: a free port each, so two installations can run at once.
+    EVE_NEXT_PRODUCTION_PORT: String(await freePort()),
+    OV_DATABASE_URL: t.url,
+    OV_ENV: "test",
+    OV_PROJECT_REF: t.name,
+    OV_AUTH: "local",
+    OV_LOCAL_AUTH_SECRET: randomBytes(32).toString("hex"),
+    OV_DB_POOL_MAX: "4",
+    OV_PUBLIC_URL: `http://127.0.0.1:${port}`,
+    OV_STATE_SECRET: randomBytes(32).toString("hex"),
+    // A placeholder client so the dashboard offers the X sign-in; the tests never follow the link to X.
+    OV_OAUTH_X_CLIENT_ID: "test-client-id",
+    OV_OAUTH_X_CLIENT_SECRET: "test-client-not-a-secret",
+    ...extraEnv,
+  };
+  const url = `http://127.0.0.1:${port}`;
+  let log = "";
+  let proc: ChildProcess;
+  const start = async () => {
+    proc = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "start", "-p", String(port), "-H", "127.0.0.1"], { env, stdio: ["ignore", "pipe", "pipe"] });
+    proc.stdout?.on("data", (d) => (log += d));
+    proc.stderr?.on("data", (d) => (log += d));
+    for (let i = 0; ; i++) {
+      try {
+        const r = await fetch(`${url}/sign-in`);
+        if (r.status < 500) break;
+      } catch {
+        /* not up yet */
+      }
+      if (i > 120 || proc.exitCode !== null) throw new Error(`app did not start:\n${log}`);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  };
+  const halt = async () => {
+    const gone = new Promise<void>((r) => (proc.exitCode !== null ? r() : proc.once("exit", () => r())));
+    proc.kill("SIGTERM");
+    await Promise.race([gone, new Promise((r) => setTimeout(r, 5_000))]);
+  };
+  await start();
+  return {
+    url,
+    t,
+    items,
+    log: () => log,
+    async restart(changes = {}) {
+      await halt();
+      for (const [k, v] of Object.entries(changes)) {
+        if (v === undefined) delete env[k];
+        else env[k] = v;
+      }
+      await start();
+    },
+    async stop() {
+      await halt();
+      await t.drop();
+    },
+  };
+}
+
+/** Accounts, two sign-ins with an unbound account each, three waiting decisions, a dead job and one article. */
+async function seedWaiting(t: TestDb): Promise<Record<string, string>> {
   await t.su.query(`insert into ov.accounts (id, identity, channel, provider, external_id, display_name) values
     ('acct-legiit', 'legiit', 'email', 'getresponse', 'L1', 'Legiit newsletter'), ('acct-blog', 'legiit', 'blog', 'legiit_blog', 'B1', 'Legiit blog'), ('acct-chris', 'chris_personal', 'x', 'x', 'C1', 'Chris on X')`);
   // Two sign-ins already made (Legiit and Chris personal), each with one account found and not yet bound. No tokens:
@@ -94,46 +182,5 @@ export async function startApp(extraEnv: Record<string, string> = {}): Promise<A
   ).rows[0].id;
   await t.su.query(`insert into ov.actions (action_key, channel, operation, account_id, kind, content_hash, state, wake_at, work_order_id) values ('k-article', 'blog', 'blog.posts.create', 'acct-blog', 'original', 'h-article', 'scheduled', $1, $2)`, [new Date(NOW.getTime() + 3600_000), article]);
   Object.assign(items, { article, articleVersion });
-  const port = await freePort();
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    NODE_ENV: "production",
-    PORT: String(port),
-    OV_DATABASE_URL: t.url,
-    OV_ENV: "test",
-    OV_PROJECT_REF: t.name,
-    OV_AUTH: "local",
-    OV_LOCAL_AUTH_SECRET: randomBytes(32).toString("hex"),
-    OV_DB_POOL_MAX: "4",
-    // A placeholder client so the dashboard offers the X sign-in; the tests never follow the link to X.
-    OV_OAUTH_X_CLIENT_ID: "test-client-id",
-    OV_OAUTH_X_CLIENT_SECRET: "test-client-not-a-secret",
-    ...extraEnv,
-  };
-  const proc: ChildProcess = spawn("pnpm", ["exec", "next", "start", "-p", String(port), "-H", "127.0.0.1"], { env, stdio: ["ignore", "pipe", "pipe"] });
-  let log = "";
-  proc.stdout?.on("data", (d) => (log += d));
-  proc.stderr?.on("data", (d) => (log += d));
-  const url = `http://127.0.0.1:${port}`;
-  for (let i = 0; ; i++) {
-    try {
-      const r = await fetch(`${url}/sign-in`);
-      if (r.status < 500) break;
-    } catch {
-      /* not up yet */
-    }
-    if (i > 120 || proc.exitCode !== null) throw new Error(`app did not start:\n${log}`);
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  return {
-    url,
-    t,
-    items,
-    log: () => log,
-    async stop() {
-      proc.kill("SIGTERM");
-      await new Promise((r) => setTimeout(r, 300));
-      await t.drop();
-    },
-  };
+  return items;
 }

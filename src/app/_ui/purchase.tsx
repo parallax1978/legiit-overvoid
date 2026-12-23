@@ -1,6 +1,8 @@
 import type * as read from "../../web/dashboard/read";
 import type { PurchaseView } from "../../engine/pipeline/paid-terms";
 import { revokePurchaseAction } from "../actions";
+import { channel } from "../_lib/words";
+import { Form, Submit } from "./client";
 import { money, plain, when } from "./format";
 
 type R<F extends (...a: never[]) => unknown> = Awaited<ReturnType<F>>;
@@ -38,17 +40,17 @@ export function PurchaseTerms({ t }: { t: PurchaseView }) {
   const x = t.targeting.expansion as Record<string, unknown>;
   const expansion = Object.entries(x).filter(([, on]) => on === true).map(([k]) => k);
   return (
-    <section className="terms-block" aria-label={`Purchase terms, version ${t.version}`}>
+    <section className="terms-block stack-sm" aria-label={`Purchase terms, version ${t.version}`}>
       <h4>Exact purchase: version {t.version}</h4>
       {t.problems.length > 0 && (
-        <ul role="alert" className="error">
+        <ul role="alert" className="notice notice-bad">
           {t.problems.map((p) => (
             <li key={p}>{p}: this purchase cannot be approved.</li>
           ))}
         </ul>
       )}
-      <p className={t.guaranteeNow.ok ? "ok" : "error"} role={t.guaranteeNow.ok ? undefined : "alert"}>
-        {t.guaranteeNow.ok ? `Maximum guaranteed now: ${t.guaranteeNow.detail}.` : `Maximum not guaranteed now: ${t.guaranteeNow.detail}. An approval is recorded, but nothing launches while this holds; the reason stays shown here and under Costs.`}
+      <p className={`notice notice-${t.guaranteeNow.ok ? "good" : "bad"}`} role={t.guaranteeNow.ok ? undefined : "alert"}>
+        {t.guaranteeNow.ok ? `Maximum guaranteed now: ${t.guaranteeNow.detail}.` : `Maximum not guaranteed now: ${t.guaranteeNow.detail}. An approval is recorded, but nothing launches while this holds; the reason stays shown here and under Spending.`}
       </p>
       <dl className="terms">
         <dt>Maximum total</dt>
@@ -89,7 +91,7 @@ export function PurchaseTerms({ t }: { t: PurchaseView }) {
         <dt>Creative</dt>
         <dd>
           {t.creative.form ? `${t.creative.form} · ` : ""}headline: {t.creative.headline ?? "—"}
-          {t.creative.text ? <blockquote className="preview full">{t.creative.text}</blockquote> : null}
+          {t.creative.text ? <blockquote className="quote">{t.creative.text}</blockquote> : null}
         </dd>
         <dt>Headlines ({t.creative.headlines.length})</dt>
         <dd>
@@ -143,16 +145,16 @@ export function PurchaseTerms({ t }: { t: PurchaseView }) {
   );
 }
 
-export function RevokeForm({ launchActionId, label }: { launchActionId: string; label: string }) {
+export function RevokeForm({ launchActionId, label, returnTo = "/spending" }: { launchActionId: string; label: string; returnTo?: string }) {
   return (
-    <form action={revokePurchaseAction} className="inline">
-      <input type="hidden" name="returnTo" value="/" />
+    <Form action={revokePurchaseAction} className="form inline-form" label={label}>
+      <input type="hidden" name="returnTo" value={returnTo} />
       <input type="hidden" name="launchActionId" value={launchActionId} />
-      <input name="note" placeholder="reason (optional)" aria-label="Reason for revoking" />
-      <button type="submit" className="secondary">
+      <input name="note" placeholder="Reason (optional)" aria-label="Reason for revoking" autoComplete="off" />
+      <Submit className="btn btn-danger" busy="Revoking…">
         {label}
-      </button>
-    </form>
+      </Submit>
+    </Form>
   );
 }
 
@@ -160,34 +162,37 @@ export function RevokeForm({ launchActionId, label }: { launchActionId: string; 
  * Approved ads that can still be spending. A pause never stops them (it holds Overvoid's queued work only), so this
  * says so next to the pause controls and shows how to stop each one.
  */
-export function RunningAds({ ads, paused, canRevoke, now }: { ads: R<typeof read.runningAds>; paused: boolean; canRevoke: boolean; now: Date }) {
+export function RunningAds({ ads, paused, canRevoke, now, returnTo }: { ads: R<typeof read.runningAds>; paused: boolean; canRevoke: boolean; now: Date; returnTo?: string }) {
   if (!ads.length) return <p className="muted">No approved ad is running on a platform now.</p>;
   return (
-    <section className={paused ? "error running-ads" : "notice running-ads"} aria-label="Approved ads still running">
+    <section className={`notice notice-${paused ? "bad" : "warn"} running-ads stack-sm`} aria-label="Approved ads still running">
       <p>
         <strong>
           {ads.length} approved ad{ads.length === 1 ? "" : "s"} can still spend{paused ? " although everything is paused" : ""}.
         </strong>{" "}
-        A pause holds Overvoid&apos;s queued work; it does not stop a campaign already running on a platform, which keeps spending up to its platform cap until its end date
+        A pause holds Overvoid&apos;s queued work. It does not stop a campaign already running on a platform, which keeps spending up to its platform cap until its end date
         {paused ? ", and Overvoid's scheduled waste and cap checks on it wait while everything is paused" : ""}. To stop one, use its stop control below.
       </p>
-      <ul>
+      <ul className="stack-sm">
         {ads.map((a) => (
-          <li key={a.id ?? a.launchActionId ?? a.externalCampaignId}>
-            {a.platform} · {a.accountName ?? a.accountId}
-            {a.externalCampaignId ? ` · campaign ${a.externalCampaignId}` : " · launch sent, confirming"} · spent {money(a.spendMinor, a.currency)}
-            {a.spendReportedAt ? ` as of ${when(a.spendReportedAt, now)}` : ""} of a platform cap of {money(a.enforcedCapMinor, a.currency)} (approved maximum {money(a.approvedMaxMinor, a.currency)} with charges)
-            {a.endsAt ? ` · ends ${when(a.endsAt, now)}` : ""}
-            {a.stopping ? (
-              " · stopping: approval revoked, pausing at the platform"
-            ) : a.stop === "revoke" && a.launchActionId ? (
+          <li key={a.id ?? a.launchActionId ?? a.externalCampaignId} className="stack-sm">
+            <p>
+              <strong>
+                {channel(a.platform)} · {a.accountName ?? a.accountId}
+              </strong>
+              {a.externalCampaignId ? ` · campaign ${a.externalCampaignId}` : " · launch sent, confirming"} · spent {money(a.spendMinor, a.currency)}
+              {a.spendReportedAt ? ` as of ${when(a.spendReportedAt, now)}` : ""} of a platform cap of {money(a.enforcedCapMinor, a.currency)} (approved maximum {money(a.approvedMaxMinor, a.currency)} with charges)
+              {a.endsAt ? ` · ends ${when(a.endsAt, now)}` : ""}
+              {a.stopping ? " · stopping: approval revoked, pausing at the platform" : ""}
+            </p>
+            {a.stopping ? null : a.stop === "revoke" && a.launchActionId ? (
               canRevoke ? (
-                <RevokeForm launchActionId={a.launchActionId} label="Revoke approval and stop" />
+                <RevokeForm launchActionId={a.launchActionId} label="Revoke approval and stop" returnTo={returnTo} />
               ) : (
-                " · to stop it, a purchase approver or the owner uses Revoke approval and stop"
+                <p className="small">To stop it, a purchase approver or the owner uses Revoke approval and stop.</p>
               )
             ) : (
-              " · not launched by Overvoid: stop it in the platform's own ads manager"
+              <p className="small">Not launched by Overvoid: stop it in the platform&apos;s own ads manager.</p>
             )}
           </li>
         ))}

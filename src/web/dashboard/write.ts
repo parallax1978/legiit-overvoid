@@ -25,6 +25,8 @@ import { parseListText, staffList, validateStaffList } from "../../core/staff-li
 import { parseKit } from "../../media/brand";
 import { parseSetupSetting, recordedPanelModels, setupSetting, type SetupSettingKey } from "../../core/setup-settings";
 import { evidenceClassOfEnv } from "../../core/types";
+import { parseCandidates } from "../../gate/candidates";
+import { parseAliases } from "../../roles/identity";
 
 export class InvalidInput extends Error {
   readonly status = 400;
@@ -553,7 +555,7 @@ export async function recordedLogo(db: Db, s0: WebSession | null) {
 }
 
 /**
- * Record one setup setting (Accounts, permissions and connections → Setup settings): the outreach sender identity, the
+ * Record one setup setting (Settings → Brand and sender, Accounts → AI providers and models): the outreach sender identity, the
  * answer-panel models or Legiit's brand kit. Operators and the owner, as for every account setting; the database checks the role again
  * (migration 0015) and refuses any model.* key (migration 0031). Only the settings in SETUP_SETTINGS can be written
  * here, and none of them holds a credential. Recording one closes the "Needs attention" item that was waiting on it;
@@ -633,5 +635,63 @@ export async function releaseJobClass(db: Db, s0: WebSession | null, jobClass: u
     if (!r) throw new InvalidInput("that job class is not isolated");
     await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'usage_outlier' and scope = $1 and state = 'open'`, [`job_class:${jc}`, now]);
     await audit(c, s, "job_class.release", jc, {});
+  });
+}
+
+/** "model = name it answers with, another; where that is documented", one line per model. */
+export function aliasLines(v: unknown): string {
+  return Object.entries(parseAliases(v)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([m, a]) => `${m} = ${a.served.join(", ")}; ${a.source}`).join("\n");
+}
+/** One model id per line for every task, or "task = model id, model id" to choose the models of one task. */
+export function candidateLines(v: unknown): string {
+  if (Array.isArray(v)) return v.map(String).join("\n");
+  if (!v || typeof v !== "object") return "";
+  // The database keeps no order of its own, so the list always reads the same way: every task first, then by task.
+  const rows = Object.entries(v as Record<string, string[]>).sort(([a], [b]) => (a === "default" ? -1 : b === "default" ? 1 : a < b ? -1 : 1));
+  return rows.map(([k, xs]) => (k === "default" ? xs.join("\n") : `${k} = ${xs.join(", ")}`)).join("\n");
+}
+
+/**
+ * The model candidates and the names providers answer with. Only the owner can change them (also checked in the
+ * database), and a new candidate is used only after it passes the private tests, exactly as before.
+ */
+export async function setModelConfiguration(db: Db, s0: WebSession | null, input: { candidates: string; aliases: string }): Promise<{ changed: boolean }> {
+  const s = requireOwner(s0);
+  const lines = input.candidates.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const all_: string[] = [];
+  const by: Record<string, string[]> = {};
+  for (const l of lines) {
+    const m = /^([a-z_]+)\s*=\s*(.+)$/.exec(l);
+    if (m) by[m[1]!] = m[2]!.split(",").map((x) => x.trim()).filter(Boolean);
+    else all_.push(...l.split(",").map((x) => x.trim()).filter(Boolean));
+  }
+  if (!all_.length) throw new InvalidInput("Name at least one model for every task, one id per line. Nothing was changed.");
+  for (const id of [...all_, ...Object.values(by).flat()]) if (!/^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:-]*$/i.test(id)) throw new InvalidInput(`"${id}" is not a model id. Ids look like provider/model-name, as the AI Gateway's model list shows them. Nothing was changed.`);
+  let candidates: unknown;
+  try {
+    candidates = parseCandidates(JSON.stringify(Object.keys(by).length ? { default: [...new Set(all_)], ...by } : [...new Set(all_)]));
+  } catch (e) {
+    throw new InvalidInput(`${(e as Error).message.replace("OV_MODEL_CANDIDATES: ", "").replace(/^./, (x) => x.toUpperCase())}. Nothing was changed.`);
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const aliases: Record<string, { served: string[]; source: string; readAt: string }> = {};
+  for (const l of input.aliases.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
+    const m = /^(\S+)\s*=\s*([^;]+);\s*(https?:\/\/\S+)$/.exec(l);
+    if (!m) throw new InvalidInput(`Write each answering name as "model id = name it answers with; https address of the page that documents it". Could not read: ${l}. Nothing was changed.`);
+    aliases[m[1]!] = { served: m[2]!.split(",").map((x) => x.trim()).filter(Boolean), source: m[3]!.trim(), readAt: today };
+  }
+  return webTx(db, s, async (c) => {
+    const now_ = async (k: string) => (await one(c, `select value from ov.settings where key = $1`, [k]))?.value;
+    let changed = false;
+    if (candidateLines(await now_("model.candidates")) !== candidateLines(candidates)) {
+      await c.query(`select ov.set_model_configuration('model.candidates', $1::jsonb)`, [JSON.stringify(candidates)]);
+      changed = true;
+    }
+    if (aliasLines(await now_("model.aliases")) !== aliasLines(aliases)) {
+      await c.query(`select ov.set_model_configuration('model.aliases', $1::jsonb)`, [JSON.stringify(aliases)]);
+      changed = true;
+    }
+    if (changed) await audit(c, s, "models.configure", "model.candidates", { candidates, aliases: Object.keys(aliases) });
+    return { changed };
   });
 }

@@ -1,9 +1,10 @@
 // What Chris sees when he signs in, on phone and desktop: every source with its last read and next run, opportunities
 // with the words and page behind them, finished private previews, and the grant form as plain boxes to tick. Granting,
 // pausing, revoking and granting again never release anything that is waiting for a decision.
-import { test, expect, type Page } from "@playwright/test";
-import { AxeBuilder } from "@axe-core/playwright";
+import { test, expect } from "@playwright/test";
+import { accessible, answer, fits, openAs, pauseAll, refusal, signIn } from "./person";
 import { startApp, type App } from "./support";
+import { integrationFor } from "../../src/connections/integrations";
 
 let app: App & { items: Record<string, string> };
 test.describe.configure({ mode: "serial" });
@@ -27,74 +28,97 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => app?.stop());
 
-async function signIn(page: Page, who: string) {
-  await page.context().clearCookies();
-  await page.goto(`${app.url}/sign-in`);
-  await page.getByLabel("Email").fill(`${who}@example.test`);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /Decisions waiting/ })).toBeVisible();
-}
-const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
-const accessible = async (page: Page) => expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
 const actionStates = async () => (await app.t.su.query(`select action_key, state from ov.actions order by action_key`)).rows;
 
 test("every source shows its last read, why it waits or fails, and its next run", async ({ page }, info) => {
-  await signIn(page, "viewer");
-  const w = page.locator("#watching");
-  await expect(w).toContainText("In the last 24 hours: reads 1, new items 4, findings 3, opportunities 1.");
-  await expect(page.locator("#now")).toContainText("Last 24 hours: 1 source read, 3 findings, 1 new opportunity, 0 verified deliveries");
-  await expect(page.locator("#now")).toContainText(/Next: .+, in /);
-  const failing = w.locator("details", { hasText: "Failing now" });
-  await expect(failing).toHaveAttribute("open", "");
-  await expect(failing).toContainText("Podcasts that take guests");
-  await expect(failing).toContainText("3 times in a row: the page answered 403. Last good read: never");
-  await w.getByText(/^Working/).click();
-  await expect(w).toContainText("Buyer discussions on the web, read in full");
-  await w.getByText(/^Waiting for something/).click();
-  await expect(w).toContainText("Waiting: no Reddit account is granted");
-  await expect(page.locator("#activity")).toContainText("“Can anyone recommend a good Shopify SEO freelancer?”");
-  await expect(page.locator("#activity").getByRole("link", { name: "source" })).toHaveAttribute("href", "https://community.shopify.com/t/example/1");
-  await expect(page.locator("#activity")).toContainText("Not started: waiting for an account that may publish");
-  await expect(page.locator("#status")).toContainText("Alerts: no destination yet");
+  await signIn(page, app, "viewer");
+  // The first screen: how much was read, found and sent, and the opportunity itself.
+  await expect(page.locator("#chart")).toContainText(/Source reads\s*1/);
+  await expect(page.locator("#chart")).toContainText(/Findings\s*3/);
+  await expect(page.locator("a.metric", { hasText: "Opportunities" }).locator(".metric-value")).toHaveText("1");
+  await expect(page.locator("a.metric", { hasText: "Verified deliveries" }).locator(".metric-value")).toHaveText("0");
+  await page.locator("#recent").getByRole("link", { name: /An owner asks who to hire/ }).click();
+  await expect(page.locator("main")).toContainText("How to choose a Shopify SEO freelancer");
+  await expect(page.getByText("“Can anyone recommend a good Shopify SEO freelancer?”").first()).toBeVisible();
+  await expect(page.locator('main a[href="https://community.shopify.com/t/example/1"]').first()).toBeVisible();
+  await expect(page.locator("main")).toContainText("Waiting for an account that may publish.");
   expect(await fits(page)).toBe(true);
   await accessible(page);
-  if (process.env.OV_SHOTS) await page.screenshot({ path: `${process.env.OV_SHOTS}/owner-${info.project.name}.png`, fullPage: true });
+
+  await page.goto(`${app.url}/opportunities?view=sources`);
+  const day = page.locator("#watching");
+  for (const [label, n] of [["Source checks", 1], ["New items", 4], ["Findings", 3], ["Led to opportunities", 1]]) await expect(day.locator(".metric", { hasText: String(label) }).locator(".metric-value")).toHaveText(String(n));
+  await expect(day).toContainText("last 24 hours");
+  const failing = page.locator("#failing");
+  await expect(failing).toContainText("Podcasts that take guests");
+  await expect(failing).toContainText("The page answered 403.");
+  await expect(failing).toContainText("3 times in a row");
+  await expect(failing).toContainText("last good read never");
+  await expect(failing).toContainText(/next in /);
+  await expect(page.locator("#working")).toContainText("Buyer discussions on the web, read in full");
+  await expect(page.locator("#working")).toContainText(/Checked .+ ago/);
+  await expect(page.locator("#waiting")).toContainText("No Reddit account is granted.");
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+  if (process.env.OV_SHOTS) await page.screenshot({ path: `${process.env.OV_SHOTS}/sources-${info.project.name}.png`, fullPage: true });
+
+  await page.goto(`${app.url}/settings/diagnostics`);
+  await expect(page.locator("main")).toContainText("No destination yet");
+  await accessible(page);
 });
 
 test("a grant names exactly the boxes left ticked; pause, revoke and a new grant release nothing that waits", async ({ page }, info) => {
-  await signIn(page, "owner");
+  await openAs(page, app, "owner", "/accounts");
   const before = await actionStates();
-  const account = page.locator("#account-acct-chris");
-  await expect(account).toContainText("Not granted: nothing runs on this account.");
+  const { provider } = (await app.t.su.query(`select provider from ov.accounts where id = 'acct-chris'`)).rows[0];
+  const at = `/accounts/${integrationFor({ provider })!.id}`;
+  await page.goto(`${app.url}${at}`);
+  await expect(page.locator("#account-acct-chris .badge")).toHaveText("No permission yet");
+  const several = page.locator("#permissions details", { has: page.locator('form input[value="acct-chris"]') });
+  const open = async () => {
+    if ((await several.count()) && !(await several.first().evaluate((d) => (d as HTMLDetailsElement).open))) await several.first().locator("> summary").click();
+  };
+  const form = page.locator("#permissions form", { has: page.locator('input[name="accountId"][value="acct-chris"]') }).filter({ has: page.locator('input[name="operations"]') });
+  await open();
+  await expect(form).toContainText("Nothing runs on this account until you press Allow.");
   // For Chris's own account only reading is suggested: he ticks anything that posts himself.
-  const ticked = await account.locator("input[name=operations]:checked").evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+  const ticked = await form.locator("input[name=operations]:checked").evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
   expect(ticked.length).toBeGreaterThan(0);
   expect(ticked.some((id) => /create|post$|send|reply/.test(id))).toBe(false);
-  if (process.env.OV_SHOTS) await account.screenshot({ path: `${process.env.OV_SHOTS}/grant-${info.project.name}.png` });
-  await account.getByRole("button", { name: "Grant" }).click();
-  await expect(page.getByRole("status")).toContainText("Grant recorded.");
+  if (process.env.OV_SHOTS) await form.screenshot({ path: `${process.env.OV_SHOTS}/grant-${info.project.name}.png` });
+  await form.getByRole("button", { name: /^Allow on / }).click();
+  await expect(answer(page)).toContainText("Permission saved.");
   const granted = async () => (await app.t.su.query(`select operations from ov.grants where account_id = 'acct-chris' and revoked_at is null`)).rows;
   expect((await granted())[0].operations.sort()).toEqual([...ticked].sort());
+  await expect(page.locator("#account-acct-chris .badge")).toHaveText("Allowed to act");
   // With nothing ticked the form is refused and the grant stays as it was.
-  for (const id of ticked) await account.locator(`input[name=operations][value="${id}"]`).uncheck();
-  await account.getByRole("button", { name: "Update grant" }).click();
-  await expect(page.locator("p.error")).toBeVisible();
+  await open();
+  for (const id of ticked) await form.locator(`input[name=operations][value="${id}"]`).uncheck();
+  await form.getByRole("button", { name: "Save permissions" }).click();
+  await expect(refusal(page)).toBeVisible();
   expect((await granted())[0].operations.sort()).toEqual([...ticked].sort());
 
-  await page.getByRole("button", { name: "Pause everything" }).click();
+  const revoke = async () => {
+    await page.goto(`${app.url}${at}`);
+    await open();
+    await page.locator("#permissions").getByRole("button", { name: "Remove permission" }).first().click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove permission" }).click();
+    await expect(answer(page)).toContainText("Permission removed.");
+  };
+  await pauseAll(page, true);
   await expect(page.getByText("Everything is paused.")).toBeVisible();
-  await page.locator("#account-acct-chris").getByRole("button", { name: "Revoke" }).click();
-  await expect(page.getByRole("status")).toContainText("Grant revoked.");
+  await revoke();
   expect(await granted()).toEqual([]);
-  await page.getByRole("button", { name: "Resume everything" }).click();
-  await expect(page.getByText("Running.")).toBeVisible();
-  await page.locator("#account-acct-chris").getByRole("button", { name: "Grant" }).click();
-  await expect(page.getByRole("status")).toContainText("Grant recorded.");
+  await pauseAll(page, false);
+  await expect(page.getByText("Everything is paused.")).toHaveCount(0);
+  await page.goto(`${app.url}${at}`);
+  await open();
+  await form.getByRole("button", { name: /^Allow on / }).click();
+  await expect(answer(page)).toContainText("Permission saved.");
   expect(await granted()).toHaveLength(1);
   expect(await actionStates()).toEqual(before);
   expect(await fits(page)).toBe(true);
   await accessible(page);
   // Leave the account as it was for the next screen size.
-  await page.locator("#account-acct-chris").getByRole("button", { name: "Revoke" }).click();
-  await expect(page.getByRole("status")).toContainText("Grant revoked.");
+  await revoke();
 });

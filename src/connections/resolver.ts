@@ -70,7 +70,7 @@ export async function loadConnection(c: pg.PoolClient, id: string): Promise<Conn
 const IDENTITY_NAMES: Record<string, string> = { legiit: "Legiit", chris_personal: "Chris's personal accounts" };
 export const identityName = (id: string) => IDENTITY_NAMES[id] ?? id;
 export const connectionTitle = (provider: string) => SIGN_INS[provider as SignInId]?.title ?? API_KEY_PROVIDERS[provider]?.title ?? provider;
-export const reconnectFix = (conn: Pick<ConnectionRow, "provider" | "identity">) => `Reconnect ${connectionTitle(conn.provider)} for ${identityName(conn.identity)} from the dashboard (GET /api/connect/${conn.provider}/start?identity=${conn.identity}).`;
+export const reconnectFix = (conn: Pick<ConnectionRow, "provider" | "identity">) => `Reconnect ${connectionTitle(conn.provider)} for ${identityName(conn.identity)} under Accounts.`;
 
 /** One exception per connection, consolidated with any already open for it. Only connections that accounts use. */
 export async function openReconnect(c: pg.PoolClient, conn: Pick<ConnectionRow, "id" | "provider" | "identity">, notice: { summary: string; tried: string[]; ifNoAnswer: string }): Promise<{ opened: boolean }> {
@@ -127,7 +127,7 @@ export async function refreshConnection(p: ConnectionsPorts, connectionId: strin
     }
     const client = p.client(signIn.id);
     if (!client) {
-      await markConnection(c, cur, "error", `renewal needs the ${signIn.title} OAuth client (OV_OAUTH_${signIn.envKey}_CLIENT_ID and _CLIENT_SECRET are not set)`, now);
+      await markConnection(c, cur, "error", `renewal needs the ${signIn.title} app details, which are not saved (Accounts → ${signIn.title})`, now);
       return { outcome: "failed" as const, token: null };
     }
     const r = await refreshTokens(p.fetch, signIn, client, { secret, products: cur.products, now });

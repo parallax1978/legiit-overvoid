@@ -344,8 +344,9 @@
         "src/engine/pipeline/produce.ts",
         "src/engine/action-model.ts",
         "src/web/dashboard/read.ts",
-        "src/app/_ui/sections.tsx",
-        "src/app/items/[id]/page.tsx"
+        "src/app/_ui/decisions.tsx",
+        "src/app/(app)/attention/page.tsx",
+        "src/app/(app)/items/[id]/page.tsx"
       ],
       "tests": [
         "tests/owner-decisions/reviews.test.ts",
@@ -371,7 +372,8 @@
         "src/web/dashboard/write.ts",
         "src/web/dashboard/read.ts",
         "src/engine/action-model.ts",
-        "src/app/_ui/sections.tsx"
+        "src/app/_ui/decisions.tsx",
+        "src/app/(app)/attention/page.tsx"
       ],
       "tests": [
         "tests/owner-decisions/reviews.test.ts",
@@ -773,8 +775,9 @@
       "source": "Brief 3, dashboard",
       "text": "One private mobile-first app: activity, evidence, results, costs, \"Decisions waiting\" (reviews, speaking pitches, purchases), connections and permissions, the owner's two review controls, pause, shared instructions with affected playbooks, optional CMO chat.",
       "code": [
-        "src/app/page.tsx",
-        "src/app/_ui/sections.tsx",
+        "src/app/(app)/page.tsx",
+        "src/app/_ui/decisions.tsx",
+        "src/app/(app)/attention/page.tsx",
         "src/app/actions.ts",
         "src/web/dashboard/read.ts",
         "src/web/dashboard/write.ts",

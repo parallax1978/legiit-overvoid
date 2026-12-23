@@ -49,7 +49,7 @@ fallback and the ticket improves it.
 | 2 | **Blog publishing interface** (`contracts/blog-api.md`): create a draft, publish, change with `If-Match`, list revisions, roll back, get and find posts. Scopes `blog.posts:read` and `blog.posts:write`, blog collection only | Essential for on-site publishing | New articles on legiit.com/blog, and approved refreshes of existing posts (every change to a published post waits for a human reviewer inside Overvoid first) | Overvoid offers each article as a CMS export (JSON, on the dashboard) for a person to paste in; that is counted as assisted, never as Overvoid's delivery | Checker `--interface blog` exits 0; with `--post-id` it also reads an existing post, its revisions and lookups |
 | 3 | **Read access to analytics and Search Console** for one Overvoid service account or user | Permission, no code | Visit and search metrics: qualified visits, visits by destination, new versus returning | Visit metrics read *unknown*, never zero; only decisions that depend on them wait | Overvoid's connection page shows both sources connected and healthy |
 | 4 | **Install the Overvoid tag** through Tag Manager (section 4), and list its two cookies in the consent banner | Small change | First-party visits per campaign, split by destination and by new, returning or unknown visitor, honouring consent | Page-path data from existing analytics if granted (ticket 3), otherwise unknown | `node overvoid-contract-check.mjs --interface events --base https://<overvoid host> --origin https://legiit.com` exits 0, and a page view on staging appears on Overvoid's dashboard |
-| 5 | **Two DNS records**: one host for Overvoid's marketing pages (for example `go.legiit.com`), one for short links | Optional | Legiit-branded free tools, landing and event pages; short links on a Legiit host | Short links use Overvoid's own project domain; public pages wait for the record | Overvoid's site host answers over https (`OV_SITE_ORIGIN`, `OV_SHORT_LINK_BASE`) |
+| 5 | **Two DNS records**: one host for Overvoid's marketing pages (for example `go.legiit.com`), one for short links | Optional | Legiit-branded free tools, landing and event pages; short links on a Legiit host | Short links use Overvoid's own project domain; public pages wait for the record | Overvoid's site host answers over https (entered under Accounts → Marketing pages and tools and Accounts → Short links) |
 | 6 | **Accept Overvoid's campaign id in the existing sales-source tracking** and expose daily aggregates. Overvoid adds `utm_source=overvoid`, `utm_medium=<channel>`, `utm_campaign=<family>` and `ov_c=<work order id>` to every link, and keeps any parameter already present | Optional | Results beyond visits (sign-ups, first orders) by campaign, aggregated, with no personal data | Tickets 3 and 4 only | A daily aggregate with `ov_c` and counts is readable by Overvoid |
 | 7 | **Weekly aggregate search-demand export** from Legiit's own site search | Optional | Real buyer demand by query and category | Search Console and public listening | A weekly file or endpoint with query, count and week |
 | 8 | **URL-level page fixes**: the defects found on 2026-12-22 are in section 9 | Optional, but three of them send buyers to the wrong page today | Overvoid finds crawl and markup defects but never changes legiit.com | Link posts prefer server-rendered pages and uploaded images | Overvoid's dashboard lists them under "For Legiit's developers" once it runs; each names the URL and the defect |
@@ -84,7 +84,7 @@ Manager on **All Pages**:
   (the current visit, 30 minutes without activity). No IP address, user agent, name, email or account id is sent.
 - Full behaviour, events and limits: `tracking-tag/README.md`.
 
-On Overvoid's side, Chris sets `OV_EVENT_ORIGINS` to each exact origin that runs the tag (for example
+On Overvoid's side, Chris enters under Accounts → Legiit tracking tag each exact origin that runs the tag (for example
 `https://legiit.com,https://www.legiit.com,https://legiitleads.com`). Events from any other origin are refused.
 
 The tag runs beside GA4 and Clicky without double counting. Each day of each site is counted from one source only:
@@ -148,7 +148,7 @@ For each ticket that Legiit takes on:
 - [ ] The checker exits 0 against staging (commands in section 3).
 - [ ] A token with only the scopes named in the contract, sent to Chris through the password manager (never Slack
       or email). Chris enters it in Overvoid's secret store and connects it on Overvoid's dashboard.
-- [ ] The base URL, if it differs from the proposal (`OV_HOST_CATALOG`, `OV_HOST_BLOG`, `OV_HOST_PLACEMENTS`).
+- [ ] The base URL, if it differs from the proposal (entered on the integration's own screen under Accounts: Legiit blog, Legiit catalog, Push and on-site messages).
 - [ ] The same on production, and the checker exits 0 there.
 - [ ] Answers to the section 5 questions that apply.
 
