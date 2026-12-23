@@ -134,7 +134,7 @@ export function offerFor(ctx: Pick<FamilyContext, "servicePages" | "servicesList
   const service = f.meta?.service as string | null | undefined;
   if (tradesInAccess(String(service ?? "").trim() || f.quote)) return { products: tagged, notOffered: true, why: "a request to be supplied with accounts, logins, licences or credits, which Legiit does not sell", evidence: null };
   const match = tagged.includes("marketplace") ? matchService(ctx.servicePages, service, f.quote, ctx.servicesListed) : null;
-  const can = tagged.filter((p) => (p === "marketplace" ? match!.offered : f.meta?.buyerIntent !== "buyer" || productDoes(p, service)));
+  const can = tagged.filter((p) => (p === "marketplace" ? match!.offered : f.meta?.buyerIntent !== "buyer" || productDoes(p, service, f.quote)));
   if (tagged.length && !can.length) return { products: tagged, notOffered: true, why: match ? match.reason : `nothing on the product's own pages says it does this ("${String(service).slice(0, 120)}")`, evidence: null };
   return { products: can, notOffered: false, why: null, evidence: can.includes("marketplace") && (match?.category || match?.basis === "services listed") ? match.reason : null };
 }

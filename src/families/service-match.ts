@@ -292,11 +292,26 @@ const PRODUCT_DOES: Record<string, RegExp> = {
   legiit_leads: /\b(?:leads?|prospect\w*|cold (?:email|outreach|calling)|outreach|find(?:ing)? (?:new )?(?:clients?|customers?)|client acquisition)\b/i,
 };
 
-/** Whether a software product does what a buyer names. True where nothing is named or the product has no record here. */
-export function productDoes(product: string, service: string | null | undefined): boolean {
+/** The words that ask, directly before what they ask for: "any good …", "looking for …", "need …". */
+const ASKS = /\b(?:any(?:one|body)?|looking for|searching for|need(?:s|ed|ing)?|want(?:s|ed|ing)?|recommend\w*|suggest\w*|best|good|find(?:ing)?|get(?:ting)?|buy(?:ing)?)\b/gi;
+/** How near to them it has to stand: room for "a tool to" or "some B2B", not for the rest of a sentence. */
+const ASK_REACH = 24;
+
+/**
+ * Whether a software product does what a buyer asks for: by the service named, or by what their own words ask for. The
+ * name alone does not settle it, because it can be the asker's own trade ("SEO agency here, any good lead lists?" was
+ * read as "seo"). True where nothing is named or the product has no record here.
+ */
+export function productDoes(product: string, service: string | null | undefined, quote?: string | null): boolean {
   const named = String(service ?? "").trim();
   const does = PRODUCT_DOES[product];
-  return !named || !does || does.test(named);
+  if (!named || !does || does.test(named)) return true;
+  const said = String(quote ?? "");
+  return [...said.matchAll(ASKS)].some((m) => {
+    const after = said.slice(m.index + m[0].length);
+    const what = does.exec(after);
+    return !!what && what.index <= ASK_REACH && !/[.!?;]/.test(after.slice(0, what.index));
+  });
 }
 
 // ------------------------------------------------------------------------------------------------

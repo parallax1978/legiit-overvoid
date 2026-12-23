@@ -151,6 +151,14 @@ describe("what an opportunity records", () => {
     expect(offer("Time tracking software", ["command_center"])).toMatchObject({ notOffered: true, why: expect.stringMatching(/own pages/) });
     expect(offer("One place to manage several freelancers", ["command_center"])).toMatchObject({ notOffered: false, products: ["command_center"] });
     expect(offer("Client reporting for our agency", ["command_center"])).toMatchObject({ notOffered: false });
+    // The name given to a request can be the asker's own trade. What they ask for in their own words counts too.
+    const said = (service: string, quote: string, products: string[]) => offerFor({ servicePages: pages, servicesListed: [] }, row(service, quote, products)).notOffered;
+    expect(said("seo", "Leeds SEO agency here, any good lead lists for dental prospects?", ["legiit_leads"])).toBe(false);
+    expect(said("web design", "We design websites and need B2B leads this week.", ["legiit_leads"])).toBe(false);
+    expect(said("web design", "Leeds web design studio here, looking for software with white-label reporting.", ["command_center"])).toBe(false);
+    // Mentioning the subject elsewhere is not asking for it.
+    expect(said("Time tracking software", "Need something that tracks hours, our tasks and reports live elsewhere.", ["command_center"])).toBe(true);
+    expect(said("Accounting firm", "Our outreach is fine. We need an accountant for our agency.", ["legiit_leads"])).toBe(true);
     // A second product tag does not excuse the first from showing it.
     expect(offer("Employer of Record", ["marketplace", "command_center"])).toMatchObject({ notOffered: true });
     expect(offer("Technical SEO audit", ["marketplace", "legiit_leads"])).toMatchObject({ notOffered: false, products: ["marketplace"], evidence: expect.stringMatching(/technical seo/) });
