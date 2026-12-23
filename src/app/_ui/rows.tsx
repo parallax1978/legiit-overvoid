@@ -2,7 +2,7 @@
 import Link from "next/link";
 import type { OpportunityRow } from "../../web/dashboard/overview";
 import type { ActionRow, WorkRow } from "../../web/dashboard/work";
-import { ACTION_KIND, ACTION_STATE, channel, FRESHNESS, host, OPPORTUNITY_STATE, piece, products, reasonFor, WORK_STATE, words } from "../_lib/words";
+import { ACTION_KIND, ACTION_STATE, channel, FRESHNESS, host, OPPORTUNITY_STATE, piece, plainQuote, products, reasonFor, WORK_STATE, words } from "../_lib/words";
 import { PostPreview, providerOf } from "./content";
 import { EVIDENCE_LABEL } from "./format";
 import { ProviderIcon } from "./icons";
@@ -11,6 +11,7 @@ import { At, Badge, More } from "./kit";
 export function OpportunityItem({ o, now, zone }: { o: OpportunityRow; now: Date; zone: string }) {
   const page = o.workKind === "modify_published";
   const fresh = page ? { label: "Page update", tone: "idle" as const } : o.freshness ? FRESHNESS[o.freshness] : null;
+  const quote = page ? "" : plainQuote(o.quote);
   const next = o.workId ? (o.preview ? "A private draft was written." : "Work has started on it.") : reasonFor(o.reason, o.state);
   return (
     <li className="stack-sm">
@@ -22,7 +23,7 @@ export function OpportunityItem({ o, now, zone }: { o: OpportunityRow; now: Date
         </h3>
         {fresh && <Badge tone={fresh.tone}>{fresh.label}</Badge>}
       </div>
-      {o.quote && !page && <blockquote className="quote clamp-3">“{o.quote}”</blockquote>}
+      {quote && <blockquote className="quote"><span className="clamp-3">“{quote}”</span></blockquote>}
       <p className="small muted">
         {[products(o.products), o.place, OPPORTUNITY_STATE[o.state] ?? words(o.state)].filter(Boolean).join(" · ")} ·{" "}
         {o.saidAt ? (

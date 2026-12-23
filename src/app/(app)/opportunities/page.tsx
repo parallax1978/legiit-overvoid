@@ -1,4 +1,5 @@
 import { context, one, read, type Query } from "../../_lib/data";
+import { plainQuote } from "../../_lib/words";
 import { opportunityCounts, opportunityList, type OpportunityFilter } from "../../../web/dashboard/overview";
 import { openings } from "../../../web/dashboard/read";
 import { watching } from "../../../web/dashboard/watching";
@@ -10,6 +11,7 @@ import { OpportunityItem } from "../../_ui/rows";
 export const metadata = { title: "Opportunities" };
 
 const SIZE = 20;
+const OPENINGS = 10;
 const TABS: Array<{ id: OpportunityFilter; label: string; none: string }> = [
   { id: "demand", label: "Buyer requests", none: "No open request right now. Overvoid keeps looking and publishes nothing just to fill a gap." },
   { id: "older", label: "Older topics", none: "No older discussion is being used as a topic." },
@@ -130,11 +132,12 @@ export default async function Opportunities({ searchParams }: { searchParams: Qu
     );
   }
   const page = Math.max(1, Math.trunc(Number(one(q.page)) || 1));
+  const at = Math.max(1, Math.trunc(Number(one(q.openings)) || 1));
   const d = await read(async (c) => {
     const counts = await opportunityCounts(c);
     const wanted = one(q.show) as OpportunityFilter | undefined;
     const tab = TABS.find((t) => t.id === wanted) ?? (counts.demand ? TABS[0]! : counts.older ? TABS[1]! : TABS[3]!);
-    return { counts, tab, list: await opportunityList(c, tab.id, SIZE, (page - 1) * SIZE), open: await openings(c, now, 50) };
+    return { counts, tab, list: await opportunityList(c, tab.id, SIZE, (page - 1) * SIZE), open: await openings(c, now, OPENINGS, (at - 1) * OPENINGS) };
   });
   return (
     <div className="page">
@@ -158,22 +161,26 @@ export default async function Opportunities({ searchParams }: { searchParams: Qu
         <Card id="openings" title={`Openings you could answer yourself (${d.open.total})`} pad={false}>
           <p className="card-pad muted">Overvoid cannot email these: the page gives no address, or the contact rules are not settled. Nothing waits for them. Guest and speaker openings are your decision.</p>
           <ul className="divided">
-            {d.open.items.map((o) => (
-              <li key={o.url} className="stack-sm">
-                <p className="strong">
-                  {o.kind}: {o.title}
-                </p>
-                {o.quote && <blockquote className="quote clamp-3">“{o.quote}”</blockquote>}
-                <p className="small muted">
-                  <Icon name="info" size={14} /> {o.reason}
-                  {o.chrisOnly ? " Chris decides whether to apply." : ""} · seen <At iso={o.at} now={now} zone={zone} />
-                </p>
-                <More href={o.url} external>
-                  Open the page
-                </More>
-              </li>
-            ))}
+            {d.open.items.map((o) => {
+              const quote = plainQuote(o.quote);
+              return (
+                <li key={o.url} className="stack-sm">
+                  <p className="strong">
+                    {o.kind}: {o.title}
+                  </p>
+                  {quote && <blockquote className="quote"><span className="clamp-3">“{quote}”</span></blockquote>}
+                  <p className="small muted">
+                    <Icon name="info" size={14} /> {o.reason}
+                    {o.chrisOnly ? " Chris decides whether to apply." : ""} · seen <At iso={o.at} now={now} zone={zone} />
+                  </p>
+                  <More href={o.url} external>
+                    Open the page
+                  </More>
+                </li>
+              );
+            })}
           </ul>
+          <Pager page={at} size={OPENINGS} total={d.open.total} noun="openings" href={(p) => `/opportunities?show=${d.tab.id}&page=${page}&openings=${p}#openings`} />
         </Card>
       )}
     </div>

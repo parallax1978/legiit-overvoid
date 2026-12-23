@@ -209,7 +209,7 @@ const OPENING_KINDS: Record<string, string> = { podcast_guest_invitation: "Podca
  * settle that a first email is allowed. They hold up nothing; without this list they would end unseen, although a
  * person can still use the page's own form.
  */
-export async function openings(c: pg.PoolClient, now: Date, limit = 12) {
+export async function openings(c: pg.PoolClient, now: Date, limit = 12, skip = 0) {
   const rows = await all(
     c,
     `select distinct on (url) url, kind, summary, quote, meta->>'title' as title, meta->>'contact' as contact, meta->'eligibility'->'reasons' as reasons, observed_at
@@ -229,7 +229,7 @@ export async function openings(c: pg.PoolClient, now: Date, limit = 12) {
       };
     })
     .sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : x.url.localeCompare(y.url)));
-  return { total: list.length, items: list.slice(0, limit) };
+  return { total: list.length, items: list.slice(skip, skip + limit) };
 }
 
 export async function activity(c: pg.PoolClient, now: Date) {
@@ -799,8 +799,9 @@ export async function deadJobs(c: pg.PoolClient) {
 }
 
 /** URL-level tickets for Legiit's developers (SEO defects, site fixes): Overvoid never edits legiit.com itself. */
-export async function tickets(c: pg.PoolClient) {
-  const rows = await all(c, `select id, family, url, kind, detail, created_at from ov.tickets where state = 'open' order by created_at desc limit 100`);
+export async function tickets(c: pg.PoolClient, limit = 100) {
+  // A new service that only waits for its page check comes last: it is no defect, and there are many of them.
+  const rows = await all(c, `select id, family, url, kind, detail, created_at from ov.tickets where state = 'open' order by (kind = 'unverified_destination'), created_at desc limit $1`, [limit]);
   return rows.map((r) => ({ id: r.id, family: r.family, url: r.url, kind: r.kind, detail: r.detail, at: new Date(r.created_at).toISOString() }));
 }
 

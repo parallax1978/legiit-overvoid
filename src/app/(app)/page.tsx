@@ -99,7 +99,7 @@ export default async function Overview({ searchParams }: { searchParams: Query }
         <Metric href={fig.visits.value === null ? "/accounts?show=tracking" : `/results?period=${period}`} icon="bars" tone="brand" label="Site visits" value={fig.visits.value === null ? "—" : fig.visits.value.toLocaleString("en-US")} sub={fig.visits.value === null ? fig.visits.why! : `${fig.visits.qualified!.toLocaleString("en-US")} qualified`} />
         <Metric href="/opportunities" icon="target" tone="good" label="Opportunities" value={fig.opportunities.toLocaleString("en-US")} sub={fig.opportunities ? `${count(fig.buyers, "buyer request")}${fig.pages ? ` · ${count(fig.pages, "page update")}` : ""}` : count(fig.findings, "finding")} />
         <Metric href={fig.verified ? "/activity?view=delivered" : "/content"} icon="done" tone="good" label="Verified deliveries" value={fig.verified.toLocaleString("en-US")} sub={count(fig.drafts, "private draft")} />
-        <Metric href="/spending" icon="wallet" tone="warn" label="Operating costs" value={cost === null ? "Pending" : money(cost)} sub={fig.estimate === null ? (cost === null ? "No provider report yet" : "Reported by providers") : `AI estimate · ${money(fig.estimate)}`} />
+        <Metric href="/spending" icon="wallet" tone="warn" label="Operating costs" value={cost === null ? "Pending" : money(cost)} sub={cost !== null ? "Reported by providers" : fig.estimate === null ? "No provider report yet" : `AI estimate · ${money(fig.estimate)}`} />
       </section>
 
       <div className="grid grid-wide">

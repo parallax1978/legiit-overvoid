@@ -98,7 +98,7 @@ export function LineChart({ points, step, zone, unit, title, legend, height = 25
         )}
       </div>
       <div className="chart-foot">
-      {legend && <p className="key">{legend}</p>}
+      {legend && <p className="key"><span>{legend}</span></p>}
       <details className="fold small">
         <summary>Show as a table</summary>
         <div className="table-wrap" style={{ maxHeight: 280 }}>

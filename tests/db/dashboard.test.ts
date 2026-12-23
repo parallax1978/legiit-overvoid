@@ -266,6 +266,19 @@ describe("openings nobody is pitched for", () => {
     expect(o.items.map((x) => [x.url, x.kind, x.chrisOnly])).toEqual([["https://conf.example/speak", "Speaking slot", true], ["https://partner.example/join", "Partnership", false]]);
     expect(o.items[0]!.reason).toMatch(/no email address/);
     expect(o.items[1]!.reason).toBe("No first email is sent: no rules recorded for BR.");
+    // The page shows a few at a time and can reach the rest.
+    const next = await t.db.tx("ov_web", (c) => read.openings(c, NOW, 1, 1), { "ov.actor_user_id": S.viewer!.userId, "ov.actor_via": "dashboard" });
+    expect([next.total, next.items.map((x) => x.url)]).toEqual([2, ["https://partner.example/join"]]);
+  });
+});
+
+describe("developer tickets", () => {
+  it("puts real defects before new services that only wait for their page check", async () => {
+    const add = (kind: string, at: string) => t.su.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key, created_at) values ('04-seo', $1, $2, '{}', $1, $3)`, [`https://legiit.com/${kind}/${at}`, kind, at]);
+    await add("relative_og_url", "2026-01-01T00:00:00Z");
+    await add("unverified_destination", "2026-02-01T00:00:00Z");
+    const seen = await t.db.tx("ov_web", (c) => read.tickets(c, 1), { "ov.actor_user_id": S.viewer!.userId, "ov.actor_via": "dashboard" });
+    expect(seen.map((x) => x.kind)).toEqual(["relative_og_url"]);
   });
 });
 

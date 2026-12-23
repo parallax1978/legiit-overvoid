@@ -48,6 +48,20 @@ const SOURCE_TITLE: Record<string, string> = {
 const NAMES = new Map(FAMILIES.map((f) => [f.id as string, f.name]));
 export const familyName = (id: string): string => NAMES.get(id) ?? id;
 export const sourceTitle = (kind: string): string => SOURCE_TITLE[kind] ?? kind;
+/** Kinds that several families read, each for its own purpose: without the purpose their rows look the same. */
+const PURPOSE: Record<string, string> = {
+  "02-research-listening": "buyer requests",
+  "08-landing-measurement": "pages and tracking",
+  "10-video-podcasts": "podcasts",
+  "15-outreach": "sites to contact",
+  "16-digital-pr": "press and mentions",
+  "17-partnerships": "partners",
+  "20-events": "events",
+  "21-international-experiments": "other countries",
+  "22-operations-qa": "deliveries and results",
+};
+const SHARED = new Set(["ops.health", "web.prospects", "web.search"]);
+const rowTitle = (kind: string, family: string): string => (SHARED.has(kind) ? `${sourceTitle(kind)}: ${PURPOSE[family] ?? familyName(family)}` : sourceTitle(kind));
 
 export async function watching(c: pg.PoolClient, now: Date) {
   const rows = await all(
@@ -62,7 +76,7 @@ export async function watching(c: pg.PoolClient, now: Date) {
   const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
   const list = rows.map((s) => ({
     id: s.id as string,
-    title: sourceTitle(s.kind),
+    title: rowTitle(s.kind, s.family),
     family: familyName(s.family),
     account: (s.account as string | null) ?? null,
     active: s.active as boolean,

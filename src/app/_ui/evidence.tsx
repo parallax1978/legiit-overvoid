@@ -1,19 +1,16 @@
 /** Where a buyer said what, and when: every date under its own name, never one guessed from another (D-067). */
 import type { opportunityDetail } from "../../web/dashboard/overview";
-import { FRESHNESS, host } from "../_lib/words";
+import { FRESHNESS, host, plainQuote } from "../_lib/words";
 import { day } from "../_lib/time";
 import { At, More } from "./kit";
 
 type Evidence = NonNullable<Awaited<ReturnType<typeof opportunityDetail>>>["evidence"][number];
 
 export function EvidenceBlock({ e, now, zone }: { e: Evidence; now: Date; zone: string }) {
+  const quote = plainQuote(e.quote);
   return (
     <div className="stack-sm">
-      {e.quote && (
-        <blockquote className="quote">
-          “{e.quote}”
-        </blockquote>
-      )}
+      {quote && <blockquote className="quote">“{quote}”</blockquote>}
       <p className="small muted">
         {e.speaker ? `${e.speaker.name}${e.speaker.role ? `, who ${e.speaker.role}` : ""}` : "The writer is not named"}
         {e.withdrawn && " · this evidence no longer stands and is not used"}

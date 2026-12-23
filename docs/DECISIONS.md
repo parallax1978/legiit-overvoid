@@ -1348,6 +1348,8 @@ Run on a private copy of the 137 page findings held at 05:55 UTC, the re-evaluat
 
 **Trigger to revisit.** A task Chris cannot finish on a phone, or a screen that needs explaining.
 
+**Checked with production's own records (2026-12-23).** After the first release of the redesign, every screen of the build was opened on phone and desktop against a private local copy of production's work records (no people, no secrets, read-only at production). All answered, none was wider than its screen, and none logged an error. Real records showed what test data had hidden, and these were corrected: page code shown as a quote, 67 openings in one endless list, sources with the same name, defect names in developer words, real defects pushed out of the ticket list by new services that only wait for a page check, an estimate shown beside the provider's own figure for the same calls, a quote cut through a line, and a broken chart caption on a phone.
+
 ## D-069 Every marketing integration is set up on the dashboard (2026-12-23)
 
 **Why.** Connecting an account needed values in Vercel (`OV_OAUTH_*`, `OV_OAUTH_META_CONFIG_ID`, `OV_ALERT_URL`, `OV_HOST_*`, `OV_EVENT_ORIGINS` and others). Chris asked that setup and management of every marketing integration happen on the dashboard alone, and authorized the backend change.
