@@ -6419,6 +6419,7 @@
       },
       "code": "src/providers/web",
       "tests": [
+        "tests/db/web-search.test.ts",
         "tests/unit/runtime/web-search.test.ts"
       ]
     },

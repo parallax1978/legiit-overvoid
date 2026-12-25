@@ -13,7 +13,10 @@
  * - a job the scheduler would not take now is not waited for: one in a paused scope, one of an isolated job class, and
  *   one that set its own later time to try again because no tested model can do its work;
  * - a strategy run that waits for earlier findings to be read again is waited for only while that reading is under
- *   way (its job is running or due), not between its hourly tries at pages that did not load.
+ *   way (its job is running or due), not between its hourly tries at pages that did not load;
+ * - a strategy run that waits for research already found to be read is waited for only while the buyers' reader is
+ *   going through those pages (its run is running or due). That wait ends by itself: when the last page is read, or
+ *   one strategy interval after the run was created.
  *
  * One job that set its own later time is waited for all the same: one that waits for the model provider itself, which
  * refused the account (as when its credit has run out) or could not be reached. What it waits for is what a test would
@@ -27,7 +30,7 @@ import type { Deps } from "../deps";
 import { one, type DbRole } from "../../db/pool";
 import { PAUSED } from "../jobs";
 import { refusalBeforeCall } from "../../roles/harness";
-import { WAKE_EVIDENCE, WAKE_PROVIDER } from "./strategy-wake";
+import { READING_RESEARCH, WAKE_EVIDENCE, WAKE_PROVIDER, WAKE_RESEARCH } from "./strategy-wake";
 
 /** What the model check reports for a test it holds. */
 export const STRATEGY_FIRST = "waits for the marketing strategy and the planning of its campaigns, which go first";
@@ -47,7 +50,8 @@ const WAITING = `
                    or j.wake_condition = '${WAKE_PROVIDER}'
                    or (j.wake_condition = '${WAKE_EVIDENCE}' and exists (
                          select 1 from ov.jobs e where e.class = 'evidence_recheck'
-                            and (e.state = 'running' or (e.state in ('queued', 'deferred') and e.due_at <= $1)))))))
+                            and (e.state = 'running' or (e.state in ('queued', 'deferred') and e.due_at <= $1))))
+                   or (j.wake_condition = '${WAKE_RESEARCH}' and exists (${READING_RESEARCH})))))
    limit 1`;
 
 export async function strategyWorkWaiting(c: pg.PoolClient, now: Date): Promise<boolean> {

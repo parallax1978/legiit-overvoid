@@ -6,7 +6,7 @@
  */
 import type pg from "pg";
 import { all, one } from "../../db/pool";
-import { PROVIDER_SILENT, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER } from "../../engine/pipeline/strategy-wake";
+import { PROVIDER_SILENT, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER, WAKE_RESEARCH } from "../../engine/pipeline/strategy-wake";
 import { FAMILIES } from "../../families/all";
 import { integrationRanking, productName, type BlockerGroup, type Blockers, type IntegrationUnlock } from "./blockers";
 import { publishingAccounts, type IntegrationView } from "./integrations";
@@ -339,6 +339,7 @@ export async function briefing(
     if (run?.state === "running") strategyWait = "The first strategy is being written now.";
     else if (run?.state === "deferred" && (run.wake_condition === WAKE_PROVIDER || String(run.defer_reason ?? "").startsWith(PROVIDER_SILENT))) strategyWait = silent;
     else if (run?.state === "deferred" && run.wake_condition === WAKE_EVIDENCE) strategyWait = "Overvoid is first reading its earlier findings again under the current evidence rule, and will withdraw the ones that do not hold. The first strategy is written from what stands, as soon as that reading is complete.";
+    else if (run?.state === "deferred" && run.wake_condition === WAKE_RESEARCH) strategyWait = "Overvoid is first reading the pages its research has found, so the first strategy is built on what buyers are saying now. It is written when they have been read, within a few hours at most.";
     else if (run?.state === "deferred" && run.wake_condition === WAKE_MODEL) {
       strategyWait = lead.some((x) => x.why === "credit")
         ? "The first strategy waits for AI credit: see “Blocked, and why”."

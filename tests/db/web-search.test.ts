@@ -4,13 +4,15 @@
  * services do not, a missing setting or an empty balance holds the source with a reason, and nothing is read twice.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { harness, type Harness } from "../support/harness";
+import { asInstaller, harness, type Harness } from "../support/harness";
+import { resyncAfterRelease } from "../../src/db/bootstrap";
 import { coreHandlers } from "../../src/engine/handlers";
 import { createModelDouble } from "../../packages/emulators/src/model-double";
 import { webAdapter } from "../../src/providers/web";
 import { NOT_PROSPECTS, OPEN_COMMUNITIES, searchesFor, servicePhrase, type SearchLane } from "../../src/families/search-plan";
 import { findRecruitmentWording } from "../../src/core/policy/seller-rule";
 import { normalizePageUrl } from "../../src/engine/pipeline/found-pages";
+import { neverAsked } from "../../src/engine/pipeline/sources-sync";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
 import type { WebSearchHit, WebSearchPort, WebSearchQuery } from "../../src/providers/types";
 
@@ -145,4 +147,153 @@ describe("from a search to an opportunity", () => {
     await pulses(300);
     expect(await open()).toEqual([]);
   }, 120_000);
+
+  it("asks a question that was never asked before the round, and the round keeps its place", async () => {
+    const w = world(() => []);
+    await start(w);
+    const searches = ["q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7"].map((q) => ({ q }));
+    const read = (cursor: Record<string, unknown>, maxItems = 3) => webAdapter.read!(h!.deps.providerCtx, { operation: "web.search.query", accountId: null, externalAccountId: null, cursor, params: { lane: "demand", searches, maxItems } });
+    const asked = () => w.asked.splice(0).map((q) => q.query);
+
+    // Nothing new: the round goes on from where it stands.
+    expect((await read({ next: 3 })).cursor).toMatchObject({ next: 6 });
+    expect(asked()).toEqual(["q3", "q4", "q5"]);
+    // One new question, and one that has left the list since: the new one first, then the round, which moves by two.
+    const one = await read({ next: 3, first: ["q7", "no longer asked"] });
+    expect(asked()).toEqual(["q7", "q3", "q4"]);
+    expect(one.cursor).toMatchObject({ next: 5 });
+    expect(one.cursor.first).toBeUndefined();
+    // More new questions than one run asks: the rest stay first for the next run, and the round has not moved.
+    const many = await read({ next: 3, first: ["q7", "q6", "q0", "q1"] });
+    expect(asked()).toEqual(["q7", "q6", "q0"]);
+    expect(many.cursor).toMatchObject({ next: 3, first: ["q1"] });
+    // A new question that is the round's next one is asked once, and the round passes over it.
+    const same = await read({ next: 3, first: ["q3"] });
+    expect(asked()).toEqual(["q3", "q4", "q5"]);
+    expect(same.cursor).toMatchObject({ next: 6 });
+    expect(same.cursor.first).toBeUndefined();
+    await h!.close();
+
+    // A search that fails after one succeeded ends the run there: what was not asked stays first, the round stays put.
+    let n = 0;
+    const failing = world(() => {
+      if (++n === 2) throw Object.assign(new Error("web search failed"), { failure: { class: "transient", message: "the search engine did not answer" } });
+      return [];
+    });
+    await start(failing);
+    const cut = await webAdapter.read!(h!.deps.providerCtx, { operation: "web.search.query", accountId: null, externalAccountId: null, cursor: { next: 3, first: ["q7", "q6"] }, params: { lane: "demand", searches, maxItems: 3 } });
+    expect(cut.cursor).toMatchObject({ next: 3, first: ["q6"], error: "transient: the search engine did not answer" });
+
+    // Which questions are new when a list changes: those the list before it did not hold. A first list has none.
+    expect(neverAsked([{ q: "a" }, { q: "b" }], ["n1", "a", "n2", "b"], undefined)).toEqual({ all: ["n1", "n2"], added: 2 });
+    expect(neverAsked([{ q: "a" }, { q: "b" }], ["a", "b", "n3"], ["n1", "dropped"])).toEqual({ all: ["n3"], added: 1 });
+    expect(neverAsked([{ q: "a" }, { q: "n1" }], ["a", "n1", "n3"], ["n1"])).toEqual({ all: ["n1", "n3"], added: 1 });
+    expect(neverAsked([{ q: "a" }], ["a"], ["a"])).toEqual({ all: ["a"], added: 0 });
+    expect(neverAsked(undefined, ["a", "b"], undefined)).toEqual({ all: [], added: 0 });
+    expect(neverAsked([], ["a", "b"], undefined)).toEqual({ all: [], added: 0 });
+  });
+
+  it("a new question is searched at once and not when the round returns to it; the early read leaves one series of runs, not two", async () => {
+    const w = world(() => []);
+    await start(w);
+    const SEARCH = "02-research-listening:web.search";
+    const src = async () => (await h!.su(`select config, cursor, next_run_at, last_run_at from ov.sources where id = $1`, [SEARCH]))[0]!;
+    // The buyers' lane asks inside the open communities and names no country.
+    const demand = () => w.asked.filter((q) => (q.includeDomains ?? []).includes(OPEN_COMMUNITIES[0]) && !q.country).map((q) => q.query);
+    const scheduled = () => h!.su<{ id: string; due_at: Date }>(`select id, due_at from ov.jobs where class = 'discover' and payload->>'sourceId' = $1 and state = 'queued' and coalesce(payload->>'pendingOnly', 'false') <> 'true' and coalesce(payload->>'foundOnly', 'false') <> 'true' order by due_at`, [SEARCH]);
+    const sync = (key: string) => h!.su(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'sources_sync', '{}', $2)`, [key, h!.clock.now()]);
+    await sync("sync-now");
+    for (let i = 0; i < 60 && !(await src())?.last_run_at; i++) await pulses(1);
+    const first = await src();
+    const perRun = (first.cursor.ran as unknown[]).length;
+    expect(perRun).toBeGreaterThan(0);
+    expect(first.cursor.first).toBeUndefined();
+    const interval = new Date(first.next_run_at).getTime() - new Date(first.last_run_at).getTime();
+    expect(interval).toBeGreaterThan(3600_000);
+    expect(await scheduled()).toHaveLength(1);
+
+    // Half an interval later staff add questions, more than one run asks. They have never been asked: the source is
+    // due now.
+    h!.clock.advance(Math.floor(interval / 2000));
+    const fresh = Array.from({ length: perRun + 1 }, (_, i) => `need a bookkeeper for my cafe ${i + 1}`);
+    await h!.su(`insert into ov.staff_lists (key, items) values ('listening_queries', $1) on conflict (key) do update set items = excluded.items`, [JSON.stringify(fresh)]);
+    const before = demand().length;
+    await sync("sync-again");
+    await pulses(1);
+    expect((await src()).cursor.first).toEqual(fresh);
+    expect(new Date((await src()).next_run_at).getTime()).toBeLessThanOrEqual(h!.clock.now().getTime());
+    // Within a few pulses every one of them has been asked, the new ones before anything else, in two runs: the first
+    // asked as many as a run asks and ran again at the next pulse for the one left.
+    await pulses(4);
+    const asked = demand().slice(before);
+    expect(asked.slice(0, fresh.length)).toEqual(fresh);
+    expect(asked).toHaveLength(2 * perRun);
+    const after = await src();
+    expect(after.cursor.first).toBeUndefined();
+    expect(new Date(after.next_run_at).getTime() - new Date(after.last_run_at).getTime()).toBe(interval);
+
+    // A question the list gains while a search run is under way (the plan is rebuilt in another job) is not lost
+    // when that run records where its round stands: it is asked by the next run, once.
+    const late = "need a bookkeeper for my cafe, added during a run";
+    const port = h!.deps.providerCtx.search!;
+    const realSearch = port.search.bind(port);
+    let added = false;
+    port.search = async (q) => {
+      if (!added && (q.includeDomains ?? []).includes(OPEN_COMMUNITIES[0]) && !q.country) {
+        added = true;
+        await h!.su(`update ov.sources set config = jsonb_set(config, '{searches}', (config->'searches') || $2::jsonb), cursor = jsonb_set(cursor, '{first}', $3::jsonb) where id = $1`, [SEARCH, JSON.stringify([{ q: late, include: [...OPEN_COMMUNITIES] }]), JSON.stringify([late])]);
+      }
+      return realSearch(q);
+    };
+    await h!.su(`insert into ov.jobs (key, class, payload, due_at) values ('test:search:widened', 'discover', $2, $1)`, [h!.clock.now(), JSON.stringify({ sourceId: SEARCH, family: "02-research-listening", widened: true })]);
+    const wasAdded = () => added;
+    for (let i = 0; i < 5 && !wasAdded(); i++) await pulses(1);
+    expect(added).toBe(true);
+    port.search = realSearch;
+    expect((await src()).cursor.first).toEqual([late]);
+    for (let i = 0; i < 5 && (await src()).cursor.first; i++) await pulses(1);
+    expect((await src()).cursor.first).toBeUndefined();
+    expect(demand().filter((q) => q === late)).toHaveLength(1);
+
+    // Several runs of the source's own series are queued by now: the one from before the early read and the
+    // successors of the runs since. All but the last were overtaken: each reads nothing and queues nothing when its
+    // time comes, and one series remains.
+    const waiting = await scheduled();
+    expect(waiting.length).toBeGreaterThanOrEqual(3);
+    const state = async (id: string) => (await h!.su(`select state, result from ov.jobs where id = $1`, [id]))[0]!;
+    const runAt = async (job: { id: string; due_at: Date }) => {
+      h!.clock.advance(Math.max(0, Math.ceil((new Date(job.due_at).getTime() - h!.clock.now().getTime()) / 1000)));
+      for (let i = 0; i < 5 && (await state(job.id)).state === "queued"; i++) await pulses(1);
+      return state(job.id);
+    };
+    const searchesBefore = demand().length;
+    for (const overtaken of waiting.slice(0, -1)) {
+      expect(await runAt(overtaken)).toMatchObject({ state: "succeeded", result: { skipped: "another run read this source since this one was queued" } });
+      expect(demand().length).toBe(searchesBefore);
+    }
+    expect((await scheduled()).map((j) => j.id)).toEqual([waiting.at(-1)!.id]);
+    // At its own time the remaining run reads as usual and queues its successor.
+    expect((await runAt(waiting.at(-1)!)).state).toBe("succeeded");
+    expect(demand().slice(searchesBefore)).toHaveLength(perRun);
+    expect(await scheduled()).toHaveLength(1);
+  }, 120_000);
+
+  it("a release that goes live over a running system rebuilds the search plans once; a database with no search source queues nothing", async () => {
+    await start(world(() => []));
+    const queued = () => h!.su(`select key, state from ov.jobs where class = 'sources_sync' and key like 'sources_sync:release:%' order by key`);
+    const release = (revision: string) => asInstaller(h!, (c) => resyncAfterRelease(c, revision, h!.clock.now()));
+    // No search source yet: nothing to rebuild.
+    expect(await release("rev-1")).toBe(false);
+    expect(await queued()).toEqual([]);
+    // Once the system runs, a release queues one rebuild, however often the deploy is repeated for it.
+    await h!.su(`insert into ov.jobs (key, class, payload, due_at) values ('sync-now', 'sources_sync', '{}', $1)`, [h!.clock.now()]);
+    await pulses(2);
+    expect((await h!.su(`select 1 from ov.sources where kind = 'web.search'`)).length).toBeGreaterThan(0);
+    expect(await release("rev-2")).toBe(true);
+    expect(await release("rev-2")).toBe(false);
+    expect(await queued()).toEqual([{ key: "sources_sync:release:rev-2", state: "queued" }]);
+    await pulses(2);
+    expect(await queued()).toEqual([{ key: "sources_sync:release:rev-2", state: "succeeded" }]);
+    expect(await release("rev-3")).toBe(true);
+  });
 });

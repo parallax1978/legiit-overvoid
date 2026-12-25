@@ -11,7 +11,7 @@ import { buyerSays, FACTS, runNow, runQueued, seedBuyers, seedKnowledge } from "
 import { coreHandlers } from "../../src/engine/handlers";
 import { syncSources } from "../../src/engine/pipeline/sources-sync";
 import { requestStrategy } from "../../src/engine/pipeline/strategy";
-import { stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER, wakeStrategyAfterRereading } from "../../src/engine/pipeline/strategy-wake";
+import { stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER, WAKE_RESEARCH, wakeStrategyAfterRereading, wakeStrategyAfterResearch } from "../../src/engine/pipeline/strategy-wake";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
 import { webAdapter } from "../../src/providers/web";
 import { issueCertificates } from "../../src/roles/harness";
@@ -352,6 +352,74 @@ describe("the marketing strategy", () => {
     const shown = (await strategies())[0]!.inputs.evidence.map((e: any) => e.findingId);
     expect(shown.sort()).toEqual([...ids.marketplace, ...ids.command_center].sort());
     expect(shown).not.toContain(gone);
+  });
+
+  /** The buyers' reader has pages a search found for it, and a run of it is going through them. */
+  const READER = "02-research-listening:web.demand";
+  async function researchFound(pages: number, reading = true) {
+    await h!.su(`insert into ov.sources (id, family, kind, config, active) values ($1, '02-research-listening', 'web.demand', '{}', true) on conflict (id) do update set active = true`, [READER]);
+    for (let n = 1; n <= pages; n++) await h!.su(`insert into ov.found_pages (source_id, url, via, context, found_at, evidence_class) values ($1, $2, 'web_search_demand', 'a question', $3, 'sandbox')`, [READER, `https://community.shopify.com/t/thread/${n}`, h!.clock.now()]);
+    if (reading) await h!.su(`insert into ov.jobs (key, class, payload, state, due_at, fairness_key) values ('discover:reader:found:test', 'discover', $1, 'queued', $2, 'discover')`, [{ sourceId: READER, foundOnly: true }, h!.clock.now()]);
+  }
+  const READING = (n: number) => `${n} ${n === 1 ? "page" : "pages"} the research found ${n === 1 ? "is" : "are"} still being read; the strategy is written once ${n === 1 ? "it has" : "they have"} been read, or one strategy interval after this run was due, whichever comes first`;
+
+  it("research already found is read first: a scheduled run waits while the buyers' reader is going through it, and is written when the last page has been read", async () => {
+    const { model } = await boot();
+    await world();
+    await researchFound(3);
+
+    // It waits, in plain words. It asks nobody, stores nothing and records no problem.
+    const waiting = await runNow(h!, "strategy");
+    expect(waiting).toMatchObject({ state: "deferred", result: null, defer_reason: READING(3) });
+    const before = await putOff(waiting.id);
+    expect(before.wake_condition).toBe(WAKE_RESEARCH);
+    expect(before.due_at.getTime()).toBeGreaterThan(h!.clock.now().getTime());
+    expect(calls(model)).toBe(0);
+    expect(await strategies()).toHaveLength(0);
+    expect(await h!.su(`select 1 from ov.exceptions`)).toHaveLength(0);
+    // At its next look two pages are left: it waits again and says so.
+    await h!.su(`update ov.found_pages set read_at = $1, outcome = 'read' where url like '%/1'`, [h!.clock.now()]);
+    await untilDue(waiting.id);
+    expect((await runQueued(h!, "strategy")).map((r) => [r.id, r.state, r.defer_reason])).toEqual([[waiting.id, "deferred", READING(2)]]);
+    // A page that ran out of tries is not waited for, and the reader's last run makes the waiting job due at once.
+    await h!.su(`update ov.found_pages set read_at = $1, outcome = 'read' where url like '%/2'`, [h!.clock.now()]);
+    await h!.su(`update ov.found_pages set attempts = 99, outcome = 'error: timed out' where url like '%/3'`);
+    await h!.su(`delete from ov.jobs where class = 'discover'`);
+    expect(await h!.deps.db.tx("ov_app", (c) => wakeStrategyAfterResearch(c, h!.clock.now()))).toBe(1);
+    const woken = await runQueued(h!, "strategy");
+    expect(woken.map((r) => [r.id, r.state])).toEqual([[waiting.id, "succeeded"]]);
+    expect(woken[0]!.result).toMatchObject({ version: 1, trigger: "first" });
+    expect(calls(model)).toBe(1);
+  });
+
+  it("pages nobody is reading are not waited for, the owner's own request runs at once, and the wait ends by itself after one strategy interval", async () => {
+    const { model } = await boot();
+    await world();
+    // Pages wait, but no run of the reader is going through them (nothing can be fetched, or its run died).
+    await researchFound(2, false);
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 1, trigger: "first" });
+    expect(calls(model)).toBe(1);
+
+    // The reader is going through them now: the next scheduled run waits.
+    await h!.su(`insert into ov.jobs (key, class, payload, state, due_at, fairness_key) values ('discover:reader:found:test', 'discover', $1, 'queued', $2, 'discover')`, [{ sourceId: READER, foundOnly: true }, h!.clock.now()]);
+    const waiting = await runNow(h!, "strategy");
+    expect(waiting).toMatchObject({ state: "deferred", defer_reason: READING(2) });
+    expect(calls(model)).toBe(1);
+    // The owner asks: that run goes on at once and writes a fresh version from what has been read.
+    const asked = await runNow(h!, "strategy", { trigger: "owner" });
+    expect(asked).toMatchObject({ state: "succeeded", defer_reason: null });
+    expect(asked.result).toMatchObject({ version: 2, trigger: "owner" });
+    expect(calls(model)).toBe(2);
+
+    // Nothing was read for a whole strategy interval (the reader keeps failing): the waiting run goes on all the same.
+    const interval = Number((await h!.su<{ v: string }>(`select value::text as v from ov.operating_choices where key = 'schedule.cadence_seconds' and scope = 'schedule:strategy'`))[0]!.v);
+    await untilDue(waiting.id);
+    expect((await runQueued(h!, "strategy")).map((r) => r.state)).toEqual(["deferred"]);
+    h!.clock.advance(interval);
+    const late = await runQueued(h!, "strategy");
+    expect(late.map((r) => [r.id, r.state])).toEqual([[waiting.id, "succeeded"]]);
+    expect(late[0]!.result).toEqual({ skipped: "unchanged" });
+    expect(calls(model)).toBe(2);
   });
 
   it("an unchanged run calls no model; a new direction, enough new evidence, the weekly review and the owner each cause a new version", async () => {

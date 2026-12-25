@@ -97,6 +97,24 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
 }
 
 /**
+ * A release that has gone live over a running system rebuilds what its sources read from, once per release: the
+ * questions a search asks are written by code (families/search-plan.ts), so a release that changes them is not in
+ * force until the plan is built again, and without this that waited for the nightly calendar roll. Called by the
+ * deploy once the host serves the release (src/deploy/deploy.ts), never before: queued earlier, the job could be
+ * taken by the release that is being replaced and would rebuild the old plan. A database with no search source yet (a
+ * first installation) queues nothing: its sources are created when its accounts and facts are. Returns whether a
+ * rebuild was queued.
+ */
+export async function resyncAfterRelease(c: pg.PoolClient | pg.Client, revision: string, now: Date): Promise<boolean> {
+  const r = await c.query(
+    `insert into ov.jobs (key, class, payload, due_at, fairness_key) select 'sources_sync:release:' || $1::text, 'sources_sync', '{"reason":"release"}', $2::timestamptz, 'sources_sync'
+      where exists (select 1 from ov.sources where kind = 'web.search') on conflict (key) do nothing`,
+    [revision, now.toISOString()],
+  );
+  return (r.rowCount ?? 0) > 0;
+}
+
+/**
  * The directory's first pages: each product's own page, unrendered (status unknown). The first destination check
  * renders them (final URL after redirects, offer, inventory, recruitment wording) before any work can link to them; a
  * page that fails is ticketed and linked work waits for a healthy page with the same intent. A seller-only product's

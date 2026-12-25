@@ -259,6 +259,12 @@ interface SearchParams {
  * The next few of the source's searches, taking turns through the whole list (the cursor holds where the next run
  * starts). `maxItems` is the recorded number of searches per run. A search that fails after others succeeded ends the
  * run there with what was found; the next run starts at the one that failed.
+ *
+ * Questions that have never been asked go first (`cursor.first`, written when the list gains questions:
+ * sources-sync.ts): what a new strategy wants found out, or a corrected question about a product, is asked now and
+ * not when the round comes back to its place in the list, which for the buyers' questions takes days. The round keeps
+ * its place: it goes on from where it was once the new questions are asked. A question no longer in the list is
+ * dropped unasked.
  */
 async function searchWeb(ctx: ProviderContext, input: { cursor: Record<string, unknown>; params: Record<string, unknown> }): Promise<ReadResult<DiscoveryItem>> {
   const p = input.params as SearchParams;
@@ -268,15 +274,24 @@ async function searchWeb(ctx: ProviderContext, input: { cursor: Record<string, u
   if (!list.length) throw fail({ class: "setup_required", message: "no question to search for: Legiit's categories have not been read yet" });
   const n = Math.min(list.length, typeof p.maxItems === "number" && p.maxItems >= 1 ? Math.floor(p.maxItems) : 1);
   const start = typeof input.cursor.next === "number" && input.cursor.next >= 0 ? input.cursor.next % list.length : 0;
+  const first = [...new Set((Array.isArray(input.cursor.first) ? input.cursor.first : []).filter((q): q is string => typeof q === "string"))].filter((q) => list.some((s) => s.q === q));
+  // This run's questions: the new ones, then the round from where it stands. `round` is how far the round has moved
+  // once the question is asked (a question just asked as a new one is passed over, not asked twice).
+  const plan: Array<{ s: (typeof list)[number]; round: number | null }> = first.slice(0, n).map((q) => ({ s: list.find((x) => x.q === q)!, round: null }));
+  for (let step = 0; plan.length < n && step < list.length; step++) {
+    const s = list[(start + step) % list.length]!;
+    if (!plan.some((x) => x.s.q === s.q)) plan.push({ s, round: step + 1 });
+  }
   const at = ctx.now().toISOString();
   const items: DiscoveryItem[] = [];
   const ran: Array<{ q: string; results: number }> = [];
   let error: string | null = null;
-  for (let i = 0; i < n; i++) {
-    const s = list[(start + i) % list.length]!;
+  let moved = 0;
+  for (const { s, round } of plan) {
     try {
       const r = await ctx.search.search({ query: s.q, maxResults: RESULTS_PER_SEARCH, recency: s.recency ?? null, includeDomains: s.include, excludeDomains: s.exclude, country: s.country ?? null });
       ran.push({ q: s.q, results: r.hits.length });
+      if (round !== null) moved = round;
       for (const h of r.hits) {
         if (namesExcludedBrand(h.url, h.title)) continue;
         items.push({
@@ -291,7 +306,8 @@ async function searchWeb(ctx: ProviderContext, input: { cursor: Record<string, u
       break;
     }
   }
-  return { items, cursor: { next: (start + ran.length) % list.length, searchedAt: at, ran, ...(error ? { error } : {}) }, usage: { reads: ran.length } };
+  const left = first.filter((q) => !ran.some((x) => x.q === q));
+  return { items, cursor: { next: (start + moved) % list.length, searchedAt: at, ran, ...(left.length ? { first: left } : {}), ...(error ? { error } : {}) }, usage: { reads: ran.length } };
 }
 
 export const webAdapter: ProviderAdapter = {

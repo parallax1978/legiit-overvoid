@@ -16,9 +16,16 @@
  * How many found pages a reader fetches per run is the recorded choice `discovery.max_new_pages_per_run` (choice-seed.ts,
  * sized so a run fits the job's maximum duration); without a record none is fetched. A transient read failure is
  * tried again at the reader's next run, up to the recorded attempt limit for discovery (`jobs.max_attempts`).
+ *
+ * Pages found do not wait for the reader's own schedule (continueFoundPages): the reader starts on them at the next
+ * pulse and goes on, one run of that same size after another, until none is left. The reader's interval says how often
+ * it looks at its own list; a page already found is work already there. Measured in production on 2026-12-25, before
+ * this: one reader was found 175 pages in a day and read 88 (four an hour), 260 were waiting and the number grew, and
+ * pages found three days earlier for the questions about what Command Center does had not been read.
  */
 import type pg from "pg";
-import { all } from "../../db/pool";
+import { all, one } from "../../db/pool";
+import { enqueue } from "../jobs";
 import { urlRefusal } from "../../legiit/crawl";
 import { foundPageRelevance } from "../../families/sources";
 import { sourceKindById } from "../../families/registry";
@@ -86,6 +93,47 @@ export async function queueFoundPages(c: pg.PoolClient, origin: { id: string; ki
 }
 
 /**
+ * Has the reader go on with the pages found for it, at the next pulse: one run that reads nothing but found pages and
+ * leaves the source's schedule and cursor alone (discover.ts, payload `foundOnly`). One such run per reader at a time;
+ * each run that could load some queues the next while pages that have not been tried are left. A page that could not
+ * be loaded is not one of them: it is tried again at the reader's own scheduled look, as before, so its recorded
+ * number of tries stays spread over the reader's interval and is not used up pulse after pulse while a site is
+ * down or refusing. `jobId` is the run asking, which is not counted as the one already going. Returns how many pages
+ * still wait for the reader (unread, with tries left).
+ */
+export async function continueFoundPages(c: pg.PoolClient, source: { id: string; family: string; channel?: string | null; account_id?: string | null }, jobId: string | null, maxAttempts: number, now: Date): Promise<number> {
+  const row = await one<{ n: number; untried: number }>(c, `select count(*)::int as n, (count(*) filter (where attempts = 0))::int as untried from ov.found_pages where source_id = $1 and read_at is null and attempts < $2`, [source.id, maxAttempts]);
+  const left = Number(row?.n ?? 0);
+  if (!left) return 0;
+  if (!Number(row?.untried ?? 0)) return left;
+  const going = await one(
+    c,
+    `select 1 from ov.jobs where class = 'discover' and ($2::uuid is null or id <> $2::uuid) and state in ('queued', 'running', 'deferred') and payload->>'sourceId' = $1 and payload->>'foundOnly' = 'true' limit 1`,
+    [source.id, jobId],
+  );
+  if (!going) {
+    await enqueue(c, {
+      // After the run that asks, or from this moment: so each run queues its own successor, once.
+      key: `discover:${source.id}:found:${jobId ?? now.toISOString()}`, class: "discover", dueAt: now, fairnessKey: `discover:${source.channel ?? source.family}`,
+      payload: { sourceId: source.id, family: source.family, channel: source.channel ?? null, accountId: source.account_id ?? null, foundOnly: true },
+    });
+  }
+  return left;
+}
+
+/** Starts every active reader that has found pages waiting (after a run queued new ones). Returns how many have. */
+export async function startFoundReaders(c: pg.PoolClient, maxAttempts: number, now: Date): Promise<number> {
+  const readers = await all<{ id: string; family: string; channel: string | null; account_id: string | null }>(
+    c,
+    `select s.id, s.family, s.channel, s.account_id from ov.sources s
+      where s.active and exists (select 1 from ov.found_pages p where p.source_id = s.id and p.read_at is null and p.attempts < $1) order by s.id`,
+    [maxAttempts],
+  );
+  for (const r of readers) await continueFoundPages(c, r, null, maxAttempts, now);
+  return readers.length;
+}
+
+/**
  * How far back the turns between searches are counted: the searches cover discussions active in the last month. Each
  * search a page was found by gets its turn, so a need with many new threads (hiring) does not keep a quieter one (what
  * to work on first, Command Center's) from ever being read.
@@ -95,6 +143,9 @@ const TURN_DAYS = 30;
 /** A discussion's title that asks for something, and one that sells something. Only the order of reading depends on it. */
 export const ASKING_TITLE = String.raw`\?|\y(need(s|ed|ing)?|looking (for|to)|help|advice|recommend(ations?|ed)?|suggestions?|struggl(e|ing)|hir(e|ing)|how (do|can|to|should)|wh(at|ich|y|ere|o)|any(one|body)|should i)\y`;
 export const OFFERING_TITLE = String.raw`^\s*\[?(offer|for hire|service)\y|\y(i will|i offer|i('| a)?m offering|we offer|our (service|agency|team)|starting (at|from) \$)`;
+
+/** How long pages stay taken by a caller that has no lease of its own (a tool, a test): no job runs longer. */
+const UNLEASED_CLAIM_MS = 15 * 60_000;
 
 interface Waiting {
   id: string;
@@ -114,6 +165,10 @@ interface Waiting {
  * from taking turns, up to the recorded number per run. Each returned item carries
  * `meta.found` (how and under what words it was found) and `meta.relevance` (the terms in its own words that make it
  * relevant, quoted). Every page read is marked with its outcome, so it is not read again.
+ *
+ * The pages a run is about to read are taken for it in the statement that chooses them (`claimed_until`, until the
+ * run's lease ends): two runs of one reader can be under way at once, its scheduled run and one that works through
+ * the pages found earlier, and without this both fetched the same pages and paid for reading them twice.
  */
 export async function readFoundPages(
   tx: <T>(fn: (c: pg.PoolClient) => Promise<T>) => Promise<T>,
@@ -124,31 +179,43 @@ export async function readFoundPages(
   choices: ChoiceReader,
   now: Date,
   env: "production" | "other",
-): Promise<{ items: DiscoveryItem[]; read: number }> {
+  /** When the reading run's lease ends: its pages are free again from then, should it die before marking them. */
+  leaseUntil: Date | null = null,
+  /** A run that only goes on with found pages takes those not tried yet (continueFoundPages says why). */
+  untriedOnly = false,
+): Promise<{ items: DiscoveryItem[]; read: number; failed: number }> {
   const perRun = numOrNull(choices, "discovery.max_new_pages_per_run", [`source:${source.id}`, `source_kind:${source.kind}`], now, env);
-  if (perRun === null || perRun < 1) return { items: [], read: 0 };
+  if (perRun === null || perRun < 1) return { items: [], read: 0, failed: 0 };
   const maxAttempts = numOrNull(choices, "jobs.max_attempts", ["job_class:discover"], now, env) ?? 1;
+  const until = leaseUntil && leaseUntil > now ? leaseUntil : new Date(now.getTime() + UNLEASED_CLAIM_MS);
   const { waiting, topics } = await tx(async (c) => ({
     waiting: await all<Waiting>(
       c,
       `with p as (
          select id, url, via, via_source_id, via_signal_id, context, found_at, title, published_at,
                 case when not $4::boolean then 0 when title ~* $6 then 2 when title ~* $5 then 0 else 1 end as rank
-           from ov.found_pages where source_id = $1 and read_at is null and attempts < $2
+           from ov.found_pages where source_id = $1 and read_at is null and attempts < $2 and (claimed_until is null or claimed_until <= $8)
+            and ($10::boolean is not true or attempts = 0)
        ), done as (
          select context, count(*) as n from ov.found_pages where source_id = $1 and read_at > $7 group by context
        ), turns as (
          select p.*, coalesce(done.n, 0) + row_number() over (partition by p.context order by p.rank, p.published_at desc nulls last, p.found_at, p.id) as turn
            from p left join done on done.context is not distinct from p.context
+       ), pick as (
+         select id, row_number() over (order by rank = 2, turn, rank, published_at desc nulls last, found_at, id) as pos from turns order by pos limit $3
+       ), taken as (
+         -- The condition is repeated on the row itself: a run that waited here for another's claim sees that claim.
+         update ov.found_pages f set claimed_until = $9 from pick
+          where f.id = pick.id and f.read_at is null and (f.claimed_until is null or f.claimed_until <= $8)
+         returning f.id, f.url, f.via, f.via_source_id, f.via_signal_id, f.context, f.found_at, f.title, f.published_at
        )
-       select id, url, via, via_source_id, via_signal_id, context, found_at, title, published_at from turns
-        order by rank = 2, turn, rank, published_at desc nulls last, found_at, id limit $3`,
-      [source.id, maxAttempts, Math.floor(perRun), kind.asksFirst === true, ASKING_TITLE, OFFERING_TITLE, new Date(now.getTime() - TURN_DAYS * 86_400_000)],
+       select taken.* from taken join pick on pick.id = taken.id order by pick.pos`,
+      [source.id, maxAttempts, Math.floor(perRun), kind.asksFirst === true, ASKING_TITLE, OFFERING_TITLE, new Date(now.getTime() - TURN_DAYS * 86_400_000), now, until, untriedOnly],
     ),
     // Legiit's verified top-level categories: what a found page has to be about, in its own words, to be relevant.
     topics: (await all(c, `select value->>'name' as name from ov.facts where key like 'category:%' and status = 'verified' and coalesce(value->>'level', 'category') = 'category' and value->>'name' is not null order by key`)).map((r) => String(r.name)),
   }));
-  if (!waiting.length) return { items: [], read: 0 };
+  if (!waiting.length) return { items: [], read: 0, failed: 0 };
   const urls = waiting.map((w) => w.url);
   const choice = (key: ChoiceKey) => numOrNull(choices, key, [`source:${source.id}`], now, env);
   const params = { ...kind.params?.({ config: { ...source.config, urls }, cursor: {}, choice }), urls, maxItems: urls.length };
@@ -175,13 +242,14 @@ export async function readFoundPages(
     for (const w of waiting) {
       const error = errors.find((e) => e.url === w.url);
       if (error) {
-        await c.query(`update ov.found_pages set attempts = attempts + 1, outcome = $2 where id = $1`, [w.id, `error: ${String(error.failure).slice(0, 300)}`]);
+        await c.query(`update ov.found_pages set attempts = attempts + 1, outcome = $2, claimed_until = null where id = $1`, [w.id, `error: ${String(error.failure).slice(0, 300)}`]);
         continue;
       }
       const skip = skipped.find((s) => s.url === w.url);
       const outcome = out.some((it) => it.url === w.url) ? "read" : skip ? `skipped: ${String(skip.reason).slice(0, 300)}` : "nothing returned";
-      await c.query(`update ov.found_pages set read_at = $2, outcome = $3 where id = $1`, [w.id, now, outcome]);
+      await c.query(`update ov.found_pages set read_at = $2, outcome = $3, claimed_until = null where id = $1`, [w.id, now, outcome]);
     }
   });
-  return { items: out, read: waiting.length };
+  // `failed`: pages that could not be loaded this time (they keep a try for a later run).
+  return { items: out, read: waiting.length, failed: waiting.filter((w) => errors.some((e) => e.url === w.url)).length };
 }

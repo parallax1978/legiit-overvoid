@@ -716,7 +716,7 @@ describe("strategy work goes before further model tests", () => {
        values ($1, $2, $3, $4, $5, $6, $7, $8, $2, 'simulated')`,
       [o.key, o.cls, o.payload ?? {}, o.state ?? "queued", new Date(x.clock.now().getTime() + (o.inSeconds ?? 0) * 1000), o.wake ?? null, o.wake ? "test" : null, o.state === "running" ? new Date(x.clock.now().getTime() + 600_000) : null],
     );
-  const clearJobs = (x: Harness) => x.su(`delete from ov.jobs where class in ('strategy', 'campaign_plan', 'evidence_recheck')`);
+  const clearJobs = (x: Harness) => x.su(`delete from ov.jobs where class in ('strategy', 'campaign_plan', 'evidence_recheck', 'discover')`);
 
   it("a strategy run that is due holds every test, begun or not; once it has run the tests go on where they stopped", async () => {
     const calls: string[] = [];
@@ -784,6 +784,28 @@ describe("strategy work goes before further model tests", () => {
     await job(h, { key: "evidence_recheck:later", cls: "evidence_recheck", inSeconds: 3600 });
     expect(await first(h)).toBeNull();
     await job(h, { key: "evidence_recheck:now", cls: "evidence_recheck" });
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+
+    // One that waits for research already found is waited for only while the buyers' reader is going through those
+    // pages: not for another reader's pages, and not for a run of that reader that is not due yet.
+    await clearJobs(h);
+    await h.su(`insert into ov.sources (id, family, kind, config, active) values ('02-research-listening:web.demand', '02-research-listening', 'web.demand', '{}', true), ('15-outreach:web.prospects', '15-outreach', 'web.prospects', '{}', true) on conflict (id) do nothing`);
+    await job(h, { key: "strategy:r", cls: "strategy", state: "deferred", inSeconds: 1200, wake: "research" });
+    expect(await first(h)).toBeNull();
+    await job(h, { key: "discover:prospects:found", cls: "discover", payload: { sourceId: "15-outreach:web.prospects", foundOnly: true } });
+    await job(h, { key: "discover:demand:scheduled", cls: "discover", payload: { sourceId: "02-research-listening:web.demand" } });
+    await job(h, { key: "discover:demand:found:later", cls: "discover", inSeconds: 3600, payload: { sourceId: "02-research-listening:web.demand", foundOnly: true } });
+    expect(await first(h)).toBeNull();
+    await job(h, { key: "discover:demand:found:now", cls: "discover", payload: { sourceId: "02-research-listening:web.demand", foundOnly: true } });
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+    // The same while statements saved from those pages are due to be taken out, or the reader's own run is under way.
+    await h.su(`delete from ov.jobs where key = 'discover:demand:found:now'`);
+    expect(await first(h)).toBeNull();
+    await job(h, { key: "discover:demand:pending:now", cls: "discover", payload: { sourceId: "02-research-listening:web.demand", pendingOnly: true } });
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+    await h.su(`delete from ov.jobs where key = 'discover:demand:pending:now'`);
+    expect(await first(h)).toBeNull();
+    await h.su(`update ov.jobs set state = 'running', lease_no = 1, lease_until = now() + interval '10 minutes' where key = 'discover:demand:scheduled'`);
     expect(await first(h)).toBe(STRATEGY_FIRST);
 
     // A job the scheduler would not take: everything is paused, or its job class is isolated.

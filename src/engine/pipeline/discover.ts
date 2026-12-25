@@ -29,7 +29,8 @@ import { familyById, sourceKindById } from "../../families/registry";
 import type { FamilyContext, FamilyModule, FindingDraft, FindingRow, OpportunityDraft, SourceKindDef } from "../../families/types";
 import type { DiscoveryItem } from "../../providers/types";
 import { familyContext } from "./context";
-import { queueFoundPages, readFoundPages } from "./found-pages";
+import { continueFoundPages, queueFoundPages, readFoundPages, startFoundReaders } from "./found-pages";
+import { BUYER_READER, researchUnread, wakeStrategyAfterResearch } from "./strategy-wake";
 import { claimSignals, markDone, pendingCount, queuePending, recordRead, release, type ReadOutcome, type SavedSignal } from "./signals";
 import { NO_CADENCE, requestSchedules } from "./sources-sync";
 import { evidenceClassOfEnv } from "../../core/types";
@@ -47,15 +48,30 @@ export const discoverHandler: Handler = async (ctx) => {
   if (!source || !source.active) return { kind: "done", result: { skipped: "inactive" } };
   // A recovery run works off signals saved earlier and reads nothing, so it leaves the source's schedule alone.
   const pendingOnly = ctx.job.payload.pendingOnly === true;
+  // A run that only goes on reading the pages found for this reader (found-pages.ts continueFoundPages). Like a
+  // recovery run it leaves the source's own reading, its schedule and its cursor alone.
+  const foundOnly = ctx.job.payload.foundOnly === true;
   const kind = sourceKindById(source.kind);
   const family = familyById(source.family);
   if (!kind || !family) return { kind: "dead", error: `unknown source kind ${source.kind} or family ${source.family}` };
+  // A run of the source's own series is its read for one due time, and every later due time gets its own run (the
+  // run that sets it queues one, or the next pulse does). So a series run whose source has since been given a later
+  // due time was overtaken: another run read the source in between (a list changed, a question was new, a search was
+  // widened, two runs fell into one pulse), and this one ends without reading and queues nothing. Without this every
+  // early read left a second series behind, each run queuing its own successor: on 2026-12-25 production's buyers'
+  // search ran in three such series, twelve times a day on a recorded interval of six hours.
+  const ownSeries = !pendingOnly && !foundOnly && ctx.job.payload.widened !== true && ctx.job.key.startsWith(`discover:${source.id}:`);
+  if (ownSeries && source.next_run_at && new Date(source.next_run_at).getTime() - new Date(ctx.job.due_at).getTime() >= 1) {
+    return { kind: "done", result: { skipped: "another run read this source since this one was queued", nextRunAt: new Date(source.next_run_at).toISOString() } };
+  }
 
   // 1. Read new items.
   let items: DiscoveryItem[] = [];
   let computed: FindingDraft[] = [];
   let cursor = source.cursor ?? {};
   let held: string | null = null;
+  let foundRead = 0;
+  let foundLoaded = 0;
   if (pendingOnly) {
     // nothing is read
   } else if (kind.compute) {
@@ -85,10 +101,10 @@ export const discoverHandler: Handler = async (ctx) => {
     // A page reader's staff list is optional direction: with none it reads only the pages discovery found for it.
     const hasUrls = (Array.isArray(source.config?.urls) && source.config.urls.length > 0) || typeof source.config?.url === "string";
     // Or the pages are worked out now from what waits for them (a published page's current revision).
-    const wanted = kind.pagesToRead ? await ctx.tx("ov_app", (c) => kind.pagesToRead!(c, { id: source.id, cursor }, maxReads ?? 1, now)) : null;
-    const listed = wanted ? wanted.length > 0 : (!kind.readsFoundPages && !kind.heldWithoutUrls) || hasUrls;
+    const wanted = !foundOnly && kind.pagesToRead ? await ctx.tx("ov_app", (c) => kind.pagesToRead!(c, { id: source.id, cursor }, maxReads ?? 1, now)) : null;
+    const listed = !foundOnly && (wanted ? wanted.length > 0 : (!kind.readsFoundPages && !kind.heldWithoutUrls) || hasUrls);
     // With nothing to read, a read would report success and mean nothing: the source says what it waits for instead.
-    if (!listed && kind.heldWithoutUrls) held = kind.heldWithoutUrls;
+    if (!listed && !foundOnly && kind.heldWithoutUrls) held = kind.heldWithoutUrls;
     if (listed) {
       ctx.usage.providerCalls++;
       try {
@@ -113,11 +129,13 @@ export const discoverHandler: Handler = async (ctx) => {
       }
     }
     if (kind.readsFoundPages) {
-      const found = await readFoundPages((fn) => ctx.tx("ov_app", fn), reg.adapter.read.bind(reg.adapter), deps.providerCtx, source, kind, choices, now, env);
+      const found = await readFoundPages((fn) => ctx.tx("ov_app", fn), reg.adapter.read.bind(reg.adapter), deps.providerCtx, source, kind, choices, now, env, ctx.job.lease_until ? new Date(ctx.job.lease_until) : null, foundOnly);
       if (found.read) ctx.usage.providerCalls++;
       items = [...items, ...found.items];
+      foundRead = found.read;
+      foundLoaded = found.read - found.failed;
       // Nothing listed and nothing found to read is a wait with a reason, not a successful empty read.
-      if (!listed && !found.read) held = "no page to read yet: waits for pages web search and the answer panels find, or a page added to its staff list";
+      if (!listed && !found.read && !foundOnly) held = "no page to read yet: waits for pages web search and the answer panels find, or a page added to its staff list";
     }
   }
 
@@ -133,7 +151,12 @@ export const discoverHandler: Handler = async (ctx) => {
 
   // Pages the new readings point to (the pages an answer engine cited, a prospect page inviting guests) are queued
   // for the page readers, each once (found-pages.ts).
-  if (kind.pages && fresh.length) await ctx.tx("ov_app", (c) => queueFoundPages(c, { id: source.id, kind }, fresh, now, evidenceClass));
+  // The readers start on them at the next pulse; they do not wait for their own next scheduled look.
+  if (kind.pages && fresh.length) {
+    await ctx.tx("ov_app", async (c) => {
+      if (await queueFoundPages(c, { id: source.id, kind }, fresh, now, evidenceClass)) await startFoundReaders(c, numOrNull(await loadChoices(c), "jobs.max_attempts", ["job_class:discover"], now, env) ?? 1, now);
+    });
+  }
 
   // A first-party record the source keeps current (the catalog feed's seller status) is updated from every new
   // reading before any finding is made from it, so the audience and send gates read the record as of this read.
@@ -191,7 +214,7 @@ export const discoverHandler: Handler = async (ctx) => {
   return finishSource(ctx, source, now, {
     outcome: held && !fresh.length ? "held" : fresh.length || total.findings ? "read" : "unchanged",
     detail: waitReason ?? held, cursor, pendingOnly, items: items.length, newItems: fresh.length,
-    found: total.findings, opportunities: total.opportunities, retired: total.retired,
+    found: total.findings, opportunities: total.opportunities, retired: total.retired, foundRead, foundLoaded,
   });
 };
 
@@ -408,6 +431,10 @@ interface SourceRun {
   found?: number;
   opportunities?: number;
   retired?: number;
+  /** How many of the pages found for this reader the run read. */
+  foundRead?: number;
+  /** How many of those could be loaded. */
+  foundLoaded?: number;
 }
 
 /** Records what the run did and when the source runs next. Every path through a discovery run ends here. */
@@ -419,30 +446,57 @@ async function finishSource(ctx: JobCtx, source: any, now: Date, r: SourceRun) {
     // What one run could not finish continues at the next pulse, in the same bounded size, without a new read.
     if (waiting && r.outcome !== "failed" && r.detail?.startsWith("more saved signals")) await queuePending(c, now, now.toISOString(), source.id);
     const record = (outcome: ReadOutcome, detail: string | null, nextRunAt: Date | null) => recordRead(c, { sourceId: source.id, jobId: ctx.job.id, at: now, outcome, detail, items: r.items, newItems: r.newItems, findings: r.found, opportunities: r.opportunities, waiting, nextRunAt });
-    if (r.pendingOnly) {
-      await record(r.outcome, r.detail ?? `processed signals saved earlier${waiting ? `; ${waiting} still waiting` : ""}`, source.next_run_at ? new Date(source.next_run_at) : null);
+    // Pages found for this reader that one run could not read are read at the next pulse, in the same bounded size,
+    // and no longer wait for the source's next scheduled look (found-pages.ts). A run that loaded none starts
+    // nothing: with nothing to read there is nothing to go on with, and when no page could be loaded (the pages are
+    // gone, or fetching is down) trying again every pulse would only use up the pages' tries. A page that could not
+    // be loaded is tried again at the reader's own scheduled look, as before: the runs that go on take untried pages.
+    const kind = sourceKindById(source.kind);
+    const maxAttempts = numOrNull(choices, "jobs.max_attempts", ["job_class:discover"], now, env) ?? 1;
+    const stillFound = kind?.readsFoundPages && (r.foundLoaded ?? 0) > 0 ? await continueFoundPages(c, source, ctx.job.id, maxAttempts, now) : 0;
+    const foundOnly = ctx.job.payload.foundOnly === true;
+    // A strategy run that waits for the buyers' research goes on once nothing of it is left: no page to read and no
+    // statement to take out, whichever run finished the last of it (another run may hold the rest; strategy-wake.ts).
+    const researchDone = async () => {
+      if (source.kind === BUYER_READER && !(await researchUnread(c))) await wakeStrategyAfterResearch(c, now);
+    };
+    if (r.pendingOnly || foundOnly) {
+      const detail = foundOnly ? `read ${r.foundRead ?? 0} of the pages found earlier${stillFound ? `; ${stillFound} still to read` : ""}` : `processed signals saved earlier${waiting ? `; ${waiting} still waiting` : ""}`;
+      await record(r.outcome, r.error ?? r.detail ?? detail, source.next_run_at ? new Date(source.next_run_at) : null);
       if (r.found) await c.query(`update ov.sources set last_found_at = $2 where id = $1`, [source.id, now]);
-      return { kind: "done" as const, result: { ...r, waiting } };
+      await researchDone();
+      return { kind: "done" as const, result: { ...r, waiting, ...(foundOnly ? { stillFound } : {}) } };
     }
     const cadence = numOrNull(choices, "schedule.cadence_seconds", [`source:${source.id}`, `source_kind:${source.kind}`], now, env);
+    // Questions that have never been asked (cursor.first: sources-sync.ts writes it, the web search adapter asks them
+    // before its round) are read from the source as it stands now, not as it stood when this run began: a list that
+    // gained questions while the run was under way keeps them. What this run asked is taken off.
+    const firstBefore: string[] = r.cursor ? (((await one(c, `select cursor from ov.sources where id = $1 for update`, [source.id]))?.cursor?.first as unknown[] | undefined) ?? []).filter((q): q is string => typeof q === "string") : [];
+    const askedNow = new Set((Array.isArray(r.cursor?.ran) ? (r.cursor.ran as Array<{ q?: unknown }>) : []).map((x) => x?.q));
+    const firstLeft = firstBefore.filter((q) => !askedNow.has(q));
+    const cursor = r.cursor ? { ...r.cursor, first: firstLeft.length ? firstLeft : undefined } : null;
     if (cadence === null) {
       // No interval is recorded yet. The cursor is kept and calibration, which needs no account for a public or
       // computed source, records one and switches the source back on. A calibration that cannot raises the item.
-      await c.query(`update ov.sources set active = false, cursor = coalesce($2, cursor), last_run_at = $3, last_found_at = case when $4::int > 0 then $3 else last_found_at end, last_error = $5 where id = $1`, [source.id, r.cursor ?? null, now, r.found ?? 0, NO_CADENCE]);
+      await c.query(`update ov.sources set active = false, cursor = coalesce($2, cursor), last_run_at = $3, last_found_at = case when $4::int > 0 then $3 else last_found_at end, last_error = $5 where id = $1`, [source.id, cursor, now, r.found ?? 0, NO_CADENCE]);
       await record(r.outcome === "read" ? "read" : "held", `${r.error ? `${r.error}; ` : ""}waits for its schedule to be recorded`, null);
       await requestSchedules(c, now); // or, where one was recorded while this ran, on again at once
       return { kind: "done" as const, result: { ...r, waiting: "schedule" } };
     }
-    const next = new Date(now.getTime() + cadence * 1000);
+    // They are not left for the next interval either: while a run that asked some leaves others, the source runs again
+    // at the next pulse. A run that asked none of them (the search failed) waits its interval like any other.
+    const askedFirst = firstLeft.length > 0 && firstLeft.length < firstBefore.length;
+    const next = askedFirst ? now : new Date(now.getTime() + cadence * 1000);
     // A source whose configuration changed while it ran (a list saved, a panel model recorded) ran on the old one: it
     // runs again at the next pulse with the new one instead of waiting a whole cadence.
     await c.query(
       `update ov.sources set cursor = coalesce($2, cursor), last_run_at = $3, last_found_at = case when $4::int > 0 then $3 else last_found_at end,
          next_run_at = case when config is distinct from $7::jsonb then $3 else $5 end, last_error = $6 where id = $1`,
-      [source.id, r.cursor ?? null, now, r.found ?? 0, next, r.error ?? null, JSON.stringify(source.config ?? {})],
+      [source.id, cursor, now, r.found ?? 0, next, r.error ?? null, JSON.stringify(source.config ?? {})],
     );
     const failures = await record(r.outcome, r.error ?? r.detail ?? null, next);
     await noteFailures(c, source, r.outcome, failures, r.error ?? null, numOrNull(choices, "jobs.max_attempts", ["job_class:discover"], now, env), next, now);
+    await researchDone();
     await enqueue(c, { key: `discover:${source.id}:${next.toISOString()}`, class: "discover", payload: { sourceId: source.id, family: source.family, channel: source.channel, accountId: source.account_id }, dueAt: next, fairnessKey: `discover:${source.channel ?? source.family}` });
     return { kind: "done" as const, result: { ...r, savedForLater: waiting } };
   });
@@ -462,7 +516,8 @@ async function noteFailures(c: pg.PoolClient, source: { id: string }, outcome: R
 discoverHandler.onDead = async (c, job, error, now, env) => {
   const source = await one(c, `select * from ov.sources where id = $1`, [String(job.payload.sourceId ?? "")]);
   if (!source) return;
-  if (job.payload.pendingOnly === true) {
+  // A run that only worked off what was saved or found earlier never owned the source's schedule.
+  if (job.payload.pendingOnly === true || job.payload.foundOnly === true) {
     await recordRead(c, { sourceId: source.id, jobId: job.id, at: now, outcome: "failed", detail: error, waiting: await pendingCount(c, source.id), nextRunAt: source.next_run_at });
     return;
   }

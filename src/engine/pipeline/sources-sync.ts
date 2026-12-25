@@ -194,6 +194,18 @@ export async function wakeHeld(c: pg.PoolClient, now: Date): Promise<number> {
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 
+/**
+ * The questions of a search list that have never been asked: those already waiting to go first that the new list still
+ * holds, then those the new list holds and the list before it did not. A source that had no list yet has nothing new
+ * to put first: its round starts at the beginning. `added` is how many joined now.
+ */
+export function neverAsked(before: unknown, now: readonly string[], waiting: unknown): { all: string[]; added: number } {
+  const had = Array.isArray(before) ? before.map((x) => (x && typeof (x as { q?: unknown }).q === "string" ? (x as { q: string }).q : null)).filter((q): q is string => !!q) : [];
+  const kept = (Array.isArray(waiting) ? waiting : []).filter((q): q is string => typeof q === "string" && now.includes(q));
+  const added = had.length ? now.filter((q) => !had.includes(q) && !kept.includes(q)) : [];
+  return { all: [...new Set([...kept, ...added])], added: added.length };
+}
+
 export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ created: number; activated: number; deactivated: number }> {
   const grants = await all(c, `select g.account_id, g.operations, a.channel from ov.grants g join ov.accounts a on a.id = g.account_id where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1)`, [now]);
   const caps = await all(c, `select operation, account_id, status from ov.capability_status`);
@@ -234,9 +246,12 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
   if (categoryPages.length) {
     await c.query(`update ov.sources set config = config || jsonb_build_object('urls', $1::jsonb), next_run_at = case when last_outcome = 'held' then $2::timestamptz else next_run_at end where kind = 'legiit.render' and account_id is null and (config->'urls') is distinct from $1::jsonb`, [JSON.stringify(categoryPages), now]);
   }
-  // Web search asks what the verified categories and staff queries give now. New queries run at the source's next turn,
-  // or now when it was held for having none.
-  const searches = await all(c, `select id, family, config from ov.sources where kind = 'web.search'`);
+  // Web search asks what the verified categories, the staff's queries and the strategy's research questions give now.
+  // A question the list did not hold before has never been asked: it is asked first, and now (the adapter asks
+  // `cursor.first` before it goes on with the round, which keeps its place). Without this a new question waited for
+  // the round to come back to its place in the list: on 2026-12-25 production's buyers' search held 165 questions
+  // and asked five every six hours, a round of eight days. A source that was held for having no question runs now too.
+  const searches = await all(c, `select id, family, config, cursor from ov.sources where kind = 'web.search'`);
   if (searches.length) {
     const cats = (await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified' and value->>'name' is not null order by (coalesce(value->>'level', 'category') = 'category') desc, key`)).map((r) => ({ name: String(r.value.name), level: String(r.value.level ?? "category") }));
     const staff = await listItems(c, "listening_queries");
@@ -245,7 +260,14 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
       const lane = (Object.keys(LANES) as SearchLane[]).find((l) => LANES[l].family === s.family);
       if (!lane) continue;
       const config = { lane, searches: searchesFor(lane, cats, lane === "demand" ? staff : [], now.getUTCFullYear(), lane === "demand" ? research.map((r) => r.query) : []) };
-      await c.query(`update ov.sources set config = $2::jsonb, next_run_at = case when last_outcome = 'held' then $3::timestamptz else next_run_at end where id = $1 and config is distinct from $2::jsonb`, [s.id, JSON.stringify(config), now]);
+      const first = neverAsked(s.config?.searches, config.searches.map((x) => x.q), s.cursor?.first);
+      await c.query(
+        `update ov.sources set config = $2::jsonb,
+                cursor = case when $4::jsonb is null then cursor - 'first' else jsonb_set(coalesce(cursor, '{}'::jsonb), '{first}', $4::jsonb) end,
+                next_run_at = case when last_outcome = 'held' or $5::boolean then $3::timestamptz else next_run_at end
+          where id = $1 and config is distinct from $2::jsonb`,
+        [s.id, JSON.stringify(config), now, first.all.length ? JSON.stringify(first.all) : null, first.added > 0],
+      );
     }
     // The reader of the demand lane is told which product each research question was asked about: a buyer found under
     // one, on a page that names no product, is that product's to answer (as with the standing questions per product).

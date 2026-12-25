@@ -22,7 +22,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
-import { bootstrap, databaseFingerprint, sameDatabase, type DatabaseFingerprint } from "../db/bootstrap";
+import { bootstrap, databaseFingerprint, resyncAfterRelease, sameDatabase, type DatabaseFingerprint } from "../db/bootstrap";
 import { migrate } from "../db/migrate";
 import { DB_ROLES } from "../db/pool";
 import { loadChoices, writeChoiceVersion } from "../engine/choices";
@@ -533,6 +533,8 @@ export async function deploy(input: DeployInput, deps: DeployDeps): Promise<Depl
         await putSetting(c, `deploy.last.${input.env}`, { fingerprint, reference, revision: input.revision, at: deps.now().toISOString() });
         step({ step: "app", outcome: "done", detail: `revision ${input.revision} deployed (${reference}); ${Object.keys(hostEnv).length} settings on the host (names only: ${Object.keys(hostEnv).sort().join(", ")})` });
       }
+      // The host serves this release now: what its sources read from is rebuilt by it, once per release (bootstrap.ts).
+      await resyncAfterRelease(c, input.revision, deps.now());
 
       // ---- The independent monitor's timer (Supabase pg_cron); absent elsewhere.
       const timer = !!(await c.query(`select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'ov' and p.proname = 'install_monitor_timer'`)).rowCount;

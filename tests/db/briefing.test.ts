@@ -135,6 +135,10 @@ describe("with nothing on record", () => {
     await job({ state: "queued" });
     expect(await wait()).toBe(reading);
     await clear();
+    // Research already found is being read first: said in the owner's words, with how it ends.
+    await job({ state: "deferred", wake: "research", reason: "3 pages the research found are still being read" });
+    expect(await wait()).toBe("Overvoid is first reading the pages its research has found, so the first strategy is built on what buyers are saying now. It is written when they have been read, within a few hours at most.");
+    await clear();
     await job({ state: "running" });
     expect(await wait()).toBe("The first strategy is being written now.");
     await clear();

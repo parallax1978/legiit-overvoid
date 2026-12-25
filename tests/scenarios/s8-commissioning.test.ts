@@ -222,6 +222,16 @@ describe("scenario 8: commissioning", () => {
     expect(s.host.deployments[1]!.env.CRON_SECRET).toBe(cron);
     expect(s.host.deployments[1]!.env.OV_RECOVERY_TOKEN).toBe(recovery);
     expect(await vaultValue(s.db, "overvoid_cron_secret")).toBe(cron);
+    // No search source exists yet, so neither release queued a rebuild of the search plans. With one, the next
+    // release queues one rebuild, under its own name, and running the command again for it queues no second.
+    const rebuilds = async () => (await s.db.q(`select key from ov.jobs where class = 'sources_sync' and key like 'sources_sync:release:%' order by key`)).map((r) => String(r.key));
+    expect(await rebuilds()).toEqual([]);
+    await s.db.q(`insert into ov.sources (id, family, kind, config, active) values ('02-research-listening:web.search', '02-research-listening', 'web.search', '{}', true) on conflict (id) do nothing`);
+    clock.advance(600);
+    expect((await s.run({ revision: "rev-3" })).ok).toBe(true);
+    clock.advance(30);
+    expect((await s.run({ revision: "rev-3" })).ok).toBe(true);
+    expect(await rebuilds()).toEqual(["sources_sync:release:rev-3"]);
   }, 120_000);
 
   it("an interrupted run is finished by running the command again, without deploying twice", async () => {

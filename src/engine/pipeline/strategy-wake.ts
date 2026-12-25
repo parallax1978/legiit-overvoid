@@ -8,6 +8,7 @@ import type pg from "pg";
 import { one } from "../../db/pool";
 import { EVIDENCE_RULE } from "../../families/evidence";
 import { OUTDATED_FINDING, pageKinds } from "../evidence-rule";
+import { LANES } from "../../families/search-plan";
 
 /** Waits for a model that has passed the private check for this work: the model check is what ends this wait. */
 export const WAKE_MODEL = "capability";
@@ -18,6 +19,10 @@ export const WAKE_MODEL = "capability";
 export const WAKE_PROVIDER = "provider";
 /** A scheduled strategy run waits for earlier findings to be read again under the current evidence rule. */
 export const WAKE_EVIDENCE = "evidence";
+/** A scheduled strategy run waits for research already found to be read (researchBeingRead). */
+export const WAKE_RESEARCH = "research";
+/** The reader of what buyers say in their own words: the pages the demand searches find go to it. */
+export const BUYER_READER = LANES.demand.reader;
 /**
  * How the recorded reason of a job begins when the model provider did not take its call. Such a wait ends on either
  * wake above, by what stopped the call, so a screen tells it from a wait for a tested model by these words.
@@ -47,5 +52,50 @@ export async function stillToRead(c: pg.PoolClient): Promise<number> {
 export async function wakeStrategyAfterRereading(c: pg.PoolClient, now: Date): Promise<number> {
   if ((await stillToRead(c)) > 0) return 0;
   const r = await c.query(`update ov.jobs set due_at = $1 where class = 'strategy' and state = 'deferred' and wake_condition = $2 and due_at > $1`, [now, WAKE_EVIDENCE]);
+  return r.rowCount ?? 0;
+}
+
+/**
+ * The buyers' reader is working through what was found for it: one of its runs is under way, or a run that only goes
+ * through the pages found earlier (discover.ts, payload `foundOnly`) or through statements saved earlier
+ * (`pendingOnly`) is due. The reader's own scheduled run counts while it is under way: it reads found pages too, and
+ * ends by queuing the run that goes on with them. `$1` is now. Shared with the model check's hold (strategy-first.ts).
+ */
+export const READING_RESEARCH = `
+  select 1 from ov.jobs e join ov.sources rs on rs.id = e.payload->>'sourceId'
+   where e.class = 'discover' and rs.kind = '${BUYER_READER}'
+     and (e.state = 'running'
+       or ((e.payload->>'foundOnly' = 'true' or e.payload->>'pendingOnly' = 'true') and e.state in ('queued', 'deferred') and e.due_at <= $1))`;
+
+/**
+ * Research found for the buyers' readers that is not worked through yet: pages not tried yet (reader switched on),
+ * and pages already fetched whose statements have not been taken out yet (saved signals). A page that could not be
+ * loaded is not counted: it is tried again at the reader's own look (found-pages.ts), and is not waited for.
+ */
+export async function researchUnread(c: pg.PoolClient): Promise<number> {
+  const row = await one<{ n: number }>(
+    c,
+    `select (select count(*) from ov.found_pages p join ov.sources s on s.id = p.source_id where s.kind = $1 and s.active and p.read_at is null and p.attempts = 0)::int
+          + (select count(*) from ov.signals g join ov.sources s on s.id = g.source_id where s.kind = $1 and s.active and g.extraction in ('pending', 'claimed'))::int as n`,
+    [BUYER_READER],
+  );
+  return Number(row?.n ?? 0);
+}
+
+/**
+ * Research already found that is being read: what `researchUnread` counts, while the buyers' reader is working through
+ * it. Zero when it is not (nothing can be fetched, the reader is switched off, its run died, no model may read): what
+ * nobody is reading is not waited for.
+ */
+export async function researchBeingRead(c: pg.PoolClient, now: Date): Promise<number> {
+  return (await one(c, READING_RESEARCH, [now])) ? researchUnread(c) : 0;
+}
+
+/**
+ * Called when the buyers' reader has worked through the last of what was found for it. A scheduled strategy run that
+ * was put off to wait for that reading is due now. Returns how many runs were made due.
+ */
+export async function wakeStrategyAfterResearch(c: pg.PoolClient, now: Date): Promise<number> {
+  const r = await c.query(`update ov.jobs set due_at = $1 where class = 'strategy' and state = 'deferred' and wake_condition = $2 and due_at > $1`, [now, WAKE_RESEARCH]);
   return r.rowCount ?? 0;
 }

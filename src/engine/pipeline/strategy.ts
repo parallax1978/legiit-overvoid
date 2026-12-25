@@ -31,7 +31,7 @@ import type { Handler, JobCtx } from "../runner";
 import { applyStrategy, repairProposal, repairStrategy, storeStrategy } from "./strategy-apply";
 import { campaignRow, closeUnplanned, enqueueCheck, plannerForms, plannerInput, retireCampaignPieces, seedContext, settleCampaign, storeCampaignPlan } from "./strategy-campaign";
 import { gatherCampaign, gatherStrategy, type StrategyRecords } from "./strategy-inputs";
-import { PROVIDER_SILENT, stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER } from "./strategy-wake";
+import { PROVIDER_SILENT, researchBeingRead, stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER, WAKE_RESEARCH } from "./strategy-wake";
 import type { StrategyInputs } from "./strategy-types";
 
 export type StrategyTrigger = "first" | "owner" | "direction" | "channels" | "new_evidence" | "weekly";
@@ -251,6 +251,10 @@ async function waitForProvider(ctx: JobCtx, e: RoleRefused, what: "strategy" | "
 const REREADING = (n: number): string =>
   `${n} earlier ${n === 1 ? "finding is" : "findings are"} still to be read again under the current evidence rule; the strategy is written once that has been tried for ${n === 1 ? "it" : "each of them"}, and a page that cannot be loaded is not waited for`;
 
+/** What a scheduled run says while research already found is still being read. */
+const READING = (n: number): string =>
+  `${n} ${n === 1 ? "page" : "pages"} the research found ${n === 1 ? "is" : "are"} still being read; the strategy is written once ${n === 1 ? "it has" : "they have"} been read, or one strategy interval after this run was due, whichever comes first`;
+
 /** Job class `strategy` (schedule `strategy`; payload `{trigger: "owner"}` when a person asked). One model call at most. */
 export const strategyHandler: Handler = closingWait(async (ctx) => {
   const now = ctx.now;
@@ -285,7 +289,18 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
     // it is left out like any finding that does not stand, and it counts as new evidence if it is read later. The
     // owner's own request still runs, on what stands.
     const untried = asked ? 0 : await stillToRead(c);
-    if (untried > 0) return { kind: "wait" as const, why: REREADING(untried), seconds: num(choices, "scheduler.pulse_interval_seconds", [], now, env) * 4 };
+    const look = num(choices, "scheduler.pulse_interval_seconds", [], now, env) * 4;
+    if (untried > 0) return { kind: "wait" as const, why: REREADING(untried), seconds: look, wake: WAKE_EVIDENCE };
+    // Research already found is read first. Pages the searches found for the reader of buyers' own words, which that
+    // reader is still going through, are evidence about to arrive: a strategy written now would be due again as soon
+    // as they have been read (new evidence makes one due), and each strategy and each campaign plan is a paid call.
+    // A scheduled run waits for them for at most one strategy interval from when it was created, then goes on with
+    // what has been read. The reader wakes it when the last page is read (strategy-wake.ts). The owner's own request
+    // runs at once.
+    const interval = numOrNull(choices, "schedule.cadence_seconds", ["schedule:strategy"], now, env);
+    const waited = now.getTime() - createdAt(ctx);
+    const reading = asked || interval === null || waited >= interval * 1000 ? 0 : await researchBeingRead(c, now);
+    if (reading > 0) return { kind: "wait" as const, why: READING(reading), seconds: look, wake: WAKE_RESEARCH };
     const rereading = await outdatedCount(c);
     const records = await gatherStrategy(c, now, numOrNull(choices, "search.compare_period_days", [], now, env));
     const limits = { reviewDays, materialNewEvidence: num(choices, "strategy.material_new_evidence", [], now, env), now };
@@ -293,7 +308,7 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
   });
   if (pre.kind === "skip") return done({ skipped: pre.why });
   // Nothing was asked of any model, nothing is stored and no problem is recorded: this is a wait, not a fault.
-  if (pre.kind === "wait") return { kind: "defer", dueAt: new Date(now.getTime() + pre.seconds * 1000), wake: WAKE_EVIDENCE, reason: pre.why };
+  if (pre.kind === "wait") return { kind: "defer", dueAt: new Date(now.getTime() + pre.seconds * 1000), wake: pre.wake, reason: pre.why };
   const r = pre.records;
   // Never a strategy from nothing: it may only describe a product by verified facts and build on what buyers said.
   if (!r.productsWithFacts.length) return done({ skipped: "no product has a verified fact yet, so there is nothing true to say about one" });
