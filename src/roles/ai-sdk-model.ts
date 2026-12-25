@@ -12,7 +12,13 @@ import { generateText, NoObjectGeneratedError, Output, type LanguageModel } from
 import type { ModelCall, ModelPort, ModelResult } from "./model";
 import { ModelOutputInvalid, ModelRequestRejected, ModelUnavailable } from "./model";
 
-export function createAiSdkModel(resolve: (modelId: string) => LanguageModel): ModelPort {
+/**
+ * Settings the configured provider reads from a call, keyed by provider name; a provider ignores keys that are not its
+ * own, so they are passed with every call.
+ */
+export type ProviderCallOptions = Record<string, Record<string, string | number | boolean | null>>;
+
+export function createAiSdkModel(resolve: (modelId: string) => LanguageModel, opts: { providerOptions?: ProviderCallOptions } = {}): ModelPort {
   return {
     kind: "live",
     async generate<T>(call: ModelCall<T>): Promise<ModelResult<T>> {
@@ -28,6 +34,7 @@ export function createAiSdkModel(resolve: (modelId: string) => LanguageModel): M
           maxRetries: 0,
           // The SDK's own call setting (LanguageModelV4CallOptions.reasoning); the gateway passes it to the provider.
           ...(call.reasoning ? { reasoning: call.reasoning } : {}),
+          ...(opts.providerOptions ? { providerOptions: opts.providerOptions } : {}),
         });
       } catch (e) {
         throw classifyProviderError(e);

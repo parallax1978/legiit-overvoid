@@ -12,6 +12,8 @@ import { statedDeadline } from "../core/stated-deadline";
 import { matchService, productDoes, tradesInAccess } from "./service-match";
 import { olderNote, type Freshness, type SourceDates } from "./evidence";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyId, FindingRow, GrantedOperation, OpportunityDraft, OpportunityRow, WorkKind, WorkOrderDraft } from "./types";
+import { campaignForm, isCampaignPiece } from "./campaign-forms";
+import { DEMAND_SIGNALS } from "./qualify";
 
 const HOUR = 3600_000;
 /** Time given to the first render of a newly added service page before the work that wants it is planned: two of the
@@ -21,28 +23,73 @@ const SERVICE_PAGE_CHECK_MS = 10 * 60_000;
 export const SOCIAL: ChannelId[] = ["x", "linkedin", "facebook", "instagram", "threads", "bluesky", "tiktok", "pinterest"];
 
 /**
- * What a private preview may be written for, in this order: networks whose finished form is text (no media to render),
- * then an article for the blog. Only networks Legiit is known to use are listed: a draft for a network nobody at Legiit
- * has an account on shows nothing the team can use (Chris, 2026-12-22: Legiit has no Bluesky account).
+ * What a private preview of ordinary work may be written for while no account may publish it: an article for the blog,
+ * and a post for a network whose finished form is text. Only networks Legiit uses are listed, and none the owner has
+ * not asked for: no Bluesky (Chris, 2026-12-22: Legiit has no account there) and none of Meta's (Chris, 2026-12-25).
+ * Among these, a channel Legiit already has an account on comes first: that work needs a permission, not a new account.
  */
 const PREVIEW_OPERATIONS: Array<{ channel: ChannelId; operation: string }> = [
+  { channel: "legiit_blog", operation: "blog.posts.create" },
   { channel: "x", operation: "x.posts.create" },
   { channel: "linkedin", operation: "linkedin.org.posts.create" },
-  { channel: "facebook", operation: "facebook.page.posts.create" },
-  { channel: "threads", operation: "threads.posts.create" },
-  { channel: "legiit_blog", operation: "blog.posts.create" },
 ];
 
 /**
- * What the family would make of this opportunity if an account were connected: one draft for one channel, naming no
- * account. Only original work, only for the Legiit identity, only when no granted account can carry it, and only with
- * the same destination rules as real work (none healthy: no preview). Null when there is nothing to show.
+ * A campaign's piece, planned on exactly the operation its form and channel name (campaign-forms.ts), with the action
+ * kind that operation carries (an email to the list is a newsletter, not a post). A form or channel outside that table
+ * plans nothing: the campaign names the work as an assignment for people instead.
  */
-export function planPreview(plan: (ctx: FamilyContext, opp: OpportunityRow) => WorkOrderDraft[], ctx: FamilyContext, opp: OpportunityRow): WorkOrderDraft | null {
+export function planCampaignPiece(ctx: FamilyContext, opp: OpportunityRow): WorkOrderDraft[] {
+  const f = campaignForm(opp.meta?.form, opp.channel);
+  if (!f) return [];
+  return planOn(ctx, opp, { channels: [f.channel], actionKind: f.kind, metrics: f.metrics, onePerChannel: false, ...(f.kind === "newsletter" ? { segment: String(opp.meta?.segment ?? "all") } : {}), meta: { campaignPiece: true } })
+    .filter((w) => w.operation === f.operation)
+    .slice(0, 1)
+    .map((w) => ({ ...w, form: f.form }));
+}
+
+/**
+ * Whether an opportunity rests on one person's own discussion somewhere else: a request, a problem or a question that
+ * a single writer posted. That is a conversation with them, not a subject for a broadcast: the right response is a
+ * reply where an account may reply, and otherwise it is evidence for the strategy (D-074).
+ */
+export function oneDiscussion(findings: ReadonlyArray<Pick<FindingRow, "url" | "meta">>): boolean {
+  if (findings.length !== 1) return false;
+  const f = findings[0]!;
+  const signal = f.meta?.signal;
+  if (typeof signal !== "string" || !(DEMAND_SIGNALS as readonly string[]).includes(signal)) return false;
+  let host = "";
+  try {
+    host = new URL(String(f.url ?? "")).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return !!host && !/(^|\.)legiit(leads)?\.com$/.test(host);
+}
+
+/**
+ * What the family would make of this opportunity if an account were allowed to publish it: one draft for one channel,
+ * naming no account. Only original work, only for the Legiit identity, only when no granted account can carry it, and
+ * only with the same destination rules as real work (none healthy: no preview). Null when there is nothing to show.
+ *
+ * A campaign's piece is previewed in its own form on its own channel. For other work, `connected` lists the channels
+ * Legiit has an account on, which come first.
+ */
+export function planPreview(plan: (ctx: FamilyContext, opp: OpportunityRow) => WorkOrderDraft[], ctx: FamilyContext, opp: OpportunityRow, connected: ReadonlyArray<ChannelId> = []): WorkOrderDraft | null {
   if (opp.work_kind !== "original" || opp.account_id || opp.meta?.identity === "chris_personal") return null;
-  const pretend: GrantedOperation[] = PREVIEW_OPERATIONS.map((o) => ({ accountId: `preview:${o.channel}`, identity: "legiit", channel: o.channel, operation: o.operation, status: "preview" }));
+  if (isCampaignPiece(opp.meta)) {
+    const f = campaignForm(opp.meta?.form, opp.channel);
+    if (!f) return null;
+    const pretend: GrantedOperation[] = [{ accountId: `preview:${f.channel}`, identity: "legiit", channel: f.channel, operation: f.operation, status: "preview" }];
+    const d = planCampaignPiece({ ...ctx, granted: pretend, poorFit: [] }, opp).filter((x) => !x.recipients?.length && !x.liveTarget && !x.audience.sellerOnly)[0];
+    // A preview is never sendable work, so it is stored as original writing whatever its form (the database allows a
+    // preview no other kind); its form says what it is, and on a granted account the piece is planned afresh.
+    return d ? { ...d, accountId: null, actionKind: "original" } : null;
+  }
+  const order = [...PREVIEW_OPERATIONS.filter((o) => connected.includes(o.channel)), ...PREVIEW_OPERATIONS.filter((o) => !connected.includes(o.channel))];
+  const pretend: GrantedOperation[] = order.map((o) => ({ accountId: `preview:${o.channel}`, identity: "legiit", channel: o.channel, operation: o.operation, status: "preview" }));
   const d = plan({ ...ctx, granted: pretend, poorFit: [] }, opp).filter((x) => x.actionKind === "original" && !x.recipients?.length && !x.liveTarget && !x.audience.sellerOnly);
-  const first = PREVIEW_OPERATIONS.map((o) => d.find((x) => x.operation === o.operation)).find(Boolean);
+  const first = order.map((o) => d.find((x) => x.operation === o.operation)).find(Boolean);
   return first ? { ...first, accountId: null } : null;
 }
 

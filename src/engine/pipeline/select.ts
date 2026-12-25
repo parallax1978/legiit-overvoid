@@ -26,8 +26,9 @@ import { familyContext } from "./context";
 import { learnableClasses, visitSourceAvailable } from "./learn";
 import { countryTrialGate } from "./country-trials";
 import { poolKey, poolParts } from "./capacity-pools";
-import { planPreview } from "../../families/kit";
-import type { Product } from "../../core/types";
+import { oneDiscussion, planPreview, WRITE_OPS } from "../../families/kit";
+import { isCampaignPiece } from "../../families/campaign-forms";
+import type { ChannelId, Product } from "../../core/types";
 
 const HOUR = 3600_000;
 
@@ -95,6 +96,30 @@ export const selectHandler: Handler = async (ctx) => {
     const candidates: Candidate[] = [];
     // Work that is ready except for an account: a private preview may show it (below).
     const previews: Array<{ o: (typeof opps)[number]; draft: WorkOrderDraft }> = [];
+    // Channels Legiit already has an account on: a preview for one of them needs a permission, not a new account.
+    const connected = (await all(c, `select distinct channel from ov.accounts where identity = 'legiit'`)).map((r) => r.channel as ChannelId);
+    // What each opportunity rests on, to tell one person's discussion from a subject (kit.ts, oneDiscussion).
+    const evidenceRows = await all<{ id: string; url: string; meta: Record<string, any> }>(c, `select id, url, meta from ov.findings where id = any($1::uuid[])`, [[...new Set(opps.flatMap((o) => o.finding_ids ?? []))]]);
+    const evidenceOf = (o: (typeof opps)[number]) => (o.finding_ids ?? []).map((id) => evidenceRows.find((f) => f.id === id)).filter((f): f is (typeof evidenceRows)[number] => !!f);
+    // A campaign is a proposal (D-074): until a person approves it, its pieces are written as private previews only,
+    // also where an account could publish them. A declined or closed campaign's pieces are not written at all.
+    const campaignIds = [...new Set(opps.filter((o) => isCampaignPiece(o.meta)).map((o) => String(o.meta!.campaignId)))];
+    const campaignState = new Map((campaignIds.length ? await all(c, `select id, state from ov.campaigns where id = any($1::uuid[])`, [campaignIds]) : []).map((r) => [String(r.id), String(r.state)]));
+    // Why an opportunity that is not ready is held, in words, where selection knows more than "nothing can carry it".
+    const held = new Map<string, string>();
+    // What would have to be allowed for the family to plan this work: every write operation pretended granted, on the
+    // opportunity's own account where it names one. Empty when permission is not what it waits for.
+    const wouldNeed = (o: (typeof opps)[number]): Array<{ channel: string; operation: string; kind: string }> => {
+      const fam = familyById(o.family);
+      if (!fam) return [];
+      const identity = o.meta?.identity === "chris_personal" ? "chris_personal" : "legiit";
+      const pretend = Object.keys(WRITE_OPS).flatMap((op) => {
+        const channel = deps.providers.op(op)?.spec.channel;
+        return channel ? [{ accountId: o.account_id ?? `needs:${channel}`, identity: identity as "legiit" | "chris_personal", channel, operation: op, status: "preview" }] : [];
+      });
+      const seen = new Set<string>();
+      return fam.plan({ ...fctx, granted: pretend, poorFit: [] }, o).map((d) => ({ channel: d.channel, operation: d.operation, kind: d.actionKind })).filter((n) => !seen.has(n.operation) && !!seen.add(n.operation));
+    };
     const plans = new Map<string, WorkOrderDraft[]>();
     const comps = new Map<string, ScoreComponents & { trial: boolean }>();
     const why = new Map<string, string[]>();
@@ -143,12 +168,30 @@ export const selectHandler: Handler = async (ctx) => {
     };
     for (const o of opps) {
       const fam = familyById(o.family);
+      const piece = isCampaignPiece(o.meta);
+      const campaign = piece ? (campaignState.get(String(o.meta!.campaignId)) ?? "closed") : null;
+      if (campaign === "declined" || campaign === "closed") {
+        await c.query(`update ov.opportunities set state = 'retired', decision = $2, updated_at = $3 where id = $1`, [o.id, { reason: campaign === "declined" ? "its campaign was declined" : "its campaign was closed" }, now]);
+        continue;
+      }
+      if (piece && campaign !== "approved") {
+        // Written in full as a private draft, in its own form, so the proposal can be read whole; it competes for no
+        // slot and is not scored out. Once the campaign is approved it is planned like any other work.
+        const draft = fam ? planPreview(fam.plan, fctx, o, connected) : null;
+        if (draft) previews.push({ o, draft });
+        const reason = draft ? "written as a private draft: its campaign is a proposal until a person approves it" : "not ready: no verified page to send readers to, or a form Overvoid does not write itself";
+        await c.query(`update ov.opportunities set state = 'scored', next_check_at = $2, decision = $3, updated_at = $4 where id = $1`, [o.id, new Date(now.getTime() + recheck * 1000), { reason, campaign: campaign ?? "proposed" }, now]);
+        continue;
+      }
       const planned = fam ? fam.plan(fctx, o) : [];
       // An account this opportunity already has work on (made while another of its accounts waited for a slot) is not
       // planned twice; only work that gave its slot to time-sensitive work is planned again.
       if (fam && !planned.length) {
-        const draft = planPreview(fam.plan, fctx, o);
-        if (draft) previews.push({ o, draft });
+        const draft = planPreview(fam.plan, fctx, o, connected);
+        // One person's request somewhere Overvoid cannot answer is not made into a broadcast post about them: it is
+        // evidence, and the strategy reads it with the rest (D-074).
+        if (draft && !piece && draft.form === "post" && oneDiscussion(evidenceOf(o))) held.set(o.id, `kept as evidence: one person's request on ${hostOf(evidenceOf(o)[0]!.url)}, which Overvoid cannot answer there; a broadcast post about one person's thread is not made, and the strategy reads the request with the rest of the evidence`);
+        else if (draft) previews.push({ o, draft });
       }
       const unplanned = await notYetPlanned(c, o.id, planned);
       const drafts: WorkOrderDraft[] = [];
@@ -278,10 +321,13 @@ export const selectHandler: Handler = async (ctx) => {
         // (discover: liveStateRead), so the recheck below is only the fallback.
         const blind = o.work_kind === "modify_published" && !!o.meta?.liveUrl && !fctx.live?.has(String(o.meta.liveUrl)) && !o.meta?.stateHash;
         const awaiting = !o.destination_url && Array.isArray(o.meta?.awaitingDestination) ? (o.meta.awaitingDestination as string[]) : null;
-        const reason = blind ? "not ready: waiting for a read of the live page and its revision" : awaiting ? `not ready: waiting for a healthy destination for ${awaiting.join(", ")}` : "not ready: no granted channel or verified destination";
+        const reason = blind ? "not ready: waiting for a read of the live page and its revision" : awaiting ? `not ready: waiting for a healthy destination for ${awaiting.join(", ")}` : (held.get(o.id) ?? "not ready: no granted channel or verified destination");
+        // What it waits for, exactly: the operations that would have to be allowed on an account (none listed when
+        // permission is not the obstacle), and whether a verified page to send people to is missing.
+        const needs = blind || held.has(o.id) ? null : { operations: awaiting ? [] : wouldNeed(o), destination: !!awaiting || (!!o.destination_url && !fctx.destinations.some((x) => x.url === o.destination_url)) };
         // The event that makes it ready brings it forward (a live read, a destination turning healthy); this fallback
         // recheck never lands after the item's own window closes.
-        await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [d.id, new Date(now.getTime() + Math.min(recheck, hoursLeft(cand) * 3600 / 2 || recheck) * 1000), { reason, priorityClass: priorityClass(priorities, cand.products) }]);
+        await c.query(`update ov.opportunities set next_check_at = $2, decision = $3 where id = $1`, [d.id, new Date(now.getTime() + Math.min(recheck, hoursLeft(cand) * 3600 / 2 || recheck) * 1000), { reason, priorityClass: priorityClass(priorities, cand.products), ...(needs ? { needs } : {}) }]);
       } else if (!cand.qualifies) {
         // The decline names the tests it failed (evidence, audience fit, risk), so the record says why, not only that.
         const failed = (why.get(d.id) ?? []).filter((x) => !x.startsWith("expected results unknown"));
@@ -319,15 +365,24 @@ async function makePreviews(
   list: Array<{ o: OpportunityRow & { components: Record<string, number>; finding_ids: string[] }; draft: WorkOrderDraft }>,
   x: { fctx: FamilyContext; model: ScoringModel; priorities: PriorityRecord; select: (p: PriorityRecord, cands: Candidate[], cap: Record<string, number>) => SelectionDecision; choices: Awaited<ReturnType<typeof loadChoices>>; visitsAvailable: boolean; now: Date; env: "production" | "other" },
 ): Promise<number> {
+  // A campaign's pieces are part of a proposal a person reads as a whole: each is written once, whatever the day's
+  // limit for other previews (a campaign plans at most six pieces, and a strategy at most four campaigns).
+  let pieces = 0;
+  const campaignPieces = list.filter((p) => isCampaignPiece(p.o.meta));
+  if (campaignPieces.length) {
+    const have = new Set((await all(c, `select opportunity_id from ov.work_orders where preview and opportunity_id = any($1::uuid[]) and not (state = 'retired' and meta->>'retired' like 'evidence read again%')`, [campaignPieces.map((p) => p.o.id)])).map((r) => String(r.opportunity_id)));
+    for (const p of campaignPieces) if (!have.has(p.o.id)) pieces += await createWorkOrders(c, p.o, [p.draft], false, x.now, true);
+    list = list.filter((p) => !isCampaignPiece(p.o.meta));
+  }
   const max = numOrNull(x.choices, "preview.max_per_day", ["global"], x.now, x.env);
-  if (!list.length || !max) return 0;
+  if (!list.length || !max) return pieces;
   // A preview retired because its evidence was read again and the opportunity changed (evidence-recheck.ts) was
   // written from the earlier reading: the opportunity may be previewed once more as it now stands. It still counts
   // toward the day it was made in.
-  const made = await all(c, `select opportunity_id, created_at > $2 as recent, (state = 'retired' and meta->>'retired' like 'evidence read again%') as superseded from ov.work_orders where preview and (opportunity_id = any($1::uuid[]) or created_at > $2)`, [list.map((p) => p.o.id), new Date(x.now.getTime() - 24 * HOUR)]);
-  const room = max - made.filter((m) => m.recent).length;
+  const made = await all(c, `select opportunity_id, created_at > $2 as recent, coalesce(meta->>'campaignPiece', '') = 'true' as piece, (state = 'retired' and meta->>'retired' like 'evidence read again%') as superseded from ov.work_orders where preview and (opportunity_id = any($1::uuid[]) or created_at > $2)`, [list.map((p) => p.o.id), new Date(x.now.getTime() - 24 * HOUR)]);
+  const room = max - made.filter((m) => m.recent && !m.piece).length;
   const open = list.filter((p) => !made.some((m) => m.opportunity_id === p.o.id && !m.superseded));
-  if (room <= 0 || !open.length) return 0;
+  if (room <= 0 || !open.length) return pieces;
   const cands: Candidate[] = [];
   for (const p of open) {
     const sc = await components(c, p.o, [p.draft], x.fctx, x.now, null, x.visitsAvailable);
@@ -342,7 +397,15 @@ async function makePreviews(
     topics.add(topicOf(p.o.angle));
     n += await createWorkOrders(c, p.o, [p.draft], false, x.now, true);
   }
-  return n;
+  return n + pieces;
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "another site";
+  }
 }
 
 /**

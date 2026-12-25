@@ -309,6 +309,6 @@ describe("family 20: events", () => {
     await w.decide([held[0]!.id], "approve", "owner");
     expect(await until(w, 4, () => sentSecond().length === 1)).toBe(true);
     // Review B was never touched by any of this, and no message proposing him went without his approval.
-    expect((await w.q(`select control, enabled from ov.review_controls order by control`))).toEqual([{ control: "review_a", enabled: true }, { control: "review_b", enabled: false }]);
+    expect((await w.q(`select control, enabled from ov.review_controls order by control`))).toEqual([{ control: "review_a", enabled: true }, { control: "review_b", enabled: false }, { control: "review_o", enabled: false }]);
   }, 900_000);
 });

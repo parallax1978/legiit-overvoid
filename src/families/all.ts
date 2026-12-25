@@ -5,7 +5,8 @@
  */
 import { SELLER_ONLY_PRODUCTS, type Product } from "../core/types";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyModule, FindingRow, OpportunityDraft, OpportunityRow, TicketDraft, WorkOrderDraft } from "./types";
-import { destinationFor, networkDefects, objectiveFor, offerFor, opportunityFromFinding, planChange, planOn, productsFrom, serviceDestination, SOCIAL, relevanceFrom } from "./kit";
+import { destinationFor, networkDefects, objectiveFor, offerFor, opportunityFromFinding, planCampaignPiece, planChange, planOn, productsFrom, serviceDestination, SOCIAL, relevanceFrom } from "./kit";
+import { isCampaignPiece } from "./campaign-forms";
 import * as S from "./sources";
 import { brandDefects } from "./claims";
 import { firstPartyEligibility } from "../core/policy/contact-eligibility";
@@ -47,7 +48,8 @@ const F01 = fam({
       destinationUrl: f.meta.destination ?? destinationFor(ctx, productsFrom(f), null),
       meta: { followOn: f.meta.actionId, basedOn: f.baseline },
     })),
-  plan: (ctx, opp) => planOn(ctx, opp, { channels: opp.channel ? [opp.channel] : SOCIAL, actionKind: "original", metrics: ENGAGE }),
+  // A campaign's piece goes out in the form and on the channel its plan chose, on the operation that carries that form.
+  plan: (ctx, opp) => (isCampaignPiece(opp.meta) ? planCampaignPiece(ctx, opp) : planOn(ctx, opp, { channels: opp.channel ? [opp.channel] : SOCIAL, actionKind: "original", metrics: ENGAGE })),
 });
 
 /**

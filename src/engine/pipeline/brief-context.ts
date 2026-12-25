@@ -53,7 +53,15 @@ export async function taughtFor(c: pg.PoolClient, wo: { family: string; channel:
       .map((r) => clean(r.text, 800))
       .filter(safe)
       .slice(0, 3);
-  const feedback = (Array.isArray(wo.meta?.feedback) ? wo.meta!.feedback : []).map((f: any) => clean(f?.note, 800)).filter(safe).slice(-5);
+  // What a person asked to change in this piece (rework.ts): a request to write it again or to take another angle.
+  // An approval, a rejection or their own wording asks the writer for nothing, so those are not passed on.
+  const asked = (f: any): string => {
+    const note = clean(f?.note, 760);
+    if (f?.kind === "angle") return note ? `Take a different angle: ${note}` : "Take a different angle from the last version.";
+    if (f?.kind === "rewrite") return note || "Write it again: the last version did not work.";
+    return f?.kind ? "" : note;
+  };
+  const feedback = (Array.isArray(wo.meta?.feedback) ? wo.meta!.feedback : []).map(asked).filter(safe).slice(-5);
   return { guidance, examples: { good: examples("example_good"), bad: examples("example_bad") }, feedback };
 }
 

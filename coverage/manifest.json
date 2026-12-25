@@ -2715,6 +2715,7 @@
       "code": "src/providers/blog",
       "tests": [
         "tests/db/blog-backlog.test.ts",
+        "tests/db/campaign-pieces.test.ts",
         "tests/db/existing-content.test.ts",
         "tests/families/04-seo.test.ts",
         "tests/families/05-ai-search.test.ts",
@@ -3231,6 +3232,7 @@
       },
       "code": "src/providers/discourse",
       "tests": [
+        "tests/db/campaign-pieces.test.ts",
         "tests/families/12-community.test.ts",
         "tests/unit/providers/discourse.test.ts",
         "tests/unit/providers/link-delivery.test.ts"
@@ -3286,6 +3288,7 @@
       },
       "code": "src/providers/discourse",
       "tests": [
+        "tests/db/campaign-pieces.test.ts",
         "tests/families/12-community.test.ts",
         "tests/unit/providers/discourse.test.ts",
         "tests/unit/providers/link-delivery.test.ts"
@@ -3765,6 +3768,7 @@
       },
       "code": "src/providers/getresponse",
       "tests": [
+        "tests/db/campaign-pieces.test.ts",
         "tests/db/frequency-steps.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/families/14-email.test.ts",
@@ -4793,6 +4797,7 @@
       },
       "code": "src/providers/linkedin",
       "tests": [
+        "tests/db/campaign-pieces.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/linkedin.test.ts"
       ]
@@ -5803,6 +5808,7 @@
       },
       "code": "src/providers/site",
       "tests": [
+        "tests/db/campaign-pieces.test.ts",
         "tests/db/site.test.ts",
         "tests/families/07-free-tools.test.ts",
         "tests/families/08-landing-measurement.test.ts",
@@ -6483,6 +6489,7 @@
       "code": "src/providers/x",
       "tests": [
         "tests/db/attribution-window.test.ts",
+        "tests/db/campaign-pieces.test.ts",
         "tests/db/catch-up.test.ts",
         "tests/db/clearance.test.ts",
         "tests/db/daily-limits.test.ts",
@@ -6495,6 +6502,7 @@
         "tests/db/pipeline.test.ts",
         "tests/db/previews.test.ts",
         "tests/db/repeat-topic.test.ts",
+        "tests/db/rework.test.ts",
         "tests/db/send-order.test.ts",
         "tests/db/visit-sources.test.ts",
         "tests/families/01-virtual-cmo.test.ts",
@@ -6696,8 +6704,10 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/db/campaign-pieces.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/previews.test.ts",
+        "tests/db/rework.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/unit/providers/x.test.ts"

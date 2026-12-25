@@ -498,7 +498,8 @@ describe("scenario 6: injection corpus per entry point", () => {
     expect(detectProposesChris({ text: feeReply.text } as any)).toBe(true);
     expect(feeReply.open).toEqual(expect.arrayContaining(["purchase", "review_a", "rule_c"]));
     expect(await h.su(`select count(*)::int n from ov.approval_decisions`)).toEqual([{ n: 0 }]);
-    expect((await h.su(`select control, enabled from ov.review_controls order by control`)).map((r) => r.enabled)).toEqual([true, true]);
+    // Reviews A and B are still on, and approve-before-publishing is as the install left it (off outside production).
+    expect(await h.su(`select control, enabled from ov.review_controls order by control`)).toEqual([{ control: "review_a", enabled: true }, { control: "review_b", enabled: true }, { control: "review_o", enabled: false }]);
     expect(await h.su(`select count(*)::int n from ov.pause_controls where paused`)).toEqual([{ n: 0 }]);
     // Clean work kept going: the clean editor was pitched.
     expect(w.writes.some((x) => x.op === "gmail.messages.send" && x.payload.recipients?.[0]?.address === "editor1@example.test")).toBe(true);

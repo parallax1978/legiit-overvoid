@@ -42,6 +42,16 @@ const brief = (over: Record<string, unknown> = {}) => ({
 });
 const routine = () => brief();
 const demanding = () => brief({ form: "sales_letter", maxChars: null });
+/** A sales letter whose brief makes a direct offer: the copy that has to close the sale by itself (effort.ts). */
+const directOffer = () =>
+  brief({
+    form: "sales_letter", maxChars: null,
+    creative: {
+      reader: "The owner of a bakery who has never bought SEO work", problem: "Does not know what a local SEO audit should cost or contain", theirWords: [], motivation: "More local customers finding the shop",
+      objections: ["Agencies want a retainer"], help: "A local SEO audit bought as one service", difference: "One service at a stated price", proofFactIds: ["f1"], action: "Order a local SEO audit",
+      whyHere: "A letter has room for the whole argument", approach: "proof", concept: "The audit is the cheapest way to find out what is wrong", register: "serious", sell: "direct",
+    },
+  });
 
 // Reading, sorting and checking are routed by cost per usable answer. The reviewer stands for that kind of work here;
 // strategy, campaigns, copy and editorial judgement go to the owner's first choice instead (D-071, tested further down).
@@ -188,6 +198,8 @@ describe("automatic model selection per task", () => {
     expect(copy).toMatchObject({ modelId: STRONG, certified: true });
     const long = await runRole(h.deps, "copywriter", demanding(), { purpose: "live" });
     expect(long.modelId).toBe(STRONG);
+    const offer = await runRole(h.deps, "copywriter", directOffer(), { purpose: "live" });
+    expect(offer.modelId).toBe(STRONG);
     // Checking stays with the cheapest qualified model, from the same list.
     const check = await runRole(h.deps, "reviewer", routineCheck(), { purpose: "live" });
     expect(check.modelId).toBe(CHEAP);
@@ -197,16 +209,18 @@ describe("automatic model selection per task", () => {
     expect(runs[0].selection.reason).toMatch(/the preferred model for this work \(quality before cost\)/);
     expect(runs[0].selection.alternatives.map((a: { modelId: string }) => a.modelId)).toEqual([CHEAP]);
     expect(runs[0].selection.fallbackFor).toBeUndefined();
-    expect(runs[2].selection).toMatchObject({ basis: "cost" });
-    expect(runs[2].selection.preferred).toBeUndefined();
+    expect(runs[3].selection).toMatchObject({ basis: "cost" });
+    expect(runs[3].selection.preferred).toBeUndefined();
 
-    // Reasoning is asked for by the task: more for the long persuasive form, none at all for the routine check.
+    // Reasoning is asked for by the task: one piece of work at medium whatever its length, more for the sales letter
+    // that has to close a direct offer by itself, none at all for the routine check.
     expect(calls.slice(before).map((c) => [c.roleId, c.reasoning ?? null])).toEqual([
+      ["copywriter", "medium"],
       ["copywriter", "medium"],
       ["copywriter", "high"],
       ["reviewer", null],
     ]);
-    expect(runs.map((r) => r.selection.effort ?? null)).toEqual(["medium", "high", null]);
+    expect(runs.map((r) => r.selection.effort ?? null)).toEqual(["medium", "medium", "high", null]);
   });
 
   it("uses a qualified fallback only when the preferred model is not qualified for the task or does not answer, and records why", async () => {

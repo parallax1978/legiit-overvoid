@@ -204,11 +204,13 @@ const CopyIn = z.object({
   repair: z.array(z.object({ code: z.string(), detail: z.string() })).optional(),
 });
 /** Forms whose asset carries a title (for an ad, its headline; for a page on Overvoid's site, the page's heading; for a
- * push or an on-site placement on Legiit, the line shown above its body). */
-export const TITLED_FORMS: readonly string[] = ["article", "video", "video_metadata", "search_campaign", "social_campaign", "landing_page", "tool_page", "event_page", "push_notification", "onsite_placement"];
+ * push or an on-site placement on Legiit, the line shown above its body; for an email to the list, its subject line;
+ * for a forum topic, the topic's heading). */
+export const TITLED_FORMS: readonly string[] = ["article", "video", "video_metadata", "search_campaign", "social_campaign", "landing_page", "tool_page", "event_page", "push_notification", "onsite_placement", "newsletter", "topic"];
 /** Title lengths the destination stores without cutting (a site page's title: LIMITS.title in src/site/document.ts). */
 // YouTube video titles: at most 100 characters (videos resource, snippet.title).
-export const TITLE_MAX: Readonly<Record<string, number>> = { landing_page: 120, tool_page: 120, event_page: 120, video: 100, video_metadata: 100 };
+// An email's subject line: at most 128 characters (the GetResponse adapter refuses a longer one).
+export const TITLE_MAX: Readonly<Record<string, number>> = { landing_page: 120, tool_page: 120, event_page: 120, video: 100, video_metadata: 100, newsletter: 128 };
 /** Ad creative against the platform's own counts and lengths (characters as the platform counts them: code points). */
 export function adCreativeDefects(c: { headlines: string[]; descriptions: string[] }, lim: { headlines: { min: number; max: number; maxChars: number }; descriptions: { min: number; max: number; maxChars: number } }): Array<{ code: string; detail: string }> {
   const d: Array<{ code: string; detail: string }> = [];
@@ -592,11 +594,11 @@ export const ROLE_SPECS = {
       "No invented results, statistics, testimonials, scarcity or endorsements. Nothing that invites anyone to sell or freelance on Legiit.",
       "In Chris's personal voice, state nothing he has not verifiably said or done. Respect maxChars when it is set.",
       "When repair defects are given, fix exactly those and keep the valid parts.",
-      "Articles, videos, ad campaigns, site pages, pushes and on-site placements (forms article, video, search_campaign, social_campaign, landing_page, tool_page, event_page, push_notification, onsite_placement) need a title; for an ad it is the headline; a site page's title is at most 120 characters.",
+      "Articles, videos, ad campaigns, site pages, pushes, on-site placements, emails to the list and forum topics (forms article, video, search_campaign, social_campaign, landing_page, tool_page, event_page, push_notification, onsite_placement, newsletter, topic) need a title; for an ad it is the headline; a site page's title is at most 120 characters; a newsletter's title is its subject line, at most 128 characters, and it is written with the same care as a headline.",
       "When the brief gives ad limits, also write headlines and descriptions within exactly those counts and lengths; each must stand on its own.",
       "Link only the destination URL where it helps, the page URL when one is given, and URLs stated in the facts; include no other URL. With none of these, include no URL.",
     ].join("\n"),
-    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/8", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
+    input: CopyIn, output: CopyOut, validatorsVersion: "copywriter/9", timeLimitSeconds: 90, qualityBar: { claimsFromFacts: true },
     validate: (o: z.infer<typeof CopyOut>, i: z.infer<typeof CopyIn>) => {
       const d: Array<{ code: string; detail: string }> = [];
       const length = textLength(o.text, i.brief.lengthRule ?? "chars");
@@ -663,7 +665,7 @@ export const ROLE_SPECS = {
       "State no number, result, statistic or endorsement that is not in the verified facts, the requested item or the person's own message.",
       "When repair defects are given, fix exactly those and keep the valid parts.",
     ].join("\n"),
-    input: ResponderIn, output: ResponderOut, validatorsVersion: "responder/3", timeLimitSeconds: 60, qualityBar: {},
+    input: ResponderIn, output: ResponderOut, validatorsVersion: "responder/4", timeLimitSeconds: 60, qualityBar: {},
     validate: (o: z.infer<typeof ResponderOut>, i: z.infer<typeof ResponderIn>) => {
       const d: Array<{ code: string; detail: string }> = o.acceptsFee ? [{ code: "accepts_fee", detail: "a drafted reply may not accept a fee" }] : [];
       const theirs = [i.classification.summary, i.classification.fee ? String(i.classification.fee.amountMinor / 100) : ""];

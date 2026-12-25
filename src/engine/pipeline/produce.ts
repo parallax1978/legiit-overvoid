@@ -25,7 +25,7 @@ import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/t
 import { contentHashOf, createAction } from "../outbox";
 import { openException } from "../exceptions";
 import type { ActionKind, ChannelId, Product } from "../../core/types";
-import { untrusted, adCreativeDefects, briefDefects, cleanBrief, foreignUrls, recordUrls, type CreativeBriefT, type RoleOutput } from "../../roles/specs";
+import { untrusted, adCreativeDefects, briefDefects, cleanBrief, foreignUrls, recordUrls, ROLE_SPECS, type CreativeBriefT, type RoleOutput } from "../../roles/specs";
 import { editorialDecision, editorRepairs, fillerDefects, type EditorialDecision } from "../../core/editorial";
 import { briefContextFor, taughtInput } from "./brief-context";
 import { chooseVariant, DIMENSIONS } from "./variants";
@@ -303,6 +303,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     let creative: (CreativeBriefT & { guidance?: string[]; examples?: { good: string[]; bad: string[] }; feedback?: string[]; campaign?: typeof context.campaign }) | null = null;
     let edited: { run: RoleRun<RoleOutput<"editor">>; decision: EditorialDecision; title: string | null; text: string } | null = null;
     let briefWithheld: string[] = [];
+    let person: { title: string | null; text: string; by: string | null; at: string | null } | null = null;
     // Every other model run whose output is in the version (a requested item, a localisation), for its record.
     const otherRuns: Array<{ role: string; run: RoleRun<any> }> = [];
     // A follow-up to a first pitch that proposed Chris (its sequence recorded the approved pitch) is built in code.
@@ -485,8 +486,18 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         hook: (variant.hook as "question" | "statement" | undefined) ?? null,
         ...(creative ? { creative } : {}),
       };
-      // Copy, then targeted repair from machine-readable defects, only while repairs make progress.
-      copy = await runRole(deps, "copywriter", { brief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      // A person's own wording for a private draft (rework.ts) is the copy as they wrote it. No model rewrites it and
+      // no editor judges it: the person is the editor. Every check in code, the factual and policy review and the
+      // seller-rule classifier read it like any draft, and what they find blocks it; nothing is repaired for them.
+      person = wo.preview && typeof wo.meta?.personEdit?.text === "string" && wo.meta.personEdit.text.trim() ? { title: typeof wo.meta.personEdit.title === "string" && wo.meta.personEdit.title.trim() ? String(wo.meta.personEdit.title).trim() : null, text: String(wo.meta.personEdit.text), by: wo.meta.personEdit.by ?? null, at: wo.meta.personEdit.at ?? null } : null;
+      const repairLimit = person ? 0 : maxRepairs;
+      if (person) {
+        const own = { title: person.title, text: person.text, altText: null, factIds: [] as string[] };
+        copy = { runId: null, certHash: null, tier: null, defects: ROLE_SPECS.copywriter.validate(own as any, { brief } as any), output: own } as unknown as RoleRun<any>;
+      } else {
+        // Copy, then targeted repair from machine-readable defects, only while repairs make progress.
+        copy = await runRole(deps, "copywriter", { brief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      }
       content = toContent(wo, copy.output, destination);
       // Validated against the variant actually chosen (a link-free arm carries no destination by design).
       const chosenDraft: WorkOrderDraft = { ...draft, variant: variant as WorkOrderDraft["variant"] };
@@ -496,7 +507,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       defects = checked();
       let escalated = false;
       const log = repairLog();
-      while (defects.length && repairs < maxRepairs) {
+      while (defects.length && repairs < repairLimit) {
         const ask = log.ask(defects);
         for (const d of defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
         const next = await runRole(deps, "copywriter", { brief, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
@@ -517,7 +528,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // The review's machine-readable defects are repaired the same way, inside the same repair limit and only while
       // repairs make progress. Seller recruitment is never repaired into eligibility: it blocks the item.
       let rv = await reviewOf(content, s1.output.angle, strat.output.cta);
-      while (!rv.output.pass && repairs < maxRepairs && !rv.output.defects.some((d) => d.code === "seller_recruitment")) {
+      while (!rv.output.pass && repairs < repairLimit && !rv.output.defects.some((d) => d.code === "seller_recruitment")) {
         const asked = [...defects, ...rv.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` }))];
         const ask = log.ask(asked);
         for (const d of asked) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
@@ -540,7 +551,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // and will it do its commercial job? A piece it sends back is rewritten from its named problems, inside the same
       // repair limit and only while rewrites make progress; every rewrite passes the checks in code and the review
       // again before the editor reads it. A piece it turns down is not repaired: the work ends with the reason.
-      if (!defects.length && rv.output.pass) {
+      if (!person && !defects.length && rv.output.pass) {
         const editorOf = async (cnt: AssetDraftContent) => {
           const run = await runRole(deps, "editor", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(cnt.headlines?.length ? { headlines: cnt.headlines } : {}), ...(cnt.descriptions?.length ? { descriptions: cnt.descriptions } : {}) }, brief: { angle: s1.output.angle, creative: creative ? cleanBrief(creative, evidence, facts) : null }, facts, ...(taught ? { taught } : {}) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
           return { run, decision: editorialDecision(run.output, creative?.sell ?? null), title: cnt.title, text: cnt.text };
@@ -587,7 +598,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // Locale adaptation (for example British spelling for a UK audience), with URL preservation checked.
       // The adaptation is confirmed in code: words still in American spelling get one more pass with their British
       // forms named; any left after it make a content defect, so the copy is never sent with American spelling.
-      if (wo.meta?.locale && BRITISH_LOCALES.test(wo.meta.locale)) {
+      if (!person && wo.meta?.locale && BRITISH_LOCALES.test(wo.meta.locale)) {
         let loc = await runRole(deps, "localiser", { text: content.text, locale: wo.meta.locale, glossary: [] }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
         otherRuns.push({ role: "localiser", run: loc });
         const left = americanSpellings(loc.output?.text ?? content.text);
@@ -698,7 +709,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       const av = await one(
         c,
         `insert into ov.asset_versions (asset_id, version, content, content_hash, inputs, quality, quality_passed, model_cert_hash, claims, rights) values ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), ...(exploredIds.length ? { exploredAgainst: exploredIds } : {}), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}), ...(creative ? { brief: creative } : {}), ...(briefWithheld.length ? { briefWithheld } : {}), ...(context.refs.strategyVersion || context.refs.campaignId ? { context: context.refs } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") }, ...(edited ? { editor: { ...edited.run.output, decision: edited.decision } } : {}) }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
+        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), ...(exploredIds.length ? { exploredAgainst: exploredIds } : {}), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}), ...(creative ? { brief: creative } : {}), ...(briefWithheld.length ? { briefWithheld } : {}), ...(context.refs.strategyVersion || context.refs.campaignId ? { context: context.refs } : {}), ...(person ? { person: { by: person.by, at: person.at } } : {}), ...(wo.meta?.rework ? { request: wo.meta.rework } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") }, ...(edited ? { editor: { ...edited.run.output, decision: edited.decision } } : {}) }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
       );
       await recordClearance(c, { assetVersionId: av!.id, surfaceHash: surfaceHash(surface), classifier, review, source: "produce", actionId: null });
       // A private preview is not work that went out: no lesson counts it as applied or explored.

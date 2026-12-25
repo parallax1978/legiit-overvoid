@@ -300,7 +300,7 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     if (b.destinationUrl) lines.push(b.destinationUrl);
     let text = lines.join(b.form.startsWith("email") ? "\n\n" : " ");
     let altText: string | null = b.form === "image_post" ? b.angle.slice(0, 200) : null;
-    let title: string | null = ["article", "video", "video_metadata", "landing_page", "tool_page", "event_page", "newsletter", "push_notification", "onsite_placement"].includes(b.form) ? b.angle.slice(0, b.form === "video" || b.form === "video_metadata" ? 100 : 120) : b.form === "search_campaign" || b.form === "social_campaign" ? b.angle.replace(/^Paid test of a proven angle: /, "").slice(0, 30).replace(/\s+\S*$/, "") : null;
+    let title: string | null = ["article", "video", "video_metadata", "landing_page", "tool_page", "event_page", "newsletter", "topic", "push_notification", "onsite_placement"].includes(b.form) ? b.angle.slice(0, b.form === "video" || b.form === "video_metadata" ? 100 : 120) : b.form === "search_campaign" || b.form === "social_campaign" ? b.angle.replace(/^Paid test of a proven angle: /, "").slice(0, 30).replace(/\s+\S*$/, "") : null;
     // Targeted repair of a blocked or wrong claim: the clause stating it goes; the verified facts already in the copy
     // carry the claim instead (never inside a URL).
     for (const d of (i.repair ?? []) as Array<{ code: string; detail: string }>) {

@@ -126,6 +126,15 @@ create trigger web_decision_only before update on ov.team_tasks for each row exe
 -- standing permissions (owner decision 13) unless the owner asks for this.
 alter table ov.review_controls drop constraint review_controls_control_check;
 alter table ov.review_controls add constraint review_controls_control_check check (control in ('review_a', 'review_b', 'review_o'));
+-- OD-23: simulated and sandbox rows never enter the production database (0033). The three tables above carry an
+-- evidence class, so each gets the same guard as every other table that does.
+drop trigger if exists production_evidence on ov.strategies;
+create trigger production_evidence before insert or update of evidence_class on ov.strategies for each row execute function ov.guard_production_evidence();
+drop trigger if exists production_evidence on ov.campaigns;
+create trigger production_evidence before insert or update of evidence_class on ov.campaigns for each row execute function ov.guard_production_evidence();
+drop trigger if exists production_evidence on ov.team_tasks;
+create trigger production_evidence before insert or update of evidence_class on ov.team_tasks for each row execute function ov.guard_production_evidence();
+
 alter table ov.review_controls disable trigger review_controls_guard;
 insert into ov.review_controls (control, enabled)
   values ('review_o', exists (select 1 from ov.env_identity where name = 'production'))
