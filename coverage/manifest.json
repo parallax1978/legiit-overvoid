@@ -3091,6 +3091,7 @@
       "code": "src/providers/clicky",
       "tests": [
         "tests/db/grant-operations.test.ts",
+        "tests/db/matomo.test.ts",
         "tests/unit/measurement/visit-sources.test.ts",
         "tests/unit/providers/clicky.test.ts"
       ]
@@ -3610,6 +3611,7 @@
       "code": "src/providers/ga4",
       "tests": [
         "tests/db/attribution-window.test.ts",
+        "tests/db/matomo.test.ts",
         "tests/db/measurement.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/visit-sources.test.ts",
@@ -3771,6 +3773,7 @@
         "tests/db/campaign-pieces.test.ts",
         "tests/db/frequency-steps.test.ts",
         "tests/db/learning-trials.test.ts",
+        "tests/db/opportunity-groups.test.ts",
         "tests/families/14-email.test.ts",
         "tests/families/20-events.test.ts",
         "tests/scenarios/s7-learning.test.ts",
@@ -4798,6 +4801,7 @@
       "code": "src/providers/linkedin",
       "tests": [
         "tests/db/campaign-pieces.test.ts",
+        "tests/db/opportunity-groups.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/linkedin.test.ts"
       ]
@@ -4936,6 +4940,8 @@
       },
       "code": "src/providers/matomo",
       "tests": [
+        "tests/browser/matomo.spec.ts",
+        "tests/db/matomo.test.ts",
         "tests/unit/measurement/goal-days.test.ts",
         "tests/unit/measurement/visit-sources.test.ts",
         "tests/unit/providers/matomo.test.ts"
@@ -6488,6 +6494,7 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/browser/matomo.spec.ts",
         "tests/db/attribution-window.test.ts",
         "tests/db/campaign-pieces.test.ts",
         "tests/db/catch-up.test.ts",
@@ -6497,8 +6504,10 @@
         "tests/db/frequency-steps.test.ts",
         "tests/db/lasting-lessons.test.ts",
         "tests/db/learning-trials.test.ts",
+        "tests/db/matomo.test.ts",
         "tests/db/model-escalation.test.ts",
         "tests/db/operating-stages.test.ts",
+        "tests/db/opportunity-groups.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/previews.test.ts",
         "tests/db/repeat-topic.test.ts",

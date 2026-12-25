@@ -1,4 +1,5 @@
 import { context, one, read, type Query } from "../../_lib/data";
+import { FILTER, GROUP_ORDER } from "../../_lib/opportunity-words";
 import { plainQuote } from "../../_lib/words";
 import { opportunityCounts, opportunityList, type OpportunityFilter } from "../../../web/dashboard/overview";
 import { openings } from "../../../web/dashboard/read";
@@ -6,19 +7,16 @@ import { watching } from "../../../web/dashboard/watching";
 import { OpenTarget } from "../../_ui/client";
 import { Icon } from "../../_ui/icons";
 import { At, Badge, Card, count, Empty, Fold, More, PageHead, Pager, Segmented, Tabs, type Tone } from "../../_ui/kit";
-import { OpportunityItem } from "../../_ui/rows";
+import { OpportunityLine } from "./item";
 
 export const metadata = { title: "Opportunities" };
 
 const SIZE = 20;
 const OPENINGS = 10;
-const TABS: Array<{ id: OpportunityFilter; label: string; none: string }> = [
-  { id: "demand", label: "Buyer requests", none: "No open request right now. Overvoid keeps looking and publishes nothing just to fill a gap." },
-  { id: "older", label: "Older topics", none: "No older discussion is being used as a topic." },
-  { id: "pages", label: "Page updates", none: "No published page needs a change." },
-  { id: "open", label: "All open", none: "Nothing is open right now." },
-  { id: "declined", label: "Turned down", none: "Nothing has been turned down." },
-];
+/** Every open item is in exactly one of the groups, so the groups add up to "All open". */
+const TABS: OpportunityFilter[] = [...GROUP_ORDER, "open", "declined"];
+/** Shown even when empty; the other groups appear once they hold something. */
+const ALWAYS: OpportunityFilter[] = ["demand", "older", "other", "pages", "open", "declined"];
 type Source = Awaited<ReturnType<typeof watching>>["working"][number];
 
 function SourceRow({ s, now, zone }: { s: Source; now: Date; zone: string }) {
@@ -52,7 +50,7 @@ function SourceRow({ s, now, zone }: { s: Source; now: Date; zone: string }) {
         ) : (
           "Never checked"
         )}
-        {s.day.reads > 0 ? ` · today: ${count(s.day.reads, "read")}, ${s.day.newItems} new, ${count(s.day.findings, "finding")}, ${count(s.day.opportunities, "opportunity", "opportunities")}` : ""}
+        {s.day.reads > 0 ? ` · last 24 hours: ${count(s.day.reads, "completed read")}, ${count(s.day.newItems, "new item")}, ${count(s.day.findings, "finding")}, ${count(s.day.opportunities, "opportunity", "opportunities")}` : ""}
         {s.active && s.nextRunAt ? (
           <>
             {" "}
@@ -98,7 +96,10 @@ export default async function Opportunities({ searchParams }: { searchParams: Qu
             </div>
           ))}
         </dl>
-        <p className="muted small">A check is one read of a source. A finding is something worth noting in it. An opportunity is a finding Legiit could act on.</p>
+        <p className="muted small">
+          Source checks counts the reads that completed in the last 24 hours, whether or not they found anything new. Attempts that failed or are waiting for something are not counted. New items are items a read had not seen before. A finding is something worth noting in an item. Led to opportunities counts what those reads
+          turned into something Legiit could act on.
+        </p>
         {total === 0 && (
           <div className="card">
             <Empty title="No sources yet">They are set up when the scheduler first runs.</Empty>
@@ -136,30 +137,34 @@ export default async function Opportunities({ searchParams }: { searchParams: Qu
   const d = await read(async (c) => {
     const counts = await opportunityCounts(c);
     const wanted = one(q.show) as OpportunityFilter | undefined;
-    const tab = TABS.find((t) => t.id === wanted) ?? (counts.demand ? TABS[0]! : counts.older ? TABS[1]! : TABS[3]!);
-    return { counts, tab, list: await opportunityList(c, tab.id, SIZE, (page - 1) * SIZE), open: await openings(c, now, OPENINGS, (at - 1) * OPENINGS) };
+    const tab: OpportunityFilter = TABS.find((t) => t === wanted) ?? (counts.demand ? "demand" : "open");
+    return { counts, tab, list: await opportunityList(c, tab, SIZE, (page - 1) * SIZE), open: await openings(c, now, OPENINGS, (at - 1) * OPENINGS) };
   });
+  const tabs = TABS.filter((t) => ALWAYS.includes(t) || d.counts[t] > 0 || t === d.tab);
   return (
     <div className="page">
       <OpenTarget />
-      <PageHead title="Opportunities">What people need that Legiit can help with, where they said it, and what happens next.</PageHead>
+      <PageHead title="Opportunities">What Overvoid found, who said it, what they want, and what happens next. Buyer demand is kept apart from everything that is not.</PageHead>
       <Segmented label="What to show" current="found" items={[{ id: "found", label: "Opportunities", href: "/opportunities" }, { id: "sources", label: "Sources", href: "/opportunities?view=sources" }]} />
       <Card pad={false}>
-        <Tabs label="Kind of opportunity" current={d.tab.id} items={TABS.map((t) => ({ id: t.id, label: t.label, count: d.counts[t.id], href: `/opportunities?show=${t.id}` }))} />
+        <Tabs label="Kind of opportunity" current={d.tab} items={tabs.map((t) => ({ id: t, label: FILTER[t].label, count: d.counts[t], href: `/opportunities?show=${t}` }))} />
+        <p className="card-pad small muted" id="counted">
+          <strong>{FILTER[d.tab].label}</strong> counts: {FILTER[d.tab].counts.replace(/^./, (x) => x.toLowerCase())}
+        </p>
         {d.list.rows.length === 0 ? (
-          <Empty title="Nothing here">{d.tab.none}</Empty>
+          <Empty title="Nothing here">{FILTER[d.tab].empty}</Empty>
         ) : (
           <ul className="divided" id="considered">
             {d.list.rows.map((o) => (
-              <OpportunityItem key={o.id} o={o} now={now} zone={zone} />
+              <OpportunityLine key={o.id} o={o} now={now} zone={zone} />
             ))}
           </ul>
         )}
-        <Pager page={page} size={SIZE} total={d.list.total} noun="opportunities" href={(p) => `/opportunities?show=${d.tab.id}&page=${p}`} />
+        <Pager page={page} size={SIZE} total={d.list.total} noun="opportunities" href={(p) => `/opportunities?show=${d.tab}&page=${p}`} />
       </Card>
       {d.open.total > 0 && (
         <Card id="openings" title={`Openings you could answer yourself (${d.open.total})`} pad={false}>
-          <p className="card-pad muted">Overvoid cannot email these: the page gives no address, or the contact rules are not settled. Nothing waits for them. Guest and speaker openings are your decision.</p>
+          <p className="card-pad muted">Pages read in the last 30 days where someone could ask on Legiit&apos;s behalf: a show that takes guests, a speaking slot, a site that takes guest articles, a possible partner, a resource list or a mention that leaves Legiit out. Each page is counted once. Overvoid cannot email these: the page gives no address, or the contact rules are not settled. Nothing waits for them. Guest and speaker openings are your decision.</p>
           <ul className="divided">
             {d.open.items.map((o) => {
               const quote = plainQuote(o.quote);
@@ -180,7 +185,7 @@ export default async function Opportunities({ searchParams }: { searchParams: Qu
               );
             })}
           </ul>
-          <Pager page={at} size={OPENINGS} total={d.open.total} noun="openings" href={(p) => `/opportunities?show=${d.tab.id}&page=${page}&openings=${p}#openings`} />
+          <Pager page={at} size={OPENINGS} total={d.open.total} noun="openings" href={(p) => `/opportunities?show=${d.tab}&page=${page}&openings=${p}#openings`} />
         </Card>
       )}
     </div>

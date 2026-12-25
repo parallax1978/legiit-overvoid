@@ -1,1 +1,48 @@
-/* Styles for the strategy screens. Tokens and shared components live in globals.css. */
+/* Styles for the strategy screens and the model tables. Tokens and shared components live in globals.css. */
+
+/* --- Which model does what -------------------------------------------------------------------------------------- */
+.model-table th[scope="row"] { min-width: 150px; }
+.model-table td { min-width: 0; overflow-wrap: anywhere; }
+.model-lines { display: grid; gap: 6px; } .model-lines > li { min-width: 0; }
+.model-sub { margin-top: 8px; }
+.model-table td > * + .model-lines { margin-top: 4px; }
+@media (max-width: 719px) {
+  /* Cells here hold several lines, so each sits under its label instead of beside it. */
+  table.cards.model-table td { display: block; text-align: left; padding: 6px 0; }
+  table.cards.model-table td::before { display: block; font-size: 0.84rem; margin-bottom: 2px; }
+}
+
+/* --- The strategy and a campaign, as documents ------------------------------------------------------------------ */
+.strategy .card-pad > p, .strategy .doc-item > p { max-width: 72ch; }
+.strategy .lede { font-size: 1.06rem; line-height: 1.6; }
+.strategy .chips { margin-top: 14px; }
+/* One claim with what it rests on: separated from the next by a line, never boxed twice. */
+.doc-item + .doc-item { border-top: 1px solid var(--line); padding-top: 16px; }
+.strategy .glance { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px 24px; }
+.strategy .glance dd .bullets { margin: 0; }
+.strategy .card-head .more { font-size: 0.9rem; }
+/* Evidence, facts and other lists that open under a claim. */
+.evidence { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.evidence > li { min-width: 0; } .evidence > li + li { border-top: 1px solid var(--line); padding-top: 14px; }
+.evidence .row { gap: 4px 14px; flex-wrap: wrap; align-items: center; }
+.evidence-more { border-top: 1px solid var(--line); padding-top: 14px; }
+details.fold > .evidence, details.fold > .bullets { margin-top: 2px; }
+/* What Overvoid needs before the first strategy. */
+.ground { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
+.ground > li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 14px; align-items: start; }
+.ground > li > .badge { justify-self: start; }
+/* A campaign's pieces and its creative concept. */
+.piece-on { font-weight: 450; }
+.piece-text { background: var(--sunken); } .piece-text .post-text { max-width: 72ch; }
+.piece .notice { background: var(--sunken); }
+.concept-name { font-size: 1.15rem; }
+.working-line { font-size: 1.12rem; font-weight: 600; white-space: normal; }
+.measures { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.measures > li + li { border-top: 1px solid var(--line); padding-top: 14px; }
+.written dd .block { margin-top: 2px; }
+/* Who is speaking, on an opportunity. */
+.speaker { gap: 8px 20px; } .speaker dd { font-weight: 500; }
+@media (max-width: 560px) {
+  .ground > li { grid-template-columns: minmax(0, 1fr); }
+  .strategy .page-head .inline-form, .strategy .page-head .inline-form .btn { width: 100%; }
+}
