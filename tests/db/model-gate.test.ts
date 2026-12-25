@@ -707,8 +707,9 @@ describe("strategy work goes before further model tests", () => {
     x.t.db.tx("ov_gate", async (c) => {
       for (const capability of capabilities) await issueCertificates(c, { capability, modelId: MODEL_DOUBLE_ID, report: { fixture: "test" }, at: x.clock.now() });
     });
-  const first = (x: Harness) => strategyWorkFirst(x.deps, gateTx(x.deps.db.tx), x.clock.now());
-  const withStrategyFirst = (x: Harness, outOfTime: () => boolean = () => false): GateEnv => ({ ...envFor(x, outOfTime), workFirst: () => first(x) });
+  /** `capability`: the test that asks (none: any test but the reader's). `readerTestOpen`: the reader's test still has a candidate to try. */
+  const first = (x: Harness, capability?: string, readerTestOpen = false) => strategyWorkFirst(x.deps, gateTx(x.deps.db.tx), x.clock.now(), capability, readerTestOpen);
+  const withStrategyFirst = (x: Harness, outOfTime: () => boolean = () => false): GateEnv => ({ ...envFor(x, outOfTime), workFirst: (capability, open) => first(x, capability, open) });
   /** A job as the engine would have left it: due now unless `inSeconds` says later. */
   const job = (x: Harness, o: { key: string; cls: string; state?: "queued" | "deferred" | "running"; inSeconds?: number; wake?: string; payload?: Record<string, unknown> }) =>
     x.su(
@@ -777,36 +778,57 @@ describe("strategy work goes before further model tests", () => {
     expect(await first(h)).toBeNull();
     await h.su(`delete from ov.pause_controls`);
 
-    // One that waits for earlier findings to be read again is waited for only while that reading is under way.
+    // One that waits for earlier findings to be read again. The reader's own test waits for it only while that
+    // reading is under way: in between it is the test that gives the re-reading its reader.
     await clearJobs(h);
     await job(h, { key: "strategy:d", cls: "strategy", state: "deferred", inSeconds: 3600, wake: "evidence" });
-    expect(await first(h)).toBeNull();
+    expect(await first(h, "extract")).toBeNull();
     await job(h, { key: "evidence_recheck:later", cls: "evidence_recheck", inSeconds: 3600 });
-    expect(await first(h)).toBeNull();
+    expect(await first(h, "extract")).toBeNull();
+    // Every other test waits for as long as the run does. Production, 2026-12-25: the re-reading had left findings
+    // for a reader tested for demanding work, no reading was under way, and the copywriting test would have begun
+    // ahead of the reader's own and used the credit the strategy needed.
+    expect(await first(h, "write")).toBe(STRATEGY_FIRST);
+    expect((await runGate(withStrategyFirst(h), ["write"])).results).toEqual([{ capability: "write", status: "waiting", detail: STRATEGY_FIRST }]);
+    // The same while no reader is tested for demanding work yet and the reader's test still has a candidate to try.
+    await h.su(`delete from ov.model_certificates where capability = 'extract'`);
+    await h.t.db.tx("ov_gate", (c) => issueCertificates(c, { capability: "extract", modelId: MODEL_DOUBLE_ID, report: { fixture: "test" }, at: h!.clock.now(), tiers: ["routine"] }));
+    expect(await first(h, "write", true)).toBe(STRATEGY_FIRST);
+    // With no candidate left to try and no reader tested for demanding work, nothing more can come of waiting.
+    expect(await first(h, "write", false)).toBeNull();
+    await certifyFor(h, "extract");
     await job(h, { key: "evidence_recheck:now", cls: "evidence_recheck" });
-    expect(await first(h)).toBe(STRATEGY_FIRST);
+    expect(await first(h, "extract")).toBe(STRATEGY_FIRST);
+    expect(await first(h, "write")).toBe(STRATEGY_FIRST);
 
-    // One that waits for research already found is waited for only while the buyers' reader is going through those
+    // One that waits for research already found. Every test but the reader's waits for as long as the run does (one
+    // strategy interval at most). The reader's own test waits only while the buyers' reader is going through those
     // pages: not for another reader's pages, and not for a run of that reader that is not due yet.
     await clearJobs(h);
     await h.su(`insert into ov.sources (id, family, kind, config, active) values ('02-research-listening:web.demand', '02-research-listening', 'web.demand', '{}', true), ('15-outreach:web.prospects', '15-outreach', 'web.prospects', '{}', true) on conflict (id) do nothing`);
     await job(h, { key: "strategy:r", cls: "strategy", state: "deferred", inSeconds: 1200, wake: "research" });
-    expect(await first(h)).toBeNull();
+    expect(await first(h, "write")).toBe(STRATEGY_FIRST);
+    expect(await first(h, "extract")).toBeNull();
     await job(h, { key: "discover:prospects:found", cls: "discover", payload: { sourceId: "15-outreach:web.prospects", foundOnly: true } });
     await job(h, { key: "discover:demand:scheduled", cls: "discover", payload: { sourceId: "02-research-listening:web.demand" } });
     await job(h, { key: "discover:demand:found:later", cls: "discover", inSeconds: 3600, payload: { sourceId: "02-research-listening:web.demand", foundOnly: true } });
-    expect(await first(h)).toBeNull();
+    expect(await first(h, "extract")).toBeNull();
     await job(h, { key: "discover:demand:found:now", cls: "discover", payload: { sourceId: "02-research-listening:web.demand", foundOnly: true } });
-    expect(await first(h)).toBe(STRATEGY_FIRST);
+    expect(await first(h, "extract")).toBe(STRATEGY_FIRST);
     // The same while statements saved from those pages are due to be taken out, or the reader's own run is under way.
     await h.su(`delete from ov.jobs where key = 'discover:demand:found:now'`);
-    expect(await first(h)).toBeNull();
+    expect(await first(h, "extract")).toBeNull();
     await job(h, { key: "discover:demand:pending:now", cls: "discover", payload: { sourceId: "02-research-listening:web.demand", pendingOnly: true } });
-    expect(await first(h)).toBe(STRATEGY_FIRST);
+    expect(await first(h, "extract")).toBe(STRATEGY_FIRST);
     await h.su(`delete from ov.jobs where key = 'discover:demand:pending:now'`);
-    expect(await first(h)).toBeNull();
+    expect(await first(h, "extract")).toBeNull();
     await h.su(`update ov.jobs set state = 'running', lease_no = 1, lease_until = now() + interval '10 minutes' where key = 'discover:demand:scheduled'`);
-    expect(await first(h)).toBe(STRATEGY_FIRST);
+    expect(await first(h, "extract")).toBe(STRATEGY_FIRST);
+    expect(await first(h, "write")).toBe(STRATEGY_FIRST);
+    // Paused, neither test waits for it.
+    await h.su(`insert into ov.pause_controls (scope_kind, scope_id, paused, reason) values ('org', 'org', true, 'test')`);
+    expect(await first(h, "write")).toBeNull();
+    await h.su(`delete from ov.pause_controls`);
 
     // A job the scheduler would not take: everything is paused, or its job class is isolated.
     await clearJobs(h);

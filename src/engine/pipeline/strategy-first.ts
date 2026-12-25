@@ -24,12 +24,24 @@
  * next look, a few pulses later. Without this a test could begin in between and spend the new credit first. The price
  * is known: if the provider keeps refusing the account for the strategy's work alone, the tests of other work wait
  * with it until the owner puts the provider right. The wait's own record says what is wrong and what to do.
+ *
+ * The reader's own test is the one exception to waiting (2026-12-25, from production). A strategy run that has put
+ * itself off until earlier findings are read again, or until found research is read, is about to run: every test but
+ * the reader's waits for it for as long as it waits, whether or not a reading run is under way at that moment. The
+ * first release held them only while a reading run was running or due. In production the re-reading then left 56
+ * findings for a reader tested for demanding work, no reading run was under way, and the next model check would have
+ * begun the copywriting test, which comes before the reader's remaining candidates and would have used the credit
+ * the strategy needed, while the one test the strategy was waiting for stood behind it. The reader's test keeps the
+ * first rule (it waits only while a reading run is under way), so it runs in between and gives the re-reading its
+ * reader. One case ends the wait: the reader's test has no candidate left to try and no model is tested for
+ * demanding reading, so nothing more can come of waiting.
  */
 import type pg from "pg";
 import type { Deps } from "../deps";
 import { one, type DbRole } from "../../db/pool";
 import { PAUSED } from "../jobs";
 import { refusalBeforeCall } from "../../roles/harness";
+import { ROLE_SPECS } from "../../roles/specs";
 import { READING_RESEARCH, WAKE_EVIDENCE, WAKE_PROVIDER, WAKE_RESEARCH } from "./strategy-wake";
 
 /** What the model check reports for a test it holds. */
@@ -58,9 +70,30 @@ export async function strategyWorkWaiting(c: pg.PoolClient, now: Date): Promise<
   return !!(await one(c, WAITING, [now]));
 }
 
-/** Why a model test waits for strategy work, or null when it need not. */
-export async function strategyWorkFirst(deps: Deps, tx: <T>(role: DbRole, fn: (c: pg.PoolClient) => Promise<T>) => Promise<T>, now: Date): Promise<string | null> {
-  if (!(await tx("ov_app", (c) => strategyWorkWaiting(c, now)))) return null;
+/** The capability whose test gives the strategy's evidence its reader. */
+const READER_CAPABILITY = ROLE_SPECS.extractor.capability;
+
+/** A strategy run that has put itself off until its evidence is read: what it waits for, or null. */
+const AWAITS_READING = `
+  select j.wake_condition as wake from ov.jobs j
+   where j.class = 'strategy' and j.state = 'deferred' and not (${PAUSED}) and j.wake_condition in ('${WAKE_EVIDENCE}', '${WAKE_RESEARCH}')
+   order by (j.wake_condition = '${WAKE_RESEARCH}') desc limit 1`;
+
+/**
+ * Why a model test waits for strategy work, or null when it need not. `capability` is the test asking, and
+ * `readerTestOpen` says whether the reader's own test still has a candidate to try (the model check knows).
+ */
+export async function strategyWorkFirst(deps: Deps, tx: <T>(role: DbRole, fn: (c: pg.PoolClient) => Promise<T>) => Promise<T>, now: Date, capability?: string, readerTestOpen = false): Promise<string | null> {
+  let waiting = await tx("ov_app", (c) => strategyWorkWaiting(c, now));
+  if (!waiting && capability !== READER_CAPABILITY) {
+    const wake = (await tx("ov_app", (c) => one<{ wake: string }>(c, AWAITS_READING)))?.wake ?? null;
+    // Found research is waited for at most one strategy interval, so this ends by itself. Earlier findings wait for
+    // the re-reading or for a reader tested for demanding work: that can still come while the reader's test is open,
+    // and has come when such a reader is tested (the re-reading takes them up at the strategy run's next look).
+    if (wake === WAKE_RESEARCH) waiting = true;
+    else if (wake === WAKE_EVIDENCE) waiting = readerTestOpen || !(await refusalBeforeCall(deps, "extractor", "demanding"));
+  }
+  if (!waiting) return null;
   for (const role of STRATEGY_ROLES) if (await refusalBeforeCall(deps, role)) return null;
   return STRATEGY_FIRST;
 }
