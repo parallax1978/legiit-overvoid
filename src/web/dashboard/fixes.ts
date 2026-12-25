@@ -57,6 +57,10 @@ export function fixFor(kind: string, scope: string, recorded: string | null): Fi
         return { href: "/settings/developers", label: "See the tickets" };
       case "usage_outlier":
         return { href: "/settings/diagnostics", label: "Release it" };
+      case "model_gate_needs_credit":
+      case "low_balance":
+        // Credit is bought at the provider, by the owner alone; this screen shows what it is being spent on.
+        return { href: "/spending#by-model", label: "See AI cost" };
       default:
         return null;
     }

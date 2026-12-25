@@ -70,6 +70,11 @@ export interface GateEnv {
   /** True once this slice should stop; checked between cases, after at least one case has run. */
   outOfTime: () => boolean;
   usage?: { inputTokens: number; outputTokens: number };
+  /**
+   * What the model provider's prepaid credit allows, where it can be read: the balance, and the part of it the work
+   * already in live use needs (D-077). Null when either is unknown; the gate then asks as before.
+   */
+  credit?: () => Promise<{ balanceUsd: number; reserveUsd: number } | null>;
 }
 
 export interface GateConfig {
@@ -97,6 +102,12 @@ interface AttemptState {
   runs: string[];
   /** Set while the model provider is not answering; the attempt resumes where it stopped. */
   unavailable?: { since: string; error: string } | null;
+  /**
+   * The owner's first choice, certified as soon as it passed both sets while the others were still to be compared
+   * (D-077). From then on the instructions are fixed for the rest of the attempt: no repair note is added for a later
+   * candidate, so nothing written for a fallback can undo the first choice's certificate.
+   */
+  early?: { modelId: string; tier: Tier; devRunId: string; gateRunId: string; certificates: string[]; newVersions: Record<string, number> } | null;
 }
 
 interface AttemptRow {
@@ -118,7 +129,7 @@ interface RunRow {
   tier: Tier;
 }
 
-export type CapabilityStatus = "certified" | "passed" | "reverted" | "failed" | "superseded" | "paused" | "unavailable" | "busy" | "no_candidates" | "waiting";
+export type CapabilityStatus = "certified" | "passed" | "reverted" | "failed" | "superseded" | "paused" | "unavailable" | "busy" | "no_candidates" | "waiting" | "needs_credit";
 
 export interface CapabilityResult {
   capability: string;
@@ -265,7 +276,7 @@ export async function runCase(env: GateEnv, gc: GateCase, cfg: Pick<GateConfig, 
  * Score the run's remaining (case, repeat) pairs. A held-out or reverify run stops at its first failed case; a
  * development run scores every case (its defects drive repair) but skips the remaining repeats of a case that failed.
  */
-async function executeRun(env: GateEnv, cap: string, run: RunRow, progressed: { any: boolean }): Promise<"complete" | "paused"> {
+async function executeRun(env: GateEnv, cap: string, run: RunRow, progressed: Progress): Promise<"complete" | "paused" | "credit"> {
   const cases = casesForPhase(cap, run.phase, run.tier);
   const done = await env.tx("ov_app", (c) => all(c, `select case_id, repeat, passed from ov.gate_results where run_id = $1`, [run.id]));
   const have = new Set(done.map((r) => `${r.case_id}#${r.repeat}`));
@@ -280,6 +291,8 @@ async function executeRun(env: GateEnv, cap: string, run: RunRow, progressed: { 
       if (failedCases.has(gc.id)) break;
       if (have.has(`${gc.id}#${repeat}`)) continue;
       if (progressed.any && env.outOfTime()) return "paused";
+      const credit = env.credit ? await env.credit() : null;
+      if (credit && credit.balanceUsd <= credit.reserveUsd) return "credit";
       const r = await runCase(env, gc, { modelId: run.model_id, instructions: run.instructions }, ctx);
       progressed.any = true;
       await env.tx("ov_gate", (c) =>
@@ -379,12 +392,12 @@ async function commitComparison(c: pg.PoolClient, attempt: AttemptRow, now: Date
   const cap = attempt.capability;
   const st = attempt.state;
   const latest = await latestInstructions(c, cap);
-  if (canonicalJson(latest) !== canonicalJson(st.base)) {
+  if (canonicalJson(latest) !== canonicalJson(inForce(st))) {
     await finishAttempt(c, attempt, "superseded", { reason: "the instructions changed while the attempt ran" }, now);
     return "superseded";
   }
   const instructions = withNotes(st.base, st.notes);
-  const versions = await writeVersions(c, cap, instructions, latest);
+  const versions = { ...st.early?.newVersions, ...(await writeVersions(c, cap, instructions, latest)) };
   const certificates: string[] = [];
   const certified: Array<{ modelId: string; tier: Tier }> = [];
   const compared: Array<{ modelId: string; dev: Tier | null; gate: Tier | null; certified: Tier | null }> = [];
@@ -393,6 +406,12 @@ async function commitComparison(c: pg.PoolClient, attempt: AttemptRow, now: Date
     const held = st.held?.[modelId];
     const tier = lowerTier(dev?.tier, held?.tier);
     compared.push({ modelId, dev: dev?.tier ?? null, gate: held?.tier ?? null, certified: tier });
+    // The first choice's certificates were issued when it passed (commitFirst) and nothing has changed since.
+    if (st.early && st.early.modelId === modelId && dev?.runId === st.early.devRunId && held?.runId === st.early.gateRunId) {
+      certificates.push(...st.early.certificates);
+      certified.push({ modelId, tier: st.early.tier });
+      continue;
+    }
     if (tier) {
       const devRun = dev ? await one(c, `select report from ov.gate_runs where id = $1`, [dev.runId]) : null;
       const gateRun = held ? await one(c, `select report from ov.gate_runs where id = $1`, [held.runId]) : null;
@@ -429,18 +448,119 @@ async function commitRevert(c: pg.PoolClient, attempt: AttemptRow, run: RunRow, 
   return "reverted";
 }
 
+/** What a slice has done so far: `any` once a case ran, `first` once a first choice was certified ahead of the rest. */
+interface Progress {
+  any: boolean;
+  first?: boolean;
+}
+
+/** The instructions a commit expects to find in force: the attempt's base, or what the first choice's certificate wrote. */
+const inForce = (st: AttemptState) => (st.early ? withNotes(st.base, st.notes) : st.base);
+
+/**
+ * Certify the owner's first choice as soon as it has passed both sets, while the other candidates are still to be
+ * compared (D-077): new role versions for the instructions it passed under, its certificates, and the recorded model
+ * choice. Its work can start at once. Returns null when it earned no tier (nothing is issued and the comparison goes
+ * on as before), or "superseded" when a deploy changed the instructions meanwhile.
+ */
+async function commitFirst(c: pg.PoolClient, attempt: AttemptRow, now: Date): Promise<"certified" | "superseded" | null> {
+  const cap = attempt.capability;
+  const st = attempt.state;
+  const modelId = attempt.candidates[0]!;
+  const dev = st.dev?.[modelId];
+  const held = st.held?.[modelId];
+  const tier = lowerTier(dev?.tier, held?.tier);
+  if (!dev || !held || !tier) return null;
+  const latest = await latestInstructions(c, cap);
+  if (canonicalJson(latest) !== canonicalJson(st.base)) {
+    await finishAttempt(c, attempt, "superseded", { reason: "the instructions changed while the attempt ran" }, now);
+    return "superseded";
+  }
+  const instructions = withNotes(st.base, st.notes);
+  const versions = await writeVersions(c, cap, instructions, latest);
+  const devRun = await one(c, `select report from ov.gate_runs where id = $1`, [dev.runId]);
+  const gateRun = await one(c, `select report from ov.gate_runs where id = $1`, [held.runId]);
+  const report = {
+    attemptId: attempt.id, runIds: [...st.runs], phase: "gate", kind: "passed", tier, gateRevision: GATE_REVISION[cap] ?? "",
+    config: { modelId, instructions }, notes: st.notes, newVersions: versions, first: true,
+    measurements: { dev: devRun?.report ?? null, gate: gateRun?.report ?? null },
+  };
+  const certificates = await issueCertificates(c, { capability: cap, modelId, report, at: now, tiers: tiersUpTo(tier) });
+  const lost = TIERS.filter((t) => !tiersUpTo(tier).includes(t));
+  const stale = lost.flatMap((t) => Object.values(certHashesFor(cap, modelId, instructions, t)));
+  if (stale.length) await c.query(`update ov.model_certificates set valid = false where valid and cert_hash = any($1)`, [stale]);
+  await recordChoice(c, cap, modelId, now);
+  st.early = { modelId, tier, devRunId: dev.runId, gateRunId: held.runId, certificates, newVersions: versions };
+  return "certified";
+}
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+/**
+ * The attempt stops short of the credit that work already in live use needs (D-077): one exception says what is being
+ * qualified, how far it got, what it has cost and what is left, and resolves itself when the gate asks again. Nothing
+ * is lost: finished answers are kept and the attempt resumes where it stopped.
+ */
+async function needsCredit(env: GateEnv, attempt: AttemptRow, run: RunRow): Promise<CapabilityStatus> {
+  const cap = attempt.capability;
+  const credit = (await env.credit?.()) ?? null;
+  const o = await env.tx("ov_app", (c) => outlook(c, attempt));
+  const more = o.remainingUsd === null ? "" : ` Finishing it is estimated at about ${usd(o.remainingUsd)} more, from what its answers have cost so far.`;
+  await env.tx("ov_app", (c) =>
+    openException(c, {
+      kind: "model_gate_needs_credit", scope: scope(cap),
+      summary: `Qualifying ${attempt.candidates.join(", ")} for ${cap} is waiting for AI credit. ${credit ? `${usd(credit.balanceUsd)} is left with the model provider, and ${usd(credit.reserveUsd)} of it is kept for the work already running. ` : ""}So far ${o.done} of about ${o.expected} answers are in${o.spentUsd === null ? "" : `, for ${usd(o.spentUsd)}`}.${more} ${o.live ? `${cap} work continues with what is already certified.` : `${cap} work starts once the first model has passed.`}`,
+      tried: [`${run.model_id}, ${run.phase} run: stopped before the next question`],
+      ifNoAnswer: "The qualification resumes by itself, where it stopped, at the next check after credit is added. Work that is already qualified keeps running on what is left. Overvoid never buys credits or changes a plan.",
+      smallestFix: "Add AI Gateway credits in the Vercel dashboard (AI Gateway, Credits).",
+    }),
+  );
+  return "needs_credit";
+}
+
+/** How far an attempt has got and what the rest is likely to cost, from the charges recorded for its own answers. */
+async function outlook(c: pg.PoolClient, attempt: AttemptRow): Promise<{ done: number; expected: number; spentUsd: number | null; remainingUsd: number | null; live: boolean }> {
+  const cap = attempt.capability;
+  const rows = await all(
+    c,
+    `select r.model_id, r.repeats, count(g.*)::int as n, coalesce(sum((select sum(rr.cost_usd) from ov.role_runs rr where rr.id = any(g.role_run_ids))), 0)::float8 as usd,
+            bool_and(not exists (select 1 from ov.role_runs rr where rr.id = any(g.role_run_ids) and rr.cost_usd is null)) as priced
+       from ov.gate_runs r left join ov.gate_results g on g.run_id = r.id where r.attempt_id = $1 group by r.model_id, r.repeats`,
+    [attempt.id],
+  );
+  const per = (casesFor(cap, "dev").length + casesFor(cap, "gate").length) * Number(rows[0]?.repeats ?? 0);
+  const done = rows.reduce((a, r) => a + Number(r.n), 0);
+  const priced = rows.length > 0 && rows.every((r) => Number(r.n) === 0 || r.priced !== false) && done > 0;
+  const spentUsd = priced ? rows.reduce((a, r) => a + Number(r.usd), 0) : null;
+  // What is left: each candidate's unanswered questions at its own measured price per answer; a candidate with no
+  // answers yet has no measured price, and then no estimate is given.
+  let remainingUsd: number | null = priced ? 0 : null;
+  for (const m of attempt.candidates) {
+    if (attempt.state.early?.modelId === m) continue;
+    const mine = rows.filter((r) => r.model_id === m);
+    const n = mine.reduce((a, r) => a + Number(r.n), 0);
+    if (remainingUsd === null || n === 0) { remainingUsd = null; continue; }
+    remainingUsd += Math.max(0, per - n) * (mine.reduce((a, r) => a + Number(r.usd), 0) / n);
+  }
+  const anyUnstarted = attempt.candidates.some((m) => attempt.state.early?.modelId !== m && !rows.some((r) => r.model_id === m && Number(r.n) > 0));
+  return { done, expected: per * attempt.candidates.length, spentUsd, remainingUsd: anyUnstarted ? null : remainingUsd, live: !!attempt.state.early };
+}
+
 /**
  * Advance one running attempt as far as the slice allows. Returns the attempt's end state, or "paused" when the slice
- * ran out of time with work left, or "unavailable" when the model did not answer.
+ * ran out of time with work left (or the first choice was certified and the rest wait their turn), "unavailable" when
+ * the model did not answer, or "needs_credit" when the provider's credit is down to what running work needs.
  */
-async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progressed: { any: boolean }): Promise<CapabilityStatus> {
+async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progressed: Progress): Promise<CapabilityStatus> {
   const cap = attempt.capability;
   const { deps } = env;
   for (;;) {
     const run = await env.tx("ov_app", (c) => one<RunRow>(c, `select id, phase, model_id, instructions, notes, repeats, tier from ov.gate_runs where attempt_id = $1 and status = 'running' order by seq desc limit 1`, [attempt.id]));
     if (!run) throw new Error(`gate attempt ${attempt.id} has no running run`);
     try {
-      if ((await executeRun(env, cap, run, progressed)) === "paused") return "paused";
+      const ran = await executeRun(env, cap, run, progressed);
+      if (ran === "paused") return "paused";
+      if (ran === "credit") return needsCredit(env, attempt, run);
     } catch (e) {
       if (!(e instanceof GateUnavailable)) throw e;
       const now = deps.clock.now();
@@ -462,7 +582,7 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
       attempt.state.unavailable = null;
       await env.tx("ov_app", (c) => resolveException(c, "model_gate_unavailable", scope(cap), now));
     }
-    const outcome = await env.tx("ov_gate", async (c): Promise<CapabilityStatus | "next"> => {
+    const outcome = await env.tx("ov_gate", async (c): Promise<CapabilityStatus | "next" | "first"> => {
       const summary = await runSummary(c, run, cap);
       const complete = summary.results === summary.expected && summary.passed === summary.expected;
       await c.query(`update ov.gate_runs set status = $2, report = $3, finished_at = $4 where id = $1 and status = 'running'`, [run.id, complete ? "passed" : "failed", summary, now]);
@@ -476,16 +596,34 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
       /** The next run of the attempt, or its end. */
       const next = async (): Promise<CapabilityStatus | "next"> => {
         if (st.stage !== "reverify") {
-          // 1. Development: every candidate, in the owner's order, under the current shared notes.
-          for (let i = 0; i < attempt.candidates.length; i++) {
+          // 1. The owner's first choice: development, then the held-out set, before any other candidate is asked.
+          //    With others to compare it is certified as soon as it has passed both (commitFirst), so its work
+          //    starts while they are tested (D-077).
+          const first = attempt.candidates[0]!;
+          const d0 = st.dev![first];
+          if (!d0 || !sameNotes(d0.notes, st.notes)) {
+            st.candidateIndex = 0;
+            st.stage = "dev";
+            await startRun(c, attempt, "dev", cfg(first, st.notes), repeats, now);
+            return "next";
+          }
+          if (d0.tier && !st.held![first]) {
+            st.candidateIndex = 0;
+            st.stage = "gate";
+            await startRun(c, attempt, "gate", cfg(first, st.notes), repeats, now, d0.tier);
+            return "next";
+          }
+          // 2. Development: every other candidate, in the owner's order, under the current shared notes.
+          for (let i = 1; i < attempt.candidates.length; i++) {
             const m = attempt.candidates[i]!;
             const d = st.dev![m];
             if (d && sameNotes(d.notes, st.notes)) continue;
             st.candidateIndex = i;
+            st.stage = "dev";
             await startRun(c, attempt, "dev", cfg(m, st.notes), repeats, now);
             return "next";
           }
-          // 2. Held-out: every candidate whose development run earned a tier, under the final instructions, at that tier.
+          // 3. Held-out: every candidate whose development run earned a tier, under the final instructions, at that tier.
           st.stage = "gate";
           for (let i = 0; i < attempt.candidates.length; i++) {
             const m = attempt.candidates[i]!;
@@ -495,11 +633,11 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
             await startRun(c, attempt, "gate", cfg(m, st.notes), repeats, now, d.tier);
             return "next";
           }
-          // 3. Commit every candidate that earned a tier on both sets.
+          // 4. Commit every candidate that earned a tier on both sets.
           if (attempt.candidates.some((m) => lowerTier(st.dev![m]?.tier, st.held![m]?.tier))) return commitComparison(c, attempt, now);
           st.stage = "reverify";
         }
-        // 4. Nothing earned a tier: an earlier certified configuration, reverified on both sets.
+        // 5. Nothing earned a tier: an earlier certified configuration, reverified on both sets.
         for (const prior of await earlierConfigs(c, cap)) {
           const instructions = Object.fromEntries(Object.keys(st.base).map((r) => [r, prior.instructions[r] ?? st.base[r]!]));
           const h = configHash(prior.modelId, instructions);
@@ -512,12 +650,15 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
         return "failed";
       };
 
-      let result: CapabilityStatus | "next";
+      let result: CapabilityStatus | "next" | "first";
       if (run.phase === "dev") {
         // Repair reads this development run's defects and nothing else; the same candidate runs again with the notes.
-        const add = complete ? [] : repairNotes(cap, summary.defectCodes, st.notes);
+        // Once the first choice holds its certificate the instructions are fixed: later candidates are compared
+        // under them as they are, and earn what they earn.
+        const add = complete || st.early ? [] : repairNotes(cap, summary.defectCodes, st.notes);
         if (add.length) {
           st.notes = [...st.notes, ...add];
+          st.held = {}; // a held-out result belongs to the instructions it was earned under
           await startRun(c, attempt, "dev", cfg(run.model_id, st.notes), repeats, now);
           result = "next";
         } else {
@@ -527,7 +668,12 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
       } else if (run.phase === "gate") {
         st.tried.push(configHash(run.model_id, run.instructions));
         st.held![run.model_id] = { tier: summary.tier, runId: run.id };
-        result = await next();
+        const early = !st.early && run.model_id === attempt.candidates[0] && attempt.candidates.length > 1 ? await commitFirst(c, attempt, now) : null;
+        if (early === "superseded") result = "superseded";
+        else {
+          result = await next();
+          if (early === "certified" && result === "next") result = "first";
+        }
       } else if (summary.tier) {
         result = await commitRevert(c, attempt, run, summary.tier, summary, now);
       } else {
@@ -535,20 +681,27 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
         await c.query(`update ov.model_certificates set valid = false where capability = $1 and report->'config' = $2`, [cap, { modelId: run.model_id, instructions: run.instructions }]);
         result = await next();
       }
-      if (result === "next") await c.query(`update ov.gate_attempts set state = $2 where id = $1`, [attempt.id, st]);
+      if (result === "next" || result === "first") await c.query(`update ov.gate_attempts set state = $2 where id = $1`, [attempt.id, st]);
       return result;
     });
     if (outcome === "next") continue;
-    if (outcome === "passed" || outcome === "reverted") {
+    if (outcome === "passed" || outcome === "reverted" || outcome === "first") {
+      const tag = `${outcome === "first" ? "first" : "qualified"}:${attempt.id}`;
       await env.tx("ov_app", async (c) => {
-        for (const kind of ["model_gate_failed", "model_gate_unavailable", "model_gate_no_candidates"]) await resolveException(c, kind, scope(cap), now);
+        for (const kind of ["model_gate_failed", "model_gate_unavailable", "model_gate_no_candidates", "model_gate_needs_credit"]) await resolveException(c, kind, scope(cap), now);
         // Signals saved while nothing could read them are worked off now, once each (D-053), and pages that waited
         // for a reader to be read again under the current evidence rule are read now (D-076).
         if (cap === "extract") {
-          await queuePending(c, now, `qualified:${attempt.id}`);
-          await requestEvidenceRecheck(c, now, `qualified:${attempt.id}`);
+          await queuePending(c, now, tag);
+          await requestEvidenceRecheck(c, now, tag);
         }
       });
+      if (outcome === "first") {
+        // The capability is in live use with the owner's first choice. The other candidates wait their turn, behind
+        // any capability that still has no certified model at all (runGate orders them).
+        progressed.first = true;
+        return "paused";
+      }
     } else if (outcome === "failed") {
       const runs = await env.tx("ov_app", (c) => all(c, `select model_id, phase, tier, status, report from ov.gate_runs where attempt_id = $1 order by seq`, [attempt.id]));
       await env.tx("ov_app", (c) =>
@@ -631,50 +784,59 @@ export async function runGate(env: GateEnv, only?: readonly string[]): Promise<{
   const { deps } = env;
   const now = deps.clock.now();
   if (!deps.model) return { results: [], more: false }; // no model provider configured: activation shows the stage as pending
-  const sits = await env.tx("ov_app", (c) => situations(c));
   const repeats = await env.tx("ov_app", async (c) => numOrNull(await loadChoices(c), "gate.repeats", [], now, envClass(deps)));
   if (repeats === null) throw new Error("gate.repeats has no recorded operating choice");
-  const progressed = { any: false };
-  const results: CapabilityResult[] = [];
-  let more = false;
-  for (const cap of GATE_ORDER) {
-    if (only && !only.includes(cap)) continue;
-    const s = sits[cap]!;
-    const done = s.running ? null : settled(s);
-    if (done) {
-      results.push({ capability: cap, status: done, detail: heldDetail(s) });
-      continue;
-    }
-    if (progressed.any && env.outOfTime()) {
-      results.push({ capability: cap, status: "waiting" });
-      more = true;
-      continue;
-    }
-    let attempt: AttemptRow | null;
-    if (s.running) attempt = await claim(env, s.running.id);
-    else {
-      const b = await begin(env, cap, s, repeats);
-      if (typeof b === "string") {
-        results.push({ capability: cap, status: b });
+  const progressed: Progress = { any: false };
+  const caps = GATE_ORDER.filter((cap) => !only || only.includes(cap));
+  for (;;) {
+    progressed.first = false;
+    const sits = await env.tx("ov_app", (c) => situations(c));
+    const found = new Map<string, CapabilityResult>();
+    let more = false;
+    // A capability with no certified model at all is out of live use, so it goes first: every capability gets its
+    // first choice qualified before any capability's remaining candidates are compared (D-077).
+    const live = (cap: string) => Object.values(sits[cap]!.held).some(Boolean);
+    const order = [...caps].sort((a, b) => Number(live(a)) - Number(live(b)));
+    for (const cap of order) {
+      const s = sits[cap]!;
+      const done = s.running ? null : settled(s);
+      if (done) {
+        found.set(cap, { capability: cap, status: done, detail: heldDetail(s) });
         continue;
       }
-      attempt = b;
+      if (progressed.any && env.outOfTime()) {
+        found.set(cap, { capability: cap, status: "waiting" });
+        more = true;
+        continue;
+      }
+      let attempt: AttemptRow | null;
+      if (s.running) attempt = await claim(env, s.running.id);
+      else {
+        const b = await begin(env, cap, s, repeats);
+        if (typeof b === "string") {
+          found.set(cap, { capability: cap, status: b });
+          continue;
+        }
+        attempt = b;
+      }
+      if (!attempt) {
+        found.set(cap, { capability: cap, status: "busy" });
+        continue;
+      }
+      let status: CapabilityStatus;
+      try {
+        status = await advance(env, attempt, repeats, progressed);
+      } finally {
+        await env.tx("ov_gate", (c) => c.query(`update ov.gate_attempts set worker_id = null, worker_until = null where id = $1 and status = 'running' and worker_id = $2`, [attempt!.id, env.workerId]));
+      }
+      if (status === "paused") more = true;
+      const after = await env.tx("ov_app", (c) => situations(c));
+      found.set(cap, { capability: cap, status, detail: heldDetail(after[cap]!) });
     }
-    if (!attempt) {
-      results.push({ capability: cap, status: "busy" });
-      continue;
-    }
-    let status: CapabilityStatus;
-    try {
-      status = await advance(env, attempt, repeats, progressed);
-    } finally {
-      await env.tx("ov_gate", (c) => c.query(`update ov.gate_attempts set worker_id = null, worker_until = null where id = $1 and status = 'running' and worker_id = $2`, [attempt!.id, env.workerId]));
-    }
-    if (status === "paused") more = true;
-    const after = await env.tx("ov_app", (c) => situations(c));
-    results.push({ capability: cap, status, detail: heldDetail(after[cap]!) });
+    // A first choice was certified ahead of its capability's other candidates: with time left, go round again for them.
+    if (progressed.first && !env.outOfTime()) continue;
+    return { results: caps.map((cap) => found.get(cap)!), more };
   }
-  return { results, more };
 }
 
 /** Which configured models hold which tier now, for the run's report (for example "a: demanding; b: routine; c: none"). */
@@ -696,6 +858,41 @@ export function gateTx(tx: Tx): Tx {
       : tx(role, fn);
 }
 
+/** How long a balance reading is reused within a slice: questions follow each other within seconds. */
+const CREDIT_READ_MS = 60_000;
+
+/**
+ * The provider's remaining credit and the part of it that work in live use needs (D-077). The reserve is that work's
+ * own measured charge over the last seven days, carried over the lead time of the low-balance warning
+ * (alerts.low_balance_runway_hours): the gate stops where a warning about running work alone would be due. With no
+ * balance endpoint, no recorded lead time or a reading that fails, nothing is known and the gate asks as before.
+ */
+export function creditReader(deps: Deps, tx: Tx): GateEnv["credit"] {
+  if (!deps.model?.credits) return undefined;
+  let last: { at: number; value: { balanceUsd: number; reserveUsd: number } | null } | null = null;
+  return async () => {
+    if (last && performance.now() - last.at < CREDIT_READ_MS) return last.value;
+    let value: { balanceUsd: number; reserveUsd: number } | null = null;
+    try {
+      const b = await deps.model!.credits!();
+      const now = deps.clock.now();
+      if (b && b.currency.toUpperCase() === "USD") {
+        value = await tx("ov_app", async (c) => {
+          const lead = numOrNull(await loadChoices(c), "alerts.low_balance_runway_hours", ["provider:model"], now, envClass(deps));
+          if (lead === null) return null;
+          const spent = await one(c, `select coalesce(sum(cost_usd), 0)::float8 as usd from ov.role_runs where purpose = 'live' and created_at > $1`, [new Date(now.getTime() - LIVE_DAYS * 86_400_000)]);
+          return { balanceUsd: b.amountMinor / 100, reserveUsd: (Number(spent?.usd ?? 0) / (LIVE_DAYS * 24)) * lead };
+        });
+      }
+    } catch {
+      value = null; // an unreadable balance is unknown, not empty
+    }
+    last = { at: performance.now(), value };
+    return value;
+  };
+}
+const LIVE_DAYS = 7;
+
 /** The scheduled gate (schedule:model_gate) and its follow-on slices. */
 export const modelGateHandler: Handler = async (ctx) => {
   const { deps } = ctx;
@@ -708,6 +905,7 @@ export const modelGateHandler: Handler = async (ctx) => {
   const env: GateEnv = {
     deps, tx: gateTx(ctx.tx), jobId: ctx.job.id, workerId: ctx.job.id, claimSeconds: lease,
     outOfTime: () => performance.now() - started > budgetMs, usage: ctx.usage,
+    credit: creditReader(deps, ctx.tx),
   };
   const { results, more } = await runGate(env);
   if (more) {

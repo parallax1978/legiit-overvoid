@@ -3,9 +3,10 @@
  * double at the model boundary. A sound double is certified on both sets at both tiers; a broken double is certified
  * for no tier it failed (a failure on routine cases leaves the capability out of live use, a failure only on demanding
  * cases leaves it routine work only); repair reads development results only; every configured candidate is compared
- * on the same cases, and each is certified for exactly the tiers it passed; every candidate failing reverts to an
- * earlier configuration that passes again; a provider outage pauses the attempt with one exception; work is sliced
- * across jobs; prompts never carry case ids or expectations.
+ * on the same cases, and each is certified for exactly the tiers it passed; the owner's first choice is certified as
+ * soon as it has passed and is not asked again (D-077); every candidate failing reverts to an earlier configuration
+ * that passes again; a provider outage pauses the attempt with one exception, and credit down to what running work
+ * needs stops it with one exception; work is sliced across jobs; prompts never carry case ids or expectations.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
@@ -16,7 +17,7 @@ import { runRole, insertRoleVersion } from "../../src/roles/harness";
 import { ROLE_SPECS } from "../../src/roles/specs";
 import { GATE_CASES, casesFor } from "../../src/gate/cases";
 import { REPAIR_NOTES } from "../../src/gate/notes";
-import { GATE_ORDER, gateTx, modelGateHandler, runGate, type GateEnv } from "../../src/gate/runner";
+import { creditReader, GATE_ORDER, gateTx, modelGateHandler, runGate, type GateEnv } from "../../src/gate/runner";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -191,12 +192,12 @@ describe("scenario 5: the private model gate", () => {
     });
     await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
     expect((await runGate(envFor(h), ["review"])).results).toEqual([{ capability: "review", status: "passed", detail: `${MODEL_DOUBLE_ID}: routine; ${MODEL_B}: demanding` }]);
-    // Both run the development set, then both run the held-out set under the same instructions: the first to pass
-    // does not end the comparison.
+    // The owner's first choice runs both sets first; then the other runs both under the same instructions: the first
+    // to pass does not end the comparison.
     expect((await h.su(`select model_id, phase, tier, status, notes, report->>'tier' as earned from ov.gate_runs where capability = 'review' order by seq`)).map((x) => [x.model_id, x.phase, x.tier, x.status, x.notes, x.earned])).toEqual([
       [MODEL_DOUBLE_ID, "dev", "demanding", "passed", [], "demanding"],
-      [MODEL_B, "dev", "demanding", "passed", [], "demanding"],
       [MODEL_DOUBLE_ID, "gate", "demanding", "failed", [], "routine"],
+      [MODEL_B, "dev", "demanding", "passed", [], "demanding"],
       [MODEL_B, "gate", "demanding", "passed", [], "demanding"],
     ]);
     expect((await h.su(`select outcome from ov.gate_attempts where capability = 'review'`))[0]!.outcome.certified).toEqual([{ modelId: MODEL_DOUBLE_ID, tier: "routine" }, { modelId: MODEL_B, tier: "demanding" }]);
@@ -330,6 +331,129 @@ describe("scenario 5: the private model gate", () => {
     expect(latest).toContain("each form's why one sentence of at most 200 characters");
     expect((await h.su(`select count(*)::int as n from ov.gate_attempts where capability = 'strategy'`))[0]!.n).toBe(2);
   }, 90_000);
+
+  it("the owner's first choice is certified as soon as it has passed and takes the work while the others are compared; it is not asked again", async () => {
+    const calls: string[] = [];
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({ onCall: (c) => calls.push(`${c.roleId}:${c.modelId}`) }) });
+    await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
+    const perModel = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
+    const question = { question: "How did the week go?", metrics: [] };
+    // Each slice runs one case and stops: the slices needed for the first choice alone, and no more.
+    const slice = () => envFor(h!, () => true);
+    await expect(runRole(h.deps, "analyst", question, { purpose: "live" })).rejects.toMatchObject({ code: "no_qualified_model" });
+    let last = await runGate(slice(), ["analyse"]);
+    for (let i = 1; i < perModel; i++) last = await runGate(slice(), ["analyse"]);
+    expect(last.results).toEqual([{ capability: "analyse", status: "paused", detail: `${MODEL_DOUBLE_ID}: demanding; ${MODEL_B}: none` }]);
+    expect(last.more).toBe(true);
+    // The attempt is still running, and the first choice already does the work.
+    expect(await h.su(`select status, state->'early'->>'modelId' as early from ov.gate_attempts where capability = 'analyse'`)).toEqual([{ status: "running", early: MODEL_DOUBLE_ID }]);
+    const live = await runRole(h.deps, "analyst", question, { purpose: "live" });
+    expect([live.certified, live.modelId]).toEqual([true, MODEL_DOUBLE_ID]);
+    const firstCerts = await h.su(`select cert_hash from ov.model_certificates where capability = 'analyse' and model_id = $1 and valid order by cert_hash`, [MODEL_DOUBLE_ID]);
+    expect(firstCerts.length).toBeGreaterThan(0);
+    const gateCalls = () => calls.filter((x) => x === `analyst:${MODEL_DOUBLE_ID}`).length;
+    const asked = gateCalls();
+    expect(asked).toBe(perModel + 1); // its own two sets, and the one live question above
+
+    // The rest of the same attempt compares the other candidate only.
+    expect((await runGate(envFor(h), ["analyse"])).results).toEqual([{ capability: "analyse", status: "passed", detail: `${MODEL_DOUBLE_ID}: demanding; ${MODEL_B}: demanding` }]);
+    expect(gateCalls()).toBe(asked);
+    expect(calls.filter((x) => x === `analyst:${MODEL_B}`)).toHaveLength(perModel);
+    const attempts = await h.su(`select status, outcome from ov.gate_attempts where capability = 'analyse'`);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]!.outcome.certified).toEqual([{ modelId: MODEL_DOUBLE_ID, tier: "demanding" }, { modelId: MODEL_B, tier: "demanding" }]);
+    // The certificates issued early are the ones in force: none was issued twice or replaced.
+    expect(await h.su(`select cert_hash from ov.model_certificates where capability = 'analyse' and model_id = $1 and valid order by cert_hash`, [MODEL_DOUBLE_ID])).toEqual(firstCerts);
+    for (const c of firstCerts) expect(attempts[0]!.outcome.certificates).toContain(c.cert_hash);
+    expect((await runGate(envFor(h), ["analyse"])).results[0]!.status).toBe("certified");
+  }, 90_000);
+
+  it("once the first choice is certified its instructions stand: a later candidate's defect adds no note", async () => {
+    const note = REPAIR_NOTES.unverified_number!.copywriter!;
+    // The second candidate invents a number unless the instructions carry the repair note for it.
+    const inventsB = (i: any, call: ModelCall<any>) => { const o = RESPONDERS.copywriter!(i) as { text: string }; return call.modelId !== MODEL_B || call.system.includes(note) ? o : { ...o, text: `Trusted by 52,000 agencies. ${o.text}`.slice(0, 270) }; };
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({ overrides: { copywriter: inventsB } }) });
+    await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
+    const r = await runGate(envFor(h), ["write"]);
+    expect(r.results[0]!.status).toBe("passed");
+    expect(r.results[0]!.detail).toMatch(new RegExp(`^${MODEL_DOUBLE_ID}: demanding; ${MODEL_B}: (none|routine)$`));
+    // No note was added for the second candidate, so the first choice was never asked again and no new version exists.
+    expect((await h.su(`select notes from ov.gate_runs where capability = 'write' order by seq`)).every((x) => x.notes.length === 0)).toBe(true);
+    expect(await h.su(`select count(*)::int as n from ov.role_versions where role_id = 'copywriter'`)).toEqual([{ n: 1 }]);
+    expect((await h.su(`select count(*)::int as n from ov.gate_runs where capability = 'write' and model_id = $1`, [MODEL_DOUBLE_ID]))[0]!.n).toBe(2);
+    const live = await runRole(h.deps, "copywriter", brief, { purpose: "live" });
+    expect([live.certified, live.modelId]).toEqual([true, MODEL_DOUBLE_ID]);
+  }, 90_000);
+
+  it("a capability with no certified model goes first: every first choice is qualified before any other candidate is compared", async () => {
+    const order: string[] = [];
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({ onCall: (c) => order.push(c.modelId) }) });
+    await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
+    const r = await runGate(envFor(h), ["analyse", "review"]);
+    expect(statuses(r)).toEqual([{ capability: "review", status: "passed" }, { capability: "analyse", status: "passed" }]);
+    expect(order.includes(MODEL_B)).toBe(true);
+    // Not one question went to the second candidate before both capabilities had their first choice certified.
+    expect(order.slice(0, order.indexOf(MODEL_B)).length).toBe(order.filter((m) => m === MODEL_DOUBLE_ID).length);
+    const at = await h.su(`select capability, model_id, min(passed_at) as at from ov.model_certificates where capability in ('analyse', 'review') group by capability, model_id`);
+    const firstAt = Math.max(...at.filter((x) => x.model_id === MODEL_DOUBLE_ID).map((x) => new Date(x.at).getTime()));
+    const restAt = Math.min(...at.filter((x) => x.model_id === MODEL_B).map((x) => new Date(x.at).getTime()));
+    expect(firstAt).toBeLessThanOrEqual(restAt);
+  }, 90_000);
+
+  it("stops short of the credit that running work needs: one exception with what it has cost and what is left; it resumes after a top-up", async () => {
+    const calls: string[] = [];
+    let balanceUsd = 5;
+    // Credit runs down to the reserve after four answers.
+    const spend = createModelDouble({ onCall: (c) => { calls.push(c.roleId); if (calls.filter((r) => r === "analyst").length === 4) balanceUsd = 0.4; } });
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: spend });
+    const env = (): GateEnv => ({ ...envFor(h!), credit: async () => ({ balanceUsd, reserveUsd: 0.4 }) });
+    const first = await runGate(env(), ["analyse"]);
+    expect(first.results).toEqual([{ capability: "analyse", status: "needs_credit", detail: `${MODEL_DOUBLE_ID}: none` }]);
+    expect(first.more).toBe(false);
+    expect(calls.filter((r) => r === "analyst")).toHaveLength(4);
+    const open = await h.su(`select summary, smallest_fix from ov.exceptions where kind = 'model_gate_needs_credit' and state = 'open'`);
+    expect(open).toHaveLength(1);
+    expect(open[0]!.summary).toMatch(/waiting for AI credit\. \$0\.40 is left with the model provider, and \$0\.40 of it is kept for the work already running\. So far 4 of about \d+ answers are in/);
+    expect(open[0]!.smallest_fix).toMatch(/Add AI Gateway credits/);
+    // Asking again without credit asks nothing and opens nothing new.
+    expect(statuses(await runGate(env(), ["analyse"]))).toEqual([{ capability: "analyse", status: "needs_credit" }]);
+    expect(calls.filter((r) => r === "analyst")).toHaveLength(4);
+    expect(await h.su(`select count(*)::int as n from ov.exceptions where kind = 'model_gate_needs_credit'`)).toEqual([{ n: 1 }]);
+    expect(await h.su(`select count(*)::int as n from ov.gate_attempts where status = 'running'`)).toEqual([{ n: 1 }]);
+
+    // Credit is added: the same attempt carries on where it stopped, and the exception closes.
+    balanceUsd = 20;
+    const total = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
+    expect(statuses(await runGate(env(), ["analyse"]))).toEqual([{ capability: "analyse", status: "passed" }]);
+    expect(calls.filter((r) => r === "analyst")).toHaveLength(total); // no question was asked twice
+    expect(await openExceptions(h, "model_gate_needs_credit")).toEqual([]);
+    expect(await h.su(`select count(*)::int as n from ov.gate_attempts`)).toEqual([{ n: 1 }]);
+  }, 90_000);
+
+  it("the reserve is what live work was charged over the last week, carried over the low-balance lead time; an unreadable balance is unknown", async () => {
+    let fail = false;
+    const model = Object.assign(createModelDouble(), { credits: async () => { if (fail) throw new Error("credits endpoint down"); return { amountMinor: 918, currency: "USD", detail: "test" }; } });
+    h = await harness({ adapters: [], handlers: {}, model });
+    const now = h.clock.now();
+    const run = (purpose: string, usd: number, daysAgo: number) =>
+      h!.su(
+        `insert into ov.role_runs (role_id, role_version, capability, purpose, cert_hash, certified, model_id, prompt_hash, status, duration_ms, cost_usd, created_at)
+         values ('analyst', 1, 'analyse', $1, 'x', true, $2, 'p', 'ok', 10, $3, $4)`,
+        [purpose, MODEL_DOUBLE_ID, usd, new Date(now.getTime() - daysAgo * 86_400_000)],
+      );
+    await run("live", 0.42, 1);
+    await run("live", 0.28, 6);
+    await run("live", 9, 8); // older than the week
+    await run("gate", 5, 1); // qualification is not running work
+    const lead = Number((await h.su(`select value from ov.operating_choices where key = 'alerts.low_balance_runway_hours' order by version desc limit 1`))[0]!.value);
+    const read = creditReader(h.deps, h.deps.db.tx)!;
+    const got = await read();
+    expect(got!.balanceUsd).toBeCloseTo(9.18, 6);
+    expect(got!.reserveUsd).toBeCloseTo((0.7 / (7 * 24)) * lead, 6);
+    // A second reader, with the endpoint failing: nothing is known, so nothing is held back.
+    fail = true;
+    expect(await creditReader(h.deps, h.deps.db.tx)!()).toBeNull();
+  }, 60_000);
 
   it("slices resume without repeating a case; instructions changed mid-attempt supersede it and the new ones are tested", async () => {
     const calls: string[] = [];
