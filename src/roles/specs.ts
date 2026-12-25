@@ -536,7 +536,8 @@ export const ROLE_SPECS = {
       "summary is the strategy in plain English for the owner: what we are going after, why, and what we are not doing. changed says what moved since previous and what evidence moved it.",
       "Write tight. Every field has a hard length limit and an answer that runs over one is thrown away whole: one or two sentences per field, and at most five each for summary and changed.",
     ].join("\n"),
-    // Time for the hardest reading it does (a wide body of evidence at the highest reasoning level it is given), inside one job's lease.
+    // The limit of one test question, which shares the model check's job with others (half a lease at most). The real
+    // strategy is one call in a job of its own and is given most of that job's lease instead (strategy.ts).
     input: CmoIn, output: CmoOut, validatorsVersion: "cmo/1", timeLimitSeconds: 300, qualityBar: {},
     validate: (o: z.infer<typeof CmoOut>, i: z.infer<typeof CmoIn>) => {
       const d: Array<{ code: string; detail: string }> = [];

@@ -104,11 +104,23 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
  * taken by the release that is being replaced and would rebuild the old plan. A database with no search source yet (a
  * first installation) queues nothing: its sources are created when its accounts and facts are. Returns whether a
  * rebuild was queued.
+ *
+ * The release also looks at the strategy once, when the last attempt at one stored nothing. That attempt was made by
+ * the release being replaced, and the new one may ask differently (another reasoning level, more time for the call,
+ * other instructions). The job itself decides whether it does and asks only then (pipeline/strategy.ts); asked the
+ * same way, the same evidence is still not sent twice. Without this look the retry waited for the next scheduled run,
+ * hours later, and the model check spent the same credit on tests meanwhile (D-087). A look like the schedule's own:
+ * it is not the owner's request, so it waits for evidence and for a model as any scheduled run does.
  */
 export async function resyncAfterRelease(c: pg.PoolClient | pg.Client, revision: string, now: Date): Promise<boolean> {
   const r = await c.query(
     `insert into ov.jobs (key, class, payload, due_at, fairness_key) select 'sources_sync:release:' || $1::text, 'sources_sync', '{"reason":"release"}', $2::timestamptz, 'sources_sync'
       where exists (select 1 from ov.sources where kind = 'web.search') on conflict (key) do nothing`,
+    [revision, now.toISOString()],
+  );
+  await c.query(
+    `insert into ov.jobs (key, class, payload, due_at, fairness_key) select 'strategy:release:' || $1::text, 'strategy', '{"reason":"release"}', $2::timestamptz, 'strategy'
+      where exists (select 1 from ov.exceptions where kind = 'strategy' and state = 'open') on conflict (key) do nothing`,
     [revision, now.toISOString()],
   );
   return (r.rowCount ?? 0) > 0;

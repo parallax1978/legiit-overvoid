@@ -159,6 +159,13 @@ export interface RunRoleOptions {
   pin?: string;
   /** Groups the calls of one task in the records; a fresh id when not given. */
   taskKey?: string;
+  /**
+   * How long this call may take, in place of the role's own limit: for a job that makes one call and can give it most
+   * of its lease (the strategy, a campaign plan). A call that is cut off is still charged by the provider (D-087), so
+   * such a call gets the time its job can hold. Never in the private gate, whose questions share one job. A limit the
+   * owner recorded for the model itself still comes first.
+   */
+  timeLimitSeconds?: number;
 }
 
 type CallStatus = "ok" | "defects" | "schema_invalid" | "model_mismatch" | "timeout" | "rate_limited" | "unavailable" | "error";
@@ -214,6 +221,7 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
   if (opts.candidate && opts.purpose !== "gate") throw new Error("a candidate configuration runs only in the private gate");
   if (!opts.candidate && opts.purpose === "gate") throw new Error("a private gate run names the configuration it tests");
   if (opts.pin && opts.purpose === "live") throw new Error("a pinned model is for evaluation baselines, never live work");
+  if (opts.timeLimitSeconds !== undefined && opts.purpose === "gate") throw new Error("a private gate run keeps the role's own time limit");
 
   const prep = await prepare(deps, roleId, spec.capability);
   const instructions = opts.candidate?.instructions ?? prep.ver?.instructions ?? spec.instructions;
@@ -345,7 +353,7 @@ async function callOnce<I, O>(deps: Deps, spec: RoleSpec<I, O>, roleId: string, 
   let failure: RoleRefused | null = null;
   let unavailable: CallResult<O>["unavailable"];
   try {
-    const res = await deps.model!.generate({ roleId, modelId: x.modelId, system: x.instructions, prompt: x.prompt, schema: spec.output as z.ZodType<O>, timeoutMs: x.prep.timeouts[x.modelId] ?? spec.timeLimitSeconds * 1000, ...(x.effort ? { reasoning: x.effort } : {}) });
+    const res = await deps.model!.generate({ roleId, modelId: x.modelId, system: x.instructions, prompt: x.prompt, schema: spec.output as z.ZodType<O>, timeoutMs: x.prep.timeouts[x.modelId] ?? (x.opts.timeLimitSeconds ?? spec.timeLimitSeconds) * 1000, ...(x.effort ? { reasoning: x.effort } : {}) });
     served = res.servedModelId;
     usage = res.usage;
     const id = identityOf(x.modelId, served, x.prep.aliases);

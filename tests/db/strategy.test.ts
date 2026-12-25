@@ -740,17 +740,52 @@ describe("the marketing strategy", () => {
   });
 
   it("a call that timed out may have been answered: it is an attempt, recorded, and the job does not ask again", async () => {
-    const model = createModelDouble({ fail: (call) => (call.roleId === "cmo" ? new ModelUnavailable("timeout", "no answer in time") : undefined) });
+    const asked: Array<{ timeoutMs: number; reasoning: unknown }> = [];
+    const model = createModelDouble({
+      fail: (call) => {
+        if (call.roleId !== "cmo") return undefined;
+        asked.push({ timeoutMs: call.timeoutMs, reasoning: call.reasoning });
+        return new ModelUnavailable("timeout", "no answer in time");
+      },
+    });
     h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
     await world();
     const ran = await runNow(h!, "strategy");
     expect(ran.state).toBe("succeeded");
     expect(ran.result).toMatchObject({ stored: false, reason: "The model did not answer in time.", code: "timeout" });
     expect(model.calls).toBe(1);
+    // A call that is cut off is still charged, so the one call of this job gets most of the job's lease, not the
+    // five minutes a test question gets; and it is asked at the level its cases were tested at (D-087).
+    const lease = Number((await h!.su<{ value: unknown }>(`select value from ov.operating_choices where key = 'jobs.lease_seconds' and superseded_at is null`))[0]!.value);
+    expect(lease).toBeGreaterThan(375);
+    expect(asked).toEqual([{ timeoutMs: Math.floor(lease * 0.8) * 1000, reasoning: "high" }]);
     expect(await h!.su(`select kind, summary from ov.exceptions where state = 'open'`)).toEqual([{ kind: "strategy", summary: "No new marketing strategy was stored. The model did not answer in time." }]);
     h!.clock.advance(6 * 3600);
     expect((await runNow(h!, "strategy")).result).toMatchObject({ skipped: expect.stringMatching(/on this same evidence stored nothing/) });
     expect(model.calls).toBe(1);
+  });
+
+  it("an attempt that stored nothing is evidence about that way of asking only: asked another way since, the same evidence is sent again", async () => {
+    let fail = true;
+    const model = createModelDouble({ fail: (call) => (call.roleId === "cmo" && fail ? new ModelUnavailable("timeout", "no answer in time") : undefined) });
+    h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+    await world();
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ stored: false, code: "timeout" });
+    const [problem] = await h!.su<{ id: string; scope: string }>(`select id, scope from ov.exceptions where kind = 'strategy' and state = 'open'`);
+    // The record names the evidence and the way it was asked.
+    expect(problem!.scope).toMatch(/^strategy:[0-9a-f]{16}:[0-9a-f]{8}$/);
+    fail = false;
+    h!.clock.advance(3600);
+    // Asked the same way, the same evidence is not sent again, although the model would answer now.
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ skipped: expect.stringMatching(/on this same evidence stored nothing/) });
+    expect(model.calls).toBe(1);
+    // The attempt as an earlier release recorded it: under the evidence alone (it asked at another level, with less
+    // time). That is not this request, so the job asks, whatever has arrived since, and the problem is closed.
+    await h!.su(`update ov.exceptions set scope = $2 where id = $1`, [problem!.id, problem!.scope.split(":").slice(0, 2).join(":")]);
+    const again = await runNow(h!, "strategy");
+    expect(again.result).toMatchObject({ version: 1 });
+    expect(model.calls).toBe(2);
+    expect(await h!.su(`select 1 from ov.exceptions where kind = 'strategy' and state = 'open'`)).toHaveLength(0);
   });
 
   it("when a model may have answered before the provider refused the next one, the job has asked: it ends and is not put off to ask again", async () => {

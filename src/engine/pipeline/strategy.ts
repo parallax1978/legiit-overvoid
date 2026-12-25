@@ -16,11 +16,14 @@
  * problem is recorded against the evidence, and the call that was not taken does not count as having asked. A call the
  * provider took and then cut off is not such a wait: a model may have worked on it, so it counts as having asked.
  */
+import { createHash } from "node:crypto";
 import type pg from "pg";
 import { all, one } from "../../db/pool";
 import { redact } from "../../core/redact";
 import { evidenceClassOfEnv, type EvidenceClass } from "../../core/types";
+import { effortFor } from "../../roles/effort";
 import { RoleRefused, runRole } from "../../roles/harness";
+import { ROLE_SPECS } from "../../roles/specs";
 import { isNoModel } from "../clearance";
 import { loadChoices, num, numOrNull } from "../choices";
 import { envClass } from "../deps";
@@ -113,13 +116,38 @@ function failureInWords(e: RoleRefused, what: string): string {
 
 // ---- A strategy attempt that produced nothing --------------------------------------------------------------------
 
-const problemScope = (hash: string) => `strategy:${hash.slice(0, 16)}`;
+/**
+ * How long the one model call of a strategy or campaign-plan job may take: most of the job's lease, the rest being
+ * left for reading the records before the call and storing the answer after it. The role's own limit is what a test
+ * question gets, which shares the model check's job with others. A real strategy is one call in a job of its own, and
+ * a call that is cut off is still charged in full by the provider (D-087: the first real strategy was cut off at 300
+ * seconds, stored nothing and cost about $1.81), so the call gets the time its job can hold. Never less than the role's
+ * own limit; that limit alone where no lease is on record.
+ */
+const CALL_SHARE_OF_LEASE = 0.8;
+function callSeconds(choices: Awaited<ReturnType<typeof loadChoices>>, role: "cmo" | "planner", now: Date, env: ReturnType<typeof envClass>): number {
+  const lease = numOrNull(choices, "jobs.lease_seconds", [], now, env);
+  const own = ROLE_SPECS[role].timeLimitSeconds;
+  return lease === null ? own : Math.max(own, Math.floor(lease * CALL_SHARE_OF_LEASE));
+}
 
-/** One open problem at a time: the latest attempt that stored nothing, under the inputs it was made from. */
-async function recordProblem(c: pg.PoolClient, hash: string, summary: string, tried: string[], now: Date): Promise<void> {
-  await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'strategy' and state = 'open' and scope <> $1`, [problemScope(hash), now]);
+/**
+ * How the marketing lead is asked: its instructions and the checks on its answer, the reasoning level, and the time
+ * the call gets. An attempt that stored nothing is remembered with this, because it is evidence about that way of
+ * asking only: a release that changes any of the three makes a different request.
+ */
+const askOf = (input: unknown, seconds: number): string => {
+  const spec = ROLE_SPECS.cmo;
+  return createHash("sha256").update([spec.validatorsVersion, spec.instructions, effortFor(spec, input) ?? "", seconds].join("\n")).digest("hex").slice(0, 8);
+};
+
+const problemScope = (hash: string, ask: string) => `strategy:${hash.slice(0, 16)}:${ask}`;
+
+/** One open problem at a time: the latest attempt that stored nothing, under the inputs it was made from and the way it was asked. */
+async function recordProblem(c: pg.PoolClient, hash: string, ask: string, summary: string, tried: string[], now: Date): Promise<void> {
+  await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'strategy' and state = 'open' and scope <> $1`, [problemScope(hash, ask), now]);
   await openException(c, {
-    kind: "strategy", scope: problemScope(hash), summary: summary.slice(0, 1000), tried,
+    kind: "strategy", scope: problemScope(hash, ask), summary: summary.slice(0, 1000), tried,
     ifNoAnswer: "Nothing was stored and the strategy in force stays as it is. Overvoid does not ask again on the same evidence. It tries again after enough new buyer statements, a new direction from the owner or the review period.",
     smallestFix: "Ask for a fresh strategy on the Strategy screen to try again now.",
   });
@@ -128,12 +156,17 @@ async function recordProblem(c: pg.PoolClient, hash: string, summary: string, tr
 /**
  * After an attempt that stored nothing, the scheduled job does not ask a model again until something material
  * happened since: enough new buyer statements (strategy.material_new_evidence), a new direction from the owner, or the
- * review period (strategy.review_days). The same inputs are never sent twice. Returns why the job waits, or null.
+ * review period (strategy.review_days). The same request is never sent twice. Returns why the job waits, or null.
+ *
+ * All of that is about one way of asking. When the request itself has changed since the attempt (another reasoning
+ * level, more time for the call, other instructions: askOf), the attempt says nothing about it and the job asks. A
+ * record written before the way of asking was kept with it counts as asked another way.
  */
-async function waitsAfterProblem(c: pg.PoolClient, r: StrategyRecords, x: { reviewDays: number; materialNewEvidence: number; now: Date }): Promise<string | null> {
+async function waitsAfterProblem(c: pg.PoolClient, r: StrategyRecords, x: { reviewDays: number; materialNewEvidence: number; now: Date; ask: string }): Promise<string | null> {
   const last = await one<{ scope: string; created_at: Date }>(c, `select scope, created_at from ov.exceptions where kind = 'strategy' and state = 'open' order by created_at desc limit 1`);
   if (!last) return null;
-  if (last.scope === problemScope(r.hash)) return "the last attempt on this same evidence stored nothing; waiting for the evidence to change or for a person to ask again";
+  if (last.scope.split(":")[2] !== x.ask) return null;
+  if (last.scope === problemScope(r.hash, x.ask)) return "the last attempt on this same evidence stored nothing; waiting for the evidence to change or for a person to ask again";
   const since = new Date(last.created_at).getTime();
   if (x.now.getTime() - since >= x.reviewDays * DAY) return null;
   if (r.arrived.filter((t) => t > since).length >= x.materialNewEvidence) return null;
@@ -321,8 +354,10 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
     // Going ahead of the reading is for writing a strategy. With no buyer statement standing there is none to write,
     // and the reading is what could bring one: the run waits for it after all.
     if (ahead && !records.qualified) return { kind: "wait" as const, why: READING(reading), seconds: look, wake: WAKE_RESEARCH };
-    const limits = { reviewDays, materialNewEvidence: num(choices, "strategy.material_new_evidence", [], now, env), now };
-    return { kind: "go" as const, records, limits, rereading, ahead, waits: asked ? null : await waitsAfterProblem(c, records, limits), again: cutOff(ctx) || (await askedBefore(c, ctx, "cmo")) };
+    const seconds = callSeconds(choices, "cmo", now, env);
+    const ask = askOf(records.input, seconds);
+    const limits = { reviewDays, materialNewEvidence: num(choices, "strategy.material_new_evidence", [], now, env), now, ask };
+    return { kind: "go" as const, records, limits, rereading, ahead, seconds, ask, waits: asked ? null : await waitsAfterProblem(c, records, limits), again: cutOff(ctx) || (await askedBefore(c, ctx, "cmo")) };
   });
   if (pre.kind === "skip") return done({ skipped: pre.why });
   // Nothing was asked of any model, nothing is stored and no problem is recorded: this is a wait, not a fault.
@@ -346,7 +381,7 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
   if (pre.waits) return done({ skipped: pre.waits, trigger });
 
   const nothing = async (reason: string, tried: string[], more: Record<string, unknown> = {}): Promise<JobOutcome> => {
-    await ctx.tx("ov_app", (c) => recordProblem(c, r.hash, `No new marketing strategy was stored. ${reason}`, tried, now));
+    await ctx.tx("ov_app", (c) => recordProblem(c, r.hash, pre.ask, `No new marketing strategy was stored. ${reason}`, tried, now));
     return done({ stored: false, trigger, reason, ...more });
   };
   // One job asks once. A run that was cut off, or that failed after the model answered, does not ask a second time.
@@ -354,7 +389,7 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
 
   let run: Awaited<ReturnType<typeof runRole<"cmo">>>;
   try {
-    run = await runRole(ctx.deps, "cmo", r.input, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, taskKey: `strategy:${r.hash.slice(0, 16)}:${ctx.job.id}` });
+    run = await runRole(ctx.deps, "cmo", r.input, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, taskKey: `strategy:${r.hash.slice(0, 16)}:${ctx.job.id}`, timeLimitSeconds: pre.seconds });
   } catch (e) {
     if (isNoModel(e)) return waitForModel(ctx, e, "strategy");
     // The provider did not take the call and no model may have worked for this job: a wait, not an attempt.
@@ -452,7 +487,7 @@ export const campaignPlanHandler: Handler = closingWait(async (ctx) => {
     const s = await one<{ body: any; inputs: Partial<StrategyInputs> }>(c, `select body, inputs from ov.strategies where id = $1`, [k.strategy_id]);
     const seed = s ? seedContext(s.body, k) : null;
     const records = seed?.theme && seed.audience ? await gatherCampaign(c, now, numOrNull(choices, "search.compare_period_days", [], now, env), k.product, seed.theme, s!.inputs ?? {}) : null;
-    return { seed, records, pulse: num(choices, "scheduler.pulse_interval_seconds", [], now, env), reviewDays: num(choices, "strategy.review_days", [], now, env), again: cutOff(ctx) || (await askedBefore(c, ctx, "planner")) };
+    return { seed, records, pulse: num(choices, "scheduler.pulse_interval_seconds", [], now, env), reviewDays: num(choices, "strategy.review_days", [], now, env), seconds: callSeconds(choices, "planner", now, env), again: cutOff(ctx) || (await askedBefore(c, ctx, "planner")) };
   });
   // A proposal that cannot be written or used closes the campaign with the reason on its record, where a person reads
   // it. It is not planned again; a later strategy can propose the theme under a new campaign.
@@ -485,7 +520,7 @@ export const campaignPlanHandler: Handler = closingWait(async (ctx) => {
   const input = plannerInput(now, k, pre.seed!.theme!, pre.seed!.audience!, pre.seed!.positioning, records, forms);
   let run: Awaited<ReturnType<typeof runRole<"planner">>>;
   try {
-    run = await runRole(ctx.deps, "planner", input, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, taskKey: `campaign:${k.id}` });
+    run = await runRole(ctx.deps, "planner", input, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, taskKey: `campaign:${k.id}`, timeLimitSeconds: pre.seconds });
   } catch (e) {
     if (isNoModel(e)) return waitForModel(ctx, e, "campaign plan");
     // The provider did not take the call and no model may have worked for this job: a wait, not an attempt.

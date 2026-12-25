@@ -1,9 +1,9 @@
 /**
- * How much reasoning a task is asked for (D-071): decided in code from the task, only for the roles where quality comes
- * before cost, and never the SDK's unbounded level.
+ * How much reasoning a task is asked for (D-071, D-087): decided in code from the task, only for the roles where
+ * quality comes before cost, and never above the level the work was tested at.
  */
 import { describe, expect, it } from "vitest";
-import { BROAD_EVIDENCE, effortFor } from "../../../src/roles/effort";
+import { effortFor } from "../../../src/roles/effort";
 import { ROLE_SPECS, type RoleSpec } from "../../../src/roles/specs";
 
 const evidence = (n: number) => Array.from({ length: n }, (_, i) => ({ quote: `q${i}` }));
@@ -31,19 +31,22 @@ describe("reasoning effort (D-071)", () => {
     for (const form of ["landing_page", "sales_letter", "comparison_page", "email_sequence"]) {
       expect(effortFor(ROLE_SPECS.copywriter, { brief: { form, creative: { sell: "direct" } } }, "routine"), form).toBe("high");
     }
-    expect(effortFor(ROLE_SPECS.cmo, { previous: null, evidence: evidence(BROAD_EVIDENCE - 1) }, "demanding")).toBe("high");
+    expect(effortFor(ROLE_SPECS.cmo, { previous: null, evidence: evidence(3) }, "demanding")).toBe("high");
     expect(effortFor(ROLE_SPECS.planner, { evidence: evidence(3) }, "routine")).toBe("high");
   });
 
-  it("keeps the level above for a strategy or a campaign with a broad evidence base, and never uses the unbounded one", () => {
-    expect(effortFor(ROLE_SPECS.cmo, { previous: { version: 3 }, evidence: evidence(BROAD_EVIDENCE) }, "routine")).toBe("xhigh");
-    expect(effortFor(ROLE_SPECS.planner, { evidence: evidence(BROAD_EVIDENCE + 20) }, "demanding")).toBe("xhigh");
+  // The level above high did not answer the first real strategy inside the time a job can give one call, and was
+  // charged all the same (D-087): the strategy and campaign plans stay at the level their cases were tested at.
+  it("asks the strategy and a campaign plan for high however much evidence they weigh, and never for a level above", () => {
+    expect(effortFor(ROLE_SPECS.cmo, { previous: { version: 3 }, evidence: evidence(18) }, "routine")).toBe("high");
+    expect(effortFor(ROLE_SPECS.cmo, { previous: null, evidence: evidence(60) }, "demanding")).toBe("high");
+    expect(effortFor(ROLE_SPECS.planner, { evidence: evidence(30) }, "demanding")).toBe("high");
     const all = new Set<string | undefined>();
     for (const spec of Object.values(ROLE_SPECS)) {
-      for (const n of [0, BROAD_EVIDENCE, 500]) {
+      for (const n of [0, 12, 500]) {
         for (const form of ["post", "sales_letter"]) all.add(effortFor(spec, { evidence: evidence(n), previous: null, brief: { form, creative: { sell: "direct" } } }, "demanding"));
       }
     }
-    expect([...all].map(String).sort()).toEqual(["high", "medium", "undefined", "xhigh"]);
+    expect([...all].map(String).sort()).toEqual(["high", "medium", "undefined"]);
   });
 });
