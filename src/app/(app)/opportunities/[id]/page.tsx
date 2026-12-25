@@ -1,10 +1,12 @@
 import { notFound } from "next/navigation";
 import { context, integrationsNow, read } from "../../../_lib/data";
-import { channel, FRESHNESS, OPPORTUNITY_STATE, products, reasonFor, words } from "../../../_lib/words";
+import { GROUP, groupBadge, recordedReason, whyWaiting } from "../../../_lib/opportunity-words";
+import { channel, OPPORTUNITY_STATE, products, words } from "../../../_lib/words";
 import { opportunityDetail } from "../../../../web/dashboard/overview";
 import { publishingAccounts } from "../../../../web/dashboard/integrations";
 import { EvidenceBlock } from "../../../_ui/evidence";
 import { At, Badge, Card, Fold, More, PageHead } from "../../../_ui/kit";
+import { Speaker } from "../item";
 
 export const metadata = { title: "Opportunity" };
 
@@ -19,7 +21,10 @@ const PARTS: Array<[string, string]> = [
 ];
 const PRIORITY: Record<string, string> = { primary: "It serves the Marketplace or Command Center, your two main priorities.", distant_third: "It serves Legiit Leads, a distant third priority.", low: "It earns money from existing sellers, a low priority.", eligible: "It serves another product, which has no fixed rank." };
 
-/** One opportunity: the need, the proof, why it matters, what Overvoid decided and what happens next. */
+/** What the evidence card is called: only a prospective customer's own words are "what someone needs". */
+const FOUND: Record<string, string> = { demand: "What someone needs", older: "What someone needed", other: "What was found", unclear: "What was found", campaign: "The evidence behind this piece", own: "What was found", pages: "What was found" };
+
+/** One opportunity: what was said and by whom, why it matters, what Overvoid decided and what happens next. */
 export default async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
@@ -28,10 +33,12 @@ export default async function Opportunity({ params }: { params: Promise<{ id: st
   const o = await read((c) => opportunityDetail(c, id));
   if (!o) notFound();
   const page = o.workKind === "modify_published";
-  const fresh = page ? { label: "Page update", tone: "idle" as const } : o.freshness ? FRESHNESS[o.freshness] : null;
+  const group = groupBadge(o);
+  const piece = o.group === "campaign";
+  const kept = (o.reason ?? "").startsWith("kept as evidence");
   const parts = ((o.parts?.components as Record<string, unknown> | undefined) ?? o.parts ?? {}) as Record<string, unknown>;
   const allowed = publishingAccounts(views).allowed > 0;
-  const why = reasonFor(o.reason, o.state);
+  const why = whyWaiting(o);
   const over = ["declined", "expired", "retired"].includes(o.state);
   const service = typeof o.meta.service === "string" ? o.meta.service : (o.evidence.find((e) => e.service)?.service ?? null);
   const servicePage = typeof o.meta.servicePage === "string" && o.meta.servicePage.startsWith("https://") ? o.meta.servicePage : null;
@@ -39,16 +46,20 @@ export default async function Opportunity({ params }: { params: Promise<{ id: st
     <div className="page page-narrow">
       <PageHead back={{ href: "/opportunities", label: "Opportunities" }} title={o.title} />
       <p className="row">
-        {fresh && <Badge tone={fresh.tone}>{fresh.label}</Badge>}
+        <Badge tone={group.tone}>{group.label}</Badge>
         <Badge tone={over ? "idle" : "brand"}>{OPPORTUNITY_STATE[o.state] ?? words(o.state)}</Badge>
         <span className="muted small">
           {products(o.products)} · found <At iso={o.foundAt} now={now} zone={zone} />
         </span>
       </p>
-      <Card id="need" title={page ? "What was found" : "What someone needs"}>
+      <p className="small muted">{GROUP[o.group].means}</p>
+      <Card id="need" title={FOUND[o.group] ?? "What was found"}>
         {o.evidence.length === 0 && <p className="muted">No outside source: it comes from Legiit&apos;s own records.</p>}
-        {o.evidence.map((e) => (
-          <EvidenceBlock key={e.id} e={e} now={now} zone={zone} />
+        {o.evidence.map((e, n) => (
+          <div key={e.id} className={n ? "stack-sm evidence-more" : "stack-sm"}>
+            <EvidenceBlock e={e} now={now} zone={zone} />
+            {!page && !e.withdrawn && <Speaker e={e} />}
+          </div>
         ))}
       </Card>
       <Card id="fit" title="Why it matters">
@@ -80,7 +91,7 @@ export default async function Opportunity({ params }: { params: Promise<{ id: st
         </Fold>
       </Card>
       <Card id="decision" title="What Overvoid decided">
-        <p>{over ? (why ?? "It was set aside.") : o.workId ? (o.preview ? "It wrote a private draft for this need." : "It chose this and started work.") : (why ?? "It is being considered.")}</p>
+        <p>{over ? (why ?? "It was set aside.") : o.workId ? (o.preview ? (piece ? "It wrote this piece as a private draft, because its campaign is still a proposal." : "It wrote a private draft for this need.") : "It chose this and started work.") : (why ?? "It is being considered.")}</p>
         {!over && o.angle && o.angle !== o.title && (
           <p>
             {page ? "The change it has in mind" : "What it would write about"}: <strong>{o.angle}</strong>
@@ -89,22 +100,30 @@ export default async function Opportunity({ params }: { params: Promise<{ id: st
         {o.priority && PRIORITY[o.priority] && <p className="small muted">{PRIORITY[o.priority]}</p>}
         {o.reason && (
           <Fold summary="The recorded reason">
-            <p className="small">{o.reason}</p>
+            <p className="small">{recordedReason(o.reason)}</p>
           </Fold>
         )}
       </Card>
       {!over && (
         <Card id="next" title="What happens next">
           <p>
-            {o.workId
-              ? o.preview
-                ? "The draft is private and can never be sent. Once an account is allowed, the need is planned again and checked from the start."
-                : `The finished piece goes out${o.channel ? ` on ${channel(o.channel)}` : ""} after its checks and any review it needs.`
-              : page
-                ? "The exact change is prepared once the current page can be read, and then waits for your approval."
-                : allowed
-                  ? "It is compared with everything else that is open. The strongest goes first."
-                  : "It stays open and may become a private draft. It goes no further until you allow an account."}
+            {piece && !(o.workId && !o.preview)
+              ? `${o.workId ? "The draft is private and can never be sent." : "While its campaign is a proposal, Overvoid writes this piece once as a private draft that can never be sent."} If a person approves the campaign, Overvoid can prepare the piece for publishing on an account that is allowed to, and it still needs every approval that applies.`
+              : o.workId
+                ? o.preview
+                  ? "The draft is private and can never be sent. Once an account is allowed, the need is planned again and checked from the start."
+                  : `The finished piece goes out${o.channel ? ` on ${channel(o.channel)}` : ""} after its checks and any review it needs.`
+                : page
+                  ? "The exact change is prepared once the current page can be read, and then waits for your approval."
+                  : kept
+                    ? "Nothing is written for this one. It stays on record as evidence, and the strategy reads it with the rest."
+                    : o.needs
+                      ? o.needs.operations.length
+                        ? "It goes no further until an account is given permission for one of those pieces. Giving permission publishes nothing by itself."
+                        : "It goes ahead once a page for it is verified as working."
+                      : allowed
+                        ? "It is compared with everything else that is open. The strongest goes first."
+                        : "It stays open and may become a private draft. It goes no further until you allow an account."}
             {o.deadline && (
               <>
                 {" "}
@@ -114,6 +133,7 @@ export default async function Opportunity({ params }: { params: Promise<{ id: st
           </p>
           <p className="row">
             {o.workId && <More href={`/work/${o.workId}`}>{o.preview ? "Inspect the draft" : "Inspect the work"}</More>}
+            {o.campaignKey && <More href={`/strategy/${o.campaignKey}`}>Open its campaign</More>}
             {!allowed && <More href="/accounts?show=publishing">See publishing options</More>}
             {page && !allowed && <More href="/accounts/blog">Set up the blog connection</More>}
           </p>

@@ -164,6 +164,14 @@ export async function series(c: pg.PoolClient, now: Date, p: Period, key: Series
   return { key, points, total: run, step };
 }
 
+/** One open item belongs to exactly one of these groups; together they are everything that is open. */
+export type OpportunityGroup = "demand" | "older" | "other" | "unclear" | "campaign" | "own" | "pages";
+/** What an item waits for, as selection recorded it: the pieces an account would have to be allowed, and whether a verified page is missing. */
+export interface OpportunityNeeds {
+  operations: Array<{ channel: string; operation: string; kind: string }>;
+  destination: boolean;
+}
+
 export interface OpportunityRow {
   id: string;
   title: string;
@@ -183,24 +191,73 @@ export interface OpportunityRow {
   workKind: string;
   workId: string | null;
   preview: boolean;
+  /** Who is writing, as the reader described them from the text ("owner of a Shopify store"); null when it does not show or was not recorded. */
+  who: string | null;
+  /** What they want, in the reader's words; null when they ask for nothing or it was not recorded. */
+  wants: string | null;
+  /** What the writer is doing (SIGNALS in src/roles/specs.ts); null for a reading made before kinds were recorded. */
+  signal: string | null;
+  /** The buyer intent the engine keeps for this evidence (src/families/qualify.ts): buyer, not_buyer or unknown. */
+  buyerIntent: string | null;
+  /** The engine's reason this evidence is not buyer demand, when it recorded one. */
+  notDemand: string | null;
+  /** Whether the strongest standing evidence is a prospective customer speaking. null: no evidence stands (none was cited, or what was cited is withdrawn). */
+  demand: "yes" | "no" | "unknown" | null;
+  /** The one group this item is counted in while it is open. */
+  group: OpportunityGroup;
+  /** The campaign this is a piece of, when it is one. */
+  campaignKey: string | null;
+  needs: OpportunityNeeds | null;
 }
 
-export type OpportunityFilter = "open" | "demand" | "older" | "pages" | "declined" | "all";
+// Imported here, beside the only code that uses them: the opportunity readers below.
+import { DEMAND_SIGNALS } from "../../families/qualify";
+import { SIGNALS } from "../../roles/specs";
+
+/** The kinds of statement that are never a prospective customer speaking: every signal the engine does not treat as demand. */
+const NOT_A_CUSTOMER = SIGNALS.filter((s) => !DEMAND_SIGNALS.includes(s)).map((s) => `'${s}'`).join(", ");
+/**
+ * SQL: is this finding a prospective customer speaking? It reads what the engine stored when it qualified the finding:
+ * "no" when it recorded why not, kept the intent not_buyer, or the kind of statement is one that is never demand;
+ * "yes" when it kept the intent buyer; "unknown" otherwise (the text does not show it, or nothing was recorded).
+ */
+const demandSql = (signal: string, intent: string, notDemand: string): string =>
+  `case when ${notDemand} is not null or ${intent} = 'not_buyer' or ${signal} in (${NOT_A_CUSTOMER}) then 'no' when ${intent} = 'buyer' then 'yes' else 'unknown' end`;
+
+const OPEN = `o.state in ('detected', 'scored', 'selected')`;
+export type OpportunityFilter = "open" | OpportunityGroup | "declined" | "all";
+const GROUPS: OpportunityGroup[] = ["demand", "older", "other", "unclear", "campaign", "own", "pages"];
 const WHERE: Record<OpportunityFilter, string> = {
-  open: `o.state in ('detected', 'scored', 'selected')`,
-  demand: `o.state in ('detected', 'scored', 'selected') and f.freshness = 'current'`,
-  older: `o.state in ('detected', 'scored', 'selected') and f.freshness is not null and f.freshness <> 'current'`,
-  pages: `o.state in ('detected', 'scored', 'selected') and o.work_kind = 'modify_published'`,
+  open: OPEN,
+  ...(Object.fromEntries(GROUPS.map((g) => [g, `${OPEN} and g.grp = '${g}'`])) as Record<OpportunityGroup, string>),
   declined: `o.state in ('declined', 'expired', 'retired')`,
   all: `true`,
 };
 
+/**
+ * An opportunity with its strongest evidence that still stands (f), the latest work made for it (w), whether that
+ * evidence is a prospective customer speaking (d) and the one group it is counted in (g). A change to published content
+ * and a campaign's piece are Overvoid's own proposals, so they are grouped as that whatever their evidence says. An item
+ * that cites no finding comes from Legiit's own records; one whose findings no longer stand is unclear, not buyer demand.
+ * A discussion with no recorded freshness counts as current, as the engine reads it (currentSql in families/evidence.ts).
+ */
 const OPPORTUNITY = `
   from ov.opportunities o
-  left join lateral (select x.id, x.quote, x.url, x.kind, x.summary, x.observed_at, x.meta->>'title' as title, x.meta->>'freshness' as freshness, x.meta->'dates'->>'said' as said, x.meta->'discussion'->>'board' as board
+  left join lateral (select x.id, x.quote, x.url, x.kind, x.summary, x.observed_at, x.meta->>'title' as title, x.meta->>'freshness' as freshness, x.meta->'dates'->>'said' as said, x.meta->'discussion'->>'board' as board,
+                            x.meta->>'signal' as signal, x.meta->>'who' as who, x.meta->>'wants' as wants, x.meta->>'buyerIntent' as intent, x.meta->>'notDemand' as not_demand
                        from ov.findings x where x.id = any(o.finding_ids) and not (x.meta ? 'withdrawn') order by x.evidence_strength desc, x.observed_at desc limit 1) f on true
-  left join lateral (select w.id, w.preview from ov.work_orders w where w.opportunity_id = o.id order by w.created_at desc limit 1) w on true`;
-const COLUMNS = `o.id, o.angle, o.products, o.channel, o.state, o.score_value, o.deadline, o.created_at, o.work_kind, o.decision->>'reason' as reason, f.quote, f.url, f.kind, f.summary, f.title, f.freshness, f.said, f.board, w.id as work_id, coalesce(w.preview, false) as preview`;
+  left join lateral (select w.id, w.preview from ov.work_orders w where w.opportunity_id = o.id order by w.created_at desc limit 1) w on true
+  cross join lateral (select case when f.id is null then null else ${demandSql("f.signal", "f.intent", "f.not_demand")} end as demand) d
+  cross join lateral (select case
+      when o.work_kind = 'modify_published' then 'pages'
+      when o.meta ? 'campaignId' then 'campaign'
+      when cardinality(o.finding_ids) = 0 then 'own'
+      when d.demand = 'yes' and coalesce(f.freshness, 'current') = 'current' then 'demand'
+      when d.demand = 'yes' then 'older'
+      when d.demand = 'no' then 'other'
+      else 'unclear' end as grp) g`;
+const COLUMNS = `o.id, o.angle, o.products, o.channel, o.state, o.score_value, o.deadline, o.created_at, o.work_kind, o.decision->>'reason' as reason, o.decision->'needs' as needs, o.meta->>'campaignKey' as campaign_key,
+  f.quote, f.url, f.kind, f.summary, f.title, f.freshness, f.said, f.board, f.signal, f.who, f.wants, f.intent, f.not_demand, d.demand, g.grp, w.id as work_id, coalesce(w.preview, false) as preview`;
 
 const host = (u: string | null): string | null => {
   try {
@@ -213,34 +270,60 @@ const iso = (d: unknown): string | null => {
   const x = d ? new Date(d as string) : null;
   return x && !Number.isNaN(x.getTime()) ? x.toISOString() : null;
 };
+const words = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+/** What selection recorded the item waits for, when it names something. */
+const needsOf = (v: unknown): OpportunityNeeds | null => {
+  if (!v || typeof v !== "object") return null;
+  const n = v as { operations?: unknown; destination?: unknown };
+  const operations = (Array.isArray(n.operations) ? n.operations : []).flatMap((x) => (x && typeof x === "object" && words((x as any).channel) ? [{ channel: String((x as any).channel), operation: String((x as any).operation ?? ""), kind: String((x as any).kind ?? "original") }] : []));
+  return operations.length || n.destination === true ? { operations, destination: n.destination === true } : null;
+};
 const row = (r: any): OpportunityRow => ({
   id: r.id, title: String(r.summary ?? r.title ?? r.angle), quote: r.quote ?? null, sourceUrl: r.url ?? null, place: r.board ?? host(r.url), products: r.products ?? [], channel: r.channel, state: r.state, freshness: r.freshness, kind: r.kind,
   saidAt: iso(r.said), foundAt: iso(r.created_at)!, score: r.score_value === null ? null : Number(r.score_value), reason: r.reason ?? null, deadline: iso(r.deadline), workKind: r.work_kind, workId: r.work_id ?? null, preview: r.preview,
+  who: words(r.who), wants: words(r.wants), signal: words(r.signal), buyerIntent: words(r.intent), notDemand: words(r.not_demand), demand: (r.demand as OpportunityRow["demand"]) ?? null, group: r.grp as OpportunityGroup, campaignKey: words(r.campaign_key), needs: needsOf(r.needs),
 });
 
-/** A page of opportunities and the true number behind it. Buyer requests come first, then the strongest. */
+/**
+ * A page of opportunities and the true number behind it. Buyer demand comes first, then lasting topics, then Overvoid's
+ * own plans, then what is unclear or not buyer demand, then changes to published pages; the strongest first in each.
+ */
 export async function opportunityList(c: pg.PoolClient, filter: OpportunityFilter, limit: number, offset = 0): Promise<{ total: number; rows: OpportunityRow[] }> {
-  const rows = await all(c, `select ${COLUMNS} ${OPPORTUNITY} where ${WHERE[filter]} order by (f.freshness = 'current') desc nulls last, (o.work_kind = 'modify_published'), o.score_value desc nulls last, o.created_at desc limit $1 offset $2`, [limit, offset]);
+  const rows = await all(
+    c,
+    `select ${COLUMNS} ${OPPORTUNITY} where ${WHERE[filter]}
+      order by case g.grp when 'demand' then 0 when 'older' then 1 when 'campaign' then 2 when 'own' then 3 when 'unclear' then 4 when 'other' then 5 else 6 end, o.score_value desc nulls last, o.created_at desc, o.id limit $1 offset $2`,
+    [limit, offset],
+  );
   const total = (await one<{ n: number }>(c, `select count(*)::int as n ${OPPORTUNITY} where ${WHERE[filter]}`))!.n;
   return { total, rows: rows.map(row) };
 }
 
+/** How many items each filter holds. The seven groups add up to "open": every open item is in exactly one. */
 export async function opportunityCounts(c: pg.PoolClient): Promise<Record<OpportunityFilter, number>> {
   const r = await one<Record<OpportunityFilter, number>>(c, `select ${(Object.keys(WHERE) as OpportunityFilter[]).map((k) => `count(*) filter (where ${WHERE[k]})::int as "${k}"`).join(", ")} ${OPPORTUNITY}`);
   return r!;
 }
 
 export async function opportunityDetail(c: pg.PoolClient, id: string) {
-  const r = await one<any>(c, `select ${COLUMNS}, o.score, o.finding_ids, o.meta, o.decision->>'priorityClass' as priority ${OPPORTUNITY} where o.id = $1`, [id]);
+  const r = await one<any>(c, `select ${COLUMNS}, o.score, o.finding_ids, o.meta, o.decision->>'priorityClass' as priority, o.decision->>'campaign' as campaign_state ${OPPORTUNITY} where o.id = $1`, [id]);
   if (!r) return null;
-  const evidence = await all<any>(c, `select id, kind, summary, quote, url, observed_at, evidence_strength, meta from ov.findings where id = any($1::uuid[]) order by evidence_strength desc limit 20`, [r.finding_ids ?? []]);
+  const evidence = await all<any>(
+    c,
+    `select id, kind, summary, quote, url, observed_at, evidence_strength, meta, ${demandSql("meta->>'signal'", "meta->>'buyerIntent'", "meta->>'notDemand'")} as demand
+       from ov.findings where id = any($1::uuid[]) order by evidence_strength desc limit 20`,
+    [r.finding_ids ?? []],
+  );
   return {
     ...row(r), angle: r.angle as string, meta: (r.meta ?? {}) as Record<string, unknown>, priority: (r.priority as string | null) ?? null,
+    /** For a campaign's piece: the state its campaign was in when selection last looked. */
+    campaignState: words(r.campaign_state),
     parts: r.score && typeof r.score === "object" ? (r.score as Record<string, unknown>) : null,
     evidence: evidence.map((e) => ({
       id: e.id as string, summary: e.summary as string | null, quote: e.quote as string | null, url: e.url as string | null, readAt: iso(e.observed_at), withdrawn: !!e.meta?.withdrawn, freshness: (e.meta?.freshness as string | undefined) ?? null,
       saidAt: iso(e.meta?.dates?.said), lastPostAt: iso(e.meta?.dates?.lastPost), lastPostBy: (e.meta?.dates?.lastPostBy as string | undefined) ?? null, speakerLastActiveAt: iso(e.meta?.dates?.speakerLastActive), searchEngineAt: iso(e.meta?.dates?.searchEngine), speaker: e.meta?.speaker?.name ? { name: String(e.meta.speaker.name), role: String(e.meta.speaker.role ?? "") } : null,
       service: (e.meta?.service as string | undefined) ?? null, posts: (e.meta?.discussion?.posts as number | undefined) ?? null, title: (e.meta?.title as string | undefined) ?? (e.meta?.discussion?.title as string | undefined) ?? null,
+      who: words(e.meta?.who), wants: words(e.meta?.wants), signal: words(e.meta?.signal), buyerIntent: words(e.meta?.buyerIntent), notDemand: words(e.meta?.notDemand), demand: e.demand as "yes" | "no" | "unknown",
     })),
   };
 }
