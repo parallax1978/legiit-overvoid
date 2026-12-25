@@ -17,10 +17,11 @@ import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import { INITIAL_PRIORITIES, type PriorityClass, type PriorityRecord } from "../../core/priority";
 import { PRODUCTS } from "../../core/types";
 import { factStatement, offerExpired } from "../../families/claims";
-import { standsSql } from "../../families/evidence";
+import { EVIDENCE_RULE, standsSql } from "../../families/evidence";
 import { productsFrom } from "../../families/kit";
 import type { ChannelStateT, RoleInput, StrategyBody } from "../../roles/specs";
 import { channelStates } from "../channel-states";
+import { OUTDATED_FINDING, pageKinds } from "../evidence-rule";
 import { taughtFor, taughtInput } from "./brief-context";
 import type { EvidenceRef, FactRef, SearchRef, StrategyInputs } from "./strategy-types";
 
@@ -177,9 +178,10 @@ export interface Evidence {
 
 /**
  * Qualified evidence, newest first: findings the reader judged to be a buyer speaking (meta.buyerIntent), that still
- * stand (not withdrawn, read under the current evidence rule). Each belongs to the first of `eligible` it names, or to
- * "unknown" when it names none: unknown stays unknown, and the strategist may still recognise whose demand it is.
- * The same words found twice count once.
+ * stand (not withdrawn, read under the current evidence rule). A finding kept from a public page under an earlier rule
+ * waits to be read again (evidence-rule.ts) and is left out until it has been: it may be withdrawn by that reading.
+ * Each belongs to the first of `eligible` it names, or to "unknown" when it names none: unknown stays unknown, and the
+ * strategist may still recognise whose demand it is. The same words found twice count once.
  */
 export async function qualifiedEvidence(c: pg.PoolClient, eligible: readonly string[]): Promise<Evidence[]> {
   const rows = await all<Record<string, any>>(
@@ -188,8 +190,10 @@ export async function qualifiedEvidence(c: pg.PoolClient, eligible: readonly str
             f.meta->>'publishedAt' as said, f.meta->>'signal' as signal, f.meta->>'who' as who, f.meta->>'wants' as wants
        from ov.findings f
       where f.meta->>'buyerIntent' = 'buyer' and ${standsSql("f")}
+        and not exists (select 1 from ov.sources s where s.id = f.source_id and ${OUTDATED_FINDING})
       order by f.observed_at desc, f.id
       limit ${EVIDENCE_READ}`,
+    [EVIDENCE_RULE, pageKinds()],
   );
   const seen = new Set<string>();
   const out: Array<Evidence & { at: number }> = [];

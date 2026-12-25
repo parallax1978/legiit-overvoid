@@ -10,6 +10,7 @@ import { buyerSays, runNow, seedBuyers, seedKnowledge } from "../support/strateg
 import { coreHandlers } from "../../src/engine/handlers";
 import { syncSources } from "../../src/engine/pipeline/sources-sync";
 import { requestStrategy } from "../../src/engine/pipeline/strategy";
+import { EVIDENCE_RULE } from "../../src/families/evidence";
 import { LANES, OPEN_COMMUNITIES } from "../../src/families/search-plan";
 
 let h: Harness | undefined;
@@ -106,6 +107,76 @@ describe("the marketing strategy", () => {
     await buyerSays(h!, "marketplace", "I build websites, message me for rates.", { intent: "not_buyer" });
     await buyerSays(h!, "marketplace", "We wanted a designer last year.", { meta: { withdrawn: { at: "2027-01-01", why: "the page no longer shows it" } } });
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "no statement from a prospective buyer is on record yet, so there is nothing to build a strategy on" });
+    expect(calls(model)).toBe(0);
+    expect(await strategies()).toHaveLength(0);
+  });
+
+  it("waits while earlier findings are being read again, calls no model meanwhile, and never shows the lead a finding that still waits", async () => {
+    const { model, seen } = await boot();
+    const ids = await world();
+    // Two findings kept from public pages under an earlier evidence rule: an employer's hiring post kept as demand,
+    // and one that will stand. Neither has been read again yet.
+    const hiring = await buyerSays(h!, "marketplace", "We are hiring a full-time SEO manager, send your CV.", { signal: null, meta: { evidenceRule: EVIDENCE_RULE - 1 } });
+    const stands = await buyerSays(h!, "command_center", "Is there one place that tells me what my shop should work on next?", { signal: null, meta: { evidenceRule: EVIDENCE_RULE - 1, itemKind: "page" } });
+    // A finding with no source, and one from a source that reads no public page, are not waiting for anything.
+    const unsourced = await buyerSays(h!, "marketplace", "Who can fix our checkout page this week?", { meta: { evidenceRule: null } });
+    await h!.su(`update ov.findings set source_id = null where id = $1`, [unsourced]);
+    const fromApi = await buyerSays(h!, "marketplace", "Looking for someone to edit our podcast every week.", { meta: { evidenceRule: null } });
+    await h!.su(`insert into ov.sources (id, family, kind, config, active) values ('02-research-listening:x.search', '02-research-listening', 'x.search', '{}', false) on conflict (id) do nothing`);
+    await h!.su(`update ov.findings set source_id = '02-research-listening:x.search' where id = $1`, [fromApi]);
+
+    // The scheduled run waits, in plain words, and asks nobody. Nothing is stored and no problem is recorded.
+    const waiting = await runNow(h!, "strategy");
+    expect(waiting.state).toBe("succeeded");
+    expect(waiting.result).toEqual({ skipped: "2 earlier findings are being read again under the current evidence rule; the strategy is written when that reading is complete", rereading: 2 });
+    expect(calls(model)).toBe(0);
+    expect(await strategies()).toHaveLength(0);
+    expect(await h!.su(`select 1 from ov.exceptions`)).toHaveLength(0);
+    h!.clock.advance(6 * 3600);
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ rereading: 2 });
+    expect(calls(model)).toBe(0);
+
+    // The reading withdraws the hiring post and keeps the other. One still waits: the run still waits.
+    await h!.su(`update ov.findings set evidence_strength = 0, meta = meta || $2 where id = $1`, [hiring, { withdrawn: { reason: "a job advertisement is not a request to buy", rule: EVIDENCE_RULE } }]);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "1 earlier finding is being read again under the current evidence rule; the strategy is written when that reading is complete", rereading: 1 });
+    expect(calls(model)).toBe(0);
+    await h!.su(`update ov.findings set meta = meta || $2 where id = $1`, [stands, { evidenceRule: EVIDENCE_RULE, signal: "question", who: "a shop owner", wants: "one place that says what to work on" }]);
+
+    // None waits any more: the next scheduled run writes the strategy, from what stands.
+    const ran = await runNow(h!, "strategy");
+    expect(ran.result).toMatchObject({ version: 1, trigger: "first" });
+    expect(calls(model)).toBe(1);
+    const stored = (await strategies())[0]!;
+    const shown = stored.inputs.evidence.map((e: any) => e.findingId);
+    expect(shown).toHaveLength(9);
+    expect(shown).toEqual(expect.arrayContaining([...ids.marketplace, ...ids.command_center, stands, unsourced, fromApi]));
+    expect(shown).not.toContain(hiring);
+    expect(seen[0].evidence.some((e: any) => /hiring a full-time SEO manager/.test(e.quote))).toBe(false);
+  });
+
+  it("the owner's own request still runs while findings are being read again, on what stands only", async () => {
+    const { model, seen } = await boot();
+    const ids = await world();
+    const waitingOne = await buyerSays(h!, "command_center", "Our agency wants a client portal for reports.", { signal: null, meta: { evidenceRule: EVIDENCE_RULE - 1 } });
+    const ran = await runNow(h!, "strategy", { trigger: "owner" });
+    expect(ran.result).toMatchObject({ version: 1, trigger: "first" });
+    expect(calls(model)).toBe(1);
+    const shown = (await strategies())[0]!.inputs.evidence.map((e: any) => e.findingId);
+    expect(shown.sort()).toEqual([...ids.marketplace, ...ids.command_center].sort());
+    expect(shown).not.toContain(waitingOne);
+    expect(seen[0].evidence.some((e: any) => /client portal/.test(e.quote))).toBe(false);
+    // The scheduled run after it keeps waiting and asks nobody, whatever else changed.
+    h!.clock.advance(8 * 86400);
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ rereading: 1 });
+    expect(calls(model)).toBe(1);
+  });
+
+  it("when every buyer statement on record still waits to be read again, even the owner's request writes nothing and says why", async () => {
+    const { model } = await boot();
+    await seedKnowledge(h!);
+    await buyerSays(h!, "marketplace", "We need a logo for the bakery.", { meta: { evidenceRule: EVIDENCE_RULE - 1 } });
+    const ran = await runNow(h!, "strategy", { trigger: "owner" });
+    expect(ran.result).toEqual({ skipped: "every buyer statement on record is being read again under the current evidence rule (1 earlier finding), so nothing stands yet to build a strategy on", rereading: 1 });
     expect(calls(model)).toBe(0);
     expect(await strategies()).toHaveLength(0);
   });

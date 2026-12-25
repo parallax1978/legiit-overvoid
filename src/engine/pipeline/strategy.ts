@@ -18,6 +18,7 @@ import { RoleRefused, runRole } from "../../roles/harness";
 import { isNoModel } from "../clearance";
 import { loadChoices, num, numOrNull } from "../choices";
 import { envClass } from "../deps";
+import { outdatedCount } from "../evidence-rule";
 import { openException, resolveException } from "../exceptions";
 import { enqueue, LeaseLost, type JobOutcome } from "../jobs";
 import type { Handler, JobCtx } from "../runner";
@@ -135,6 +136,10 @@ async function waitForModel(ctx: JobCtx, e: RoleRefused, what: "strategy" | "cam
 }
 
 /** Job class `strategy` (schedule `strategy`; payload `{trigger: "owner"}` when a person asked). One model call at most. */
+/** What a scheduled run says while earlier findings are being read again. */
+const REREADING = (n: number): string =>
+  `${n} earlier ${n === 1 ? "finding is" : "findings are"} being read again under the current evidence rule; the strategy is written when that reading is complete`;
+
 export const strategyHandler: Handler = async (ctx) => {
   const now = ctx.now;
   const env = envClass(ctx.deps);
@@ -145,17 +150,25 @@ export const strategyHandler: Handler = async (ctx) => {
     const reviewDays = num(choices, "strategy.review_days", [], now, env);
     // Campaigns still being prepared are looked at on every run, so one whose checks stopped is not left behind.
     await followCampaigns(c, now, { asked, reviewDays });
+    // Findings kept from public pages under an earlier evidence rule are being read again, and some will be withdrawn.
+    // A scheduled run waits for that reading: asking now would mean asking about evidence that is about to change, and
+    // asking again once it has. The owner's own request still runs, on what stands (the rest is left out of its input).
+    const rereading = await outdatedCount(c);
+    if (!asked && rereading > 0) return { skip: REREADING(rereading), more: { rereading } };
     const waiting = asked ? null : await one(c, `select 1 from ov.jobs where class = 'strategy' and id <> $1 and state = 'deferred' limit 1`, [ctx.job.id]);
-    if (waiting) return null;
+    if (waiting) return { skip: "another strategy run is already waiting for a model", more: {} };
     const records = await gatherStrategy(c, now, numOrNull(choices, "search.compare_period_days", [], now, env));
     const limits = { reviewDays, materialNewEvidence: num(choices, "strategy.material_new_evidence", [], now, env), now };
-    return { records, limits, waits: asked ? null : await waitsAfterProblem(c, records, limits), again: cutOff(ctx) || (await askedBefore(c, ctx, "cmo")) };
+    return { records, limits, rereading, waits: asked ? null : await waitsAfterProblem(c, records, limits), again: cutOff(ctx) || (await askedBefore(c, ctx, "cmo")) };
   });
-  if (!pre) return done({ skipped: "another strategy run is already waiting for a model" });
+  if ("skip" in pre) return done({ skipped: pre.skip, ...pre.more });
   const r = pre.records;
   // Never a strategy from nothing: it may only describe a product by verified facts and build on what buyers said.
   if (!r.productsWithFacts.length) return done({ skipped: "no product has a verified fact yet, so there is nothing true to say about one" });
-  if (!r.qualified) return done({ skipped: "no statement from a prospective buyer is on record yet, so there is nothing to build a strategy on" });
+  if (!r.qualified) {
+    if (pre.rereading > 0) return done({ skipped: `every buyer statement on record is being read again under the current evidence rule (${pre.rereading} earlier ${pre.rereading === 1 ? "finding" : "findings"}), so nothing stands yet to build a strategy on`, rereading: pre.rereading });
+    return done({ skipped: "no statement from a prospective buyer is on record yet, so there is nothing to build a strategy on" });
+  }
   const trigger = strategyDue(r, { asked, ...pre.limits });
   if (!trigger) {
     // The strategy in force matches the records: an attempt that stored nothing for other inputs is not outstanding.

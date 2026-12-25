@@ -5,6 +5,7 @@
  */
 import type { Harness } from "./harness";
 import { coreHandlers } from "../../src/engine/handlers";
+import { EVIDENCE_RULE } from "../../src/families/evidence";
 import { runJob } from "../../src/engine/runner";
 
 export const FACTS: ReadonlyArray<{ key: string; statement: string; url: string; product?: string }> = [
@@ -36,12 +37,15 @@ export async function seedKnowledge(h: Harness, facts: typeof FACTS = FACTS): Pr
 
 let serial = 0;
 
-/** One buyer statement on record, read at the harness clock's time. Returns the finding's id. */
+/**
+ * One buyer statement on record, read from a public page at the harness clock's time under the current evidence rule
+ * (pass `meta.evidenceRule` to make one that still waits to be read again). Returns the finding's id.
+ */
 export async function buyerSays(h: Harness, product: string | null, quote: string, x: { signal?: string | null; who?: string; wants?: string; at?: Date; intent?: string; meta?: Record<string, unknown> } = {}): Promise<string> {
   const n = ++serial;
   const at = x.at ?? h.clock.now();
   await h.su(`insert into ov.sources (id, family, kind, config, active) values ('02-research-listening:web.demand', '02-research-listening', 'web.demand', '{}', false) on conflict (id) do nothing`);
-  const meta = { buyerIntent: x.intent ?? "buyer", signal: x.signal === undefined ? "buying_request" : x.signal, who: x.who ?? "a shop owner", wants: x.wants ?? null, ...x.meta };
+  const meta = { buyerIntent: x.intent ?? "buyer", signal: x.signal === undefined ? "buying_request" : x.signal, who: x.who ?? "a shop owner", wants: x.wants ?? null, evidenceRule: EVIDENCE_RULE, ...x.meta };
   const rows = await h.su<{ id: string }>(
     `insert into ov.findings (signal_ids, source_id, family, kind, summary, quote, url, observed_at, products, evidence_strength, fresh_until, meta, dedupe_key, created_at)
      values ('{}', '02-research-listening:web.demand', '02-research-listening', 'demand', $1, $2, $3, $4, $5, 0.8, $6, $7, $8, $4) returning id`,
