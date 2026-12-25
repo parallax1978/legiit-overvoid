@@ -11,7 +11,7 @@ import { startApp, type App } from "./support";
 import { seedAccount, seedBlogImprovement, seedCampaign, seedOpportunity, seedPageReading, seedTicket } from "../support/briefing-seed";
 import { openException } from "../../src/engine/exceptions";
 import { syncTeamTasks } from "../../src/engine/pipeline/team-tasks";
-import { CREDIT_STOP_LIVE, creditStopHeld } from "../../src/gate/credit-words";
+import { describeCreditStop } from "../../src/gate/credit-words";
 
 test.describe.configure({ mode: "serial" });
 
@@ -226,10 +226,10 @@ test("a viewer reads the tasks and can copy one, but cannot change any", async (
 
 test("AI credit that ran short is one blocker for the work that waits, asked of the owner once", async ({ page }, info) => {
   // As the model check records it: writing has no tested model yet; for strategy the first choice passed and works.
-  const stop = (work: string, tail: string) =>
-    `Testing anthropic/claude-fable-5.2, openai/gpt-6.2-sol for ${work} is waiting for AI credit. $1.20 is left with the model provider, and $0.40 of it is kept for the work already running. So far 21 of about 102 answers are in, for $3.10. Finishing it is estimated at about $11.90 more, from what its answers have cost so far. ${tail}`;
+  const stop = (capability: string, live: boolean) =>
+    describeCreditStop({ capability, models: ["anthropic/claude-fable-5.2", "openai/gpt-6.2-sol"], balanceUsd: 1.2, reserveUsd: 0.4, done: 21, expected: 102, spentUsd: 3.1, remainingUsd: 11.9, unpriced: 0, live });
   await app.t.db.tx("ov_app", async (c) => {
-    for (const [capability, summary] of [["write", stop("writing", creditStopHeld("writing"))], ["strategy", stop("strategy and campaigns", CREDIT_STOP_LIVE)]] as const) {
+    for (const [capability, summary] of [["write", stop("write", false)], ["strategy", stop("strategy", true)]] as const) {
       await openException(c, { kind: "model_gate_needs_credit", scope: `capability:${capability}`, summary, tried: ["anthropic/claude-fable-5.2, dev run: stopped before the next question"], ifNoAnswer: "The qualification resumes by itself, where it stopped, at the next check after credit is added.", smallestFix: "Add AI Gateway credits in the Vercel dashboard (AI Gateway, Credits)." });
     }
   });
@@ -238,7 +238,11 @@ test("AI credit that ran short is one blocker for the work that waits, asked of 
   await expect(credit.locator("summary")).toContainText("Needs you");
   await credit.locator("summary").click();
   await expect(credit.locator("dl.parts dt")).toHaveText(["What Overvoid wants to do", "What is missing", "Why it matters", "Who can resolve it", "How to resolve it", "What resolving it unlocks", "What Overvoid does in the meantime"]);
-  await expect(credit.locator("dl.parts")).toContainText("$1.20 is left with the model provider");
+  await expect(credit.locator("dl.parts")).toContainText("$1.20 is left there, and $0.40 of it is kept for the work already running.");
+  await expect(credit.locator("dl.parts")).toContainText("Writing: 21 of about 102 test answers are in, for $3.10.");
+  await expect(credit.locator("dl.parts")).toContainText("about $23 more than is there now would finish these tests");
+  // The model names stay with the technical record; the briefing speaks of the work.
+  await expect(credit.locator("dl.parts")).not.toContainText("anthropic/");
   await expect(credit.locator("dl.parts")).toContainText("Until a model has passed, no new piece can be written");
   await expect(credit.locator("dl.parts")).toContainText("For strategy and campaigns the first choice has already passed and does the work.");
   await expect(credit.locator("dl.parts")).toContainText("Overvoid never buys anything");

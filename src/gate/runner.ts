@@ -27,7 +27,7 @@
  * lease and continued in follow-on jobs.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { CREDIT_STOP_LIVE, creditStopHeld, WORK_NAME } from "./credit-words";
+import { describeCreditStop } from "./credit-words";
 import type pg from "pg";
 import type { Deps } from "../engine/deps";
 import { envClass } from "../engine/deps";
@@ -566,8 +566,6 @@ async function commitFirst(c: pg.PoolClient, attempt: AttemptRow, now: Date): Pr
   return "certified";
 }
 
-const usd = (n: number) => `$${n.toFixed(2)}`;
-
 /**
  * The attempt stops short of the credit that work already in live use needs (D-077): one exception says what is being
  * qualified, how far it got, what it has cost and what is left, and resolves itself when the gate asks again. Nothing
@@ -577,12 +575,10 @@ async function needsCredit(env: GateEnv, attempt: AttemptRow, run: RunRow): Prom
   const cap = attempt.capability;
   const credit = (await env.credit?.()) ?? null;
   const o = await env.tx("ov_app", (c) => outlook(c, attempt));
-  const more = o.remainingUsd === null ? "" : ` Finishing it is estimated at about ${usd(o.remainingUsd)} more, from what its answers have cost so far.`;
-  const work = WORK_NAME[cap] ?? cap;
   await env.tx("ov_app", (c) =>
     openException(c, {
       kind: "model_gate_needs_credit", scope: scope(cap),
-      summary: `Testing ${attempt.candidates.join(", ")} for ${work} is waiting for AI credit. ${credit ? `${usd(credit.balanceUsd)} is left with the model provider, and ${usd(credit.reserveUsd)} of it is kept for the work already running. ` : ""}So far ${o.done} of about ${o.expected} answers are in${o.spentUsd === null ? "" : `, for ${usd(o.spentUsd)}`}.${more} ${o.live ? CREDIT_STOP_LIVE : creditStopHeld(work)}`,
+      summary: describeCreditStop({ capability: cap, models: attempt.candidates, balanceUsd: credit?.balanceUsd ?? null, reserveUsd: credit?.reserveUsd ?? null, done: o.done, expected: o.expected, spentUsd: o.spentUsd, remainingUsd: o.remainingUsd, unpriced: o.unpriced, live: o.live }),
       tried: [`${run.model_id}, ${run.phase} run: stopped before the next question`],
       ifNoAnswer: "The qualification resumes by itself, where it stopped, at the next check after credit is added. Work that is already qualified keeps running on what is left. Overvoid never buys credits or changes a plan.",
       smallestFix: "Add AI Gateway credits in the Vercel dashboard (AI Gateway, Credits).",
@@ -592,7 +588,7 @@ async function needsCredit(env: GateEnv, attempt: AttemptRow, run: RunRow): Prom
 }
 
 /** How far an attempt has got and what the rest is likely to cost, from the charges recorded for its own answers. */
-async function outlook(c: pg.PoolClient, attempt: AttemptRow): Promise<{ done: number; expected: number; spentUsd: number | null; remainingUsd: number | null; live: boolean }> {
+async function outlook(c: pg.PoolClient, attempt: AttemptRow): Promise<{ done: number; expected: number; spentUsd: number | null; remainingUsd: number | null; unpriced: number; live: boolean }> {
   const cap = attempt.capability;
   const rows = await all(
     c,
@@ -605,18 +601,23 @@ async function outlook(c: pg.PoolClient, attempt: AttemptRow): Promise<{ done: n
   const done = rows.reduce((a, r) => a + Number(r.n), 0);
   const priced = rows.length > 0 && rows.every((r) => Number(r.n) === 0 || r.priced !== false) && done > 0;
   const spentUsd = priced ? rows.reduce((a, r) => a + Number(r.usd), 0) : null;
-  // What is left: each candidate's unanswered questions at its own measured price per answer; a candidate with no
-  // answers yet has no measured price, and then no estimate is given.
-  let remainingUsd: number | null = priced ? 0 : null;
+  // What is left: each candidate's unanswered questions at its own measured price per answer. A candidate with no
+  // answers yet has no measured price: it is counted as unpriced and left out of the estimate, never guessed at.
+  let remainingUsd = 0;
+  let begun = 0;
+  let unpriced = 0;
   for (const m of attempt.candidates) {
     if (attempt.state.early?.modelId === m) continue;
     const mine = rows.filter((r) => r.model_id === m);
     const n = mine.reduce((a, r) => a + Number(r.n), 0);
-    if (remainingUsd === null || n === 0) { remainingUsd = null; continue; }
+    if (n === 0) {
+      unpriced += 1;
+      continue;
+    }
+    begun += 1;
     remainingUsd += Math.max(0, per - n) * (mine.reduce((a, r) => a + Number(r.usd), 0) / n);
   }
-  const anyUnstarted = attempt.candidates.some((m) => attempt.state.early?.modelId !== m && !rows.some((r) => r.model_id === m && Number(r.n) > 0));
-  return { done, expected: per * attempt.candidates.length, spentUsd, remainingUsd: anyUnstarted ? null : remainingUsd, live: !!attempt.state.early };
+  return { done, expected: per * attempt.candidates.length, spentUsd, remainingUsd: priced && begun > 0 ? remainingUsd : null, unpriced, live: !!attempt.state.early };
 }
 
 /**

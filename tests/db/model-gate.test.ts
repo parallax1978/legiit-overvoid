@@ -18,6 +18,7 @@ import { ROLE_SPECS } from "../../src/roles/specs";
 import { GATE_CASES, casesFor } from "../../src/gate/cases";
 import { REPAIR_NOTES } from "../../src/gate/notes";
 import { creditReader, GATE_ORDER, gateTx, modelGateHandler, runGate, type GateEnv } from "../../src/gate/runner";
+import { readCreditStop } from "../../src/gate/credit-words";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -515,13 +516,49 @@ describe("scenario 5: the private model gate", () => {
     const open = await h.su(`select summary from ov.exceptions where kind = 'model_gate_needs_credit' and state = 'open'`);
     expect(open).toHaveLength(1);
     expect(open[0]!.summary).toMatch(/So far 5 of about \d+ answers are in, for \$0\.50/);
+    // The record reads back as the figures the dashboard explains the stop from: every model here has answered, so
+    // the whole rest is estimated, at the ten cents each answer has cost.
+    const total = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
+    const facts = readCreditStop("analyse", open[0]!.summary);
+    expect(facts).toMatchObject({ models: [MODEL_DOUBLE_ID], balanceUsd: 1, reserveUsd: 0.4, done: 5, expected: total, spentUsd: 0.5, unpriced: 0, live: false });
+    expect(facts!.remainingUsd).toBeCloseTo((total - 5) * 0.1, 2);
 
     // Credit is added and read afresh: the attempt carries on, and no question is asked twice.
     reading = { balanceUsd: 20, reserveUsd: 0.4, readAt: performance.now() };
-    const total = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
     expect(statuses(await runGate(env(), ["analyse"]))).toEqual([{ capability: "analyse", status: "passed" }]);
     expect(calls.filter((r) => r === "analyst")).toHaveLength(total);
     expect(await openExceptions(h, "model_gate_needs_credit")).toEqual([]);
+  }, 90_000);
+
+  it("a stop while the first choice is part-way and its fallback has not been asked: the estimate covers the test begun and says the other has none", async () => {
+    const double = createModelDouble({});
+    // Every answer is charged ten cents.
+    const model: typeof double = {
+      ...double,
+      async generate(call) {
+        const answer = await double.generate(call);
+        return { ...answer, usage: { ...answer.usage, costUsd: 0.1 } };
+      },
+    };
+    h = await harness({ adapters: [], handlers: {}, certify: false, model });
+    await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
+    // $1.00 with $0.40 kept back: at ten cents an answer the first model's test stops after a handful of answers.
+    const reading = { balanceUsd: 1, reserveUsd: 0.4, readAt: performance.now() };
+    const first = await runGate({ ...envFor(h), credit: async () => reading }, ["analyse"]);
+    expect(statuses(first)).toEqual([{ capability: "analyse", status: "needs_credit" }]);
+    const open = await h.su(`select summary from ov.exceptions where kind = 'model_gate_needs_credit' and state = 'open'`);
+    expect(open).toHaveLength(1);
+    const per = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
+    const facts = readCreditStop("analyse", open[0]!.summary);
+    expect(facts).toMatchObject({ models: [MODEL_DOUBLE_ID, MODEL_B], expected: per * 2, unpriced: 1, live: false });
+    expect(facts!.done).toBeGreaterThan(0);
+    expect(facts!.done).toBeLessThan(per);
+    expect(await h.su(`select distinct r.model_id from ov.gate_results g join ov.gate_runs r on r.id = g.run_id`)).toEqual([{ model_id: MODEL_DOUBLE_ID }]);
+    // What the first model's unanswered questions will cost at its own price; nothing is guessed for the other.
+    expect(facts!.spentUsd).toBeCloseTo(facts!.done * 0.1, 2);
+    expect(facts!.remainingUsd).toBeCloseTo((per - facts!.done) * 0.1, 2);
+    expect(open[0]!.summary).toContain("Finishing the tests already begun is estimated at about");
+    expect(open[0]!.summary).toContain("1 of the models has not answered yet, so the rest has no estimate.");
   }, 90_000);
 
   it("stops short of the credit that running work needs: one exception with what it has cost and what is left; it resumes after a top-up", async () => {
@@ -539,6 +576,8 @@ describe("scenario 5: the private model gate", () => {
     expect(open).toHaveLength(1);
     expect(open[0]!.summary).toMatch(/waiting for AI credit\. \$0\.40 is left with the model provider, and \$0\.40 of it is kept for the work already running\. So far 4 of about \d+ answers are in/);
     expect(open[0]!.smallest_fix).toMatch(/Add AI Gateway credits/);
+    // These answers reported no cost: what was spent and what is left to pay are unknown, never zero.
+    expect(readCreditStop("analyse", open[0]!.summary)).toMatchObject({ done: 4, spentUsd: null, remainingUsd: null, unpriced: 0 });
     // Asking again without credit asks nothing and opens nothing new.
     expect(statuses(await runGate(env(), ["analyse"]))).toEqual([{ capability: "analyse", status: "needs_credit" }]);
     expect(calls.filter((r) => r === "analyst")).toHaveLength(4);
