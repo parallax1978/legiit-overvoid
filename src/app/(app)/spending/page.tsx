@@ -2,11 +2,12 @@ import Link from "next/link";
 import { can, context, read } from "../../_lib/data";
 import { channel, words } from "../../_lib/words";
 import { approvedLaunches, costs, purchases, runningAds, status, touches } from "../../../web/dashboard/read";
-import { modelName } from "../../../web/dashboard/ai";
+import { modelName, modelSpend, type SpendUse } from "../../../web/dashboard/ai";
 import { OpenTarget } from "../../_ui/client";
 import { duration, money, pct } from "../../_ui/format";
 import { At, Badge, Card, count, Empty, Fold, More, PageHead } from "../../_ui/kit";
 import { RevokeForm, RunningAds } from "../../_ui/purchase";
+import { amount, Charged } from "../accounts/ai/observed";
 
 export const metadata = { title: "Spending" };
 
@@ -21,6 +22,7 @@ function label(provider: string, category: string): string {
   if (head === "render") return "Making images and videos";
   return `${channel(provider)}, ${words(category).toLowerCase()}`;
 }
+const USE: Record<SpendUse, string> = { work: "Marketing work", chat: "Ask Overvoid", search: "Web search", other: "Other calls", tests: "Private tests of the model" };
 const LAUNCH: Record<string, string> = { eligible: "Approved, about to start", scheduled: "Approved, waiting for its start", deferred: "Approved, waiting for a check", pending_review: "Waiting for another approval", dispatching: "Starting now", submitted: "Sent to the platform, not confirmed yet", uncertain: "Outcome unknown, being checked with the platform", verified: "Started", unverified: "Could not be confirmed. Check the platform's own ads manager" };
 const CAMPAIGN: Record<string, { label: string; tone: "good" | "warn" | "idle" }> = { active: { label: "Running", tone: "good" }, paused_created: { label: "Created, not started", tone: "idle" }, paused_by_system: { label: "Paused by Overvoid", tone: "warn" }, ended: { label: "Ended", tone: "idle" } };
 
@@ -56,7 +58,7 @@ function Lines({ list, title }: { list: Line[]; title: string }) {
 /** What running Overvoid costs, apart from ads and purchases, each with who said so. */
 export default async function Spending() {
   const { s, now, zone } = await context();
-  const d = await read(async (c) => ({ c: await costs(c, now), t: await touches(c, now), p: await purchases(c), l: await approvedLaunches(c), ads: await runningAds(c), st: await status(c, now) }));
+  const d = await read(async (c) => ({ c: await costs(c, now), t: await touches(c, now), p: await purchases(c), l: await approvedLaunches(c), ads: await runningAds(c), st: await status(c, now), m: await modelSpend(c, now) }));
   const ads = d.c.lines.filter((x) => x.category === "ad_spend");
   const ops = d.c.lines.filter((x) => x.category !== "ad_spend" && x.purpose === "live");
   const checks = d.c.lines.filter((x) => x.category !== "ad_spend" && x.purpose !== "live");
@@ -161,6 +163,66 @@ export default async function Spending() {
                 );
               })}
             </ul>
+          </>
+        )}
+      </Card>
+
+      <Card id="by-model" title="AI cost by model" action={<More href="/accounts/ai#tasks">Which model does what</More>} pad={false}>
+        {d.m.lines.length === 0 ? (
+          <Empty title="No model has been called in the last 30 days">Each model appears here after its first call.</Empty>
+        ) : (
+          <>
+            <div className="table-wrap">
+              <table className="cards model-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Model</th>
+                    <th scope="col">Used for</th>
+                    <th scope="col">Last 7 days</th>
+                    <th scope="col">Last 30 days</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {d.m.lines.map((x) => (
+                    <tr key={`${x.modelId}:${x.use}`}>
+                      <th scope="row">
+                        {x.modelId === "unnamed" ? "Model not named" : modelName(x.modelId)}
+                        {x.modelId !== "unnamed" && <code className="small muted block">{x.modelId}</code>}
+                      </th>
+                      <td data-label="Used for">{x.use === "tests" ? <Badge tone="idle">{USE[x.use]}</Badge> : USE[x.use]}</td>
+                      <td data-label="Last 7 days">
+                        <Charged o={x.week} />
+                      </td>
+                      <td data-label="Last 30 days">
+                        <Charged o={x.month} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="card-foot stack-sm">
+              <dl className="facts">
+                <div>
+                  <dt>Live use, 30 days</dt>
+                  <dd>{amount(d.m.live.month)}</dd>
+                  {d.m.live.month.unreported > 0 && <dd className="small muted">{count(d.m.live.month.unreported, "call")} reported no cost</dd>}
+                </div>
+                <div>
+                  <dt>Live use, 7 days</dt>
+                  <dd>{amount(d.m.live.week)}</dd>
+                  {d.m.live.week.unreported > 0 && <dd className="small muted">{count(d.m.live.week.unreported, "call")} reported no cost</dd>}
+                </div>
+                <div>
+                  <dt>Private tests, 30 days</dt>
+                  <dd>{amount(d.m.tests.month)}</dd>
+                  {d.m.tests.month.unreported > 0 && <dd className="small muted">{count(d.m.tests.month.unreported, "call")} reported no cost</dd>}
+                </div>
+              </dl>
+              <p className="muted small">
+                These are the charges the provider reported for each call, by the model that was called. A call that reported no charge is counted here and never read as free; where its price is recorded, its estimate is in the running costs below. The private tests decide which model may do which work. They are not marketing work and are never added to it.
+              </p>
+            </div>
           </>
         )}
       </Card>

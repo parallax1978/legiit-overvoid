@@ -1,1 +1,13 @@
-/* Styles for the strategy screens. Tokens and shared components live in globals.css. */
+/* Styles for the strategy screens and the model tables. Tokens and shared components live in globals.css. */
+
+/* --- Which model does what -------------------------------------------------------------------------------------- */
+.model-table th[scope="row"] { min-width: 150px; }
+.model-table td { min-width: 0; overflow-wrap: anywhere; }
+.model-lines { display: grid; gap: 6px; } .model-lines > li { min-width: 0; }
+.model-sub { margin-top: 8px; }
+.model-table td > * + .model-lines { margin-top: 4px; }
+@media (max-width: 719px) {
+  /* Cells here hold several lines, so each sits under its label instead of beside it. */
+  table.cards.model-table td { display: block; text-align: left; padding: 6px 0; }
+  table.cards.model-table td::before { display: block; font-size: 0.84rem; margin-bottom: 2px; }
+}

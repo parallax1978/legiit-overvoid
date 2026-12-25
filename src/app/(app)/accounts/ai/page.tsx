@@ -2,14 +2,15 @@ import { can, context, integrationsNow, read } from "../../../_lib/data";
 import { modelConfigurationAction, setupSettingAction } from "../../../actions";
 import { integration } from "../../../../connections/integrations";
 import { ANSWER_SURFACES } from "../../../../core/setup-settings";
-import { AI_TASKS, aiTasks, modelName } from "../../../../web/dashboard/ai";
+import { AI_TASKS, modelName, modelReport, type Responsibility } from "../../../../web/dashboard/ai";
 import { costs, models } from "../../../../web/dashboard/read";
 import { aliasLines, candidateLines } from "../../../../web/dashboard/model-lines";
 import { Form, OpenTarget, Submit } from "../../../_ui/client";
-import { money } from "../../../_ui/format";
+import { money, pct } from "../../../_ui/format";
 import { CheckNow, IntegrationCard, SettingsForm, StatusBadge } from "../../../_ui/integration";
 import { Icon, ProviderIcon } from "../../../_ui/icons";
 import { At, Badge, Card, count, Empty, Fold, More, PageHead } from "../../../_ui/kit";
+import { amount, list } from "./observed";
 
 export const metadata = { title: "AI models" };
 
@@ -26,25 +27,76 @@ async function balance(model: { credits?: () => Promise<{ amountMinor: number; c
   }
 }
 
+/** How the model for a kind of work is chosen: the owner's first choice, or whichever qualified model costs least. */
+function Preferred({ r }: { r: Responsibility }) {
+  return (
+    <>
+      {r.preferred.map((p) => (
+        <p key={p.basis}>
+          {p.basis === "cost" ? <span className="strong">Cheapest qualified model</span> : p.modelId ? <span className="strong">{modelName(p.modelId)}</span> : <span className="muted">{p.basis === "chat" ? "No chat model chosen" : "No model chosen"}</span>}
+          <span className="hint block">
+            {p.basis === "quality" ? "Your first choice" : p.basis === "cost" ? "Whichever costs least per usable answer" : p.modelId ? "The model you named for the chat" : "The chat is off"}
+            {r.preferred.length > 1 ? `, for ${list(p.work)}` : ""}
+          </span>
+        </p>
+      ))}
+    </>
+  );
+}
+
+const STATE: Record<Responsibility["configured"][number]["state"], { tone: "good" | "warn" | "bad" | "info"; label: string }> = {
+  qualified: { tone: "good", label: "Qualified" },
+  routine: { tone: "info", label: "Routine work only" },
+  partly: { tone: "warn", label: "Partly qualified" },
+  waiting: { tone: "warn", label: "Waiting for its private test" },
+  barred: { tone: "bad", label: "Barred" },
+};
+
+/** Each configured model, in the owner's order: qualified for this work now, or still waiting for its private test. */
+function Qualified({ r }: { r: Responsibility }) {
+  if (r.id === "chat") return <span className="muted small">Used as soon as you name it. The private tests are for the marketing work.</span>;
+  if (r.configured.length === 0) return <Badge tone="warn">No model chosen</Badge>;
+  return (
+    <>
+      <ul className="model-lines">
+        {r.configured.map((m) => (
+          <li key={m.modelId}>
+            {modelName(m.modelId)} <Badge tone={STATE[m.state].tone}>{STATE[m.state].label}</Badge>
+            {m.state === "partly" && (
+              <span className="hint block">
+                Qualified for {list(m.covers)}. Waiting for its private test for {list(m.missing)}.
+              </span>
+            )}
+            {m.state === "barred" && <span className="hint block">Seller recruitment got past it in testing.</span>}
+          </li>
+        ))}
+      </ul>
+      {r.uncovered.length > 0 && <span className="hint block bad">{r.configured.every((m) => m.covers.length === 0) ? "No configured model is qualified yet, so this work waits." : `No model is qualified for ${list(r.uncovered)} yet, so that part waits.`}</span>}
+    </>
+  );
+}
+
 /** AI providers and models: what runs the work, which model does what, what it costs, and the owner's own choices. */
 export default async function Ai() {
-  const { s, deps, now, zone } = await context();
+  const { s, deps, now, zone, env } = await context();
   const { facts: f, views } = await integrationsNow();
   const gateway = integration("gateway")!;
   const v = views.find((x) => x.spec.id === "gateway")!;
   const [d, credit] = await Promise.all([
     read(async (c) => ({
-      ai: await aiTasks(c, now),
+      ai: await modelReport(c, now, env.OV_CMO_MODEL),
       use: await models(c, now),
       charged: (await costs(c, now)).lines.filter((l) => l.basis === "provider_report" && l.purpose === "live" && /^(model|search|chat):/.test(l.provider)),
     })),
     can(s, "operator") ? balance(deps.model as never) : Promise.resolve({ text: "—", sub: "Shown to operators" }),
   ]);
-  const ready = d.ai.tasks.filter((t) => t.qualified.length > 0).length;
+  // A kind of work is ready when every part of it has a model qualified under its current instructions.
+  const work = d.ai.rows.filter((r) => r.id !== "chat");
+  const ready = work.filter((r) => r.uncovered.length === 0).length;
   const estimate = d.use.models.reduce((n, m) => n + (m.cost.amountMinor ?? 0), 0);
   const calls = d.use.models.reduce((n, m) => n + m.calls, 0);
   const charged = d.charged.length ? d.charged.reduce((n, l) => n + (l.amountMinor ?? 0), 0) : null;
-  const working = !d.ai.configured.length ? { tone: "bad" as const, text: "No model is chosen, so nothing can be written or checked." } : ready === d.ai.tasks.length ? { tone: "good" as const, text: "Every kind of work has a tested model." } : { tone: "warn" as const, text: `${ready} of ${d.ai.tasks.length} kinds of work have a tested model. The rest wait until one passes.` };
+  const working = !d.ai.configured.length ? { tone: "bad" as const, text: "No model is chosen, so nothing can be written or checked." } : ready === work.length ? { tone: "good" as const, text: "Every kind of work has a tested model." } : { tone: "warn" as const, text: `${ready} of ${work.length} kinds of work have a tested model for every part. The rest wait until one passes.` };
   const answers = views.filter((x) => x.spec.group === "ai" && x.spec.id !== "gateway");
   const keyed = f.settings.get("AI_GATEWAY_API_KEY")?.source === "dashboard";
   return (
@@ -86,58 +138,105 @@ export default async function Ai() {
 
       <Card title="Which model does what" id="tasks" pad={false}>
         <div className="table-wrap">
-          <table className="cards">
+          <table className="cards model-table">
             <thead>
               <tr>
                 <th scope="col">Work</th>
-                <th scope="col">Used last</th>
-                <th scope="col">Qualified, in your order</th>
-                <th scope="col">Last 7 days</th>
+                <th scope="col">Preferred model</th>
+                <th scope="col">Did the work</th>
+                <th scope="col">Qualified or waiting</th>
+                <th scope="col">Fallbacks, last 30 days</th>
+                <th scope="col">Cost of live work</th>
               </tr>
             </thead>
             <tbody>
-              {d.ai.tasks.map((t) => (
-                <tr key={t.id}>
+              {d.ai.rows.map((r) => (
+                <tr key={r.id} id={`task-${r.id}`}>
                   <th scope="row">
-                    {t.title}
-                    <span className="hint" style={{ display: "block" }}>
-                      {t.what}
-                    </span>
+                    {r.title}
+                    <span className="hint block">{r.what}</span>
                   </th>
-                  <td data-label="Used last">
-                    {t.last ? (
+                  <td data-label="Preferred model">
+                    <Preferred r={r} />
+                  </td>
+                  <td data-label="Did the work">
+                    {r.last ? (
                       <>
-                        {modelName(t.last.modelId)}
-                        <span className="hint" style={{ display: "block" }}>
-                          <At iso={t.last.at} now={now} zone={zone} />
+                        <span className="strong">{modelName(r.last.modelId)}</span>
+                        <span className="hint block">
+                          Latest answer <At iso={r.last.at} now={now} zone={zone} />
+                          {r.last.servedAs ? `, answered under the name ${r.last.servedAs}` : ""}
                         </span>
+                        {r.last.why.length > 0 && <span className="hint block">It stood in because {list(r.last.why)}.</span>}
                       </>
                     ) : (
-                      <span className="muted">Not used yet</span>
+                      <span className="muted">{r.id === "chat" ? "No answer recorded yet" : "No live work yet"}</span>
                     )}
-                  </td>
-                  <td data-label="Qualified">
-                    {t.qualified.length ? (
-                      <span className="row">
-                        {t.qualified.map((q) => (
-                          <Badge key={q.modelId} tone="good" icon="check">
-                            {modelName(q.modelId)}
-                            {!q.demanding && " (simple work)"}
-                          </Badge>
-                        ))}
-                      </span>
+                    {r.week.answers > 0 ? (
+                      <>
+                        <span className="hint block model-sub">Last 7 days</span>
+                        <ul className="model-lines">
+                          {r.week.byModel.map((m) => (
+                            <li key={m.modelId}>
+                              {modelName(m.modelId)}: {count(m.answers, "answer")} ({pct(m.share)}){r.preferred.length > 1 && m.work.length > 0 ? `, ${list(m.work)}` : ""}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
                     ) : (
-                      <Badge tone="warn">None yet</Badge>
+                      r.last && <span className="hint block">No answers in the last 7 days</span>
                     )}
-                    {t.waiting.length > 0 && (
-                      <span className="hint" style={{ display: "block" }}>
-                        Not qualified for this: {t.waiting.map(modelName).join(", ")}
-                      </span>
+                    {r.week.failed > 0 && <span className="hint block bad">{count(r.week.failed, "call")} in 7 days got no usable answer</span>}
+                  </td>
+                  <td data-label="Qualified or waiting">
+                    <Qualified r={r} />
+                  </td>
+                  <td data-label="Fallbacks, last 30 days">
+                    {r.id === "chat" ? (
+                      <span className="muted small">The chat has one model and no stand-in. If it does not answer, the chat says so.</span>
+                    ) : r.fallbacks.n === 0 ? (
+                      <span className="muted">None</span>
+                    ) : (
+                      <>
+                        <span className="strong">{count(r.fallbacks.n, "time")}</span>
+                        <span className="hint block">
+                          Last <At iso={r.fallbacks.lastAt} now={now} zone={zone} />
+                        </span>
+                        <ul className="model-lines">
+                          {r.fallbacks.lines.map((x) => (
+                            <li key={x.modelId + x.why.join()}>
+                              {modelName(x.modelId)} did the work {count(x.n, "time")} because {list(x.why)}.
+                            </li>
+                          ))}
+                        </ul>
+                      </>
                     )}
                   </td>
-                  <td data-label="Last 7 days">
-                    {t.week.calls ? count(t.week.calls, "answer") : <span className="muted">None</span>}
-                    {t.week.failed > 0 && <span className="hint bad" style={{ display: "block" }}>{t.week.failed} failed</span>}
+                  <td data-label="Cost of live work">
+                    {r.cost.length === 0 ? (
+                      <span className="muted">No calls in 30 days</span>
+                    ) : (
+                      <ul className="model-lines">
+                        {r.cost.map((m) => (
+                          <li key={m.modelId}>
+                            <span className="strong">{modelName(m.modelId)}</span>
+                            <span className="block num">
+                              {amount(m.week)} in 7 days, {amount(m.month)} in 30 days
+                            </span>
+                            {m.month.unreported > 0 && (
+                              <span className="hint block">
+                                {m.month.unreported} of {count(m.month.calls, "call")} reported no cost
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {r.tests.length > 0 && (
+                      <span className="hint block model-sub">
+                        Private tests, kept apart: {r.tests.map((m) => `${modelName(m.modelId)} ${amount(m.month)} in 30 days${m.month.unreported > 0 ? ` (${m.month.unreported} of ${count(m.month.calls, "call")} reported no cost)` : ""}`).join("; ")}
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -145,7 +244,7 @@ export default async function Ai() {
           </table>
         </div>
         <p className="card-foot muted small">
-          For each task Overvoid takes the qualified model expected to cost least per good answer. If it fails or is busy, the next qualified one takes over. A model that has not passed the private tests is never used, and nothing here can switch off the recruitment check.
+          The strategy, campaign plans, creative briefs, copy, reply drafts and editorial judgement go to your first choice whenever it is qualified and answers, whatever it costs. Reading, sorting, checking and other routine work go to the qualified model expected to cost least per usable answer. When a model does not answer or is not qualified for a task, the next qualified one does it, and that is counted here as a fallback with its reason. A model that has not passed its private test is never used, and nothing here can switch off the recruitment check. Costs are the charges the provider reported for each call; a call that reported none is counted and never read as free.
         </p>
       </Card>
 
@@ -237,7 +336,7 @@ export default async function Ai() {
                 <a href="https://vercel.com/ai-gateway/models" target="_blank" rel="noreferrer">
                   AI Gateway lists it
                 </a>
-                . To limit one kind of work, write its name first: <code>classify = provider/model, provider/model</code>. The names are {AI_TASKS.map((t) => t.id).join(", ")}. The safety check and the final review stay limited to the models named on their own lines.
+                . To limit one kind of work, write its name first: <code>classify = provider/model, provider/model</code>. The names are {AI_TASKS.map((t) => t.id).join(", ")}. The first model listed for a kind of work is your first choice for it. The safety check and the final review stay limited to the models named on their own lines.
               </span>
             </div>
             <Fold summary="Other names a provider answers with">
@@ -302,7 +401,7 @@ export default async function Ai() {
         </ul>
       </section>
       <p className="muted small">
-        <Icon name="shield" size={15} /> Private test results are kept apart from live results and are not counted here.
+        <Icon name="shield" size={15} /> Private tests are kept apart from live work everywhere on this screen: their runs are never counted as work done, and their cost has its own line.
       </p>
     </div>
   );
