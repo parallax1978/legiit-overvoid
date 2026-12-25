@@ -22,6 +22,7 @@ import { purchaseView, type PurchaseView } from "../../engine/pipeline/paid-term
 import type { WebSession } from "../session";
 import type { SitePreview } from "../../site/preview";
 import { longContextStarts, modelUsageMinor, type CostRates } from "../../core/cost-rates";
+import { aiUsageRows } from "../../engine/pipeline/ops";
 import { fixFor } from "./fixes";
 
 const DAY = 86_400_000;
@@ -304,7 +305,12 @@ export async function learning(c: pg.PoolClient) {
   };
 }
 
-/** Usage and cost by provider: provider reports apart from the app's own estimates; ad spend in its own category. */
+/**
+ * Usage and cost by provider: provider reports apart from the app's own estimates; ad spend in its own category.
+ * The cost record is written once a day. What model, search and chat calls have cost since it was last written is
+ * read from the calls themselves, in the rows the next record will hold, so no figure here waits a day for a charge
+ * the provider has already reported. A call is in the record or after it, never in both.
+ */
 export async function costs(c: pg.PoolClient, now: Date) {
   const since = new Date(now.getTime() - 30 * DAY);
   const rows = await all(
@@ -312,13 +318,36 @@ export async function costs(c: pg.PoolClient, now: Date) {
     // Small charges are added up exactly (usage.usd) and rounded once, for display.
     `select provider, category, basis, currency, coalesce(usage->>'purpose', 'live') as purpose, sum(coalesce((usage->>'usd')::numeric * 100, amount_minor)) as amount, count(*) filter (where amount_minor is null)::int as unknown, count(*)::int as entries,
             sum(coalesce((usage->>'runs')::int, (usage->>'calls')::int, 0))::int as calls
-       from ov.costs where period_end > $1 group by 1, 2, 3, 4, 5 order by category = 'ad_spend', coalesce(usage->>'purpose', 'live') = 'live' desc, category, provider`,
+       from ov.costs where period_end > $1 group by 1, 2, 3, 4, 5`,
     [since],
   );
-  return {
-    since: since.toISOString(),
-    lines: rows.map((r) => ({ provider: r.provider, category: r.category, purpose: r.purpose as "live" | "gate" | "evaluation", calls: r.calls as number, basis: r.basis as "provider_report" | "estimate", currency: r.currency, amountMinor: r.amount === null ? null : Number(r.amount), entriesWithUnknownAmount: r.unknown, entries: r.entries })),
-  };
+  type Line = { provider: string; category: string; purpose: "live" | "gate" | "evaluation"; calls: number; basis: "provider_report" | "estimate"; currency: string; amountMinor: number | null; entriesWithUnknownAmount: number; entries: number };
+  const lines = new Map<string, Line>();
+  const keyOf = (x: { provider: string; category: string; basis: string; currency: string; purpose: string }) => [x.provider, x.category, x.basis, x.currency, x.purpose].join("|");
+  for (const r of rows) {
+    lines.set(keyOf(r), { provider: r.provider, category: r.category, purpose: r.purpose, calls: r.calls as number, basis: r.basis, currency: r.currency, amountMinor: r.amount === null ? null : Number(r.amount), entriesWithUnknownAmount: r.unknown, entries: r.entries });
+  }
+  // Since the record was last written (the same categories the collection names its period by).
+  const last = await one<{ at: Date | null }>(c, `select max(period_end) as at from ov.costs where category in ('model', 'search', 'workflow', 'render', 'api')`);
+  const from = last?.at && new Date(last.at) > since ? new Date(last.at) : since;
+  const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
+  for (const t of await aiUsageRows(c, from, now, rates)) {
+    const u = t.usage as { purpose?: string; usd?: number; runs?: number; calls?: number };
+    const x = { provider: t.provider, category: t.category, basis: t.basis ?? "estimate", currency: "USD", purpose: (u.purpose ?? "live") as Line["purpose"] };
+    const amount = u.usd !== undefined ? u.usd * 100 : t.amount;
+    const had = lines.get(keyOf(x));
+    lines.set(keyOf(x), {
+      ...x,
+      calls: (had?.calls ?? 0) + (u.runs ?? u.calls ?? 0),
+      amountMinor: amount === null ? (had?.amountMinor ?? null) : (had?.amountMinor ?? 0) + amount,
+      entriesWithUnknownAmount: (had?.entriesWithUnknownAmount ?? 0) + (t.amount === null ? 1 : 0),
+      entries: (had?.entries ?? 0) + 1,
+    });
+  }
+  // Ad spend last, ordinary work before the private tests, then by category and provider.
+  const rank = (x: Line) => [x.category === "ad_spend" ? 1 : 0, x.purpose === "live" ? 0 : 1] as const;
+  const sorted = [...lines.values()].sort((p, q) => rank(p)[0] - rank(q)[0] || rank(p)[1] - rank(q)[1] || (p.category < q.category ? -1 : p.category > q.category ? 1 : 0) || (p.provider < q.provider ? -1 : p.provider > q.provider ? 1 : 0));
+  return { since: since.toISOString(), recordedUntil: last?.at ? new Date(last.at).toISOString() : null, lines: sorted };
 }
 
 /**

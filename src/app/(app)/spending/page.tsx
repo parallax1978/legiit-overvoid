@@ -74,7 +74,7 @@ export default async function Spending() {
         <div className="metric">
           <dt className="metric-label">Running costs</dt>
           <dd className="metric-value">{ops.length ? money(known(ops)) : "Pending"}</dd>
-          <dd className="metric-sub">{ops.length ? `${money(known(charged))} charged${charged.length < ops.length ? `, ${money(known(ops) - known(charged))} estimated` : ""}${unknown(ops) ? `, plus ${unknown(ops)} with no known price` : ""}` : "The first daily report has not arrived"}</dd>
+          <dd className="metric-sub">{ops.length ? `${money(known(charged))} charged${charged.length < ops.length ? `, ${money(known(ops) - known(charged))} estimated` : ""}${unknown(ops) ? `, plus ${unknown(ops)} with no known price` : ""}` : "Nothing has been charged yet"}</dd>
         </div>
         <div className="metric">
           <dt className="metric-label">AI, part of that</dt>
@@ -228,8 +228,8 @@ export default async function Spending() {
       </Card>
 
       <Card id="costs" title="Running costs, by what was used">
-        {ops.length === 0 ? <Empty title="No costs recorded yet">Providers report once a day. The first figures appear after the first report.</Empty> : <Lines list={ops} title="Running costs" />}
-        <p className="muted small">Hosting and database plans are billed by Vercel and Supabase directly and are not in these figures. Amounts marked &ldquo;charged&rdquo; are what the provider reported; estimates use the recorded prices.</p>
+        {ops.length === 0 ? <Empty title="No costs recorded yet">AI calls are counted as they are made. Background jobs are added once a day.</Empty> : <Lines list={ops} title="Running costs" />}
+        <p className="muted small">Hosting and database plans are billed by Vercel and Supabase directly and are not in these figures. Amounts marked &ldquo;charged&rdquo; are what the provider reported; estimates use the recorded prices. AI calls are counted as they are made, from the charge each call reports; background jobs are added once a day.</p>
         {checks.length > 0 && (
           <Fold summary={`One-off tests of the models: ${money(known(checks))}`}>
             <p className="muted small">Each model is tested privately before it may work, and again only when a model or its instructions change.</p>

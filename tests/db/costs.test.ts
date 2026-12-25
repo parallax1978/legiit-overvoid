@@ -12,6 +12,7 @@ import { durableEvents } from "../../src/engine/pipeline/ops";
 import { recordChatCharge } from "../../src/cmo/eve-glue";
 import { CHAT_AUTHENTICATOR } from "../../src/cmo/service";
 import * as read from "../../src/web/dashboard/read";
+import { figures } from "../../src/web/dashboard/overview";
 
 let h: Harness | undefined;
 afterAll(async () => {
@@ -111,6 +112,25 @@ describe("what AI work really cost", () => {
         await w.deps.db.tx("ov_app", (c) => enqueue(c, { key: `cost_collect:${tag}`, class: "cost_collect", dueAt: w.clock.now() }));
         await w.tick();
       };
+      // Before the day's record is written, the screens already count these calls, from the calls themselves.
+      const lineOf = async (provider: string, purpose: string, basis: string) => (await w.deps.db.tx("ov_app", (c) => read.costs(c, w.clock.now()))).lines.find((x) => x.provider === provider && x.purpose === purpose && x.basis === basis);
+      const early = await w.deps.db.tx("ov_app", (c) => read.costs(c, w.clock.now()));
+      expect(early.recordedUntil).toBeNull();
+      expect(await lineOf("model:test/priced", "live", "provider_report")).toMatchObject({ amountMinor: 25, calls: 1, entries: 1 });
+      expect(await lineOf("model:test/priced", "live", "estimate")).toMatchObject({ amountMinor: 150, calls: 1 });
+      expect(await lineOf("model:test/unpriced", "live", "estimate")).toMatchObject({ amountMinor: null, entriesWithUnknownAmount: 1 });
+      expect((await lineOf("search:test/priced", "live", "provider_report"))!.amountMinor).toBeCloseTo(1.2, 9);
+      expect((await lineOf("chat:test/chat", "live", "provider_report"))!.amountMinor).toBeCloseTo(2, 9);
+      expect((await lineOf("model:test/priced", "gate", "provider_report"))!.amountMinor).toBeCloseTo(0.8, 9);
+      // The Overview's figure for a period is what that period's calls were charged: ordinary work, the tests apart,
+      // and a call that was answered without a charge counted as not reported, never as free.
+      const day = await w.deps.db.tx("ov_app", (c) => figures(c, w.clock.now(), "24h"));
+      expect(day.charged).toBeCloseTo(28.2, 9); // 0.25 + 0.012 + 0.02 dollars
+      expect(day).toMatchObject({ testsCharged: null, unreportedCalls: 2 });
+      const week = await w.deps.db.tx("ov_app", (c) => figures(c, w.clock.now(), "7d"));
+      expect(week.charged).toBeCloseTo(28.2, 9);
+      expect(week.testsCharged).toBeCloseTo(0.8, 9); // the tests ran three days ago
+
       await collectAt("one");
       await collectAt("two"); // the same calls are never counted twice
       const client = await w.su(`select provider, basis, usage->>'purpose' as purpose, sum(coalesce((usage->>'usd')::numeric, -1))::float8 as usd, count(*)::int as n from ov.costs where category in ('model', 'search') group by 1, 2, 3 order by 1, 2, 3`);
@@ -127,6 +147,21 @@ describe("what AI work really cost", () => {
       expect(line("model:test/priced", "gate", "provider_report")).toMatchObject({ amountMinor: 0.8, calls: 2 });
       expect(line("model:test/unpriced", "live", "estimate")).toMatchObject({ amountMinor: null, entriesWithUnknownAmount: 1 });
       expect(line("search:test/priced", "live", "provider_report")).toMatchObject({ amountMinor: 1.2, calls: 2 });
+      // Once written into the record, a call is counted from the record alone.
+      expect(view.recordedUntil).not.toBeNull();
+      expect(line("model:test/priced", "live", "provider_report")).toMatchObject({ amountMinor: 25, calls: 1, entries: 1 });
+      expect(line("model:test/priced", "live", "estimate")).toMatchObject({ amountMinor: 150, calls: 1 });
+
+      // A call made after the record was written shows at once, and moves into the next record without being counted twice.
+      await run("live", "test/priced", 0.5, w.clock.now());
+      expect(await lineOf("model:test/priced", "live", "provider_report")).toMatchObject({ amountMinor: 75, calls: 2, entries: 2 });
+      expect((await w.deps.db.tx("ov_app", (c) => figures(c, w.clock.now(), "24h"))).charged).toBeCloseTo(78.2, 9);
+      await collectAt("three");
+      expect(await lineOf("model:test/priced", "live", "provider_report")).toMatchObject({ amountMinor: 75, calls: 2, entries: 2 });
+      expect((await w.deps.db.tx("ov_app", (c) => figures(c, w.clock.now(), "24h"))).charged).toBeCloseTo(78.2, 9);
+      // A period with no paid call: nothing was charged, and nothing is unreported.
+      w.clock.advance(48 * HOUR);
+      expect(await w.deps.db.tx("ov_app", (c) => figures(c, w.clock.now(), "24h"))).toMatchObject({ charged: null, testsCharged: null, unreportedCalls: 0 });
     } finally {
       await w.close();
     }

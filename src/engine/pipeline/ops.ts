@@ -212,6 +212,50 @@ export function durableEvents(counted: number, durableRuns: number, rates: CostR
   return per ? counted + durableRuns * per.value : null;
 }
 
+/** One row of the cost record: who billed, for what, how much (null where no price is known) and on whose word. */
+export interface CostRow {
+  provider: string;
+  category: string;
+  amount: number | null;
+  usage: Record<string, unknown>;
+  jobClass: string | null;
+  basis?: "provider_report" | "estimate";
+}
+
+/**
+ * What model, search and chat calls cost between two instants (after `start`, up to `end`), from each call's own
+ * record. The daily collection writes these rows for its period. The screens read the same rows for the time since
+ * the last collection, so a cost figure never waits a day for what the calls have already reported.
+ */
+export async function aiUsageRows(c: pg.PoolClient, start: Date, end: Date, rates: CostRates): Promise<CostRow[]> {
+  const rows: CostRow[] = [];
+  // Model usage by model and purpose: ordinary work apart from the private qualification runs. A call whose charge the
+  // provider reported is recorded at that charge; only the others are estimated from tokens at the recorded rate.
+  for (const m of await all(
+    c,
+    `select model_id, purpose, cost_usd is not null as reported, sum(cost_usd) as usd, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp,
+            coalesce(sum(input_tokens) filter (where input_tokens >= ($3::jsonb->>model_id)::bigint), 0)::bigint as long_inp, coalesce(sum(output_tokens) filter (where input_tokens >= ($3::jsonb->>model_id)::bigint), 0)::bigint as long_outp,
+            count(*) filter (where input_tokens is null and output_tokens is null)::int as no_usage, count(*)::int as runs
+       from ov.role_runs where created_at > $1 and created_at <= $2 and purpose in ('live', 'gate') group by 1, 2, 3 order by 1, 2, 3`,
+    [start, end, JSON.stringify(longContextStarts(rates))],
+  )) {
+    const r = rates.models?.[m.model_id];
+    const minor = m.reported ? Number(m.usd) * 100 : r ? modelUsageMinor(r, { inputTokens: Number(m.inp), outputTokens: Number(m.outp), longInputTokens: Number(m.long_inp), longOutputTokens: Number(m.long_outp) }) : null;
+    rows.push({
+      provider: `model:${m.model_id}`, category: "model", amount: minor === null ? null : Math.round(minor), basis: m.reported ? "provider_report" : "estimate", jobClass: null,
+      usage: { purpose: m.purpose, inputTokens: Number(m.inp), outputTokens: Number(m.outp), runs: m.runs, ...(minor === null ? {} : { usd: minor / 100 }), ...(m.reported ? {} : { rate: r ?? null }), ...(m.no_usage && !m.reported ? { callsWithoutUsage: m.no_usage } : {}) },
+    });
+  }
+  // Search and chat, from the charges the provider reported call by call. A call it priced nowhere reads unknown.
+  for (const p of await all(c, `select provider, kind, purpose, coalesce(model_id, 'unnamed') as model_id, cost_usd is not null as reported, sum(cost_usd) as usd, count(*)::int as calls, count(*) filter (where not ok)::int as failed from ov.provider_charges where at > $1 and at <= $2 group by 1, 2, 3, 4, 5 order by 1, 2, 3, 4, 5`, [start, end])) {
+    rows.push({
+      provider: `${p.kind}:${p.model_id}`, category: p.kind === "search" ? "search" : p.kind === "chat" ? "model" : "other", amount: p.reported ? Math.round(Number(p.usd) * 100) : null, basis: p.reported ? "provider_report" : "estimate", jobClass: null,
+      usage: { purpose: p.purpose, billedBy: p.provider, calls: p.calls, failed: p.failed, ...(p.reported ? { usd: Number(p.usd) } : {}) },
+    });
+  }
+  return rows;
+}
+
 export const costCollectHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
@@ -237,31 +281,8 @@ export const costCollectHandler: Handler = async (ctx) => {
     const start = last?.at ? new Date(last.at) : new Date(Math.min(end.getTime() - DAY, first?.at ? new Date(first.at).getTime() - 1 : Infinity));
     if (end.getTime() - start.getTime() < HOUR) return { kind: "done" as const, result: { skipped: "period too short", runway } };
     const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
-    const rows: Array<{ provider: string; category: string; amount: number | null; usage: Record<string, unknown>; jobClass: string | null; basis?: "provider_report" | "estimate" }> = [];
-    // Model usage by model and purpose: ordinary work apart from the private qualification runs. A call whose charge the
-    // provider reported is recorded at that charge; only the others are estimated from tokens at the recorded rate.
-    for (const m of await all(
-      c,
-      `select model_id, purpose, cost_usd is not null as reported, sum(cost_usd) as usd, coalesce(sum(input_tokens), 0)::bigint as inp, coalesce(sum(output_tokens), 0)::bigint as outp,
-              coalesce(sum(input_tokens) filter (where input_tokens >= ($3::jsonb->>model_id)::bigint), 0)::bigint as long_inp, coalesce(sum(output_tokens) filter (where input_tokens >= ($3::jsonb->>model_id)::bigint), 0)::bigint as long_outp,
-              count(*) filter (where input_tokens is null and output_tokens is null)::int as no_usage, count(*)::int as runs
-         from ov.role_runs where created_at > $1 and created_at <= $2 and purpose in ('live', 'gate') group by 1, 2, 3 order by 1, 2, 3`,
-      [start, end, JSON.stringify(longContextStarts(rates))],
-    )) {
-      const r = rates.models?.[m.model_id];
-      const minor = m.reported ? Number(m.usd) * 100 : r ? modelUsageMinor(r, { inputTokens: Number(m.inp), outputTokens: Number(m.outp), longInputTokens: Number(m.long_inp), longOutputTokens: Number(m.long_outp) }) : null;
-      rows.push({
-        provider: `model:${m.model_id}`, category: "model", amount: minor === null ? null : Math.round(minor), basis: m.reported ? "provider_report" : "estimate", jobClass: null,
-        usage: { purpose: m.purpose, inputTokens: Number(m.inp), outputTokens: Number(m.outp), runs: m.runs, ...(minor === null ? {} : { usd: minor / 100 }), ...(m.reported ? {} : { rate: r ?? null }), ...(m.no_usage && !m.reported ? { callsWithoutUsage: m.no_usage } : {}) },
-      });
-    }
-    // Search and chat, from the charges the provider reported call by call. A call it priced nowhere reads unknown.
-    for (const p of await all(c, `select provider, kind, purpose, coalesce(model_id, 'unnamed') as model_id, cost_usd is not null as reported, sum(cost_usd) as usd, count(*)::int as calls, count(*) filter (where not ok)::int as failed from ov.provider_charges where at > $1 and at <= $2 group by 1, 2, 3, 4, 5 order by 1, 2, 3, 4, 5`, [start, end])) {
-      rows.push({
-        provider: `${p.kind}:${p.model_id}`, category: p.kind === "search" ? "search" : p.kind === "chat" ? "model" : "other", amount: p.reported ? Math.round(Number(p.usd) * 100) : null, basis: p.reported ? "provider_report" : "estimate", jobClass: null,
-        usage: { purpose: p.purpose, billedBy: p.provider, calls: p.calls, failed: p.failed, ...(p.reported ? { usd: Number(p.usd) } : {}) },
-      });
-    }
+    const rows: CostRow[] = [];
+    rows.push(...(await aiUsageRows(c, start, end, rates)));
     // Durable job events and rendering, by job class.
     const usage = await all(c, `select j.class, coalesce(sum((r.usage->>'events')::numeric), 0) as events, coalesce(sum((r.usage->>'renderSeconds')::numeric), 0) as render, coalesce(sum((r.usage->>'providerCalls')::numeric), 0) as calls, count(*)::int as runs, count(*) filter (where r.executor = 'durable')::int as durable from ov.job_runs r join ov.jobs j on j.id = r.job_id where r.finished_at > $1 and r.finished_at <= $2 group by j.class`, [start, end]);
     for (const u of usage) {

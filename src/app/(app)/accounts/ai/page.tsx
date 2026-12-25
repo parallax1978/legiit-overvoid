@@ -106,8 +106,9 @@ export default async function Ai() {
   const estimate = d.use.models.reduce((n, m) => n + (m.cost.amountMinor ?? 0), 0);
   const calls = d.use.models.reduce((n, m) => n + m.calls, 0);
   const charged = d.charged.length ? d.charged.reduce((n, l) => n + (l.amountMinor ?? 0), 0) : null;
-  // Without the provider's daily report: what it reported call by call for live work, then an estimate where a price
-  // is recorded. A model with no recorded price is never read as costing nothing.
+  // What live work was charged comes from each call's own report, up to now. The calls that reported none are named
+  // beside it. Where no call reported a charge: an estimate where a price is recorded. A model with no recorded price
+  // is never read as costing nothing.
   const reported = d.ai.rows.flatMap((r) => r.cost).reduce((a, m) => addObserved(a, m.month), { calls: 0, reported: 0, unreported: 0, usd: null } as Observed);
   const priced = d.use.models.some((m) => m.calls > 0 && m.cost.amountMinor !== null);
   const working = !d.ai.configured.length ? { tone: "bad" as const, text: "No model is chosen, so nothing can be written or checked." } : ready === work.length ? { tone: "good" as const, text: "Every kind of work has a tested model." } : { tone: "warn" as const, text: `${ready} of ${work.length} kinds of work have a tested model for every part. The rest are being qualified: they wait until a model passes its private test.` };
@@ -140,9 +141,9 @@ export default async function Ai() {
           <div>
             <dt>Cost, last 30 days</dt>
             <dd>
-              {charged !== null ? `${money(charged)} charged` : reported.usd !== null ? `${money(reported.usd * 100)} reported` : !calls && !reported.calls ? "Nothing used yet" : priced ? `${money(estimate)} estimated` : "Not reported"}
-              {charged === null && reported.usd !== null && reported.unreported > 0 && <span className="hint block">{count(reported.unreported, "call")} reported no cost</span>}
-              {charged === null && reported.usd === null && (calls > 0 || reported.calls > 0) && !priced && <span className="hint block">No call reported a cost, and no price is recorded for these models. It is not counted as free.</span>}
+              {charged !== null ? `${money(charged)} charged` : !calls && !reported.calls ? "Nothing used yet" : priced ? `${money(estimate)} estimated` : "Not reported"}
+              {charged !== null && reported.unreported > 0 && <span className="hint block">{count(reported.unreported, "call")} reported no cost</span>}
+              {charged === null && (calls > 0 || reported.calls > 0) && !priced && <span className="hint block">No call reported a cost, and no price is recorded for these models. It is not counted as free.</span>}
             </dd>
           </div>
         </dl>

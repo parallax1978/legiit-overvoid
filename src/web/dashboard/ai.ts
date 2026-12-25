@@ -187,7 +187,8 @@ export async function modelReport(c: pg.PoolClient, now: Date, chatModel: string
     [month],
   );
   const failures = await all<{ model_id: string; status: string; n: number; at: Date }>(c, `select model_id, status, count(*)::int as n, max(created_at) as at from ov.role_runs where purpose = 'live' and created_at > $1 and status not in ('ok', 'defects') group by 1, 2 order by max(created_at) desc limit 20`, [week]);
-  const latest = (await all<{ at: Date | null }>(c, `select max(created_at) as at from ov.role_runs where purpose = 'live'`))[0]?.at ?? null;
+  // The latest call a model answered. A call the provider refused, or one that got no answer in time, is not an answer.
+  const latest = (await all<{ at: Date | null }>(c, `select max(created_at) as at from ov.role_runs where purpose = 'live' and status in ('ok', 'defects')`))[0]?.at ?? null;
 
   const rows: Responsibility[] = [];
   for (const t of AI_TASKS) {

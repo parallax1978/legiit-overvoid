@@ -98,9 +98,16 @@ export interface Figures {
   reads: number;
   verified: number;
   drafts: number;
-  /** Provider-reported charges, and estimates kept apart from them, in USD cents. */
+  /**
+   * What providers charged for this period's ordinary work, in USD cents, added up from each call's own reported
+   * charge (null when no call of the period reported one), and the app's estimate, kept apart from it.
+   */
   charged: number | null;
   estimate: number | null;
+  /** What the private tests of the models were charged in this period, in USD cents: never part of `charged`. */
+  testsCharged: number | null;
+  /** Calls of ordinary work in this period that were answered and reported no charge. */
+  unreportedCalls: number;
   adSpend: Array<{ currency: string; minor: number }>;
 }
 
@@ -137,6 +144,9 @@ export async function figures(c: pg.PoolClient, now: Date, p: Period): Promise<F
     `select category = 'ad_spend' as ad, basis, currency, sum(coalesce((usage->>'usd')::numeric * 100, amount_minor)) as amount from ov.costs where period_end > $1 and coalesce(usage->>'purpose', 'live') = 'live' group by 1, 2, 3`,
     [start],
   );
+  // What was charged is read from the calls of the period themselves. The cost record is written once a day and by
+  // whole days, so on its own it shows a day's spending up to a day late and never the hours since it was written.
+  const called = await chargedByCalls(c, start, now);
   const sum = (basis: string) => {
     const xs = costs.filter((x) => !x.ad && x.basis === basis && x.currency === "USD" && x.amount !== null);
     return xs.length ? xs.reduce((a, x) => a + Number(x.amount), 0) : null;
@@ -146,12 +156,37 @@ export async function figures(c: pg.PoolClient, now: Date, p: Period): Promise<F
     siteTraffic: split ? { value: split.n, qualified: split.q, why: null, source, ...during } : off,
     overvoidVisits: split ? { value: split.ours, qualified: split.ours_q, why: null, source, ...during } : off,
     opportunities: o!.n, buyers: o!.buyers, pages: o!.pages, findings: r!.findings, reads: r!.reads, verified: d!.n, drafts: w!.n,
-    charged: sum("provider_report"), estimate: sum("estimate") ?? (await usageEstimate(c, start)),
+    charged: called.work, estimate: sum("estimate") ?? (await usageEstimate(c, start)), testsCharged: called.tests, unreportedCalls: called.workUnreported,
     adSpend: costs.filter((x) => x.ad && x.amount !== null).map((x) => ({ currency: x.currency, minor: Number(x.amount) })),
   };
 }
 
 /** What live model calls cost at the recorded prices, before the daily cost record exists. Null when no price is known. */
+/**
+ * What providers reported charging for the model, search and chat calls made after `start`, up to `end`, in USD cents:
+ * ordinary work, and the private tests of the models apart from it. Null where no call of that kind reported a charge
+ * (a call that was answered and reported none is never read as free: `workUnreported` counts those of ordinary work).
+ */
+export async function chargedByCalls(c: pg.PoolClient, start: Date, end: Date): Promise<{ work: number | null; tests: number | null; workUnreported: number }> {
+  const rows = await all<{ tests: boolean; usd: string | null; n: number; silent: number }>(
+    c,
+    // "silent": a call that was answered (it used tokens, or the provider took it) and reported no charge.
+    `select tests, sum(usd) as usd, coalesce(sum(n), 0)::int as n, coalesce(sum(silent), 0)::int as silent from (
+       select purpose = 'gate' as tests, sum(cost_usd) as usd, count(cost_usd) as n, count(*) filter (where cost_usd is null and (input_tokens is not null or output_tokens is not null)) as silent
+         from ov.role_runs where purpose in ('live', 'gate') and created_at > $1 and created_at <= $2 group by 1
+       union all
+       select purpose <> 'live', sum(cost_usd), count(cost_usd), count(*) filter (where cost_usd is null and ok)
+         from ov.provider_charges where at > $1 and at <= $2 group by 1
+     ) x group by 1`,
+    [start, end],
+  );
+  const of = (tests: boolean) => {
+    const r = rows.find((x) => x.tests === tests);
+    return r && r.n > 0 ? Number(r.usd) * 100 : null;
+  };
+  return { work: of(false), tests: of(true), workUnreported: rows.find((x) => !x.tests)?.silent ?? 0 };
+}
+
 async function usageEstimate(c: pg.PoolClient, start: Date): Promise<number | null> {
   const rates = (await one<{ value: { models?: Record<string, { inPerMTokMinor?: number; outPerMTokMinor?: number }> } }>(c, `select value from ov.settings where key = 'cost.rates'`))?.value?.models ?? {};
   const rows = await all<{ model_id: string; i: string; o: string }>(c, `select model_id, coalesce(sum(input_tokens), 0) as i, coalesce(sum(output_tokens), 0) as o from ov.role_runs where purpose = 'live' and created_at > $1 group by 1`, [start]);

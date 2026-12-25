@@ -386,8 +386,11 @@ test.describe("a strategy and its campaigns", () => {
     await expect(writing.locator("td").nth(1).locator(".strong")).toHaveCount(0);
     await expect(writing.locator("td").nth(2).locator(".badge")).toHaveText(["Being qualified", "Being qualified"]);
     await expect(writing.locator("td").nth(2)).toContainText("No model has passed its private test for this work as it is written now, so the work waits.");
-    // The provider's card reads the charges reported call by call; a call with none is named, never counted as zero.
-    await expect(page.locator("#provider")).toContainText("reported");
+    // The provider's card adds up the charges reported call by call, up to now, with no daily record written yet:
+    // $0.38, $0.31, $0.002 and $0.05 of live work, never the $1.50 test. The call that reported none is named, never
+    // counted as zero.
+    await expect(page.locator("#provider")).toContainText("$0.74 charged");
+    await expect(page.locator("#provider")).toContainText("1 call reported no cost");
     await expect(page.locator("#provider")).not.toContainText("$0.00");
     await expect(page.locator("#task-chat")).toContainText("Ask Overvoid");
     expect(await fits(page)).toBe(true);

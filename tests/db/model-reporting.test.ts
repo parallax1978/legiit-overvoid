@@ -170,6 +170,14 @@ describe("which model does what", () => {
     expect(d.live.month).toEqual({ calls: 12, reported: 9, unreported: 3, usd: expect.closeTo(0.72 + 0.11 + 0.07 + 0.01 + 0.001, 6) });
     expect(d.tests.month).toEqual({ calls: 2, reported: 1, unreported: 1, usd: 1.5 });
   });
+
+  // Last in this block: it adds calls the counts above do not expect.
+  it("gives the latest answer as the last call a model answered, not a call the provider refused", async () => {
+    expect((await asViewer((c) => modelReport(c, NOW, CHAT))).lastAnswer).toBe(ago(0, 29).toISOString());
+    await run({ role: "planner", capability: "strategy", model: FIRST, at: ago(0, 5), status: "unavailable", usd: null });
+    await run({ role: "cmo", capability: "strategy", model: FIRST, at: ago(0, 4), status: "timeout", usd: null });
+    expect((await asViewer((c) => modelReport(c, NOW, CHAT))).lastAnswer).toBe(ago(0, 29).toISOString());
+  });
 });
 
 describe("a fallback's reason in plain words", () => {

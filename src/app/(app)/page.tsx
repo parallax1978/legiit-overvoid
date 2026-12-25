@@ -140,7 +140,16 @@ export default async function Overview({ searchParams }: { searchParams: Query }
   const topTasks = team.top.filter((t) => t.id !== handoff?.id).slice(0, 3);
 
   const draft = d.drafts[0];
+  // What providers charged for this period's ordinary work, from the calls themselves. A period in which a call was
+  // answered without reporting a charge reads as pending, never as free; one with no paid call reads as nothing charged.
   const cost = fig.charged ?? null;
+  const costValue = cost !== null ? money(cost) : fig.unreportedCalls > 0 ? "Pending" : money(0);
+  const costSub = [
+    cost !== null ? "Reported by providers" : fig.unreportedCalls === 0 ? "No paid AI call in this period" : fig.estimate === null ? "Calls reported no charge yet" : `AI estimate · ${money(fig.estimate)}`,
+    fig.testsCharged ? `model tests ${money(fig.testsCharged)} apart` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const shareable = chart.points.some((p) => p.value);
   const started = chart.points.find((p) => p.value !== null)?.at;
   const partial = started && new Date(started).getTime() - startOf(period, now).getTime() > 2 * 3_600_000 && d.tab !== "visits";
@@ -373,7 +382,7 @@ export default async function Overview({ searchParams }: { searchParams: Query }
             sub={own.value === null ? unmeasured(own) : own.value ? measured(own) : brief.results.delivered ? "None in this period" : "Nothing it wrote is published yet"}
           />
           <Metric href={brief.results.delivered ? "/activity?view=delivered" : "/content"} icon="done" tone="good" label="Verified deliveries" value={n(brief.results.delivered)} sub="Published or sent, and confirmed" />
-          <Metric href="/spending" icon="wallet" tone="warn" label="Operating costs" value={cost === null ? "Pending" : money(cost)} sub={cost !== null ? "Reported by providers" : fig.estimate === null ? "No provider report yet" : `AI estimate · ${money(fig.estimate)}`} />
+          <Metric href="/spending" icon="wallet" tone="warn" label="Operating costs" value={costValue} sub={costSub} />
         </div>
         <p className="muted small">
           Site visits count everyone who came to Legiit, whoever brought them. Only visits that arrived through a link Overvoid placed are its own.
