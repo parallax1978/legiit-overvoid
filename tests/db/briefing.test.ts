@@ -146,12 +146,16 @@ describe("with nothing on record", () => {
     await job({ state: "deferred", wake: "capability" });
     await t.su.query(`insert into ov.heartbeats (name, at, detail) values ('tick', $1, '{}') on conflict (name) do update set at = excluded.at`, [at(-2)]);
     try {
-      // Its kind of work has a tested model (none is being tested or waits for credit): the provider did not answer.
-      expect(await wait()).toBe("The model for strategy did not answer when it was asked. Overvoid asks again by itself.");
+      // Nothing is known about why (no model is chosen in this install): only that it waits and starts by itself.
+      expect(await wait()).toBe("The first strategy waits for a tested model for this work, and is written once there is one.");
       await t.su.query(`insert into ov.settings (key, value) values ('model.candidates', $1)`, [JSON.stringify(["test-double/deterministic"])]);
       expect(await wait()).toBe("The model you chose for strategy is being tested on Legiit's own cases. The first strategy is written as soon as it has passed.");
       await t.su.query(`insert into ov.exceptions (kind, scope, summary, if_no_answer) values ('model_gate_needs_credit', 'capability:strategy', 'The test stopped for credit.', 'It waits.')`);
       expect(await wait()).toBe("The first strategy waits for AI credit: see “Blocked, and why”.");
+      // The provider itself did not answer: a wait of its own, which no model test ends.
+      await clear();
+      await job({ state: "deferred", wake: "provider" });
+      expect(await wait()).toBe("The model provider did not answer when the first strategy was asked for. Nothing was charged, and Overvoid asks again by itself.");
     } finally {
       await t.su.query(`delete from ov.exceptions where kind = 'model_gate_needs_credit'`);
       await t.su.query(`delete from ov.settings where key = 'model.candidates'`);

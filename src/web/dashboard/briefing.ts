@@ -341,8 +341,9 @@ export async function briefing(
           ? "The model you chose for strategy is being tested on Legiit's own cases. The first strategy is written as soon as it has passed."
           : lead.length
             ? "The first strategy waits for a model that has passed its test: see “Needs attention”."
-            : "The model for strategy did not answer when it was asked. Overvoid asks again by itself.";
-    } else if (run?.state === "succeeded" && typeof run.result?.skipped === "string") strategyWait = `The latest strategy run wrote none: ${run.result.skipped}.`;
+            : "The first strategy waits for a tested model for this work, and is written once there is one.";
+    } else if (run?.state === "deferred" && run.wake_condition === "provider") strategyWait = "The model provider did not answer when the first strategy was asked for. Nothing was charged, and Overvoid asks again by itself.";
+    else if (run?.state === "succeeded" && typeof run.result?.skipped === "string") strategyWait = `The latest strategy run wrote none: ${run.result.skipped}.`;
     else if (run?.state === "succeeded" && run.result?.stored === false && typeof run.result?.reason === "string") strategyWait = `The latest strategy run stored none. ${run.result.reason}`;
   }
 
