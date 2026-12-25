@@ -28,10 +28,13 @@ export async function outdatedCount(c: pg.PoolClient): Promise<number> {
   return Number((await one(c, `select count(*)::int as n from ov.findings f join ov.sources s on s.id = f.source_id where ${OUTDATED_FINDING}`, [EVIDENCE_RULE, pageKinds()]))?.n ?? 0);
 }
 
-/** Queue the re-reading of what was kept under an earlier evidence rule (at most once an hour while any is left). */
-export async function requestEvidenceRecheck(c: pg.PoolClient, now: Date): Promise<void> {
+/**
+ * Queue the re-reading of what was kept under an earlier evidence rule: at most once an hour while any is left, and
+ * once more for an event that lets waiting pages be read (`tag`: the reader has just been qualified).
+ */
+export async function requestEvidenceRecheck(c: pg.PoolClient, now: Date, tag?: string): Promise<void> {
   if (!(await one(c, `select 1 from ov.findings f join ov.sources s on s.id = f.source_id where ${OUTDATED_FINDING} limit 1`, [EVIDENCE_RULE, pageKinds()]))) return;
-  await enqueue(c, { key: `evidence_recheck:${EVIDENCE_RULE}:${now.toISOString().slice(0, 13)}`, class: "evidence_recheck", payload: { rule: EVIDENCE_RULE }, dueAt: now, fairnessKey: "evidence_recheck" });
+  await enqueue(c, { key: `evidence_recheck:${EVIDENCE_RULE}:${tag ?? now.toISOString().slice(0, 13)}`, class: "evidence_recheck", payload: { rule: EVIDENCE_RULE }, dueAt: now, fairnessKey: "evidence_recheck" });
 }
 
 /** Of these opportunities, the ones resting on a finding that still waits to be read again. */

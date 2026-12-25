@@ -8,6 +8,7 @@
  * across jobs; prompts never carry case ids or expectations.
  */
 import { afterEach, describe, expect, it } from "vitest";
+import { EVIDENCE_RULE } from "../../src/families/evidence";
 import { harness, TEST_HOST, type Harness } from "../support/harness";
 import { createModelDouble, MODEL_DOUBLE_ID, RESPONDERS } from "../../packages/emulators/src/model-double";
 import { ModelOutputInvalid, ModelRequestRejected, type ModelCall } from "../../src/roles/model";
@@ -285,6 +286,22 @@ describe("scenario 5: the private model gate", () => {
       expect(g.input_tokens).toBeGreaterThanOrEqual(30); // the provider charged for the answer, so the gate counts it
     }
     expect((await h.su(`select model_id from ov.model_certificates where capability = 'analyse' and valid`)).map((x) => x.model_id)).toEqual([MODEL_B, MODEL_B]);
+  }, 60_000);
+
+  it("when reading is qualified, pages that waited for a reader are read again at once, not at the next hour", async () => {
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble() });
+    await candidates(h, [MODEL_DOUBLE_ID]);
+    // A finding kept from a public page under an earlier evidence rule: it waits to be read again (D-076).
+    await h.su(`insert into ov.sources (id, family, kind, config, active) values ('02-research-listening:web.demand', '02-research-listening', 'web.demand', '{}', false) on conflict (id) do nothing`);
+    await h.su(
+      `insert into ov.findings (signal_ids, source_id, family, kind, summary, quote, url, observed_at, products, evidence_strength, meta, dedupe_key)
+       values ('{}', '02-research-listening:web.demand', '02-research-listening', 'demand', 'A buyer asks for help', 'Looking for a developer', 'https://forum.example/t/1', $1, '{}', 0.8, '{"buyerIntent":"buyer"}', 'gate-outdated-1')`,
+      [h.clock.now()],
+    );
+    expect(statuses(await runGate(envFor(h), ["extract"]))).toEqual([{ capability: "extract", status: "passed" }]);
+    const queued = await h.su(`select key from ov.jobs where class = 'evidence_recheck'`);
+    expect(queued).toHaveLength(1);
+    expect(String(queued[0]!.key)).toMatch(new RegExp(`^evidence_recheck:${EVIDENCE_RULE}:qualified:`));
   }, 60_000);
 
   it("a candidate that broke a length limit the instructions never stated is retried once the catalogue has a note for it", async () => {
