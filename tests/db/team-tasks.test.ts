@@ -262,6 +262,27 @@ describe("a need that goes away, and one that comes back", () => {
     expect(Object.fromEntries((await tasks(`key like 'blocker:integration:blog%'`)).map((x) => [x.key, x.state]))).toEqual({ "blocker:integration:blog": "dismissed", "blocker:integration:blog#2": "open" });
     expect((await tasks(`key like 'ticket:seo_low_ctr%'`)).map((x) => [x.key, x.state])).toEqual([["ticket:seo_low_ctr", "dismissed"]]);
   });
+
+  it("a problem that comes back on the same page opens its ticket again, though the pipeline files a ticket only once", async () => {
+    // The page was fixed and its ticket closed. A later reading shows it blank again.
+    const url = "https://legiit.com/categories/blank-0";
+    const ticket = async () => (await t.su.query(`select state, resolved_at from ov.tickets where kind = 'app_shell_empty' and url = $1`, [url])).rows;
+    expect((await ticket()).map((x) => x.state)).toEqual(["resolved"]);
+    await seedPageReading(t.su, { url, issues: ["app_shell_empty"], at: later(25) });
+    // The pipeline's own insert changes nothing: a ticket for this page and problem already exists.
+    await seedTicket(t.su, { kind: "app_shell_empty", url, at: later(25.5) });
+    expect((await ticket()).map((x) => x.state)).toEqual(["resolved"]);
+    expect(await sync(later(26))).toMatchObject({ ticketsReopened: 1, ticketsClosed: 0, created: 0 });
+    expect(await ticket()).toEqual([{ state: "open", resolved_at: null }]);
+    // The open task of this kind now covers this page too.
+    expect(await task("ticket:app_shell_empty#2")).toMatchObject({ state: "open", title: "Fix 2 pages that stay blank" });
+    // Running again changes nothing; fixed again, it is closed again.
+    expect(await sync(later(26.5))).toMatchObject({ ticketsReopened: 0, ticketsClosed: 0 });
+    await seedPageReading(t.su, { url, issues: [], at: later(27) });
+    expect(await sync(later(28))).toMatchObject({ ticketsClosed: 1, ticketsReopened: 0 });
+    expect((await ticket()).map((x) => x.state)).toEqual(["resolved"]);
+    expect(await task("ticket:app_shell_empty#2")).toMatchObject({ state: "open", title: "Fix 1 page that stays blank" });
+  });
 });
 
 describe("a task only a person can judge", () => {

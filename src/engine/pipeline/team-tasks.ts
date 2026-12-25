@@ -183,7 +183,7 @@ const TICKET_TASKS: Record<string, TicketTask> = {
   },
   empty_inventory: {
     department: "developer",
-    title: (n) => `Hide ${count(n, "category page")} that list no services`,
+    title: (n) => `Hide ${count(n, "category page")} that ${n === 1 ? "lists" : "list"} no services`,
     problem: "These category pages are public and list no services.",
     importance: "A buyer who lands on an empty page leaves. Overvoid never links to a page with nothing to order.",
     steps: ["Take each empty page out of the menu and the site map, or send it to its parent category, for as long as it lists nothing."],
@@ -223,7 +223,7 @@ const TICKET_TASKS: Record<string, TicketTask> = {
   },
   app_shell_empty: {
     department: "developer",
-    title: (n) => `Fix ${count(n, "page")} that stay blank`,
+    title: (n) => `Fix ${count(n, "page")} that ${n === 1 ? "stays" : "stay"} blank`,
     problem: "After these pages finish loading, the main part of the page shows no text, no heading and no services.",
     importance: "A visitor sees an empty page. Overvoid never links to one.",
     steps: ["Find out why the main part of the page never fills in, and fix it."],
@@ -263,7 +263,7 @@ const TICKET_TASKS: Record<string, TicketTask> = {
   },
   seo_low_ctr: {
     department: "marketer",
-    title: (n) => `Rewrite the search titles of ${count(n, "page")} people see in Google but do not open`,
+    title: (n) => `Rewrite the search ${n === 1 ? "title" : "titles"} of ${count(n, "page")} people see in Google but do not open`,
     problem: "These Legiit pages appear in search results, and fewer people open them than open other Legiit pages at the same position.",
     importance: "The searchers are already there. A title and description that answer what they searched for turn the same position into more visits, at no cost.",
     steps: ["For each page, read the searches it appears for and what the title and description promise today.", "Rewrite the title and the description so they answer those searches in the searcher's own words.", "Keep the promise the page keeps. Do not add a claim the page does not support."],
@@ -381,20 +381,33 @@ async function ticketTasks(c: pg.PoolClient, existing: Existing[], evidenceClass
   return out;
 }
 
-/** Closes a ticket for a page problem once a later reading of that page no longer shows it. Returns how many closed. */
-async function settleTickets(c: pg.PoolClient, now: Date): Promise<number> {
-  const r = await c.query(
+/**
+ * Keeps each ticket for a page problem in step with Overvoid's newest reading of that page. It closes the ticket once a
+ * later reading no longer shows the problem, and opens it again when a reading after that shows the problem is back:
+ * the pipeline files a ticket once for a page and a problem, so it would not file the same one a second time.
+ */
+async function settleTickets(c: pg.PoolClient, now: Date): Promise<{ closed: number; reopened: number }> {
+  const r = await one<{ closed: number; reopened: number }>(
+    c,
     `with newest as (
        select distinct on (s.payload->>'url') s.payload->>'url' as url, s.payload->'meta'->'issues' as issues, s.observed_at
          from ov.signals s join ov.sources src on src.id = s.source_id and src.kind = 'legiit.render'
-        where s.payload->'meta' ? 'issues' and s.payload->>'url' in (select url from ov.tickets where state = 'open' and dedupe_key like '%:site_issue:%')
-        order by s.payload->>'url', s.observed_at desc, s.id desc)
-     update ov.tickets t set state = 'resolved', resolved_at = $1
-       from newest n
-      where t.state = 'open' and t.dedupe_key = t.kind || ':' || t.url || ':site_issue:' || t.kind and n.url = t.url and n.observed_at > t.created_at and not (n.issues ? t.kind)`,
+        where s.payload->'meta' ? 'issues' and s.payload->>'url' in (select url from ov.tickets where state in ('open', 'resolved') and dedupe_key like '%:site_issue:%')
+        order by s.payload->>'url', s.observed_at desc, s.id desc),
+     closed as (
+       update ov.tickets t set state = 'resolved', resolved_at = $1
+         from newest n
+        where t.state = 'open' and t.dedupe_key = t.kind || ':' || t.url || ':site_issue:' || t.kind and n.url = t.url and n.observed_at > t.created_at and not (n.issues ? t.kind)
+        returning 1),
+     reopened as (
+       update ov.tickets t set state = 'open', resolved_at = null
+         from newest n
+        where t.state = 'resolved' and t.dedupe_key = t.kind || ':' || t.url || ':site_issue:' || t.kind and n.url = t.url and n.observed_at > t.resolved_at and n.issues ? t.kind
+        returning 1)
+     select (select count(*) from closed)::int as closed, (select count(*) from reopened)::int as reopened`,
     [now],
   );
-  return r.rowCount ?? 0;
+  return { closed: r?.closed ?? 0, reopened: r?.reopened ?? 0 };
 }
 
 // --- The blog backlog: editorial briefs for the most valuable prepared improvements ----------------------------------
@@ -611,10 +624,12 @@ export interface TeamTasksResult {
   /** Tasks marked done that a check confirmed. */
   verified: number;
   ticketsClosed: number;
+  /** Tickets opened again because a later reading shows the problem is back on the page. */
+  ticketsReopened: number;
 }
 
 export async function syncTeamTasks(c: pg.PoolClient, now: Date, o: { env: Record<string, string | undefined>; evidenceClass: EvidenceClass }): Promise<TeamTasksResult> {
-  const ticketsClosed = await settleTickets(c, now);
+  const settled = await settleTickets(c, now);
   const views = integrationViews(await integrationFacts(c, o.env, []));
   const b = await blockers(c, now, views);
   const existing = await all<Existing>(c, `select id, key, state, source, verify, verification, completed_at from ov.team_tasks where source->>'kind' = any($1::text[]) order by created_at, id`, [MINE]);
@@ -658,7 +673,7 @@ export async function syncTeamTasks(c: pg.PoolClient, now: Date, o: { env: Recor
     await recordVerification(c, t.id, found, now);
     if (found.ok) verified++;
   }
-  return { current: wanted.length, created, closed, verified, ticketsClosed };
+  return { current: wanted.length, created, closed, verified, ticketsClosed: settled.closed, ticketsReopened: settled.reopened };
 }
 
 export const teamTasksHandler: Handler = async (ctx) => {
