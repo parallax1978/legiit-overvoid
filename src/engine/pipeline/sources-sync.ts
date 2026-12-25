@@ -14,8 +14,10 @@ import { all } from "../../db/pool";
 import { allFamilies } from "../../families/registry";
 import { USABLE_CAPABILITY } from "./context";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
+import { namesExcludedBrand } from "../../core/policy/exclusions";
+import { PRODUCTS, SELLER_ONLY_PRODUCTS, type Product } from "../../core/types";
 import { LANES, searchesFor, type SearchLane } from "../../families/search-plan";
-import { STAFF_LISTS, type StaffListKey } from "../../core/staff-lists";
+import { STAFF_LISTS, staffList, type StaffListKey } from "../../core/staff-lists";
 import { ANSWER_SURFACES, PANEL_PATH, recordedPanelModels } from "../../core/setup-settings";
 import { openException } from "../exceptions";
 import { enqueue } from "../jobs";
@@ -40,6 +42,27 @@ export async function listeningQueries(c: pg.PoolClient): Promise<string[]> {
   const derived = names.map((n) => `"hire ${n.toLowerCase()}" OR "need ${n.toLowerCase()}" OR "${n.toLowerCase()} recommendations"`);
   // A query worded to find people seeking freelance or seller work is never listened for, whoever added it.
   return [...new Set([...added, ...derived])].filter((q) => findRecruitmentWording({ query: q }).length === 0);
+}
+
+/**
+ * What the marketing strategy in force wants found out: its research questions as searches, each with the product it
+ * asked about. Read from the strategy when the search plan is built and never written into the staff's own list. The
+ * bounds are the ones a staff listening query is held to (length, number, no excluded brand, no wording that looks for
+ * freelance or seller work).
+ */
+export async function strategyResearch(c: pg.PoolClient): Promise<Array<{ query: string; product: string | null }>> {
+  const def = staffList("listening_queries")!;
+  const row = (await all(c, `select body->'research' as research from ov.strategies order by version desc limit 1`))[0];
+  const out: Array<{ query: string; product: string | null }> = [];
+  for (const r of Array.isArray(row?.research) ? (row!.research as Array<Record<string, unknown>>) : []) {
+    const query = String(r?.query ?? "").replace(/\s+/g, " ").trim();
+    if (!query || query.length > def.maxLength || out.some((x) => x.query.toLowerCase() === query.toLowerCase())) continue;
+    if (namesExcludedBrand(query) || findRecruitmentWording({ query }).length) continue;
+    const product = String(r?.product ?? "");
+    out.push({ query, product: (PRODUCTS as readonly string[]).includes(product) && !SELLER_ONLY_PRODUCTS.has(product as Product) ? product : null });
+    if (out.length >= def.maxItems) break;
+  }
+  return out;
 }
 
 /**
@@ -217,12 +240,17 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
   if (searches.length) {
     const cats = (await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified' and value->>'name' is not null order by (coalesce(value->>'level', 'category') = 'category') desc, key`)).map((r) => ({ name: String(r.value.name), level: String(r.value.level ?? "category") }));
     const staff = await listItems(c, "listening_queries");
+    const research = await strategyResearch(c);
     for (const s of searches) {
       const lane = (Object.keys(LANES) as SearchLane[]).find((l) => LANES[l].family === s.family);
       if (!lane) continue;
-      const config = { lane, searches: searchesFor(lane, cats, lane === "demand" ? staff : [], now.getUTCFullYear()) };
+      const config = { lane, searches: searchesFor(lane, cats, lane === "demand" ? staff : [], now.getUTCFullYear(), lane === "demand" ? research.map((r) => r.query) : []) };
       await c.query(`update ov.sources set config = $2::jsonb, next_run_at = case when last_outcome = 'held' then $3::timestamptz else next_run_at end where id = $1 and config is distinct from $2::jsonb`, [s.id, JSON.stringify(config), now]);
     }
+    // The reader of the demand lane is told which product each research question was asked about: a buyer found under
+    // one, on a page that names no product, is that product's to answer (as with the standing questions per product).
+    const asked = Object.fromEntries(research.filter((r) => r.product).map((r) => [r.query, r.product]));
+    await c.query(`update ov.sources set config = config || jsonb_build_object('researchProducts', $3::jsonb) where family = $1 and kind = $2 and coalesce(config->'researchProducts', '{}'::jsonb) is distinct from $3::jsonb`, [LANES.demand.family, LANES.demand.reader, JSON.stringify(asked)]);
   }
   // The answer panel's sources carry the current panel (a changed panel is a new version).
   const panelSources = await all(c, `select id, config from ov.sources where kind = 'ai.panel'`);

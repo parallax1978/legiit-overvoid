@@ -85,8 +85,13 @@ const interleave = (...lists: PlannedSearch[][]): PlannedSearch[] => {
   return out;
 };
 
-/** The queries of one lane, in the order they take turns. Queries that could look for sellers are never made (OD-09). */
-export function searchesFor(lane: SearchLane, categories: readonly CategoryFact[], staffQueries: readonly string[] = [], year = new Date().getUTCFullYear()): PlannedSearch[] {
+/**
+ * The queries of one lane, in the order they take turns. Queries that could look for sellers are never made (OD-09).
+ * `research` holds what the marketing strategy in force wants found out (its research questions): they are searched in
+ * the demand lane the way staff's own listening queries are, under the same filters, and are never written into the
+ * staff's list.
+ */
+export function searchesFor(lane: SearchLane, categories: readonly CategoryFact[], staffQueries: readonly string[] = [], year = new Date().getUTCFullYear(), research: readonly string[] = []): PlannedSearch[] {
   const phrases = (level: "category" | "subcategory") => [...new Set(categories.filter((c) => (c.level === "category") === (level === "category")).map((c) => servicePhrase(c.name)).filter((p): p is string => !!p))];
   const top = phrases("category");
   const subs = phrases("subcategory").filter((p) => !top.includes(p));
@@ -95,6 +100,7 @@ export function searchesFor(lane: SearchLane, categories: readonly CategoryFact[
   const lists: Record<SearchLane, PlannedSearch[]> = {
     demand: [
       ...staffQueries.map((q) => ({ q, recency: "month" as const, ...open })),
+      ...research.map((q) => ({ q, recency: "month" as const, ...open })),
       // The two primary products take turns; each category is asked for before any subcategory is.
       ...interleave(
         [...top, ...subs].map((s) => ({ q: `looking to hire someone for ${s}, who do you recommend`, recency: "month" as const, ...open })),

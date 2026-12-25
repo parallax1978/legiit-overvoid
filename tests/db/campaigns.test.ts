@@ -1,0 +1,271 @@
+/**
+ * The campaign-plan job: a campaign seed from the strategy becomes a stored proposal, assignments for people and
+ * pieces of work that enter the ordinary intake carrying their campaign, their own key and their form. The
+ * deterministic model double stands in for the model throughout.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { createModelDouble, RESPONDERS } from "@overvoid/emulators";
+import { harness, type Harness } from "../support/harness";
+import { runNow, runQueued, seedBuyers, seedKnowledge } from "../support/strategy-world";
+import { coreHandlers } from "../../src/engine/handlers";
+import { campaignRow, plannerForms, plannerInput, seedContext, storeCampaignPlan } from "../../src/engine/pipeline/strategy-campaign";
+import { gatherCampaign } from "../../src/engine/pipeline/strategy-inputs";
+import { CAMPAIGN_FORMS, isCampaignPiece } from "../../src/families/campaign-forms";
+import { ROLE_SPECS, type CampaignProposal } from "../../src/roles/specs";
+
+let h: Harness | undefined;
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+type Answer = (input: any) => any;
+const RECRUITS = "Become a seller on Legiit and start freelancing today";
+
+/** A harness with the double, a first strategy written, and its two campaigns waiting to be planned. */
+async function boot(opts: { planner?: Answer; fail?: () => boolean } = {}) {
+  const seen: any[] = [];
+  const model = createModelDouble({
+    overrides: { planner: (i: any) => (seen.push(i), (opts.planner ?? RESPONDERS.planner!)(i)) },
+    fail: (call) => (opts.fail?.() && call.roleId === "planner" ? new Error("upstream connection reset") : undefined),
+  });
+  h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+  await seedKnowledge(h);
+  const ids = await seedBuyers(h);
+  expect((await runNow(h, "strategy")).result).toMatchObject({ version: 1, campaigns: ["marketplace-buyers", "command_center-buyers"] });
+  return { h, model, seen, ids };
+}
+const campaign = async (key: string) => (await h!.su<Record<string, any>>(`select * from ov.campaigns where key = $1`, [key]))[0]!;
+const pieces = (campaignId: string) => h!.su<Record<string, any>>(`select * from ov.opportunities where meta->>'campaignId' = $1 order by meta->>'assetKey'`, [campaignId]);
+/** A work order for a piece, as selection writes a private draft for a proposed campaign. */
+async function draftFor(o: Record<string, any>, state: "queued" | "preview" | "retired" | "blocked" | "measuring", meta: Record<string, unknown> = {}): Promise<string> {
+  const gate = (await h!.su<{ id: string }>(`insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome) values ('work_order', 'work_order', $1, 'test', 'test', true, 'pass') returning id`, [o.id]))[0]!.id;
+  return (
+    await h!.su<{ id: string }>(
+      `insert into ov.work_orders (opportunity_id, family, channel, kind, audience, evidence, angle, measurement, role, next_decision_at, state, work_order_gate_id, preview, action_kind, form, meta, created_at)
+       values ($1, '01-virtual-cmo', $2, 'original', '{}', '{}', $3, '{}', 'copywriter', $4, $5, $6, $9, 'original', $7, $8, $4) returning id`,
+      [o.id, o.channel, o.angle, h!.clock.now(), state, gate, o.meta.form, meta, state !== "measuring"],
+    )
+  )[0]!.id;
+}
+
+describe("campaigns", () => {
+  it("a campaign is planned from its theme's evidence, and each planned piece becomes an opportunity carrying its campaign, key and form", async () => {
+    const { model, seen, ids } = await boot();
+    const before = model.calls;
+    const ran = await runQueued(h!, "campaign_plan");
+    expect(ran.map((r) => r.result).sort((a, b) => String(b!.campaign).localeCompare(String(a!.campaign)))).toEqual([
+      expect.objectContaining({ campaign: "marketplace-buyers", planned: true, pieces: 3, blocked: 0, ready: false }),
+      expect.objectContaining({ campaign: "command_center-buyers", planned: true, pieces: 3, blocked: 0, ready: false }),
+    ]);
+    // One planner call per campaign, no more.
+    expect(model.calls - before).toBe(2);
+
+    // What the planner was given for Command Center: that product's facts and its buyers' words, nothing else's.
+    const given = seen.find((i) => i.seed.key === "command_center-buyers");
+    expect(given.product).toMatchObject({ id: "command_center", priority: "primary", destinations: ["https://legiit.com/command-center/start"] });
+    expect(given.product.facts.map((f: any) => f.statement)).toEqual(["Command Center reads a business's website and recommends what to do next.", "Command Center is free to try for 7 days."]);
+    expect(given.evidence.map((e: any) => e.quote).sort()).toEqual(["I run the business alone and have no idea what marketing to do next.", "I want a plan for my marketing without paying an agency a retainer."]);
+    expect(given.theme.title).toBe("to be told the next step");
+    expect(given.audience.who).toBe("a business owner doing everything alone");
+    // Only what Overvoid can write itself is offered: the shared table, one entry per row.
+    expect(given.forms.map((f: any) => [f.form, f.channel])).toEqual(CAMPAIGN_FORMS.map((f) => [f.form, f.channel]));
+    expect(given.forms[0].name).toBe(`${CAMPAIGN_FORMS[0]!.name}: ${CAMPAIGN_FORMS[0]!.use}`);
+    // What can be measured today is said from the records: nothing is recorded yet, and that is what it says.
+    expect(given.measurable.map((m: any) => [m.metric, m.available])).toEqual([["visits through tracked links", false], ["search clicks and impressions", false], ["email clicks", false], ["sign-ups and orders", false]]);
+    expect(given.measurable[0].note).toMatch(/^Not measured yet/);
+    expect(ROLE_SPECS.planner.input.safeParse(given).success).toBe(true);
+
+    const k = await campaign("command_center-buyers");
+    expect(k.state).toBe("proposed");
+    const proposal = k.proposal as CampaignProposal;
+    expect(proposal.assets.map((a) => [a.key, a.form, a.channel])).toEqual([["piece-1", "article", "legiit_blog"], ["piece-2", "post", "linkedin"], ["piece-3", "newsletter", "email"]]);
+    expect((await h!.su(`select role_id from ov.role_runs where id = $1`, [k.role_run_id]))[0]).toMatchObject({ role_id: "planner" });
+    // What it was planned from is stored by id, with nothing blocked.
+    expect(k.inputs.evidence.map((e: any) => e.findingId).sort()).toEqual([...ids.command_center].sort());
+    expect(k.inputs.facts.map((f: any) => f.key)).toEqual(["claim.command-center", "claim.command-center-trial"]);
+    expect(k.inputs.forms).toHaveLength(CAMPAIGN_FORMS.length);
+    expect(k.inputs.measurable).toHaveLength(4);
+    expect(k.inputs.blocked).toEqual([]);
+
+    const made = await pieces(k.id);
+    expect(made).toHaveLength(3);
+    for (const [n, o] of made.entries()) {
+      const asset = proposal.assets[n]!;
+      expect(o).toMatchObject({ family: "01-virtual-cmo", origin: "strategy", work_kind: "original", products: ["command_center"], channel: asset.channel, angle: asset.angle, state: "detected", owner_role: "strategist", account_id: null, evidence_class: "simulated" });
+      expect(o.meta).toEqual({ campaignId: k.id, campaignKey: "command_center-buyers", assetKey: asset.key, themeId: "th-command_center", form: asset.form, purpose: asset.purpose, campaignAsset: true });
+      expect(isCampaignPiece(o.meta)).toBe(true);
+      // The findings behind the proposal's research, and a verified buyer page for the product.
+      expect([...o.finding_ids].sort()).toEqual([...ids.command_center].sort());
+      expect(o.destination_url).toBe("https://legiit.com/command-center/start");
+      expect(o.objective).toBe("buyer_acquisition");
+      expect(o.intake_gate_id).toBeTruthy();
+      expect(o.dedupe_key).toBe(`campaign:command_center-buyers:${asset.key}`);
+    }
+    // The marketplace campaign's pieces rest on the marketplace's buyers and link to its page.
+    const m = await pieces((await campaign("marketplace-buyers")).id);
+    expect(m.every((o) => o.destination_url === "https://legiit.com/marketplace" && o.products[0] === "marketplace" && o.finding_ids.every((f: string) => ids.marketplace.includes(f)))).toBe(true);
+
+    // What the plan asks of people becomes assignments under the campaign's key, in the plan's order.
+    const tasks = await h!.su<Record<string, any>>(`select key, title, department, source, body from ov.team_tasks where key like 'campaign:command_center-buyers:%' order by key`);
+    expect(tasks.map((t) => [t.key, t.title, t.department])).toEqual([
+      ["campaign:command_center-buyers:1", "Make Legiit blog available", "developer"],
+      ["campaign:command_center-buyers:2", "Make LinkedIn available", "owner"],
+      ["campaign:command_center-buyers:3", "Make Email to Legiit's list available", "owner"],
+    ]);
+    expect(tasks[0]!.source).toMatchObject({ kind: "campaign", campaignId: k.id, campaignKey: "command_center-buyers", task: 1 });
+    expect(tasks[0]!.body).toMatchObject({ problem: "Make Legiit blog available", instructions: ["Make Legiit blog available"], importance: "The pieces for it are ready", expected: "", criteria: [] });
+
+    // Planning again does nothing: the proposal stands and no piece is made twice.
+    expect((await runNow(h!, "campaign_plan", { campaignId: k.id })).result).toMatchObject({ campaign: "command_center-buyers", pieces: 3, pending: 3, ready: false });
+    expect(await pieces(k.id)).toHaveLength(3);
+    expect(model.calls - before).toBe(2);
+  });
+
+  it("a piece worded to recruit is not created and is recorded on the campaign; the rest of the plan stands", async () => {
+    const planner: Answer = (i) => {
+      const out = RESPONDERS.planner!(i) as any;
+      return { ...out, assets: out.assets.map((a: any) => (a.key === "piece-2" ? { ...a, angle: RECRUITS } : a)), people: [...out.people, { who: "marketer", task: "Invite freelancers looking for work to sign up as sellers", why: "More sellers" }] };
+    };
+    await boot({ planner });
+    const ran = await runQueued(h!, "campaign_plan");
+    expect(ran.find((r) => r.result!.campaign === "marketplace-buyers")!.result).toMatchObject({ planned: true, pieces: 2, blocked: 1 });
+    const k = await campaign("marketplace-buyers");
+    expect((await pieces(k.id)).map((o) => o.meta.assetKey)).toEqual(["piece-1", "piece-3"]);
+    expect(await h!.su(`select 1 from ov.opportunities where angle = $1`, [RECRUITS])).toHaveLength(0);
+    expect(k.inputs.blocked).toEqual([expect.objectContaining({ assetKey: "piece-2", form: "post", channel: "linkedin", reason: expect.stringMatching(/^seller rule: /) })]);
+    expect((k.proposal as CampaignProposal).assets.map((a) => a.key)).toEqual(["piece-1", "piece-3"]);
+    // The recruiting task is not handed to anyone either.
+    expect((k.proposal as CampaignProposal).people.some((p) => /sign up as sellers/.test(p.task))).toBe(false);
+    expect(await h!.su(`select 1 from ov.team_tasks where title ilike '%sellers%'`)).toHaveLength(0);
+  });
+
+  it("the intake gate itself blocks a recruiting piece, whatever let it through before", async () => {
+    await boot();
+    const row = await campaign("command_center-buyers");
+    const out = await h!.deps.db.tx("ov_app", async (c) => {
+      const kk = (await campaignRow(c, row.id))!;
+      const s = (await c.query(`select body, inputs from ov.strategies where id = $1`, [kk.strategy_id])).rows[0];
+      const seed = seedContext(s.body, kk);
+      const records = (await gatherCampaign(c, h!.clock.now(), 28, kk.product, seed.theme!, s.inputs))!;
+      const forms = plannerForms(h!.deps);
+      const answer = RESPONDERS.planner!(plannerInput(h!.clock.now(), kk, seed.theme!, seed.audience!, seed.positioning, records, forms)) as CampaignProposal;
+      // Stored without the repair step: only the intake gate stands between this wording and an opportunity.
+      const proposal = { ...answer, assets: answer.assets.map((a) => (a.key === "piece-1" ? { ...a, purpose: RECRUITS } : a.key === "piece-2" ? { ...a, angle: RECRUITS } : a)) };
+      return storeCampaignPlan(c, kk, { proposal, records, forms, blocked: [], repairs: [], roleRunId: null, checkAfterSeconds: 1200 }, h!.clock.now());
+    });
+    expect(out).toMatchObject({ stored: true, pieces: 1, blocked: 2 });
+    const after = await campaign("command_center-buyers");
+    expect((await pieces(after.id)).map((o) => o.meta.assetKey)).toEqual(["piece-3"]);
+    expect(after.inputs.blocked.map((b: any) => [b.assetKey, b.reason.slice(0, 12)])).toEqual([["piece-1", "seller rule:"], ["piece-2", "seller rule:"]]);
+    expect(await h!.su(`select 1 from ov.opportunities where state = 'retired'`)).toHaveLength(0);
+  });
+
+  it("a proposal that recruits in its own idea is not stored: the campaign is closed with the reason and never planned again", async () => {
+    const planner: Answer = (i) => ({ ...(RESPONDERS.planner!(i) as any), title: RECRUITS });
+    const { model } = await boot({ planner });
+    const before = model.calls;
+    const ran = await runQueued(h!, "campaign_plan");
+    expect(ran.find((r) => r.result!.campaign === "marketplace-buyers")!.result).toMatchObject({ planned: false, recruitment: true });
+    const k = await campaign("marketplace-buyers");
+    expect(k).toMatchObject({ state: "closed", proposal: null });
+    expect(k.decision_note).toMatch(/^Not planned\. The proposal was worded to recruit freelancers or sellers/);
+    expect(await pieces(k.id)).toHaveLength(0);
+    expect(await h!.su(`select 1 from ov.team_tasks where key like 'campaign:marketplace-buyers:%'`)).toHaveLength(0);
+    // Nothing brings it back: not the strategy job's next run, not a request for a fresh strategy.
+    h!.clock.advance(6 * 3600);
+    await runNow(h!, "strategy", { trigger: "owner" });
+    await runQueued(h!, "campaign_plan");
+    expect(model.calls - before).toBe(2 + 1); // two plans, then one strategy; no second plan for a closed campaign
+    expect((await campaign("marketplace-buyers")).state).toBe("closed");
+  });
+
+  it("a campaign is ready once every piece is written, turned down or held with a reason", async () => {
+    await boot();
+    await runQueued(h!, "campaign_plan");
+    const k = await campaign("command_center-buyers");
+    const [a, b, c] = await pieces(k.id);
+    // A check is queued for later; nothing is written yet, so it finds three pieces waiting and looks again later.
+    expect(await runQueued(h!, "campaign_plan")).toHaveLength(0);
+    h!.clock.advance(3600);
+    const first = (await runQueued(h!, "campaign_plan")).find((r) => r.payload.campaignId === k.id)!;
+    expect(first.result).toMatchObject({ campaign: "command_center-buyers", pieces: 3, pending: 3, ready: false });
+    expect(await h!.su(`select 1 from ov.jobs where class = 'campaign_plan' and state = 'queued' and payload->>'campaignId' = $1 and payload->>'check' = '2'`, [k.id])).toHaveLength(1);
+
+    // Selection writes one as a private draft, holds one with a reason, and the editor turns one down.
+    const draft = await draftFor(a!, "queued");
+    await h!.su(`update ov.opportunities set state = 'scored', decision = $2 where id = $1`, [b!.id, { reason: "not ready: no verified page for it" }]);
+    await draftFor(c!, "retired", { retired: "editor: says nothing a buyer could use" });
+    expect((await runNow(h!, "campaign_plan", { campaignId: k.id })).result).toMatchObject({ pieces: 3, pending: 1, ready: false });
+    expect((await campaign("command_center-buyers")).state).toBe("proposed");
+    await h!.su(`update ov.work_orders set state = 'preview' where id = $1`, [draft]);
+    expect((await runNow(h!, "campaign_plan", { campaignId: k.id })).result).toMatchObject({ pieces: 3, pending: 0, ready: true });
+    expect((await campaign("command_center-buyers")).state).toBe("ready");
+    // The other campaign is untouched, and a ready campaign is not looked at again.
+    expect((await campaign("marketplace-buyers")).state).toBe("proposed");
+    expect((await runNow(h!, "campaign_plan", { campaignId: k.id })).result).toEqual({ campaign: "command_center-buyers", skipped: "already ready" });
+  });
+
+  it("a declined campaign retires its pieces that have not gone out, with the reason, and leaves the rest alone", async () => {
+    await boot();
+    await runQueued(h!, "campaign_plan");
+    const k = await campaign("command_center-buyers");
+    const [a, b, c] = await pieces(k.id);
+    const draft = await draftFor(a!, "preview");
+    await h!.su(`update ov.opportunities set state = 'scored' where id = $1`, [a!.id]);
+    // One piece already went out and is being measured: its record and its result stay.
+    const sent = await draftFor(c!, "measuring");
+    await h!.su(`update ov.opportunities set state = 'acted' where id = $1`, [c!.id]);
+    await h!.su(`update ov.campaigns set state = 'declined' where id = $1`, [k.id]);
+
+    expect((await runNow(h!, "campaign_plan", { campaignId: k.id, closed: true })).result).toEqual({ campaign: "command_center-buyers", retired: 2 });
+    const after = Object.fromEntries((await pieces(k.id)).map((o) => [o.meta.assetKey, o]));
+    expect(after["piece-1"]).toMatchObject({ state: "retired" });
+    expect(after["piece-1"]!.decision).toMatchObject({ reason: "campaign declined" });
+    expect(after["piece-2"]).toMatchObject({ state: "retired" });
+    expect(after["piece-2"]!.decision).toMatchObject({ reason: "campaign declined" });
+    expect(after["piece-3"]!.state).toBe("acted");
+    expect((await h!.su(`select state, meta from ov.work_orders where id = $1`, [draft]))[0]).toMatchObject({ state: "retired", meta: { retired: "campaign declined" } });
+    expect((await h!.su(`select state from ov.work_orders where id = $1`, [sent]))[0]).toMatchObject({ state: "measuring" });
+    // The other campaign's pieces are not touched, and running it again changes nothing.
+    expect((await pieces((await campaign("marketplace-buyers")).id)).every((o) => o.state === "detected")).toBe(true);
+    expect((await runNow(h!, "campaign_plan", { campaignId: k.id, closed: true })).result).toEqual({ campaign: "command_center-buyers", retired: 0 });
+    expect(b!.state).toBe("detected");
+  });
+
+  it("a planner call that fails is not repeated in a loop: the campaign waits for the owner or the review period", async () => {
+    let failing = true;
+    const { model } = await boot({ fail: () => failing });
+    const before = model.calls;
+    const ran = await runQueued(h!, "campaign_plan");
+    expect(ran.map((r) => [r.state, r.result!.planned, r.result!.retryLater, r.result!.reason])).toEqual([["succeeded", false, true, "The model call failed."], ["succeeded", false, true, "The model call failed."]]);
+    expect(model.calls - before).toBe(2);
+    expect((await campaign("marketplace-buyers")).state).toBe("proposed");
+    const open = await h!.su<Record<string, any>>(`select kind, scope, summary from ov.exceptions where state = 'open' order by scope`);
+    expect(open.map((e) => [e.kind, e.scope])).toEqual([["campaign", "campaign:command_center-buyers"], ["campaign", "campaign:marketplace-buyers"]]);
+    expect(open[0]!.summary).toMatch(/is not planned yet\. The model call failed\./);
+
+    // The strategy job's later runs do not plan it again by themselves.
+    failing = false;
+    h!.clock.advance(6 * 3600);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    expect(await runQueued(h!, "campaign_plan")).toHaveLength(0);
+    expect(model.calls - before).toBe(2);
+    // After the review period they are planned again, once each.
+    h!.clock.advance(7 * 86400);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    const again = await runQueued(h!, "campaign_plan");
+    expect(again.map((r) => r.result!.planned)).toEqual([true, true]);
+    expect(model.calls - before).toBe(4);
+    expect(await h!.su(`select 1 from ov.exceptions where state = 'open'`)).toHaveLength(0);
+  });
+
+  it("waits, without failing, while no model is certified for planning", async () => {
+    await boot();
+    (h!.deps as { model: unknown }).model = null;
+    const ran = await runQueued(h!, "campaign_plan");
+    expect(ran.map((r) => r.state)).toEqual(["deferred", "deferred"]);
+    expect((await campaign("marketplace-buyers")).proposal).toBeNull();
+    expect((await h!.su(`select kind, scope from ov.exceptions where state = 'open'`))[0]).toMatchObject({ kind: "capability", scope: "capability:strategy" });
+  });
+});
