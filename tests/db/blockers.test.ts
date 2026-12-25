@@ -172,7 +172,7 @@ describe("what selection recorded", () => {
     await piece(declined, "d1");
     const b = await webTx(w.h.t.db, s, async (c) => blockers(c, now, integrationViews(await integrationFacts(c, {}, []))));
     expect(b.kept).toBe(1);
-    expect(b.proposed).toEqual([{ id: proposal, key: "seo-audits", title: "SEO audits for shop owners", pieces: 2 }]);
+    expect(b.proposed).toEqual([{ id: proposal, key: "seo-audits", title: "SEO audits for shop owners", pieces: 2, ready: false }]);
     // Only the approved campaign's piece waits for something a person can resolve; nothing else is called blocked.
     expect(b.groups.map((g) => [g.key, g.pieces.map((p) => p.title)])).toEqual([["integration:x:x.posts.create", ["A campaign post (a1)"]]]);
     expect(b.blocked).toBe(1);

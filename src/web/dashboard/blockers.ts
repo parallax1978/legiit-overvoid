@@ -106,8 +106,11 @@ export interface Blockers {
   reading: number;
   /** Pieces kept as evidence on purpose: one person's request where Overvoid cannot answer. Nothing to resolve. */
   kept: number;
-  /** Campaigns that wait for a person's decision, with the pieces written for each as private drafts. */
-  proposed: Array<{ id: string; key: string; title: string; pieces: number }>;
+  /**
+   * Campaigns no person has approved yet, with the pieces written for each as private drafts. `ready` once the plan is
+   * written and the campaign waits for a person's decision; until then it is still being planned.
+   */
+  proposed: Array<{ id: string; key: string; title: string; pieces: number; ready: boolean }>;
   /** Every open opportunity read. */
   open: number;
   basis: string;
@@ -280,7 +283,7 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
   let queued = 0;
   let reading = 0;
   let kept = 0;
-  const proposed = new Map<string, { id: string; key: string; title: string; pieces: number }>();
+  const proposed = new Map<string, { id: string; key: string; title: string; pieces: number; ready: boolean }>();
   for (const o of rows) {
     // A campaign is a proposal until a person approves it: its pieces are written as private drafts and wait for that
     // decision, whatever accounts exist. A declined or closed campaign's pieces are set aside on selection's next run.
@@ -289,7 +292,7 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
       const camp = campaigns.get(campaignId);
       if (!camp || camp.state === "declined" || camp.state === "closed") continue;
       if (camp.state !== "approved") {
-        proposed.set(camp.id, { id: String(camp.id), key: camp.key, title: camp.title, pieces: (proposed.get(camp.id)?.pieces ?? 0) + 1 });
+        proposed.set(camp.id, { id: String(camp.id), key: camp.key, title: camp.title, pieces: (proposed.get(camp.id)?.pieces ?? 0) + 1, ready: camp.state === "ready" });
         continue;
       }
     }
@@ -563,7 +566,7 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
 }
 
 const PRODUCT_NAMES: Record<string, string> = { marketplace: "the Marketplace", command_center: "Command Center", legiit_leads: "Legiit Leads", courses: "Courses", seller_plus: "Seller Plus", seller_advertising: "seller advertising", other_verified: "other Legiit products" };
-const productName = (p: string) => PRODUCT_NAMES[p] ?? p.replace(/_/g, " ");
+export const productName = (p: string) => PRODUCT_NAMES[p] ?? p.replace(/_/g, " ");
 
 /** The team task that carries a blocker group's assignment (src/engine/pipeline/team-tasks.ts writes it under this key). */
 export const blockerTaskKey = (groupKey: string) => `blocker:${groupKey}`;

@@ -76,7 +76,7 @@ export default async function Blocked({ searchParams }: { searchParams: Query })
                   <Link href={`/strategy/${encodeURIComponent(p.key)}`} prefetch={false}>
                     {p.title}
                   </Link>{" "}
-                  {p.pieces === 1 ? "waits" : "wait"} for your decision on the campaign.
+                  {p.ready ? `${p.pieces === 1 ? "waits" : "wait"} for your decision on the campaign.` : `${p.pieces === 1 ? "is" : "are"} being written. The campaign comes to you for a decision once its plan is written.`}
                 </li>
               ))}
               {b.kept > 0 && (
@@ -96,7 +96,7 @@ export default async function Blocked({ searchParams }: { searchParams: Query })
 
       <Fold summary="Technical details">
         <p className="muted small">
-          {count(b.open, "open opportunity", "open opportunities")} read. Blocked {b.blocked}, waiting their turn {b.queued}, waiting for Overvoid's own read {b.reading}, kept as evidence {b.kept}, campaign pieces awaiting a decision {b.proposed.reduce((n, p) => n + p.pieces, 0)}.
+          {count(b.open, "open opportunity", "open opportunities")} read. Blocked {b.blocked}, waiting their turn {b.queued}, waiting for Overvoid's own read {b.reading}, kept as evidence {b.kept}, pieces of campaigns not yet approved {b.proposed.reduce((n, p) => n + p.pieces, 0)}.
         </p>
         <ul className="bullets small muted">
           {b.groups.map((g) => (

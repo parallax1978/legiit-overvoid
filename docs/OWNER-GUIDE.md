@@ -36,7 +36,7 @@ Discovery and private drafts already run, with no account connected. Nothing is 
 
 1. **Sign in.** Open https://legiit-overvoid.vercel.app, enter your address and follow the emailed link.
 2. **Read a draft.** On **Overview**, open **Latest draft**. You see the whole text, where it would go, the source and its date, why Overvoid chose it and why it has not been sent. A private preview has no way to be sent.
-3. **Connect one account.** On **Overview** press **Connect an account**, or open **Accounts**, and choose an integration. Follow its numbered steps. Every ID, key and secret is entered there; the screen shows the callback address with a copy button and links to the provider's own page. You can leave at any step and come back: finished steps stay finished.
+3. **Connect one account.** On **Overview**, **What it needs from you** names the account that would let the most prepared work go ahead. Follow it, or open **Accounts**, and choose an integration. Follow its numbered steps. Every ID, key and secret is entered there; the screen shows the callback address with a copy button and links to the provider's own page. You can leave at any step and come back: finished steps stay finished.
    - A wrong key or secret is refused with the reason, and never replaces one that works.
    - If you press Cancel at the provider, nothing changes. Press the connect button again when you are ready.
 4. **Choose the account, then what it may do.** These are two separate decisions. Until you choose permissions the status reads **Connected**, and Overvoid can do nothing with the account. After you do, each permission is checked within minutes and eligible work starts by itself.
@@ -78,8 +78,9 @@ The menu is on the left on a computer and behind the menu button on a phone. The
 
 | Screen | What it shows |
 |---|---|
-| **Overview** | Whether it is working, what it found, made and delivered, traffic, cost, and the few things that need you first |
+| **Overview** | The briefing: what Overvoid did since your last visit, what it is working on and plans next, its strategy and recommendations, what is blocked and why, what it needs from you and from your team, results, and the state of every marketing activity |
 | **Needs attention** | Decisions waiting, with the exact text, recipients, attachments, target and (for published content) before and after; problems, each once, with what was tried and the smallest fix; setup that holds work back |
+| **Team tasks** | Ready-to-use assignments for developers, marketers, writers and designers, grouped by who should do each, with a button that copies one for Slack |
 | **Opportunities** | What people asked for, in their words, where and when, why it matters, what Overvoid decided and what happens next; the sources it reads and whether each works |
 | **Content** | Private previews, work in progress and finished pieces, each shown as its channel would show it |
 | **Activity** | Everything done, waiting, failed or missed, with filters and a download |
@@ -91,6 +92,38 @@ The menu is on the left on a computer and behind the menu button on a phone. The
 | **Settings** | Direction and shared instructions, priorities, facts and events, discovery lists, reviews and pauses, brand and sender, people, developer tickets, diagnostics |
 
 Old bookmarks and links keep working and open the right screen.
+
+## Read the Overview
+
+The Overview is a briefing. It is written from the current records each time you open it, and it answers these questions in this order:
+
+1. **Since your last visit.** What Overvoid found, prepared, sent and learned since you last opened the Overview. A new visit begins when you have not opened it for 30 minutes; until then the briefing keeps counting from the visit before. On your first visit it covers the period chosen at the top right instead, and says so.
+2. **Working on now**, and 3. **Planned next.** What it is reading, writing and confirming, what is scheduled, and when the strategy is reviewed next.
+4. **Current strategy.** Its first sentences and main themes. **Open the strategy** shows the whole of it.
+5. **Most valuable recommendations.** First what would let the most valuable prepared work go ahead, counting each waiting piece by the score Overvoid recorded for it and by your product priorities. Then campaigns that wait for your decision, then the first job for each group of staff. Each says what it rests on, in numbers from the records, and has one link.
+6. **Blocked, and why.** Everything that cannot go ahead, grouped by the one thing it waits for. Open a group to read what Overvoid wants to do, what is missing, why it matters, who can resolve it, how, what that unlocks and what Overvoid does in the meantime. **See everything that is blocked** lists every group and every piece behind it. Resolving a blocker releases nothing by itself: each waiting piece is checked again for relevance, quality and permission, and the reviews still apply.
+7. **What it needs from you**, and 8. **What it needs from your team.** Decisions, permissions and campaigns that only you can settle are on the left. Work for staff is on the right, with the developer hand-over at the top when there is one.
+9. **Results.** Two figures that are never mixed: visits to Legiit's site from every source, and visits that arrived through a link Overvoid placed. A figure with no source reads **Not measured**, never zero.
+10. **Every marketing activity.** Each of the 22 activities is in one of five states, with one line of why: **Operating** (its work reaches people), **Awaiting approval**, **Blocked**, **Preparing work**, or **Intentionally off** (a person paused it). **How these states are decided** on the screen gives the exact rule for each.
+
+**Technical details**, at the bottom, holds the discovery figures and the chart. Diagnostics stay under **Settings → Diagnostics**.
+
+Overvoid never recommends connecting Bluesky, Facebook, Instagram or Threads. An account of those that is already connected keeps working.
+
+## Team tasks
+
+When something needs a person, Overvoid writes an assignment you can hand straight to them. It contacts nobody: you copy the assignment and send it yourself.
+
+- **What is listed.** The blog publishing interface for Legiit's developers, with the full requirements. One task for each kind of problem Overvoid found on Legiit's pages, however many pages show it. A short list of editorial briefs for the blog articles that get the most searches, never the whole backlog at once. Permissions only you can give.
+- **What an assignment contains.** The problem, what Overvoid saw, why it matters, what to do, links and files, who should do it, the expected outcome, and when it counts as done.
+- **Copy for Slack** puts the assignment on your clipboard as plain text. Nothing is posted or sent.
+- **Hand over** records who has it: a name from **People**, or any name you type.
+- **Mark done** moves it to **Finished**. Where Overvoid can check the result itself, it does so on its next hourly run and shows **Checked by Overvoid** with what it found. If the problem is still there, the task comes back to **To do** and says which page still shows it.
+- **Dismiss** removes a task you do not want; **Reopen** brings one back.
+
+A reviewer, an operator, an instruction editor, a purchase approver or the owner can change a task. A viewer can read and copy.
+
+**What is blocked** (linked from the Overview and from Team tasks) explains every blocker in full and links each one to its task.
 
 ## Manage integrations
 
