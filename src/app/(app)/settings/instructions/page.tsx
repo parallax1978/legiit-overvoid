@@ -9,7 +9,7 @@ import { At, Badge, Card, Empty, Fold, PageHead } from "../../../_ui/kit";
 
 export const metadata = { title: "Instructions" };
 
-const scopeLabel = (x: string) => (x === "global" ? "All work" : x.startsWith("family:") ? familyName(x.slice(7)) : x.startsWith("channel:") ? channel(x.slice(8)) : x);
+const scopeLabel = (x: string) => (x === "global" ? "All work" : x === "editorial" ? "Writing preference you taught" : x.startsWith("family:") ? familyName(x.slice(7)) : x.startsWith("channel:") ? channel(x.slice(8)) : x);
 const CHANNELS = ["x", "facebook", "instagram", "threads", "linkedin", "youtube", "tiktok", "pinterest", "forum", "bluesky", "reddit", "email", "outreach", "legiit_blog", "site"];
 
 export default async function Instructions() {

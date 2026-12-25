@@ -1534,3 +1534,53 @@ Run on a private copy of the 137 page findings held at 05:55 UTC, the re-evaluat
 **Evidence.** `tests/db/model-gate.test.ts`: the first choice is certified and takes live work while the attempt still runs, and is not asked again; a later candidate's defect adds no note and no role version; two capabilities both get their first choice before any second candidate is asked; the credit stop (one exception with the amounts, nothing asked while short, same attempt resumes after a top-up, no question twice); the reserve arithmetic from recorded charges, with qualification runs and charges older than a week left out, and an unreadable balance treated as unknown. The comparison test's order of runs was updated to the new order; every other gate test is unchanged and passes.
 
 **Trigger to revisit.** A fallback that fails to qualify only for want of a repair note (visible in the attempt's record); a reserve that proves too small to keep Ask Overvoid and discovery running between the warning and a top-up.
+
+## D-078 Matomo is the website analytics source; what Overvoid caused is counted apart from Legiit's own traffic (2026-12-25)
+
+**Why.** Chris: "Legiit already has Matomo installed at https://analytics.legiit.com. Use our existing installation and account. Do not create another analytics installation, account or tracking property. Do not install duplicate tracking scripts. Integrate Matomo into the existing analytics and dashboard architecture using its official Reporting API… Ask me early for any necessary credentials through the appropriate secure interface… Clearly distinguish overall existing Legiit traffic, traffic directly attributable to Overvoid, campaign and individual asset performance, available conversions and revenue, unknown or unavailable measurements. Do not attribute existing business activity to Overvoid."
+
+**Decision.**
+
+1. **One read-only adapter on the official Reporting API** (`src/providers/matomo/adapter.ts`, operation `matomo.visits.read`). The host is fixed in code to https://analytics.legiit.com, so a stored token can never be sent anywhere else. Nothing is installed, created or changed in Matomo. The sources read and what was not verified against the real installation are in `docs/ADAPTER-NOTES.md`.
+2. **Connected on the dashboard, through the existing vault** (Accounts → Matomo): the owner enters the site ID and a view-only token, checks it, chooses "Use this account" and allows the one read operation. Connecting and allowing stay two decisions (D-061). The token is never returned to the browser.
+3. **Primary source without double counting** (migration `0054_matomo.sql`). A new version of `measurement.visit_source_precedence` puts Matomo first. A visit is one ledger row and a day is counted from one source, so GA4 and Clicky stay connected and fill the days Matomo does not cover.
+4. **Two figures that are never added together** (`src/web/dashboard/traffic.ts`, Results). *All Legiit traffic* is what Matomo reports for the site. *Visits Overvoid caused* are only visits that arrived on a link Overvoid itself placed (its own marker in the landing address), per campaign and per piece. Goals, ecommerce and revenue are shown where Matomo has them, and existing sales are never credited to Overvoid. What cannot be measured reads "unknown" with the reason, never zero.
+5. **Missing tracking becomes developer instructions** (`src/measurement/matomo-gaps.ts`): the marker stripped by an excluded-parameter setting, segments not processed, ecommerce off, no goals, new-or-returning not processed. Each says what to change and how Overvoid will confirm it.
+6. **Released early, alone** (production revision `b1aa6f6`, deploy log 13): the Matomo connection was deployed on top of the previous production code with migration 0054 only, so the owner could connect while the rest of this assignment was still being built. The later migrations are applied by name at the next release.
+7. **A refused token is not sent again on a schedule** (`src/engine/refused-credential.ts`). When Matomo answers that the token is wrong or lacks access, the scheduled reads and health probes stop using that credential until a person checks or replaces it; Matomo can lock an address out after repeated failed logins. One exception says what to do.
+
+**Status.** Proven on the emulator and in browser tests only. The first real request is the owner's own "Check" on the Matomo screen; until then Results says Matomo is not connected.
+
+**Evidence.** `tests/db/matomo.test.ts`, `tests/db/visits.test.ts`, `tests/db/visit-sources.test.ts`, `tests/browser/matomo.spec.ts`; contract tests of the adapter against recorded Reporting API shapes.
+
+**Trigger to revisit.** The first real check (segment support, whether the marker survives the site's tracking, which goals exist); a day on which Matomo and another source disagree by more than their definitions explain.
+
+## D-079 Screens for the strategy, a campaign, which model does what, and who an opportunity comes from (2026-12-25)
+
+**Why.** Chris: "I have no clear understanding of what it is doing, what it is planning, what it needs from me or how it intends to grow Legiit." "Make these campaigns visible within Overvoid through the existing interface and workflows." "Ensure the dashboard accurately reports which models are actually performing each responsibility." "Relevant fallback decisions must be visible in existing model and cost reporting." "Stop treating vaguely relevant discussions as genuine buyer opportunities."
+
+**Decision.**
+
+1. **Strategy** (`/strategy`): the current strategy as a document written from `ov.strategies`: the reading of the market per product, the themes kept and dropped with their evidence, the questions research is working on, the campaigns, what is needed from people, and when and from what it was written. The owner can ask for a fresh one ("Refresh the strategy now", which queues the same job the schedule runs). Nothing on the page is written by the page.
+2. **A campaign** (`/strategy/[key]`): eleven sections matching what a proposal must show (research, opportunity, customer, problem and motivation, reasoning, positioning, concept, channels, pieces, measurement, permissions and help needed), each read from the campaign's record and its plan. While it is "ready" the owner approves or declines it there. Approving publishes nothing: pieces of an approved campaign are planned like any other work and stay subject to every approval (D-073, D-074). Declining retires its pieces with the reason.
+3. **Which model does what** (Accounts → AI providers and models, and Spending): per responsibility, the model preferred, the model that actually answered in the period (from `served_model_id` of recorded runs), how many answers, their recorded cost, every fallback with its reason, and "being qualified" where no model may do the work yet. The figures are recorded charges; where a run has no recorded charge the cell says so.
+4. **Opportunities are grouped by who is speaking** (`src/app/_lib/opportunity-words.ts`): a buyer's own need, an older or closed need, something that is not demand (a job advertisement, a provider's pitch, a partner programme, general discussion), and research still to be read. The badge "Buyer request" is used only for a current need stated by a buyer.
+
+**Evidence.** `tests/db/model-reporting.test.ts`, `tests/db/strategy-write.test.ts`, `tests/db/opportunity-groups.test.ts`, `tests/browser/strategy.spec.ts`.
+
+**Trigger to revisit.** A screen that states something its record does not; a responsibility whose "actually answered" model differs from the preferred one with no fallback reason recorded.
+
+## D-080 Teaching on the screen: answer a draft, save examples, state preferences (2026-12-25)
+
+**Why.** Chris: "Allow me to approve proposed work, reject it, edit it, request rewrites, suggest alternative angles and explain what I dislike… Allow me to save examples of excellent and unacceptable marketing. Distinguish editorial preferences from demonstrated commercial performance. Preserve permanent learning and historical evidence."
+
+**Decision** (the engine side is D-075; this is what a person sees).
+
+1. **On every private draft** (`src/app/_ui/teach-answer.tsx`): "I like this as written", "Rewrite it" with what to change, "Try another angle", "Use my edit" with the edited text, and "Turn it down" with what is wrong. Each answer is recorded with who gave it, queues one `rework` job, and shows the story of the piece afterwards: what was asked, what was written next, by which model. A private draft stays unsendable whatever is answered (D-058); the button says "I like this as written" and not "Approve" so that nobody reads it as permission to publish.
+2. **Examples and preferences** (Learning → "What you taught Overvoid"): a piece saved as an example of good or unacceptable work, and plain statements of preference, are stored as editorial instructions (`ov.shared_instructions`, scope `editorial`) and given to the writer and the editor. Each can be switched off and is never deleted.
+3. **Kept apart from results.** Editorial preferences are shown under their own heading and never enter the commercial learning records: a lesson still needs verified outcomes (D-046, D-050). The screens say which is which.
+4. **Never a way round the rules.** A preference or an edit that words recruitment of sellers is refused when it is entered, and the seller rule's gates run on every rewritten piece as on any other.
+
+**Evidence.** `tests/db/teach.test.ts`, `tests/db/rework.test.ts`, `tests/browser/teach.spec.ts`.
+
+**Trigger to revisit.** A preference that the writer demonstrably ignores in later pieces; a person who needs to answer a piece that is not a private draft.
