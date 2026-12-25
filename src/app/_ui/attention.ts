@@ -11,7 +11,7 @@ import type pg from "pg";
 import { decisionsWaiting, exceptions, proposalsNeedingValues, status } from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
 import { trackingOn } from "../../web/dashboard/overview";
-import { blockers, integrationRanking, type Blockers, type IntegrationUnlock } from "../../web/dashboard/blockers";
+import { blockers, integrationRanking, type Blockers, type IntegrationUnlock, type BlockerGroup } from "../../web/dashboard/blockers";
 import { publishingAccounts, type IntegrationView } from "../../web/dashboard/integrations";
 import type { IconName } from "./icons";
 
@@ -54,7 +54,19 @@ export async function attention(c: pg.PoolClient, s: WebSession, now: Date, view
       link: { href: "/accounts?show=publishing", label: "See the accounts" },
     });
   }
-  if (!(await trackingOn(c))) setup.push({ id: "tracking", icon: "bars", tone: "brand", title: "Traffic is untracked", text: "Connect analytics to see which work brings visitors to Legiit.", link: { href: "/accounts?show=tracking", label: "Set up tracking" } });
+  // Matomo is Legiit's own analytics and the source Overvoid counts from once it is connected: asked for by name,
+  // whether or not another source is already read. A refused token has its own item under problems.
+  const matomo = views.find((v) => v.spec.id === "matomo");
+  const tracked = await trackingOn(c);
+  if (matomo && (matomo.status === "not_connected" || matomo.status === "setup_required")) {
+    setup.push({
+      id: "matomo", icon: "bars", tone: "brand", title: "Connect Legiit's Matomo",
+      text: `${tracked ? "" : "Traffic is untracked. "}Overvoid then reads visits, orders and revenue from the analytics Legiit already runs, and tells its own visits from the rest. It needs the site ID and a view-only token.`,
+      link: { href: "/accounts/matomo", label: "Connect Matomo" },
+    });
+  } else if (!tracked) {
+    setup.push({ id: "tracking", icon: "bars", tone: "brand", title: "Traffic is untracked", text: "Connect analytics to see which work brings visitors to Legiit.", link: { href: "/accounts?show=tracking", label: "Set up tracking" } });
+  }
   return { decisions, proposals, problems, incidents, setup };
 }
 
@@ -67,4 +79,13 @@ export function incidentNeed(i: { id: string; kind: string; scope: string }): Ne
   const k = INCIDENT[i.kind] ?? { title: i.kind.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase()), text: i.scope && i.scope !== "*" ? `It affects ${i.scope.replace(/_/g, " ")}.` : "Overvoid is trying to recover by itself." };
   return { id: `incident-${i.id}`, icon: "alert", tone: "bad", ...k, link: { href: "/settings/diagnostics", label: "See what happened" } };
 }
-export const problemNeed = (e: { id: string; summary: string; smallestFix: string | null }): Need => ({ id: `problem-${e.id}`, icon: "alert", tone: "warn", title: e.summary, text: e.smallestFix ?? "", link: { href: `/attention?view=problems#problem-${e.id}`, label: "See the fix" } });
+export const problemNeed = (e: { id: string; summary: string; smallestFix: string | null }): Need => ({ id: `problem-${e.id}`, icon: "alert", tone: "warn", title: e.summary, text: e.smallestFix ?? "", link: { href: `/attention?view=problems#e-${e.id}`, label: "See the fix" } });
+
+/** Problems that a work blocker already explains in full (work-blockers.ts): shown once, as that blocker. */
+export const TOLD_AS_BLOCKER: ReadonlySet<string> = new Set(["model_gate_needs_credit"]);
+/** A whole kind of work that waits, as one line that opens to its seven parts. */
+export const workNeed = (g: BlockerGroup): Need => ({
+  id: `work-${g.key}`, icon: "wallet", tone: "warn", title: g.title,
+  text: "Only you add credit at the provider. Overvoid then continues by itself, where it stopped.",
+  link: { href: `/team/blockers?open=${encodeURIComponent(g.key)}`, label: "Why, and what to do" },
+});

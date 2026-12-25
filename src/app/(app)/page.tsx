@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { context, frame, integrationsNow, one, origin, read, type Query } from "../_lib/data";
-import { FRESHNESS, piece, products } from "../_lib/words";
+import { groupBadge } from "../_lib/opportunity-words";
+import { piece, products } from "../_lib/words";
 import { blockers, integrationRanking } from "../../web/dashboard/blockers";
 import { ACTIVITY_STATES, briefing, noteVisit, type ActivityState, type Line } from "../../web/dashboard/briefing";
 import { figures, opportunityList, PERIODS, periodOf, series, startOf, type SeriesKey } from "../../web/dashboard/overview";
 import { previews, status } from "../../web/dashboard/read";
+import { workBlockers } from "../../web/dashboard/work-blockers";
 import { DEPARTMENT_NAMES, isToDo, slackText, taskHref, taskStatus, teamSummary, teamTasks } from "../../web/dashboard/team";
-import { attention, incidentNeed, problemNeed, type Need } from "../_ui/attention";
+import { attention, incidentNeed, problemNeed, TOLD_AS_BLOCKER, workNeed, type Need } from "../_ui/attention";
 import { BlockerCard } from "../_ui/briefing-blocker";
 import { NeedRow } from "../_ui/needs";
 import { LineChart } from "../_ui/chart";
@@ -91,6 +93,7 @@ export default async function Overview({ searchParams }: { searchParams: Query }
     const previousVisit = await noteVisit(c, now);
     const b = await blockers(c, now, views);
     const tasks = await teamTasks(c);
+    const work = await workBlockers(c);
     const st = await status(c, now);
     const fig = await figures(c, now, period);
     const wanted = one(q.chart);
@@ -99,6 +102,7 @@ export default async function Overview({ searchParams }: { searchParams: Query }
       brief: await briefing(c, now, { views, period, previousVisit, blockers: b, tasks, orgPaused: st.orgPaused, pulsed: !!st.pulse.last, pauses: st.pauses }),
       needs: await attention(c, s, now, views, b),
       ranking: integrationRanking(b),
+      work,
       tasks,
       fig,
       tab,
@@ -118,10 +122,11 @@ export default async function Overview({ searchParams }: { searchParams: Query }
   const notYours = new Set(d.ranking.filter((u) => u.kind === "developer" || u.kind === "provider").map((u) => `unlock-${u.integration}`));
   const yours: Need[] = [
     ...needs.incidents.map(incidentNeed),
+    ...d.work.map(workNeed),
     ...(needs.decisions.length ? [{ id: "decisions", icon: "inbox" as const, tone: "warn" as const, title: `${count(needs.decisions.length, "decision")} waiting`, text: needs.decisions[0]!.title, link: { href: "/attention", label: "Review now" } }] : []),
     ...(needs.proposals.length ? [{ id: "values", icon: "wallet" as const, tone: "warn" as const, title: `${count(needs.proposals.length, "ad proposal")} missing details`, text: "It cannot be approved before they are filled in.", link: { href: "/attention#values", label: "Fill in the details" } }] : []),
     ...brief.campaigns.map((k) => ({ id: `campaign-${k.key}`, icon: "megaphone" as const, tone: "warn" as const, title: `Decide the campaign “${k.title}”`, text: k.text, link: { href: k.href, label: "Read the proposal" } })),
-    ...needs.problems.map(problemNeed),
+    ...needs.problems.filter((e) => !(TOLD_AS_BLOCKER.has(e.kind) && d.work.length)).map(problemNeed),
     ...needs.setup.filter((n) => !notYours.has(n.id)),
   ];
 
@@ -266,8 +271,15 @@ export default async function Overview({ searchParams }: { searchParams: Query }
       <section className="stack-sm" id="blocked" aria-labelledby="h-blocked">
         <div className="row row-between">
           <h2 id="h-blocked">Blocked, and why</h2>
-          {brief.blocked.groups > 0 && <More href="/team/blockers">See everything that is blocked</More>}
+          {(brief.blocked.groups > 0 || d.work.length > 0) && <More href="/team/blockers">See everything that is blocked</More>}
         </div>
+        {d.work.length > 0 && (
+          <div className="tasks">
+            {d.work.map((g) => (
+              <BlockerCard key={g.key} g={g} task={null} now={now} zone={zone} pieces={false} />
+            ))}
+          </div>
+        )}
         {brief.blocked.top.length ? (
           <>
             <p className="muted">
@@ -280,7 +292,7 @@ export default async function Overview({ searchParams }: { searchParams: Query }
               ))}
             </div>
           </>
-        ) : (
+        ) : d.work.length ? null : (
           <div className="card">
             <Empty title="Nothing is blocked">{f.paused ? "Everything is paused." : "Every prepared piece can go ahead, or waits only for its turn."}</Empty>
           </div>
@@ -427,7 +439,7 @@ export default async function Overview({ searchParams }: { searchParams: Query }
                   <span className="item-title clamp-2">{o.title}</span>
                   <span className="item-sub">{[o.place, products(o.products)].filter(Boolean).join(" · ")}</span>
                 </span>
-                {o.freshness && FRESHNESS[o.freshness] && <Badge tone={FRESHNESS[o.freshness]!.tone}>{FRESHNESS[o.freshness]!.label}</Badge>}
+                <Badge tone={groupBadge(o).tone}>{groupBadge(o).label}</Badge>
                 <Icon name="chevron" size={18} />
               </Link>
             ))

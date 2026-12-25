@@ -11,6 +11,8 @@
  * - open tickets: one task per kind of problem, with example pages and the change to ask for;
  * - the blog backlog: an editorial brief for a writer for the few most valuable prepared improvements, ranked by the
  *   search evidence each article carries. Everything below the cut stays in the backlog.
+ * - tracking that Legiit's own Matomo does not record yet: one task for a developer per gap, with the steps and the
+ *   check the gap itself states. Nothing before Matomo is connected: connecting it is the owner's own step.
  *
  * A need that goes away closes its task: as checked when the task's own check passes, as withdrawn otherwise. A task
  * a person finished or dismissed is left as they left it. A need that returns after Overvoid closed its task gets a
@@ -20,6 +22,7 @@ import type pg from "pg";
 import { all, one } from "../../db/pool";
 import { evidenceClassOfEnv, type EvidenceClass } from "../../core/types";
 import { isBlogPage } from "../../families/blog-pages";
+import { matomoGaps, matomoState } from "../../measurement/matomo-gaps";
 import { blockerTaskKey, blockers, type BlockerGroup, type Blockers } from "../../web/dashboard/blockers";
 import { integrationFacts, integrationViews, type IntegrationView } from "../../web/dashboard/integrations";
 import { operationName } from "../../web/dashboard/operations";
@@ -33,8 +36,8 @@ import { recordVerification, upsertTeamTask, type Department, type TaskState, ty
  * says so and says how many more improvements are prepared (owner decisions 20 and 22).
  */
 export const BRIEFS_AT_ONCE = 5;
-/** The source kinds this job writes and closes. Tasks other jobs write (strategy, campaigns, measurement) are theirs. */
-const MINE = ["blocker", "handoff", "ticket_group", "editorial_brief"];
+/** The source kinds this job writes and closes. Tasks other jobs write (strategy, campaigns) are theirs. */
+const MINE = ["blocker", "handoff", "ticket_group", "editorial_brief", "measurement_gap"];
 const EXAMPLES = 8;
 
 type Verification = { at?: string; ok?: boolean; detail?: string; pending?: boolean; withdrawn?: boolean };
@@ -566,6 +569,40 @@ async function editorialBriefs(c: pg.PoolClient, b: Blockers, existing: Existing
   });
 }
 
+// --- Tracking gaps: what Legiit's own Matomo does not record yet -----------------------------------------------------
+
+/**
+ * One assignment for a developer per gap in the Matomo Legiit already runs (src/measurement/matomo-gaps.ts states
+ * each gap, its steps and how to tell it is fixed, from Overvoid's own check and latest reading). Every fix is made in
+ * that Matomo or with its tracking code already on Legiit's pages: no second script, account or property.
+ */
+async function measurementTasks(c: pg.PoolClient, evidenceClass: EvidenceClass): Promise<TeamTaskInput[]> {
+  return (await matomoGaps(c)).map((g) => ({
+    key: `measurement:${g.code}`,
+    title: clip(g.title, 200),
+    department: "developer" as const,
+    value: null,
+    valueBasis: "Not ranked by a figure: it decides what Overvoid can measure, not which prepared piece goes out.",
+    body: {
+      problem: g.why,
+      evidence: [{ text: "Found by Overvoid's own check and latest reading of Legiit's Matomo. The Results screen states the same finding.", url: "/results#missing" }],
+      importance: "Until it is fixed Overvoid reports this as unknown and cannot learn from it. It never fills a gap in measurement with a guess, and it never counts Legiit's existing traffic or sales as its own.",
+      instructions: g.instructions,
+      urls: [
+        { label: "Matomo in Overvoid, with Check now", url: "/accounts/matomo" },
+        { label: "Results: what is measured and what is not", url: "/results#missing" },
+      ],
+      expected: "Legiit's Matomo records it, and the gap is gone from the Results screen.",
+      criteria: [g.verify],
+      unlocks: "The Results screen and Overvoid's learning use the measurement from then on. Nothing already recorded is rewritten.",
+      meanwhile: "Overvoid keeps reading what Matomo does record, shows the rest as unknown, and keeps its other tracking sources for what Matomo cannot attribute.",
+    },
+    source: { kind: "measurement_gap", ref: g.code },
+    verify: { kind: "measurement_gap", code: g.code },
+    evidenceClass,
+  }));
+}
+
 // --- Checking a task -------------------------------------------------------------------------------------------------
 
 /** Runs a task's own check. Null when only a person can tell. `since` is when the task was marked done, where it was. */
@@ -584,6 +621,14 @@ async function check(c: pg.PoolClient, views: IntegrationView[], verify: Record<
     if (!on.length) return { ok: false, detail: `Not yet. No ${verify.identity === "chris_personal" ? "account of yours" : "account"} on ${v.spec.title} is allowed to: ${what.replace(/^./, (ch) => ch.toLowerCase())}.` };
     const works = v.capabilities.find((k) => k.id === verify.operation)?.state === "ready";
     return { ok: true, detail: `"${what}" is allowed on ${list(on.map((a) => `"${a.name}"`))}. ${works ? "Overvoid has confirmed that it works." : "Overvoid's own check of it is still running."}` };
+  }
+  if (verify.kind === "measurement_gap") {
+    const st = await matomoState(c);
+    if (!st.connected) return null;
+    const latest = [st.check?.at, st.facts?.readAt].filter((x): x is string => !!x).sort().at(-1) ?? null;
+    if (since && (!latest || new Date(latest) <= since)) return { ok: false, pending: true, detail: "Not checked yet. Overvoid has not read Matomo again since the task was marked done. Check now on the Matomo card in Accounts reads it at once." };
+    const still = (await matomoGaps(c)).find((g) => g.code === verify.code);
+    return still ? { ok: false, detail: `Not yet. Overvoid's latest reading of Matomo still finds this: ${still.title.replace(/^./, (ch) => ch.toLowerCase())}.` } : { ok: true, detail: "Overvoid read Matomo again and no longer finds this." };
   }
   if (verify.kind === "tickets") {
     const open = await all<{ url: string; reread: boolean }>(
@@ -633,7 +678,7 @@ export async function syncTeamTasks(c: pg.PoolClient, now: Date, o: { env: Recor
   const views = integrationViews(await integrationFacts(c, o.env, []));
   const b = await blockers(c, now, views);
   const existing = await all<Existing>(c, `select id, key, state, source, verify, verification, completed_at from ov.team_tasks where source->>'kind' = any($1::text[]) order by created_at, id`, [MINE]);
-  const wanted: Wanted[] = [...blockerTasks(b, o.evidenceClass), ...(await ticketTasks(c, existing, o.evidenceClass)), ...(await editorialBriefs(c, b, existing, o.evidenceClass))];
+  const wanted: Wanted[] = [...blockerTasks(b, o.evidenceClass), ...(await ticketTasks(c, existing, o.evidenceClass)), ...(await editorialBriefs(c, b, existing, o.evidenceClass)), ...(await measurementTasks(c, o.evidenceClass))];
 
   // The newest task for each need. One that Overvoid closed itself (checked, or withdrawn) is finished business: the
   // same need coming back is a new task. One a person finished or dismissed keeps its key, so it is never asked twice.

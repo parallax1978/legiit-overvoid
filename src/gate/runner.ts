@@ -27,6 +27,7 @@
  * lease and continued in follow-on jobs.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { CREDIT_STOP_LIVE, creditStopHeld, WORK_NAME } from "./credit-words";
 import type pg from "pg";
 import type { Deps } from "../engine/deps";
 import { envClass } from "../engine/deps";
@@ -567,9 +568,6 @@ async function commitFirst(c: pg.PoolClient, attempt: AttemptRow, now: Date): Pr
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-/** What each kind of work is called on the dashboard (src/web/dashboard/ai.ts lists the same). */
-const WORK_NAME: Record<string, string> = { extract: "reading", classify: "the safety check", strategy: "strategy and campaigns", write: "writing", review: "the final review", editorial: "editorial judgement", analyse: "learning from results" };
-
 /**
  * The attempt stops short of the credit that work already in live use needs (D-077): one exception says what is being
  * qualified, how far it got, what it has cost and what is left, and resolves itself when the gate asks again. Nothing
@@ -584,7 +582,7 @@ async function needsCredit(env: GateEnv, attempt: AttemptRow, run: RunRow): Prom
   await env.tx("ov_app", (c) =>
     openException(c, {
       kind: "model_gate_needs_credit", scope: scope(cap),
-      summary: `Testing ${attempt.candidates.join(", ")} for ${work} is waiting for AI credit. ${credit ? `${usd(credit.balanceUsd)} is left with the model provider, and ${usd(credit.reserveUsd)} of it is kept for the work already running. ` : ""}So far ${o.done} of about ${o.expected} answers are in${o.spentUsd === null ? "" : `, for ${usd(o.spentUsd)}`}.${more} ${o.live ? `The first choice has passed and does this work; what waits is the comparison with the others.` : `Work that needs a model for ${work} waits until one has passed; a model already qualified for it keeps working.`}`,
+      summary: `Testing ${attempt.candidates.join(", ")} for ${work} is waiting for AI credit. ${credit ? `${usd(credit.balanceUsd)} is left with the model provider, and ${usd(credit.reserveUsd)} of it is kept for the work already running. ` : ""}So far ${o.done} of about ${o.expected} answers are in${o.spentUsd === null ? "" : `, for ${usd(o.spentUsd)}`}.${more} ${o.live ? CREDIT_STOP_LIVE : creditStopHeld(work)}`,
       tried: [`${run.model_id}, ${run.phase} run: stopped before the next question`],
       ifNoAnswer: "The qualification resumes by itself, where it stopped, at the next check after credit is added. Work that is already qualified keeps running on what is left. Overvoid never buys credits or changes a plan.",
       smallestFix: "Add AI Gateway credits in the Vercel dashboard (AI Gateway, Credits).",

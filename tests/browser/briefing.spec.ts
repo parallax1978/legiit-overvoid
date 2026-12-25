@@ -9,7 +9,9 @@ import { accessible, fits, openMenu, signIn } from "./person";
 import { seedDiscovery } from "./seed";
 import { startApp, type App } from "./support";
 import { seedAccount, seedBlogImprovement, seedCampaign, seedOpportunity, seedPageReading, seedTicket } from "../support/briefing-seed";
+import { openException } from "../../src/engine/exceptions";
 import { syncTeamTasks } from "../../src/engine/pipeline/team-tasks";
+import { CREDIT_STOP_LIVE, creditStopHeld } from "../../src/gate/credit-words";
 
 test.describe.configure({ mode: "serial" });
 
@@ -220,6 +222,40 @@ test("a viewer reads the tasks and can copy one, but cannot change any", async (
   await expect(first.getByRole("button", { name: /^Copy for Slack/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^(Mark done|Dismiss|Reopen|Save who has it)/ })).toHaveCount(0);
   await expect(first).toContainText("Your role can read tasks but cannot change them.");
+});
+
+test("AI credit that ran short is one blocker for the work that waits, asked of the owner once", async ({ page }, info) => {
+  // As the model check records it: writing has no tested model yet; for strategy the first choice passed and works.
+  const stop = (work: string, tail: string) =>
+    `Testing anthropic/claude-fable-5.2, openai/gpt-6.2-sol for ${work} is waiting for AI credit. $1.20 is left with the model provider, and $0.40 of it is kept for the work already running. So far 21 of about 102 answers are in, for $3.10. Finishing it is estimated at about $11.90 more, from what its answers have cost so far. ${tail}`;
+  await app.t.db.tx("ov_app", async (c) => {
+    for (const [capability, summary] of [["write", stop("writing", creditStopHeld("writing"))], ["strategy", stop("strategy and campaigns", CREDIT_STOP_LIVE)]] as const) {
+      await openException(c, { kind: "model_gate_needs_credit", scope: `capability:${capability}`, summary, tried: ["anthropic/claude-fable-5.2, dev run: stopped before the next question"], ifNoAnswer: "The qualification resumes by itself, where it stopped, at the next check after credit is added.", smallestFix: "Add AI Gateway credits in the Vercel dashboard (AI Gateway, Credits)." });
+    }
+  });
+  await signIn(page, app, "owner");
+  const credit = page.locator("#blocked details.blocker", { hasText: "AI credit ran short: writing waits for it" });
+  await expect(credit.locator("summary")).toContainText("Needs you");
+  await credit.locator("summary").click();
+  await expect(credit.locator("dl.parts dt")).toHaveText(["What Overvoid wants to do", "What is missing", "Why it matters", "Who can resolve it", "How to resolve it", "What resolving it unlocks", "What Overvoid does in the meantime"]);
+  await expect(credit.locator("dl.parts")).toContainText("$1.20 is left with the model provider");
+  await expect(credit.locator("dl.parts")).toContainText("Until a model has passed, no new piece can be written");
+  await expect(credit.locator("dl.parts")).toContainText("For strategy and campaigns the first choice has already passed and does the work.");
+  await expect(credit.locator("dl.parts")).toContainText("Overvoid never buys anything");
+  await expect(credit.getByRole("link", { name: "See AI cost" })).toHaveAttribute("href", "/spending#by-model");
+  // Asked of the owner once: not once for each kind of work, and not a second time as a raw problem.
+  const needs = page.locator("#needs");
+  await expect(needs.getByRole("heading", { name: /^AI credit ran short/ })).toHaveCount(1);
+  await expect(needs).not.toContainText("is waiting for AI credit");
+  await shot(page, "credit-overview", info.project.name);
+  await needs.getByRole("link", { name: "Why, and what to do" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "What is blocked, and why" })).toBeVisible();
+  const open = page.locator("details.blocker[open]", { hasText: "AI credit ran short: writing waits for it" });
+  await expect(open.locator("dl.parts dt")).toHaveCount(7);
+  await expect(open).not.toContainText("behind this");
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+  await shot(page, "credit", info.project.name);
 });
 
 test("the briefing, the tasks and the blockers fit from 320 to 1440 pixels and read well in light and dark, every fold open", async ({ page }, info) => {

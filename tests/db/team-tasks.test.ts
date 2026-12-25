@@ -324,6 +324,70 @@ describe("a task only a person can judge", () => {
   });
 });
 
+describe("tracking that Legiit's own Matomo does not record yet", () => {
+  const sentence = (ecommerce: "on" | "off", goals: number) =>
+    `Matomo accepted the token. Matomo 5.1.0, site "Legiit" (legiit.com), time zone UTC, currency USD, ecommerce ${ecommerce}, ${goals} goal${goals === 1 ? "" : "s"}, campaign plugin off. Overvoid's link marker can be read.`;
+  // What a connection check writes: the sentence the Accounts screen shows, with when it was made.
+  const checked = (at: Date, ecommerce: "on" | "off", goals: number) =>
+    t.su.query(
+      `insert into ov.integration_checks (integration, outcome, detail, checked_at) values ('matomo', 'passed', $1, $2)
+       on conflict (integration) do update set outcome = excluded.outcome, detail = excluded.detail, checked_at = excluded.checked_at`,
+      [sentence(ecommerce, goals), at],
+    );
+  const gaps = () => tasks(`source->>'kind' = 'measurement_gap'`);
+
+  it("asks nothing of a developer before Matomo is connected", async () => {
+    await sync(later(50));
+    expect(await gaps()).toEqual([]);
+  });
+
+  it("one assignment for a developer per gap, with the steps in the existing Matomo and how Overvoid will tell", async () => {
+    await seedAccount(t.su, { id: "matomo-legiit", channel: "analytics", provider: "matomo", name: "Legiit", operations: ["matomo.visits.read"] });
+    await checked(later(51), "off", 0);
+    expect((await sync(later(52))).created).toBe(2);
+    const found = await gaps();
+    expect(found.map((x) => [x.key, x.department, x.state])).toEqual([["measurement:ecommerce_off", "developer", "open"], ["measurement:no_goals", "developer", "open"]]);
+    const orders = found[0]!;
+    expect(orders.title).toBe("Orders and revenue are not tracked in Matomo");
+    expect(orders.body.instructions.join(" ")).toContain("_paq.push(['trackEcommerceOrder', orderId, grandTotal, subTotal, tax, shipping, discount]);");
+    // The fix is in the Matomo Legiit already has: never a second script, account or property, and never a seller sign-up as a result.
+    expect(JSON.stringify(orders.body)).not.toMatch(/install|new (analytics )?account|second tracking|new property/i);
+    expect(orders.body.instructions.join(" ")).toMatch(/Seller sign-ups and new service listings are never counted as results/);
+    for (const part of ["problem", "importance", "expected", "unlocks", "meanwhile"]) expect(orders.body[part].length).toBeGreaterThan(20);
+    expect(orders.body.criteria).toEqual([expect.stringMatching(/Check now on the Matomo card in Accounts/)]);
+    expect(orders.body.urls.map((u: { url: string }) => u.url)).toEqual(["/accounts/matomo", "/results#missing"]);
+    expect(orders).toMatchObject({ value: null, verify: { kind: "measurement_gap", code: "ecommerce_off" } });
+    // Running again writes nothing twice.
+    expect((await sync(later(53))).created).toBe(0);
+    expect((await gaps()).length).toBe(2);
+  });
+
+  it("marked done: waits for a newer reading of Matomo, says what it still finds, and is checked once the reading shows the fix", async () => {
+    await t.su.query(`update ov.team_tasks set state = 'done', completed_at = $1 where key = 'measurement:ecommerce_off'`, [later(54)]);
+    await sync(later(55));
+    expect((await task("measurement:ecommerce_off")).verification).toMatchObject({ ok: false, pending: true, detail: expect.stringMatching(/^Not checked yet\. Overvoid has not read Matomo again/) });
+    // A newer check that still finds ecommerce off.
+    await checked(later(56), "off", 0);
+    await sync(later(57));
+    expect(await task("measurement:ecommerce_off")).toMatchObject({ state: "done", verification: { ok: false, detail: "Not yet. Overvoid's latest reading of Matomo still finds this: orders and revenue are not tracked in Matomo." } });
+    // The developer switches ecommerce on. Both gaps are gone: the one marked done is checked, the open one closes as checked too.
+    await checked(later(58), "on", 0);
+    const r = await sync(later(59));
+    expect(r.verified).toBe(1);
+    expect(r.closed).toBe(1);
+    expect((await gaps()).map((x) => [x.key, x.state, x.verification.ok, x.verification.detail])).toEqual([
+      ["measurement:ecommerce_off", "verified", true, "Overvoid read Matomo again and no longer finds this."],
+      ["measurement:no_goals", "verified", true, "Overvoid read Matomo again and no longer finds this."],
+    ]);
+  });
+
+  it("a gap that returns after Overvoid closed its task is a new task", async () => {
+    await checked(later(60), "off", 3);
+    expect((await sync(later(61))).created).toBe(1);
+    expect((await gaps()).map((x) => [x.key, x.state])).toEqual([["measurement:ecommerce_off", "verified"], ["measurement:ecommerce_off#2", "open"], ["measurement:no_goals", "verified"]]);
+  });
+});
+
 describe("as the engine runs it", () => {
   it("the hourly job writes the tasks under the engine's own role, and contacts nobody", async () => {
     const w = await familyWorld();

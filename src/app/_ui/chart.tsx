@@ -101,7 +101,7 @@ export function LineChart({ points, step, zone, unit, title, legend, height = 25
       {legend && <p className="key"><span>{legend}</span></p>}
       <details className="fold small">
         <summary>Show as a table</summary>
-        <div className="table-wrap" style={{ maxHeight: 280 }}>
+        <div className="table-wrap" style={{ maxHeight: 280 }} tabIndex={0} role="group" aria-label={`${title}, as a table`}>
           <table>
             <caption>{title}</caption>
             <thead>
