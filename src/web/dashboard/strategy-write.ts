@@ -53,8 +53,8 @@ const Decision = z.object({
 
 /**
  * A reviewer or the owner approves or declines a campaign whose plan is written. Only the decision is recorded: the
- * state, who decided, when and their note. A declined campaign is handed back to the engine once, which sets aside the
- * pieces that have not been written or acted on.
+ * state, who decided, when and their note. A declined campaign is handed back to the engine once, which retires the
+ * pieces that have not been sent.
  */
 export async function decideCampaign(db: Db, s0: WebSession | null, input: unknown, now: Date = new Date()): Promise<{ key: string; state: "approved" | "declined" }> {
   const s = requireRole(requireSession(s0), ["reviewer"]);

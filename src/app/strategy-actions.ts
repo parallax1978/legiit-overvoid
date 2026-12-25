@@ -63,7 +63,7 @@ export async function decideCampaignAction(form: FormData) {
   return run(form, /^[a-z0-9][a-z0-9_-]{0,79}$/.test(key) ? `/strategy/${key}` : "/strategy", async ({ db, now, s }) => {
     const r = await decideCampaign(db, s, { key, verdict: str(form, "verdict"), note: str(form, "note") || undefined }, now);
     return {
-      notice: r.state === "approved" ? "Campaign approved. Nothing was published. Overvoid can now prepare its pieces for publishing where an account allows it, and each piece still needs every approval that applies." : "Campaign declined. Overvoid will set aside the pieces it has not written or sent.",
+      notice: r.state === "approved" ? "Campaign approved. Nothing was published. Overvoid can now prepare its pieces for publishing where an account allows it, and each piece still needs every approval that applies." : "Campaign declined. Nothing more is written for it and none of its pieces is sent. Drafts already written are kept on record.",
       anchor: "decision",
     };
   });

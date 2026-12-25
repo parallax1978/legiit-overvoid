@@ -5,7 +5,7 @@ import { modelReport } from "../../../web/dashboard/ai";
 import { modelName } from "../../../web/dashboard/model-lines";
 import { campaignList, currentStrategy, strategyHistory, type CampaignView, type StrategyView } from "../../../web/dashboard/strategy";
 import { refreshStrategyAction } from "../../strategy-actions";
-import { Form, OpenTarget, Submit } from "../../_ui/client";
+import { Form, Submit } from "../../_ui/client";
 import { Icon } from "../../_ui/icons";
 import { At, Badge, Card, count, Fold, More, PageHead } from "../../_ui/kit";
 import { list } from "../accounts/ai/observed";
@@ -58,9 +58,9 @@ function Asked({ r, now, zone }: { r: StrategyRequest; now: Date; zone: string }
 /** Before the first strategy: what Overvoid needs, and how much of it is on record. */
 function Ground({ g, qualified, now, zone }: { g: StrategyGround; qualified: boolean | null; now: Date; zone: string }) {
   const rows: Array<{ ok: boolean | null; title: string; have: string; href: string; link: string }> = [
-    { ok: g.verifiedFacts > 0, title: "Verified facts about a Legiit product", have: g.verifiedFacts ? `${count(g.verifiedFacts, "verified fact is", "verified facts are")} on record.` : "None is on record yet. Overvoid reads them from Legiit's own pages, and you can add one.", href: "/settings/facts", link: "Facts and events" },
+    { ok: g.verifiedFacts > 0, title: "Verified facts about a Legiit product", have: g.verifiedFacts ? `${count(g.verifiedFacts, "verified fact is", "verified facts are")} on record.` : "None is on record yet. Overvoid reads them from Legiit's own pages, and a person can add one.", href: "/settings/facts", link: "Facts and events" },
     { ok: g.buyerEvidence > 0, title: "Something prospective customers said", have: g.buyerEvidence ? `${count(g.buyerEvidence, "statement by a prospective customer is", "statements by prospective customers are")} on record.` : "None is on record yet. Overvoid looks for them in public sources through the day.", href: "/opportunities", link: "Opportunities" },
-    { ok: qualified, title: "A model that has passed its private test for strategy work", have: qualified === null ? "Whether one has is not on record." : qualified ? "One has." : "None has yet. Overvoid tests the models you name by itself.", href: "/accounts/ai#tasks", link: "Which model does what" },
+    { ok: qualified, title: "A model that has passed its private test for strategy work", have: qualified === null ? "Whether one has is not on record." : qualified ? "One has." : "None has yet. A model does no strategy work until it has passed.", href: "/accounts/ai#tasks", link: "Which model does what" },
   ];
   return (
     <Card id="first" title="No strategy yet">
@@ -92,6 +92,8 @@ function Ground({ g, qualified, now, zone }: { g: StrategyGround; qualified: boo
 
 function CampaignRow({ k, now, zone }: { k: CampaignView; now: Date; zone: string }) {
   const st = CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" };
+  // Closed by Overvoid before a plan was written: its record says why ("Not planned. <reason>").
+  const unplanned = k.state !== "proposed" && !k.proposal?.research;
   return (
     <li className="stack-sm">
       <div className="row row-between row-top">
@@ -109,8 +111,8 @@ function CampaignRow({ k, now, zone }: { k: CampaignView; now: Date; zone: strin
         {k.decidedAt && k.decidedBy ? ` · ${k.state === "approved" ? "approved" : k.state === "declined" ? "declined" : "decided"} by ${k.decidedBy}` : ""}
       </p>
       <p className="small">
-        {st.means}{" "}
-        <More href={`/strategy/${k.key}`}>{k.state === "ready" ? "Read the plan and decide" : k.state === "proposed" ? "Open the campaign" : "Read the plan"}</More>
+        {unplanned ? (k.decisionNote ? sentence(k.decisionNote) : "Overvoid closed it before a plan was written.") : st.means}{" "}
+        <More href={`/strategy/${k.key}`}>{k.state === "ready" ? "Read the plan and decide" : k.state === "proposed" || unplanned ? "Open the campaign" : "Read the plan"}</More>
       </p>
     </li>
   );
@@ -392,7 +394,6 @@ export default async function Strategy() {
   const st = d.strategy;
   return (
     <div className="page page-narrow strategy">
-      <OpenTarget />
       <PageHead
         title="Strategy"
         action={

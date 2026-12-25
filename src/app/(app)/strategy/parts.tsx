@@ -33,12 +33,14 @@ export const RESPONSE: Record<string, string> = {
   outreach: "outreach", partnership: "a partnership", site_change: "a change to the site", assignment: "a task for a person", research: "more research", none: "nothing yet",
 };
 export const PERSON: Record<string, string> = { owner: "Chris", developer: "A developer", marketer: "A marketer", writer: "A writer", designer: "A designer" };
+/** The reasoning effort a run asked for, as a person would say it. */
+const EFFORT: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Maximum" };
 export const CAMPAIGN_STATE: Record<string, { label: string; tone: Tone; means: string }> = {
   proposed: { label: "Being planned", tone: "idle", means: "The strategy proposed it. Its plan is not written yet." },
   ready: { label: "Waiting for a decision", tone: "warn", means: "Its plan is written. A reviewer or the owner can approve or decline it." },
   approved: { label: "Approved", tone: "good", means: "A person approved it. Its pieces can be prepared for publishing where an account allows it." },
-  declined: { label: "Declined", tone: "idle", means: "A person declined it. Its unwritten pieces are set aside." },
-  closed: { label: "Closed", tone: "idle", means: "It is finished or was replaced." },
+  declined: { label: "Declined", tone: "idle", means: "A person declined it. Nothing more is written for it and none of its pieces is sent." },
+  closed: { label: "Closed", tone: "idle", means: "Overvoid closed it. Nothing more is written for it." },
 };
 export const CHANNEL_STATE: Record<string, { label: string; tone: Tone }> = {
   ready: { label: "Ready", tone: "good" },
@@ -184,7 +186,7 @@ export function WrittenBy({ model, at, now, zone, children, verb = "Written" }: 
       {model?.effort && (
         <>
           <dt>Reasoning effort</dt>
-          <dd>{sentence(model.effort).slice(0, -1)}</dd>
+          <dd>{EFFORT[model.effort] ?? sentence(model.effort).slice(0, -1)}</dd>
         </>
       )}
       <dt>Cost</dt>

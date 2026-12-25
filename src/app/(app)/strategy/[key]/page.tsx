@@ -1,21 +1,32 @@
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import { can, context, read } from "../../../_lib/data";
 import { waitingFor } from "../../../_lib/opportunity-words";
 import { channel as channelName, piece, product, reasonFor, WORK_STATE, words } from "../../../_lib/words";
 import { APPROACH_NAMES } from "../../../../roles/voice";
 import { campaignDetail, type CampaignAsset } from "../../../../web/dashboard/strategy";
 import { decideCampaignAction } from "../../../strategy-actions";
-import { Form, OpenTarget, Submit } from "../../../_ui/client";
+import { Form, Submit } from "../../../_ui/client";
 import { At, Badge, Card, count, Fold, More, PageHead, type Tone } from "../../../_ui/kit";
 import { CAMPAIGN_STATE, CHANNEL_STATE, Evidence, Facts, PERSON, sentence, WrittenBy } from "../parts";
 
-export const metadata = { title: "Campaign" };
+const KEY = /^[a-z0-9][a-z0-9_-]{0,79}$/;
+/** One read of the campaign for the page and for its title. */
+const load = cache((key: string) => read((c) => campaignDetail(c, key)));
+
+export async function generateMetadata({ params }: { params: Promise<{ key: string }> }) {
+  const { key } = await params;
+  const d = KEY.test(key) ? await load(key) : null;
+  return { title: d ? d.campaign.proposal?.title || d.campaign.title : "Campaign" };
+}
 
 const REGISTER: Record<string, string> = { serious: "Serious, no jokes", dry: "Dry, understated", playful: "Playful" };
 const SELL: Record<string, string> = { none: "No pitch", soft: "Legiit appears once, where it is the honest next step", direct: "Makes the offer and asks for the action" };
 const paragraphs = (text: string | null | undefined): string[] => (text ?? "").split(/\n+/).map((p) => p.trim()).filter(Boolean);
 const wordCount = (t: string): number => t.trim().split(/\s+/).filter(Boolean).length;
 const SHOWN = 520;
+/** A piece set aside with its campaign: the engine records "campaign declined", "its campaign was closed" and the like. */
+const setAside = (held: string): string | null => (/campaign( was)? declined/i.test(held) ? "Set aside: this campaign was declined." : /campaign( was)? closed/i.test(held) ? "Set aside: this campaign was closed." : null);
 
 /** The editor's verdict on the latest version, in one line. The decision is the one code made from the editor's reading. */
 function verdict(editor: Record<string, unknown> | null): { tone: Tone; label: string; line: string } | null {
@@ -39,7 +50,9 @@ function Piece({ n, plan, made, formName, channelLabel, blocked }: { n: number; 
   const waiting = !made
     ? (blocked ?? "Overvoid has not started this piece yet.")
     : made.held
-      ? (waitingFor(made.held) ?? reasonFor(made.held.replace(/^editor: /, "the editor turned it down: "), made.opportunityState) ?? sentence(made.held))
+      ? made.held.startsWith("editor: ") && v
+        ? null // the editor's own line below says it
+        : (setAside(made.held) ?? waitingFor(made.held) ?? reasonFor(made.held.replace(/^editor: /, "the editor turned it down: "), made.opportunityState) ?? sentence(made.held))
       : !made.workOrderId
         ? "It is planned and waits to be written."
         : !text
@@ -93,6 +106,7 @@ function Piece({ n, plan, made, formName, channelLabel, blocked }: { n: number; 
         <p className="notice">{waiting}</p>
       )}
       {text && waiting && <p className="small">{waiting}</p>}
+      {text && made?.workOrderState === "preview" && <p className="small muted">A private draft. It can never be sent.</p>}
       {text &&
         (v ? (
           <p className="small">
@@ -114,9 +128,9 @@ function Piece({ n, plan, made, formName, channelLabel, blocked }: { n: number; 
 /** One campaign as a document: the eleven things a marketing lead would put in front of the owner, then the decision. */
 export default async function Campaign({ params }: { params: Promise<{ key: string }> }) {
   const { key } = await params;
-  if (!/^[a-z0-9][a-z0-9_-]{0,79}$/.test(key)) notFound();
+  if (!KEY.test(key)) notFound();
   const { s, now, zone } = await context();
-  const d = await read((c) => campaignDetail(c, key));
+  const d = await load(key);
   if (!d) notFound();
   const k = d.campaign;
   const p = k.proposal && typeof k.proposal === "object" && k.proposal.research && k.proposal.opportunity ? k.proposal : null;
@@ -147,9 +161,10 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
   const extra = d.assets.filter((a) => !planned.some((x) => x.key === a.assetKey));
   const written = d.assets.filter((a) => a.text?.trim()).length;
   const usedChannels = [...new Set([...(p?.channels ?? []).map((c) => c.channel), ...planned.map((a) => a.channel)])];
+  // A campaign Overvoid could not plan is closed with the reason on its record ("Not planned. <reason>").
+  const notPlanned = !p && k.state !== "proposed" ? (k.decisionNote ?? "").replace(/^not planned\.\s*/i, "").trim() : "";
   return (
     <div className="page page-narrow strategy">
-      <OpenTarget />
       <PageHead back={{ href: "/strategy#campaigns", label: "Strategy" }} title={p?.title || k.title}>
         {k.seed?.whyNow ? sentence(k.seed.whyNow) : undefined}
       </PageHead>
@@ -166,7 +181,18 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
         </p>
       )}
 
-      {!p ? (
+      {!p && k.state !== "proposed" ? (
+        <Card id="plan" title="This campaign was not planned">
+          <p>The strategy proposed this campaign, and no plan was written for it, so there is nothing to decide.</p>
+          <p>
+            <strong>Why:</strong> {notPlanned ? sentence(notPlanned) : "No reason is on record."}
+          </p>
+          {k.seed?.whyNow && <p className="small muted">Why the strategy proposed it: {sentence(k.seed.whyNow)}</p>}
+          <p className="small muted">
+            A later version of the strategy can propose the theme again. <More href="/strategy#themes">See the strategy&apos;s themes</More>
+          </p>
+        </Card>
+      ) : !p ? (
         <Card id="plan" title="The plan is not written yet">
           <p>The strategy proposed this campaign. Overvoid has not written its plan yet, so there is nothing to decide.</p>
           {k.seed?.whyNow && (
@@ -388,7 +414,7 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
             <p>
               <strong>Approving this campaign publishes nothing.</strong> It lets Overvoid prepare the pieces for publishing where an account is allowed to publish them. Every piece still needs every approval that applies before it goes out.
             </p>
-            <p>Declining it sets aside the pieces that have not been written or sent. The decision is recorded with your name and cannot be changed here afterwards.</p>
+            <p>Declining it stops the campaign: nothing more is written for it and none of its pieces is sent. Drafts already written are kept on record. A decision is recorded with the name of the person who made it and cannot be changed here afterwards.</p>
             {reviewer ? (
               <Form action={decideCampaignAction} label="Decide this campaign">
                 <input type="hidden" name="key" value={k.key} />
@@ -428,14 +454,16 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
                 st.means
               )}
             </p>
-            {k.decisionNote && <blockquote className="quote">{k.decisionNote}</blockquote>}
-            <p className="small muted">
-              {k.state === "approved"
-                ? "Approval published nothing. Overvoid can prepare each piece for publishing where an account is allowed to publish it, and each piece still needs every approval that applies."
-                : k.state === "declined"
-                  ? "The pieces that had not been written or sent are set aside."
-                  : st.means}
-            </p>
+            {k.decisionNote && p && <blockquote className="quote">{k.decisionNote}</blockquote>}
+            {(k.state === "approved" || k.state === "declined" || k.decidedAt) && (
+              <p className="small muted">
+                {k.state === "approved"
+                  ? "Approval published nothing. Overvoid can prepare each piece for publishing where an account is allowed to publish it, and each piece still needs every approval that applies."
+                  : k.state === "declined"
+                    ? "Nothing more is written for this campaign and none of its pieces is sent. Drafts already written are kept on record."
+                    : st.means}
+              </p>
+            )}
           </>
         )}
       </Card>

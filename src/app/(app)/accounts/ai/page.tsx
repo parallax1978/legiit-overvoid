@@ -2,7 +2,7 @@ import { can, context, integrationsNow, read } from "../../../_lib/data";
 import { modelConfigurationAction, setupSettingAction } from "../../../actions";
 import { integration } from "../../../../connections/integrations";
 import { ANSWER_SURFACES } from "../../../../core/setup-settings";
-import { AI_TASKS, modelName, modelReport, type Responsibility } from "../../../../web/dashboard/ai";
+import { addObserved, AI_TASKS, modelName, modelReport, type Observed, type Responsibility } from "../../../../web/dashboard/ai";
 import { costs, models } from "../../../../web/dashboard/read";
 import { aliasLines, candidateLines } from "../../../../web/dashboard/model-lines";
 import { Form, OpenTarget, Submit } from "../../../_ui/client";
@@ -48,11 +48,14 @@ const STATE: Record<Responsibility["configured"][number]["state"], { tone: "good
   qualified: { tone: "good", label: "Qualified" },
   routine: { tone: "info", label: "Routine work only" },
   partly: { tone: "warn", label: "Partly qualified" },
-  waiting: { tone: "warn", label: "Waiting for its private test" },
+  waiting: { tone: "warn", label: "Being qualified" },
   barred: { tone: "bad", label: "Barred" },
 };
 
-/** Each configured model, in the owner's order: qualified for this work now, or still waiting for its private test. */
+/**
+ * Each configured model, in the owner's order: qualified for this work now, or being qualified (its private test has
+ * not passed for the work as it is written today, so it does none of it).
+ */
 function Qualified({ r }: { r: Responsibility }) {
   if (r.id === "chat") return <span className="muted small">Used as soon as you name it. The private tests are for the marketing work.</span>;
   if (r.configured.length === 0) return <Badge tone="warn">No model chosen</Badge>;
@@ -64,17 +67,24 @@ function Qualified({ r }: { r: Responsibility }) {
             {modelName(m.modelId)} <Badge tone={STATE[m.state].tone}>{STATE[m.state].label}</Badge>
             {m.state === "partly" && (
               <span className="hint block">
-                Qualified for {list(m.covers)}. Waiting for its private test for {list(m.missing)}.
+                Qualified for {list(m.covers)}. Being qualified for {list(m.missing)}.
               </span>
             )}
             {m.state === "barred" && <span className="hint block">Seller recruitment got past it in testing.</span>}
           </li>
         ))}
       </ul>
-      {r.uncovered.length > 0 && <span className="hint block bad">{r.configured.every((m) => m.covers.length === 0) ? "No configured model is qualified yet, so this work waits." : `No model is qualified for ${list(r.uncovered)} yet, so that part waits.`}</span>}
+      {r.uncovered.length > 0 ? (
+        <span className="hint block bad">{r.configured.every((m) => m.covers.length === 0) ? "No model has passed its private test for this work as it is written now, so the work waits." : `No model is qualified for ${list(r.uncovered)} yet, so that part waits.`}</span>
+      ) : (
+        r.configured.some((m) => m.state === "waiting" || m.state === "partly") && <span className="hint block">A model being qualified does none of this work until it passes its private test.</span>
+      )}
     </>
   );
 }
+
+/** Nothing may do this work now: no model is chosen for it, or none has passed its private test for it as it is written. */
+const idle = (r: Responsibility): boolean => r.id !== "chat" && r.configured.every((m) => m.covers.length === 0);
 
 /** AI providers and models: what runs the work, which model does what, what it costs, and the owner's own choices. */
 export default async function Ai() {
@@ -96,7 +106,11 @@ export default async function Ai() {
   const estimate = d.use.models.reduce((n, m) => n + (m.cost.amountMinor ?? 0), 0);
   const calls = d.use.models.reduce((n, m) => n + m.calls, 0);
   const charged = d.charged.length ? d.charged.reduce((n, l) => n + (l.amountMinor ?? 0), 0) : null;
-  const working = !d.ai.configured.length ? { tone: "bad" as const, text: "No model is chosen, so nothing can be written or checked." } : ready === work.length ? { tone: "good" as const, text: "Every kind of work has a tested model." } : { tone: "warn" as const, text: `${ready} of ${work.length} kinds of work have a tested model for every part. The rest wait until one passes.` };
+  // Without the provider's daily report: what it reported call by call for live work, then an estimate where a price
+  // is recorded. A model with no recorded price is never read as costing nothing.
+  const reported = d.ai.rows.flatMap((r) => r.cost).reduce((a, m) => addObserved(a, m.month), { calls: 0, reported: 0, unreported: 0, usd: null } as Observed);
+  const priced = d.use.models.some((m) => m.calls > 0 && m.cost.amountMinor !== null);
+  const working = !d.ai.configured.length ? { tone: "bad" as const, text: "No model is chosen, so nothing can be written or checked." } : ready === work.length ? { tone: "good" as const, text: "Every kind of work has a tested model." } : { tone: "warn" as const, text: `${ready} of ${work.length} kinds of work have a tested model for every part. The rest are being qualified: they wait until a model passes its private test.` };
   const answers = views.filter((x) => x.spec.group === "ai" && x.spec.id !== "gateway");
   const keyed = f.settings.get("AI_GATEWAY_API_KEY")?.source === "dashboard";
   return (
@@ -125,7 +139,11 @@ export default async function Ai() {
           </div>
           <div>
             <dt>Cost, last 30 days</dt>
-            <dd>{charged !== null ? `${money(charged)} charged` : calls ? `${money(estimate)} estimated` : "Nothing used yet"}</dd>
+            <dd>
+              {charged !== null ? `${money(charged)} charged` : reported.usd !== null ? `${money(reported.usd * 100)} reported` : !calls && !reported.calls ? "Nothing used yet" : priced ? `${money(estimate)} estimated` : "Not reported"}
+              {charged === null && reported.usd !== null && reported.unreported > 0 && <span className="hint block">{count(reported.unreported, "call")} reported no cost</span>}
+              {charged === null && reported.usd === null && (calls > 0 || reported.calls > 0) && !priced && <span className="hint block">No call reported a cost, and no price is recorded for these models. It is not counted as free.</span>}
+            </dd>
           </div>
         </dl>
         <p className="muted small">
@@ -160,7 +178,17 @@ export default async function Ai() {
                     <Preferred r={r} />
                   </td>
                   <td data-label="Did the work">
-                    {r.last ? (
+                    {idle(r) ? (
+                      <>
+                        <Badge tone="warn">{r.configured.length ? "Being qualified" : "No model chosen"}</Badge>
+                        <span className="hint block">{r.configured.length ? "No model does this work now. It starts by itself when one passes its private test." : "Nothing does this work until a model is chosen."}</span>
+                        {r.last && (
+                          <span className="hint block">
+                            The last answer came from {modelName(r.last.modelId)} <At iso={r.last.at} now={now} zone={zone} />.
+                          </span>
+                        )}
+                      </>
+                    ) : r.last ? (
                       <>
                         <span className="strong">{modelName(r.last.modelId)}</span>
                         <span className="hint block">

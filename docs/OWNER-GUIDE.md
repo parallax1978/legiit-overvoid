@@ -122,6 +122,19 @@ Under **Needs attention**:
 - **An approval covers exactly what was shown.** If the text, an attachment, a recipient, the live page or the approver's role changes before sending, the approval is void and the item returns once with the current version.
 - An item nobody decides expires after the recorded period and is not requested again. Nothing else waits for it.
 
+## Strategy and campaigns
+
+**Strategy** (in the menu) is the marketing strategy Overvoid works from, written as a document you can read in two minutes.
+
+- **What it holds.** The summary; what changed since the last version and why; the positioning for each product; who it is for, with their problem, what they want and what makes them hesitate; the themes, each marked *Pursue*, *Watch* or *Drop* with the reason and the kinds of response chosen; what it is researching next; what it needs from people and what that would unlock; the campaigns; and when it was written, by which model and at what cost.
+- **Evidence is one click away.** Under each audience and theme, *The evidence* opens the exact words, who said them, what kind of statement it is, the link and the date. Under each positioning, *The facts it rests on* opens each verified fact with the page it was checked against. A search figure cited as evidence is shown as a figure, and one that was not measured says "not measured". If something cited was not stored with that version, the page says so.
+- **It is rewritten when what it reads changes:** new evidence, a changed direction, a change in what an account may do, or its weekly review. Earlier versions stay at the bottom of the page with what each changed.
+- **Refresh the strategy now** (Chris only) asks for a fresh version from the current records. The page says it was asked for until a newer version exists. If Overvoid looks and nothing it reads has changed enough, it writes no new version and the page gives that reason.
+- **Before the first strategy** the page says what Overvoid needs: verified facts about a product, something prospective customers said, and a model that has passed its private test for strategy work. It never writes a strategy from nothing.
+- **A campaign** is a plan prepared from one theme. Its page sets out eleven things in order: the market research, the commercial opportunity, the intended customer, their problem and motivation, the strategic reasoning, the competitive positioning (each alternative with its weakness, the evidence for it, Legiit's answer and the facts behind the answer), the creative concept, the recommended channels and each one's job, the finished pieces, the proposed measurement, and the permissions and help from people it needs.
+- **While a campaign is a proposal its pieces are private drafts.** Each piece is written once, in its own form, so the campaign can be read whole. A private draft can never be sent. Each piece shows its text, how it stands, the editor's verdict in a line and a link to the piece itself; a piece that is not written says why.
+- **Approve this campaign** or **Decline this campaign** (a reviewer or Chris), with an optional note. **Approving a campaign publishes nothing.** It lets Overvoid prepare the pieces for publishing where an account is allowed to publish them, and every piece still needs every approval that applies before it goes out. Declining stops the campaign: nothing more is written for it and none of its pieces is sent; drafts already written are kept on record. A decision is kept with the name of the person who made it, and this page does not change it afterwards.
+
 ## Paid campaigns and purchases
 
 1. Overvoid drafts proposals from proven organic angles. A proposal without evidence for its amount appears under **Paid proposals that need values**: a purchase approver states the amount, currency, locations and run length, and a fixed version is built.
@@ -182,6 +195,18 @@ You choose the provider and the models; Overvoid decides, task by task, which of
 - **Checks follow the exact message.** The seller-rule check and the review are tied to the exact text the provider will receive (subject, captions, buttons, the provider's request) and to the models that ran them. If the text changes, or a model's qualification is withdrawn, both checks run again before anything is sent.
 - **Recruitment escapes disqualify.** `pnpm eval:recruitment` runs Legiit's recruitment test sets through the classifier and reviewer you configured. If a recruitment message gets through, that classifier and reviewer setup is disqualified for good and the dashboard says so; a changed model or instructions get a fresh test.
 - **Private checks prove eligibility only.** They decide which model may do which work; they are not evidence of traffic or business results.
+
+## Which model does what
+
+**Accounts → AI providers and models** has one table with a row for each kind of work (reading, the safety check, strategy and campaigns, writing, the final review, editorial judgement, learning from results) and a row for **Ask Overvoid**.
+
+- **Preferred model.** For the strategy, campaign plans, creative briefs, copy, reply drafts and editorial judgement: your first choice on the list. For everything else: the cheapest qualified model, meaning the one expected to cost least per usable answer. The chat uses the one model you name for it.
+- **Did the work.** The model that gave the latest usable answer, and how the live answers of the last 7 days divide between models. When it was not your first choice, the reason is written beside it. When no model has passed its private test for the work as it is written now, this says **Being qualified**: nothing does that work until one passes, and the model that answered last is shown only as history.
+- **Qualified or waiting.** Each model on your list, in your order: qualified for this work, qualified for routine tasks only, qualified for part of it, or being qualified (its private test has not passed yet, so it does none of this work).
+- **Fallbacks, last 30 days.** How many times another model did the work, when last, and why: your first choice had not passed its private test, was qualified for routine work only, did not answer, or gave an answer that could not be used.
+- **Cost of live work.** What the provider reported for each model over the last 7 and 30 days. A call that reported no cost is counted and named as such; it is never shown as zero. What the private tests cost is shown apart and is never added to live work.
+- **Spending → AI cost by model** lists every model with its live work and its private tests on separate lines, with the same rule for calls that reported no cost.
+- **Strategy** and each campaign name the model that wrote them and what that call cost. "Fallback for a model because …" there means another model than your first choice wrote it, and why.
 
 ## Monitor usage and costs
 

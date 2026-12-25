@@ -3764,6 +3764,7 @@
       "tests": [
         "tests/db/frequency-steps.test.ts",
         "tests/db/learning-trials.test.ts",
+        "tests/db/opportunity-groups.test.ts",
         "tests/families/14-email.test.ts",
         "tests/families/20-events.test.ts",
         "tests/scenarios/s7-learning.test.ts",
@@ -4790,6 +4791,7 @@
       },
       "code": "src/providers/linkedin",
       "tests": [
+        "tests/db/opportunity-groups.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/linkedin.test.ts"
       ]
@@ -6444,6 +6446,7 @@
         "tests/db/learning-trials.test.ts",
         "tests/db/model-escalation.test.ts",
         "tests/db/operating-stages.test.ts",
+        "tests/db/opportunity-groups.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/previews.test.ts",
         "tests/db/repeat-topic.test.ts",

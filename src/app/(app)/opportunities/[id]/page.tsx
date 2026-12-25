@@ -57,7 +57,8 @@ export default async function Opportunity({ params }: { params: Promise<{ id: st
         {o.evidence.length === 0 && <p className="muted">No outside source: it comes from Legiit&apos;s own records.</p>}
         {o.evidence.map((e, n) => (
           <div key={e.id} className={n ? "stack-sm evidence-more" : "stack-sm"}>
-            <EvidenceBlock e={e} now={now} zone={zone} />
+            {/* The shared block words any current statement as an open request. One that is not a prospective customer speaking is dated without that claim. */}
+            <EvidenceBlock e={e.demand === "no" ? { ...e, freshness: null } : e} now={now} zone={zone} />
             {!page && !e.withdrawn && <Speaker e={e} />}
           </div>
         ))}

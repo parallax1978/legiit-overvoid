@@ -1,0 +1,440 @@
+// The Strategy screen, a campaign's page and the "which model does what" table, as a person reads them on a phone and
+// on a computer. The strategy and campaigns are rows written the way the strategy job writes them (strategy-seed.ts);
+// no model and no provider is called. Approving a campaign publishes nothing, and the test checks that it does not.
+import { test, expect, type Page } from "@playwright/test";
+import { accessible, answer, fits, openAs } from "./person";
+import { FIRST, PLAN, seedStrategy, STRATEGY, type Seeded } from "./strategy-seed";
+import { startApp, type App } from "./support";
+
+/** With OV_SHOTS set to a folder, keeps a picture of the whole page as a person scrolling from the top sees it. */
+const shot = async (page: Page, name: string, project: string) => {
+  if (!process.env.OV_SHOTS) return;
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    window.scrollTo(0, 0);
+  });
+  await page.screenshot({ path: `${process.env.OV_SHOTS}/${name}-${project}.png`, fullPage: true });
+};
+const heading = (page: Page, name: string | RegExp) => page.getByRole("heading", { name });
+/** Opens a folded part by its summary and returns it. */
+async function unfold(scope: ReturnType<Page["locator"]>, summary: string | RegExp) {
+  const fold = scope.locator("details.fold").filter({ has: scope.page().locator("summary", { hasText: summary }) }).first();
+  await fold.locator("summary").first().click();
+  await expect(fold).toHaveAttribute("open", "");
+  return fold;
+}
+
+test.describe("before the first strategy", () => {
+  let app: App;
+  test.beforeAll(async () => {
+    app = await startApp({ OV_CMO_MODEL: "" }, { bare: true });
+  });
+  test.afterAll(async () => app?.stop());
+
+  test("says there is none yet and what Overvoid needs before it writes one", async ({ page }, info) => {
+    await openAs(page, app, "owner", "/strategy");
+    await expect(page.locator("h1")).toHaveText("Strategy");
+    await expect(page).toHaveTitle("Strategy · Legiit Overvoid");
+    const first = page.locator("#first");
+    await expect(first).toContainText("No strategy yet");
+    await expect(first).toContainText("It writes the first one by itself once it has what it needs, and it never writes one from nothing.");
+    for (const need of ["Verified facts about a Legiit product", "Something prospective customers said", "A model that has passed its private test for strategy work"]) await expect(first).toContainText(need);
+    await expect(first.locator(".ground > li").nth(1)).toContainText("None is on record yet.");
+    await expect(first.getByRole("link", { name: "Which model does what" })).toHaveAttribute("href", "/accounts/ai#tasks");
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    await shot(page, "strategy-none", info.project.name);
+  });
+});
+
+test.describe("a strategy and its campaigns", () => {
+  let app: App;
+  let seeded: Seeded;
+  test.beforeAll(async () => {
+    app = await startApp({ OV_CMO_MODEL: "" }, { bare: true, prepare: async (t) => void (seeded = await seedStrategy(t)) });
+  });
+  test.afterAll(async () => app?.stop());
+  const q = (sql: string, params: unknown[] = []) => app.t.su.query(sql, params);
+
+  test("the strategy reads as a document, with the evidence behind each claim one click away", async ({ page }, info) => {
+    await openAs(page, app, "viewer", "/strategy");
+    await expect(page.locator("h1")).toHaveText("Strategy");
+    await expect(page).toHaveTitle("Strategy · Legiit Overvoid");
+    await expect(page.locator("h1")).toHaveCount(1);
+    const main = page.locator("main");
+    // Every part, in the order a person reads it.
+    const parts = ["In short", "What changed since the last version, and why", "Positioning", "Who it is for", "Themes", "What it is researching next", "What it needs from people", "Campaigns", "How this was written", "Earlier versions"];
+    await expect(main.locator(".card > .card-head h2")).toHaveText(parts);
+    await expect(page.locator("#version")).toContainText("Version 2, written");
+    await expect(page.locator("#version")).toContainText("by Second Choice 1");
+
+    await expect(page.locator("#summary")).toContainText(STRATEGY.summary);
+    await expect(page.locator("#changed")).toContainText(STRATEGY.changed);
+    await expect(page.locator("#changed")).toContainText("Why it was written now: 12 new buyer statements arrived since the last strategy.");
+
+    // Positioning, with the facts it rests on behind one click.
+    const positioning = page.locator("#positioning");
+    await expect(positioning).toContainText("Command Center");
+    await expect(positioning).toContainText(STRATEGY.positioning[0]!.statement);
+    await expect(positioning.getByText("Payment is released when the buyer accepts the delivery.")).toBeHidden();
+    const facts = await unfold(positioning.locator(".doc-item").nth(1), "The facts it rests on (2)");
+    await expect(facts).toContainText("Every service page shows the provider's completed orders and reviews before purchase.");
+    await expect(facts.getByRole("link", { name: /Checked against legiit\.com/ })).toHaveAttribute("href", "https://legiit.com/services");
+    await expect(facts).toContainText("No source page is recorded for this fact");
+
+    // An audience: who, their problem, what they want, what makes them hesitate, and what they said.
+    const audience = page.locator("#audience-a1");
+    await expect(heading(page, "Owners of small agencies and freelancers with ten or more retainer clients")).toBeVisible();
+    for (const label of ["Their problem", "What they want", "What makes them hesitate"]) await expect(audience.locator("dt", { hasText: label })).toBeVisible();
+    await expect(audience).toContainText("Reporting and admin eat a day a week because client work lives in four or five tools.");
+    await expect(audience).toContainText("Moving clients into a new tool is a project in itself");
+    const quote = "“I spend every Friday copying numbers out of four tools into client reports. There has to be a better way to run an agency this size.”";
+    await expect(audience.getByText(quote)).toBeHidden();
+    const said = await unfold(audience, "What they said (3)");
+    // The quote, who said it, what kind of statement it is, the link and the date.
+    const item = said.locator(".evidence > li").first();
+    await expect(item.getByText(quote)).toBeVisible();
+    await expect(item).toContainText("Owner of a five-person SEO agency");
+    await expect(item).toContainText("Describing their own problem");
+    await expect(item).toContainText("wants: one place to see every client's work and send the reports");
+    await expect(item.getByRole("link", { name: /forum\.example\.test/ })).toHaveAttribute("href", "https://forum.example.test/t/friday-reports/4411");
+    await expect(item).toContainText("said or last seen Dec 18, 2026");
+    // A search figure cited as evidence reads as a figure; what was not measured says so.
+    await expect(said).toContainText("People search for “white label seo reports”");
+    await expect(said).toContainText("Shown 1,840 times · clicked 37 times · average position 14.2");
+
+    // Themes with their status, why, and the kinds of response chosen; what is pursued comes first.
+    const themes = page.locator("#themes .doc-item");
+    await expect(themes).toHaveCount(4);
+    await expect(themes.locator(".badge")).toHaveText(["Pursue", "Pursue", "Watch", "Drop"]);
+    await expect(themes.first()).toContainText("The Friday reporting tax");
+    await expect(themes.first()).toContainText("Why pursue it: Two people described the same Friday in their own words");
+    await expect(themes.first()).toContainText("How Overvoid will respond: an article, social posts and an email.");
+    await expect(themes.nth(2)).toContainText("Why only watch it: Only one person raised it.");
+    await expect(themes.nth(3)).toContainText("No response is planned.");
+    await unfold(themes.nth(1), "The evidence (2)");
+    await expect(themes.nth(1)).toContainText("“We paid for a link package and got spam. How do you find a link builder who shows their work before you pay?”");
+
+    await expect(page.locator("#research")).toContainText("Do agency owners compare reporting tools by price or by the time they save?");
+    await expect(page.locator("#research")).toContainText("Searching for “agency client reporting tool time saved”");
+    const needs = page.locator("#needs");
+    await expect(needs).toContainText("Give the LinkedIn company page permission to publish posts");
+    await expect(needs).toContainText("What that would unlock");
+    await expect(needs).toContainText("The LinkedIn post in the Command Center campaign could be scheduled, still waiting for approval before it goes out.");
+    await expect(needs.locator(".doc-item").first().locator("dd").first()).toHaveText("Chris");
+    await expect(needs.getByRole("link", { name: "Team tasks" })).toHaveAttribute("href", "/team");
+
+    // The campaigns with their state, each one a link to its plan.
+    const campaigns = page.locator("#campaigns");
+    await expect(campaigns.locator("li h3")).toHaveText(["Get your Friday back", "See the work before you pay", "The link audit", "Five subscriptions, one workspace"]);
+    await expect(campaigns.locator("li .badge")).toHaveText(["Waiting for a decision", "Waiting for a decision", "Waiting for a decision", "Being planned"]);
+    await expect(campaigns.getByRole("link", { name: "Get your Friday back" })).toHaveAttribute("href", "/strategy/cc-friday-reports");
+    await expect(campaigns).toContainText("Approving one publishes nothing by itself.");
+
+    // When, by which model and at what cost: a stand-in says whose place it took, and an unknown cost is not zero.
+    const written = page.locator("#written");
+    await expect(written).toContainText("Second Choice 1");
+    await expect(written).toContainText("Fallback for First Choice 1 because it has not passed its private test for this work.");
+    await expect(written.locator("dt", { hasText: "Cost" }).locator("xpath=following-sibling::dd[1]")).toContainText("Not reported");
+    await expect(written).toContainText("It is not counted as free.");
+    await expect(written).toContainText("Command Center: read 2 of 9 on record");
+    await unfold(written, "The channels as they stood (4)");
+    await expect(written).toContainText("Connected, not allowed to publish");
+
+    const history = page.locator("#history");
+    await expect(history).toContainText("Version 1");
+    await expect(history).toContainText("Why it was written: First strategy: none existed yet.");
+    await expect(history).toContainText("This is the first strategy. It rests on eleven statements from prospective customers and three verified facts.");
+
+    // Only the owner can ask for a fresh one.
+    await expect(page.getByRole("button", { name: "Refresh the strategy now" })).toHaveCount(0);
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    await shot(page, "strategy", info.project.name);
+  });
+
+  test("the owner asks for a fresh strategy, and the page says so until a newer version exists", async ({ page }) => {
+    await openAs(page, app, "owner", "/strategy");
+    await page.getByRole("button", { name: "Refresh the strategy now" }).click();
+    await expect(answer(page)).toContainText("Asked for. Overvoid will write a fresh strategy from the current records.");
+    const asked = page.locator("#asked");
+    await expect(asked).toContainText("A fresh strategy was asked for");
+    await expect(asked).toContainText("Overvoid has not started on it yet.");
+    // It is asked for once: the button is gone while the request waits.
+    await expect(page.getByRole("button", { name: "Refresh the strategy now" })).toHaveCount(0);
+    const jobs = (await q(`select key, class, payload, state from ov.jobs where class = 'strategy'`)).rows;
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ class: "strategy", payload: { trigger: "owner" }, state: "queued" });
+    expect(jobs[0].key).toMatch(/^strategy:owner:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
+    // The job looked and wrote nothing: the page gives the recorded reason and offers the button again.
+    await q(`update ov.jobs set state = 'succeeded', result = '{"skipped": "unchanged"}' where class = 'strategy'`);
+    await page.reload();
+    await expect(asked).toContainText("Overvoid looked and wrote no new version: Nothing it reads has changed enough since the current version.");
+    await expect(page.getByRole("button", { name: "Refresh the strategy now" })).toBeVisible();
+    // A newer version answers the request.
+    await q(`insert into ov.strategies (version, body, inputs, input_hash, reason) select 3, body, inputs, 'h3', 'the owner asked for a fresh one' from ov.strategies where version = 2`);
+    await page.reload();
+    await expect(page.locator("#version")).toContainText("Version 3, written");
+    await expect(asked).toHaveCount(0);
+    await expect(page.locator("#history")).toContainText("Version 2");
+    await q(`delete from ov.strategies where version = 3`);
+    await q(`delete from ov.jobs where class = 'strategy'`);
+  });
+
+  test("a campaign shows its eleven elements, its pieces, and the model that planned it", async ({ page }, info) => {
+    await openAs(page, app, "viewer", "/strategy/cc-friday-reports");
+    await expect(page.locator("h1")).toHaveText("Get your Friday back");
+    await expect(page).toHaveTitle("Get your Friday back · Legiit Overvoid");
+    await expect(page.locator("h1")).toHaveCount(1);
+    const main = page.locator("main");
+    await expect(main.locator(".card > .card-head h2")).toHaveText([
+      "1. Market research", "2. The commercial opportunity", "3. The intended customer", "4. Their problem and motivation", "5. Strategic reasoning", "6. Competitive positioning", "7. The creative concept", "8. Recommended channels, and each one's job",
+      "9. The finished pieces", "10. Proposed measurement", "11. Permissions and help from people", "How this plan was written", "The decision",
+    ]);
+    await expect(main).toContainText("Waiting for a decision");
+    await expect(page.locator("#waiting")).toContainText("Approving it publishes nothing by itself.");
+
+    const research = page.locator("#research");
+    await expect(research).toContainText(PLAN.research.summary);
+    const read = await unfold(research, "The evidence it read (3)");
+    await expect(read).toContainText("“Which tool do you use to keep client tasks, reports and invoices in one place? I am paying for five subscriptions.”");
+    await expect(read.getByRole("link", { name: /community\.example\.test/ })).toHaveAttribute("href", "https://community.example.test/agency-stack/2207");
+    await expect(page.locator("#opportunity")).toContainText(PLAN.opportunity);
+    await expect(page.locator("#customer")).toContainText(PLAN.customer);
+    await expect(page.locator("#problem")).toContainText(PLAN.problem);
+    await expect(page.locator("#problem")).toContainText(PLAN.motivation);
+    await expect(page.locator("#reasoning")).toContainText(PLAN.reasoning);
+
+    // Each alternative with its weakness, the evidence for it, Legiit's answer and the facts behind the answer.
+    const positioning = page.locator("#positioning");
+    await expect(positioning).toContainText(PLAN.positioning.statement);
+    const alternative = positioning.locator(".doc-item").first();
+    await expect(alternative).toContainText("Instead of Legiit: A spreadsheet and four dashboards");
+    await expect(alternative).toContainText("Somebody copies the numbers across every week, and that somebody is the owner.");
+    await expect(alternative).toContainText("Tasks, deliveries and reports live in one workspace, so nothing is copied.");
+    await unfold(alternative, "The evidence for the weakness (1)");
+    await expect(alternative).toContainText("“I spend every Friday copying numbers out of four tools into client reports.");
+    const behind = await unfold(alternative, "The facts behind the answer (1)");
+    await expect(behind).toContainText("Command Center keeps clients, tasks, reports and invoices in one workspace.");
+
+    // The concept, with the approach by its plain name.
+    const concept = page.locator("#concept");
+    await expect(concept).toContainText("The Friday tax");
+    await expect(concept).toContainText("You did the work on Tuesday. Why are you still reporting it on Friday?");
+    await expect(concept).toContainText("One surprising idea");
+    await expect(concept).toContainText("Dry, understated");
+    const channels = page.locator("#channels .doc-item");
+    await expect(channels).toHaveCount(3);
+    await expect(channels.first()).toContainText("Legiit blog");
+    await expect(channels.first()).toContainText("Its job: Earn the searches for white label reports and give the other pieces somewhere to send people");
+
+    // The pieces: what was written, how it stands, the editor's verdict in a line and a link to the piece itself.
+    const pieces = page.locator("#pieces .piece");
+    await expect(pieces).toHaveCount(4);
+    await expect(page.locator("#pieces")).toContainText("A private draft can never be sent.");
+    await expect(page.locator("#pieces")).toContainText("2 pieces of 4 written so far.");
+    const article = pieces.first();
+    await expect(article.locator("h3")).toContainText("Blog article");
+    await expect(article.locator(".badge").first()).toHaveText("Private preview");
+    await expect(article).toContainText("What a reporting Friday really costs a ten-client agency");
+    await expect(article).toContainText("A ten-client agency does not lose its Friday to reporting all at once.");
+    await expect(article).toContainText("The editor would publish it");
+    await expect(article).toContainText("Specific and credible: the hours are counted, not asserted.");
+    await expect(article.getByRole("link", { name: "Inspect this draft" })).toHaveAttribute("href", `/work/${seeded.draft}`);
+    await unfold(article, /Read the whole piece/);
+    await expect(article).toContainText("That is what Legiit's Command Center is for: clients, tasks, reports and invoices in one workspace.");
+    await expect(pieces.nth(1).locator("h3")).toContainText("LinkedIn post");
+    await expect(pieces.nth(1)).toContainText("The editor asked for changes");
+    await expect(pieces.nth(1)).toContainText("2 versions written");
+    // A piece that is not written yet says why.
+    await expect(pieces.nth(2)).toContainText("Overvoid is writing it now.");
+    await expect(pieces.nth(3).locator(".badge").first()).toHaveText("Not written yet");
+    await expect(pieces.nth(3)).toContainText("it is a kind of piece Overvoid does not write itself");
+
+    await expect(page.locator("#measurement")).toContainText("Visits to the Command Center page from these pieces");
+    await expect(page.locator("#measurement")).toContainText("Counted from the tracked link on each piece, apart from every other visit.");
+    const needs = page.locator("#needs");
+    await expect(needs).toContainText("Chris: Give the LinkedIn company page permission to publish posts");
+    await expect(needs).toContainText("A designer: Record a two-minute screen capture of a report being produced in Command Center");
+    await expect(needs).toContainText("Connected, not allowed to publish");
+    await expect(needs).toContainText("Giving an account permission publishes nothing by itself.");
+
+    const planned = page.locator("#planned");
+    await expect(planned).toContainText("Second Choice 1");
+    await expect(planned).toContainText("Fallback for First Choice 1 because it has not passed its private test for this work.");
+    await expect(planned.locator("dt", { hasText: "Cost" }).locator("xpath=following-sibling::dd[1]")).toHaveText("$0.31");
+
+    // The decision: what approval does and does not do. A viewer reads it and cannot decide.
+    const decision = page.locator("#decision");
+    await expect(decision).toContainText("Approving this campaign publishes nothing.");
+    await expect(decision).toContainText("It lets Overvoid prepare the pieces for publishing where an account is allowed to publish them. Every piece still needs every approval that applies before it goes out.");
+    await expect(decision.getByRole("button")).toHaveCount(0);
+    await expect(decision).toContainText("A reviewer or the owner decides this. You can read it.");
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    await shot(page, "campaign", info.project.name);
+
+    // A campaign whose plan is not written yet says so, and an address that names no campaign is not a page.
+    await page.goto(`${app.url}/strategy/cc-five-subscriptions`);
+    await expect(page.locator("h1")).toHaveText("Five subscriptions, one workspace");
+    await expect(page.locator("#plan")).toContainText("Overvoid has not written its plan yet, so there is nothing to decide.");
+    await expect(page.locator("#decision").getByRole("button")).toHaveCount(0);
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    // A campaign Overvoid could not plan is closed with the reason on its record. The page says why, in one place.
+    await q(`update ov.campaigns set state = 'closed', decision_note = 'Not planned. No statement from a prospective buyer stands behind it any more.' where key = 'cc-five-subscriptions'`);
+    try {
+      await page.reload();
+      await expect(page.locator("#plan h2")).toHaveText("This campaign was not planned");
+      await expect(page.locator("#plan")).toContainText("Why: No statement from a prospective buyer stands behind it any more.");
+      await expect(page.locator("#decision")).toContainText("Overvoid closed it. Nothing more is written for it.");
+      await expect(page.locator("#decision").getByRole("button")).toHaveCount(0);
+      await expect(page.locator("main").getByText("No statement from a prospective buyer stands behind it any more.")).toHaveCount(1);
+      await accessible(page);
+      await page.goto(`${app.url}/strategy#campaigns`);
+      const closed = page.locator("#campaigns li").filter({ hasText: "Five subscriptions, one workspace" });
+      await expect(closed.locator(".badge")).toHaveText("Closed");
+      await expect(closed).toContainText("Not planned. No statement from a prospective buyer stands behind it any more.");
+    } finally {
+      await q(`update ov.campaigns set state = 'proposed', decision_note = null where key = 'cc-five-subscriptions'`);
+    }
+    await page.goto(`${app.url}/strategy/no-such-campaign`);
+    await expect(page.getByRole("heading", { name: "Nothing here" })).toBeVisible();
+  });
+
+  test("a reviewer approves one campaign and the owner declines another; nothing is published", async ({ page }) => {
+    const before = (await q(`select (select count(*)::int from ov.actions) as actions, (select count(*)::int from ov.work_orders) as work, (select count(*)::int from ov.opportunities) as opportunities`)).rows[0];
+    await openAs(page, app, "reviewer", "/strategy/mp-proof-first");
+    await expect(page.locator("h1")).toHaveText("See the work before you pay");
+    const decision = page.locator("#decision");
+    await decision.getByLabel("Note").fill("Good. Start with the article.");
+    await decision.getByRole("button", { name: "Approve this campaign" }).click();
+    await expect(answer(page)).toContainText("Campaign approved. Nothing was published.");
+    await expect(decision).toContainText("Approved by Reviewer");
+    await expect(decision).toContainText("Good. Start with the article.");
+    await expect(decision).toContainText("Approval published nothing.");
+    await expect(decision.getByRole("button")).toHaveCount(0);
+    const approved = (await q(`select k.state, k.decision_note, u.email, k.proposal->>'title' as title from ov.campaigns k join ov.users u on u.id = k.decided_by where k.key = 'mp-proof-first'`)).rows[0];
+    expect(approved).toEqual({ state: "approved", decision_note: "Good. Start with the article.", email: "reviewer@example.test", title: "See the work before you pay" });
+    // Approving creates no work, no action and no job: the engine plans the pieces under every check that applies.
+    expect((await q(`select (select count(*)::int from ov.actions) as actions, (select count(*)::int from ov.work_orders) as work, (select count(*)::int from ov.opportunities) as opportunities`)).rows[0]).toEqual(before);
+    expect((await q(`select count(*)::int as n from ov.jobs where class = 'campaign_plan'`)).rows[0].n).toBe(0);
+
+    await openAs(page, app, "owner", "/strategy/mp-link-audit");
+    await page.locator("#decision").getByRole("button", { name: "Decline this campaign" }).click();
+    await expect(answer(page)).toContainText("Campaign declined.");
+    await expect(page.locator("#decision")).toContainText("Declined by Owner");
+    await expect(page.locator("#decision").getByRole("button")).toHaveCount(0);
+    // Declining hands the campaign back to the engine once, so its unwritten pieces are set aside.
+    const closing = (await q(`select key, payload, state from ov.jobs where class = 'campaign_plan'`)).rows;
+    expect(closing).toEqual([{ key: `campaign_plan:closed:${seeded.campaign["mp-link-audit"]}`, payload: { campaignId: seeded.campaign["mp-link-audit"], closed: true }, state: "queued" }]);
+    expect((await q(`select key, state from ov.campaigns order by key`)).rows).toEqual([
+      { key: "cc-five-subscriptions", state: "proposed" }, { key: "cc-friday-reports", state: "ready" }, { key: "mp-link-audit", state: "declined" }, { key: "mp-proof-first", state: "approved" },
+    ]);
+    expect((await q(`select count(*)::int as n from ov.actions`)).rows[0].n).toBe(before.actions);
+
+    // The Strategy screen lists each campaign with what was decided.
+    await page.goto(`${app.url}/strategy#campaigns`);
+    const rows = page.locator("#campaigns li");
+    await expect(rows.filter({ hasText: "See the work before you pay" }).locator(".badge")).toHaveText("Approved");
+    await expect(rows.filter({ hasText: "The link audit" }).locator(".badge")).toHaveText("Declined");
+    await expect(rows.filter({ hasText: "See the work before you pay" })).toContainText("approved by Reviewer");
+  });
+
+  test("the AI screen shows which model does each kind of work, and Spending shows the cost by model", async ({ page }, info) => {
+    await openAs(page, app, "viewer", "/accounts/ai");
+    const table = page.locator("#tasks table");
+    await expect(page.locator("#tasks h2")).toHaveText("Which model does what");
+    await expect(table.locator("thead th")).toHaveText(["Work", "Preferred model", "Did the work", "Qualified or waiting", "Fallbacks, last 30 days", "Cost of live work"]);
+    await expect(table.locator("tbody tr > th")).toContainText(["Reading", "Safety check", "Strategy and campaigns", "Writing", "Final review", "Editorial judgement", "Learning from results", "Ask Overvoid"]);
+    const strategy = page.locator("#task-strategy");
+    // The owner's first choice is preferred; the model that did the work is the one that passed its private test.
+    await expect(strategy.locator("td").nth(0)).toContainText("First Choice 1");
+    await expect(strategy.locator("td").nth(1)).toContainText("Second Choice 1");
+    await expect(strategy.locator("td").nth(1)).toContainText("It stood in because First Choice 1 has not passed its private test for this work.");
+    await expect(strategy.locator("td").nth(1)).toContainText("Second Choice 1: 2 answers (100%)");
+    await expect(strategy.locator("td").nth(2)).toContainText("First Choice 1");
+    await expect(strategy.locator("td").nth(3)).toContainText("3 times");
+    await expect(strategy.locator("td").nth(3)).toContainText("Second Choice 1 did the work 3 times because First Choice 1 has not passed its private test for this work.");
+    // What live work cost, with the call that reported nothing named; the private tests stand apart.
+    await expect(strategy.locator("td").nth(4)).toContainText("$0.31 in 7 days, $0.69 in 30 days");
+    await expect(strategy.locator("td").nth(4)).toContainText("1 of 3 calls reported no cost");
+    await expect(strategy.locator("td").nth(4)).toContainText("$1.50");
+    await expect(page.locator("#task-extract").locator("td").nth(0)).toContainText(/cheapest qualified/i);
+    // Work no model has passed its private test for is "being qualified": the model that answered last is history,
+    // never shown as if it were doing the work.
+    const writing = page.locator("#task-write");
+    await expect(writing.locator("td").nth(1).locator(".badge")).toHaveText("Being qualified");
+    await expect(writing.locator("td").nth(1)).toContainText("No model does this work now. It starts by itself when one passes its private test.");
+    await expect(writing.locator("td").nth(1)).toContainText("The last answer came from First Choice 1");
+    await expect(writing.locator("td").nth(1).locator(".strong")).toHaveCount(0);
+    await expect(writing.locator("td").nth(2).locator(".badge")).toHaveText(["Being qualified", "Being qualified"]);
+    await expect(writing.locator("td").nth(2)).toContainText("No model has passed its private test for this work as it is written now, so the work waits.");
+    // The provider's card reads the charges reported call by call; a call with none is named, never counted as zero.
+    await expect(page.locator("#provider")).toContainText("reported");
+    await expect(page.locator("#provider")).not.toContainText("$0.00");
+    await expect(page.locator("#task-chat")).toContainText("Ask Overvoid");
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    await shot(page, "models", info.project.name);
+
+    await page.goto(`${app.url}/spending`);
+    const byModel = page.locator("#by-model");
+    await expect(byModel.locator("h2")).toHaveText("AI cost by model");
+    await expect(byModel).toContainText("Second Choice 1");
+    await expect(byModel).toContainText(FIRST);
+    await expect(byModel).toContainText("Private tests, 30 days");
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    await shot(page, "spending", info.project.name);
+  });
+
+  test("opportunities say who is speaking, keep buyer demand apart, and say what a waiting item waits for", async ({ page }, info) => {
+    await openAs(page, app, "viewer", "/opportunities");
+    const main = page.locator("main");
+    const tabs = page.getByRole("navigation", { name: "Kind of opportunity" });
+    // Each count says what it counts, and the groups add up to all that is open.
+    await expect(tabs.getByRole("link", { name: /Buyer demand/ })).toContainText("2");
+    await expect(tabs.getByRole("link", { name: /Not buyer demand/ })).toContainText("2");
+    await expect(tabs.getByRole("link", { name: /Campaign pieces/ })).toContainText("1");
+    await expect(tabs.getByRole("link", { name: /All open/ })).toContainText("5");
+    await expect(page.locator("#counted")).toContainText("Buyer demand counts:");
+    const feed = page.locator("#considered > li").filter({ hasText: "A pet supplies store wants someone reliable to fix its product feed and handle SEO" });
+    await expect(feed.locator("dt")).toHaveText(["Who is speaking", "What they want", "Kind of statement"]);
+    await expect(feed).toContainText("Owner of a Shopify store selling pet supplies");
+    await expect(feed).toContainText("Asking to buy or hire");
+    await expect(feed).toContainText("A prospective customer is speaking. Overvoid counts this as buyer demand.");
+    // What it waits for, from the exact permission selection recorded.
+    await expect(feed).toContainText("It waits for permission: no account has been given permission to publish or send it. It could go out as: LinkedIn post.");
+    await expect(page.locator("#considered > li").filter({ hasText: "A bakery asks for a logo designer this month" })).toContainText("Kept as evidence, on purpose.");
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    await shot(page, "opportunities", info.project.name);
+
+    await tabs.getByRole("link", { name: /Not buyer demand/ }).click();
+    await expect(page.locator("#counted")).toContainText("Not buyer demand counts:");
+    const job = page.locator("#considered > li").filter({ hasText: "A furniture retailer is hiring a full-time SEO manager" });
+    await expect(job).toContainText("Job advertisement");
+    await expect(job).toContainText("Not buyer demand. A job advertisement: an employer hiring staff, not a buyer of a service.");
+    await expect(page.locator("#considered > li").filter({ hasText: "An agency advertises its own link building packages" })).toContainText("Not buyer demand. A provider advertising their own services, not a buyer.");
+    // The recorded phrase is never shown: the screen says what it means.
+    await expect(job).toContainText("no account has been given permission to publish or send this kind of piece, or no verified page exists to send people to");
+    await expect(main).not.toContainText("no granted channel or verified destination");
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+
+    await page.goto(`${app.url}/opportunities/${seeded.opportunity.job}`);
+    await expect(main).toContainText("Not buyer demand");
+    await expect(main).toContainText("Hiring manager at a furniture retailer");
+    // A job advertisement is not described as an open request from a buyer.
+    await expect(main).not.toContainText("A request that is still open.");
+    await expect(main).not.toContainText("Original request");
+    await expect(main).not.toContainText("no granted channel or verified destination");
+    const recorded = await unfold(page.locator("#decision"), "The recorded reason");
+    await expect(recorded).toContainText("not ready: no account has been given permission to publish or send this kind of piece, or no verified page exists to send people to");
+    await expect(main).not.toContainText("no granted channel or verified destination");
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    await shot(page, "opportunity", info.project.name);
+  });
+});

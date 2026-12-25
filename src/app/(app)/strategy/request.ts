@@ -21,9 +21,23 @@ export interface StrategyRequest {
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 /** The reasons the strategy job records as single words, as a sentence. Anything else is shown as it was recorded. */
 const SKIPPED: Record<string, string> = { unchanged: "nothing it reads has changed enough since the current version" };
+/** Why a finished run stored no new version: it looked and skipped, or a model answered and the answer could not be used. */
 const skippedOf = (result: unknown): string | null => {
-  const s = text((result as Record<string, unknown> | null)?.skipped);
-  return s ? (SKIPPED[s] ?? s) : null;
+  const r = (result ?? {}) as Record<string, unknown>;
+  const s = text(r.skipped);
+  if (s) return SKIPPED[s] ?? s;
+  return r.stored === false ? text(r.reason) : null;
+};
+/**
+ * Why a run was put back to wait. The one reason that names roles and model ids (no configured model may take the work,
+ * src/roles/harness.ts) is said in plain words; the job wakes by itself when a model qualifies. Anything else is shown
+ * as it was recorded.
+ */
+const waitingOf = (reason: string | null): string | null => {
+  if (!reason) return null;
+  if (/no configured model is certified/.test(reason)) return "no model has passed its private test for strategy work yet. It starts by itself when one has";
+  if (/no model provider is configured/.test(reason)) return "no AI provider is connected";
+  return reason;
 };
 /** The minute a request was made, from its key. */
 const askedIn = (key: string): number | null => {
@@ -44,7 +58,7 @@ export async function strategyRequest(c: pg.PoolClient): Promise<StrategyRequest
   const latest = await one<{ at: Date | null }>(c, `select max(created_at) as at from ov.strategies`);
   if (latest?.at && new Date(latest.at).getTime() >= asked) return null;
   const state = j.state === "running" ? "working" : j.state === "succeeded" ? "finished" : j.state === "failed" || j.state === "dead" ? "failed" : "waiting";
-  return { askedAt: new Date(asked).toISOString(), state, note: state === "finished" ? skippedOf(j.result) : j.state === "deferred" ? text(j.defer_reason) : null };
+  return { askedAt: new Date(asked).toISOString(), state, note: state === "finished" ? skippedOf(j.result) : j.state === "deferred" ? waitingOf(text(j.defer_reason)) : null };
 }
 
 export interface StrategyGround {
@@ -68,5 +82,5 @@ export async function strategyGround(c: pg.PoolClient): Promise<StrategyGround> 
     `select state, updated_at, result, defer_reason from ov.jobs where class = 'strategy' and state in ('succeeded', 'deferred') order by updated_at desc limit 1`,
   );
   const t = tries[0];
-  return { verifiedFacts: n.facts, buyerEvidence: n.evidence, lastTry: t ? { at: new Date(t.updated_at).toISOString(), note: t.state === "deferred" ? text(t.defer_reason) : skippedOf(t.result) } : null };
+  return { verifiedFacts: n.facts, buyerEvidence: n.evidence, lastTry: t ? { at: new Date(t.updated_at).toISOString(), note: t.state === "deferred" ? waitingOf(text(t.defer_reason)) : skippedOf(t.result) } : null };
 }
