@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createModelDouble, RESPONDERS } from "@overvoid/emulators";
 import { fixtureAccount, harness, type Harness } from "../support/harness";
-import { buyerSays, runNow, runQueued, seedBuyers, seedKnowledge } from "../support/strategy-world";
+import { buyerSays, FACTS, runNow, runQueued, seedBuyers, seedKnowledge } from "../support/strategy-world";
 import { coreHandlers } from "../../src/engine/handlers";
 import { syncSources } from "../../src/engine/pipeline/sources-sync";
 import { requestStrategy } from "../../src/engine/pipeline/strategy";
@@ -78,6 +78,24 @@ describe("the marketing strategy", () => {
     expect(theme.evidenceIds.map((id: string) => findingOf[id]).sort()).toEqual([...ids.command_center!].sort());
     expect(inputs.facts.find((f: any) => f.key === "claim.command-center")).toMatchObject({ product: "command_center", source: "https://cc.legiit.com/" });
     expect(s!.body.positioning.find((p: any) => p.product === "command_center").factIds.every((id: string) => inputs.facts.some((f: any) => f.id === id && f.product === "command_center"))).toBe(true);
+  });
+
+  it("a fact read on a product's own site belongs to that product, also where its words do not name it", async () => {
+    const { seen } = await boot();
+    // Recorded by a person from two pages, under keys made from the sentences (no product in the key or in the words).
+    await seedKnowledge(h!, [
+      ...FACTS,
+      { key: "claim.the-business-plan-is-free-for-seven-days", statement: "The Business plan is free for seven days.", url: "https://cc.legiit.com/" },
+      { key: "claim.every-order-shows-its-price-first", statement: "Every order shows its price first.", url: "https://legiit.com/about" },
+    ]);
+    await seedBuyers(h!);
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 1 });
+    const facts = (id: string) => seen[0].products.find((p: any) => p.id === id).facts.map((f: any) => f.statement);
+    expect(facts("command_center")).toContain("The Business plan is free for seven days.");
+    expect(facts("marketplace")).not.toContain("The Business plan is free for seven days.");
+    expect(facts("marketplace")).toContain("Every order shows its price first.");
+    const [s] = await strategies();
+    expect(s!.inputs.facts.find((f: any) => f.key === "claim.the-business-plan-is-free-for-seven-days")).toMatchObject({ product: "command_center", source: "https://cc.legiit.com/" });
   });
 
   it("one product's volume does not crowd another's evidence out", async () => {

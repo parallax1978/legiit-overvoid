@@ -107,11 +107,23 @@ const CLAIM_PRODUCT: ReadonlyArray<[RegExp, string]> = [
 ];
 
 /**
- * The product a verified fact is about: the one recorded with it (a claim read from a product's own page), the one its
- * key names, or the one its statement names. The directory (categories, prices) is the marketplace's. A claim that
- * names no other product is about Legiit as a marketplace. An event record belongs to no product here.
+ * A product's own site: what a page there says is about that product, also where the sentence does not name it
+ * ("7 days free" on Command Center's page is Command Center's trial). Legiit's general pages name the product they
+ * speak of, so they are not listed.
  */
-export function productOfFact(key: string, value: any): string | null {
+const PRODUCT_SITE: ReadonlyArray<[RegExp, string]> = [
+  [/^https?:\/\/cc\.legiit\.com(\/|$)/i, "command_center"],
+  [/^https?:\/\/(www\.)?legiit\.com\/command-center(\/|$)/i, "command_center"],
+  [/^https?:\/\/(www\.)?legiitleads\.com(\/|$)/i, "legiit_leads"],
+];
+
+/**
+ * The product a verified fact is about: the one recorded with it (a claim read from a product's own page), the one its
+ * key names, the one its statement names, or the one whose own site it was read on. The directory (categories, prices)
+ * is the marketplace's. A claim that names no other product is about Legiit as a marketplace. An event record belongs
+ * to no product here.
+ */
+export function productOfFact(key: string, value: any, source: string | null = null): string | null {
   if (key.startsWith("event.")) return null;
   if (typeof value?.product === "string" && value.product) return value.product;
   if (key.startsWith("category:") || key.startsWith("price:")) return "marketplace";
@@ -119,6 +131,7 @@ export function productOfFact(key: string, value: any): string | null {
   const s = factStatement(key, value).toLowerCase();
   if (/\bcommand cent(er|re)\b/.test(s)) return "command_center";
   if (/\blegiit leads\b/.test(s)) return "legiit_leads";
+  for (const [re, p] of PRODUCT_SITE) if (source && re.test(source)) return p;
   return "marketplace";
 }
 
@@ -139,10 +152,10 @@ export async function verifiedFacts(c: pg.PoolClient, now: Date): Promise<FactRo
     if (offerExpired(r.value, now)) continue;
     const directory = r.key.startsWith("category:");
     if (directory ? typeof r.value?.name !== "string" : typeof r.value?.statement !== "string") continue;
-    const product = productOfFact(r.key, r.value);
+    const source = typeof r.value?.source === "string" ? r.value.source : typeof r.sources?.[0]?.url === "string" ? r.sources[0].url : null;
+    const product = productOfFact(r.key, r.value, source);
     const statement = clean(factStatement(r.key, r.value), 1000);
     if (!product || !statement) continue;
-    const source = typeof r.value?.source === "string" ? r.value.source : typeof r.sources?.[0]?.url === "string" ? r.sources[0].url : null;
     out.push({ key: r.key, product, statement, source, rank: r.key.startsWith("claim.") ? 0 : !directory ? 1 : r.value?.level === "subcategory" ? 3 : 2 });
   }
   return out.sort((a, b) => a.rank - b.rank || a.key.localeCompare(b.key));
