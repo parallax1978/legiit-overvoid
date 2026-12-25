@@ -79,7 +79,8 @@ export function createSafeFetch(opts: SafeFetchOptions = {}): Fetch {
       const res = await transport(url, reqInit);
       if (res.status < 300 || res.status > 399 || res.status === 304) return res;
       const loc = res.headers.get("location");
-      if (!loc) return res;
+      // A caller that asked not to follow redirects gets the redirect itself: its body goes nowhere else.
+      if (!loc || init?.redirect === "manual") return res;
       if (hop >= maxRedirects) throw new UnsafeDestination(`more than ${maxRedirects} redirects`);
       const next = new URL(loc, url);
       // A redirect never carries credentials to another origin.

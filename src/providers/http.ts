@@ -28,6 +28,8 @@ export interface HttpRequest {
   token?: string | null;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /** "manual": a redirect is returned to the caller instead of followed, so a request body never reaches another address. */
+  redirect?: "follow" | "manual";
 }
 
 export type HttpResult =
@@ -62,7 +64,7 @@ export async function request(ctx: ProviderContext, r: HttpRequest): Promise<Htt
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(new DOMException("timeout", "TimeoutError")), r.timeoutMs ?? 30_000);
   try {
-    const res = await ctx.fetch(url, { method: r.method ?? "GET", headers, body, signal: ac.signal, redirect: "follow" });
+    const res = await ctx.fetch(url, { method: r.method ?? "GET", headers, body, signal: ac.signal, redirect: r.redirect ?? "follow" });
     const text = await res.text();
     let parsed: any = text;
     try {

@@ -87,7 +87,7 @@ export function learnableClasses(env: "production" | "other", envName: string): 
 }
 
 export async function visitSourceAvailable(c: pg.PoolClient): Promise<boolean> {
-  const r = await one(c, `select 1 from ov.capability_status where status = any($1) and (operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') limit 1`, [USABLE_CAPABILITY]);
+  const r = await one(c, `select 1 from ov.capability_status where status = any($1) and (operation like 'matomo.%' or operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') limit 1`, [USABLE_CAPABILITY]);
   return !!r;
 }
 

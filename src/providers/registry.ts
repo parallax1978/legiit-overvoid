@@ -32,6 +32,7 @@ import { instagramAdapter, HOSTS as INSTAGRAM } from "./instagram";
 import { legiitAdapter, HOSTS as LEGIIT } from "./legiit";
 import { linkedinAdapter, HOSTS as LINKEDIN } from "./linkedin";
 import { linkedinadsAdapter, HOSTS as LINKEDIN_ADS } from "./linkedinads";
+import { matomoAdapter, HOSTS as MATOMO, MATOMO_HOSTNAME } from "./matomo";
 import { metaAdsAdapter, HOSTS as META_ADS } from "./metaads";
 import { microsoftadsAdapter, HOSTS as MICROSOFT_ADS } from "./microsoftads";
 import { pinterestAdapter, HOSTS as PINTEREST } from "./pinterest";
@@ -51,7 +52,7 @@ import { youtubeAdapter, HOSTS as YOUTUBE } from "./youtube";
 
 export const ADAPTERS: ProviderAdapter[] = [
   legiitAdapter, blogAdapter, catalogAdapter, siteAdapter, webAdapter, rssAdapter, discourseAdapter,
-  ga4Adapter, gscAdapter, bingAdapter, clickyAdapter, aiAnswersAdapter,
+  matomoAdapter, ga4Adapter, gscAdapter, bingAdapter, clickyAdapter, aiAnswersAdapter,
   youtubeAdapter, xAdapter, facebookAdapter, instagramAdapter, threadsAdapter, linkedinAdapter, blueskyAdapter,
   tiktokAdapter, pinterestAdapter, redditAdapter,
   getresponseAdapter, activecampaignAdapter, gmailAdapter, placementsAdapter,
@@ -86,7 +87,7 @@ const DERIVED: Record<string, (env: Record<string, string | undefined>) => strin
 
 const DOCUMENTED: Record<string, string> = {
   ...ACTIVECAMPAIGN, ...AI_ANSWERS, ...BING, ...BLUESKY, ...CLICKY, ...DISCOURSE, ...FACEBOOK, ...GA4, ...GETRESPONSE, ...GMAIL,
-  ...GOOGLE_ADS, ...GSC, ...INSTAGRAM, ...LEGIIT, ...LINKEDIN, ...LINKEDIN_ADS, ...META_ADS, ...MICROSOFT_ADS, ...PINTEREST,
+  ...GOOGLE_ADS, ...GSC, ...INSTAGRAM, ...LEGIIT, ...LINKEDIN, ...LINKEDIN_ADS, ...MATOMO, ...META_ADS, ...MICROSOFT_ADS, ...PINTEREST,
   ...PINTEREST_ADS, ...REDDIT, ...REDDIT_ADS, ...THREADS, ...TIKTOK, ...TIKTOK_ADS, ...X, ...X_ADS, ...YOUTUBE,
 };
 const DEFAULTS: Record<string, string> = Object.fromEntries(Object.entries(DOCUMENTED).filter(([k, v]) => !(k in CONFIGURED_HOSTS) && !v.includes("{")));
@@ -106,6 +107,8 @@ const envKey = (hostKey: string) => hostKey.replace(/[^a-z0-9]/gi, "_").toUpperC
 
 /** Hosts that are production Legiit itself, never a target outside production (the brief: leave legiit.com untouched). */
 const LEGIIT_DOMAINS = ["legiit.com", "legiitleads.com"];
+/** Host keys whose production address is fixed: Legiit's own Matomo installation (owner instruction, 2026-12-25). */
+const PINNED: Record<string, string> = { matomo: MATOMO_HOSTNAME };
 const REAL_HOSTS = new Set(Object.values(DEFAULTS).map((u) => new URL(u).hostname));
 
 /** A documented production provider host, or production Legiit. */
@@ -131,6 +134,8 @@ export function productionBaseUrl(hostKey: string, env: Record<string, string | 
   if (set) {
     const u = new URL(set);
     if (u.protocol !== "https:") throw new Error(`OV_HOST_${envKey(hostKey)} must be an https URL`);
+    // A pinned host is the only production address its credential may be sent to, wherever the setting came from.
+    if (target === "real" && PINNED[hostKey] && u.hostname.toLowerCase() !== PINNED[hostKey]) throw new HostNotConfigured(hostKey, `OV_HOST_${envKey(hostKey)} must be https://${PINNED[hostKey]}: its credential is never sent to another address`);
     if (target === "emulator" && isRealHost(set)) throw new RealHostOutsideProduction(hostKey, set);
     return set.replace(/\/+$/, "");
   }

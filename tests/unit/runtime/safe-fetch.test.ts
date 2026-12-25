@@ -51,6 +51,17 @@ describe("redirects are rechecked hop by hop", () => {
     await expect(f("https://a.example.com/x")).rejects.toBeInstanceOf(UnsafeDestination);
   });
 
+  it("returns the redirect itself to a caller that asked not to follow it, so a POST body goes nowhere else", async () => {
+    const seen: any[] = [];
+    const f = createSafeFetch({ transport: transport({
+      "https://a.example.com/index.php": () => new Response(null, { status: 307, headers: { location: "https://b.example.com/index.php" } }),
+      "https://b.example.com/index.php": () => new Response("ok", { status: 200 }),
+    }, seen) });
+    const res = await f("https://a.example.com/index.php", { method: "POST", body: "token_auth=x", redirect: "manual" });
+    expect(res.status).toBe(307);
+    expect(seen.map((s) => s.url)).toEqual(["https://a.example.com/index.php"]);
+  });
+
   it("stops after the hop limit", async () => {
     const f = createSafeFetch({ maxRedirects: 2, transport: transport({ "https://a.example.com/loop": () => new Response(null, { status: 302, headers: { location: "/loop" } }) }, []) });
     await expect(f("https://a.example.com/loop")).rejects.toThrow(/more than 2 redirects/);

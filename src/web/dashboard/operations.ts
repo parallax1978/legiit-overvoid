@@ -22,6 +22,7 @@ const NAMES: Record<string, string> = {
   "gsc.searchanalytics.query": "See searches, clicks and countries for Legiit's pages",
   "bing.querystats.read": "See searches and clicks from Bing",
   "clicky.visitors.read": "Count visits and see where people landed",
+  "matomo.visits.read": "Count visits, see which came through Overvoid's links, and read goals and orders",
   "ai.answers.query": "Ask the answer engine about Legiit",
   "youtube.search.list": "Find videos that do unusually well for their channel",
   "youtube.channel.videos": "See how the channel's videos hold viewers",

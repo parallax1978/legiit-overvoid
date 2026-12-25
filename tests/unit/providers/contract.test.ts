@@ -34,6 +34,7 @@ const ACCOUNT: Record<string, string> = {
   youtube: "UC0000000000000000000000",
   x: "1500000000000000000",
   bluesky: "testbrand.bsky.social",
+  matomo: "1",
 };
 
 const MEDIA = "https://cdn.example/clip.mp4";

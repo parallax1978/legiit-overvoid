@@ -9,6 +9,7 @@ export * from "./gsc";
 export * from "./ga4";
 export * from "./bing";
 export * from "./clicky";
+export * from "./matomo";
 export * from "./ai-answers";
 export * from "./facebook";
 export * from "./instagram";

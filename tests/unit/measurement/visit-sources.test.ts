@@ -110,9 +110,11 @@ describe("resolveSite", () => {
 describe("the precedence choice", () => {
   const seeded = seedChoices(HOST, "simulated", "install", NOW).filter((c) => c.key === PRECEDENCE_KEY);
 
-  it("is seeded once, globally, with a complete recorded basis, ranking the per-visit sources before GA4's aggregates", () => {
+  it("is seeded once, globally, with a complete recorded basis, ranking Matomo first on the owner's instruction and then the per-visit sources before GA4's aggregates", () => {
     expect(seeded).toHaveLength(1);
-    expect(seeded[0]).toMatchObject({ scope: "global", value: ["tag", "clicky.visitors.read", "ga4.sessions.read"], status: "labelled_assumption" });
+    // Matomo first, on the owner's instruction of 2026-12-25; the sources after it keep their order.
+    expect(seeded[0]).toMatchObject({ scope: "global", value: ["matomo.visits.read", "tag", "clicky.visitors.read", "ga4.sessions.read"], status: "labelled_assumption" });
+    expect(seeded[0]!.rationale).toContain("Once connected and verified, use Matomo as the primary website analytics source.");
     expect(validateChoice(seeded[0]!)).toEqual([]);
   });
 
@@ -120,7 +122,7 @@ describe("the precedence choice", () => {
     const site: OperatingChoice = { ...seeded[0]!, scope: "site:legiitleads.com", value: ["ga4.sessions.read", "tag"] };
     const reader: ChoiceReader = { get: <V>(key: string, scope: string) => [seeded[0]!, site].find((c) => c.key === key && c.scope === scope) as OperatingChoice<V> | undefined };
     expect(precedenceFor(reader, "legiitleads.com", NOW, "other")).toEqual(["ga4.sessions.read", "tag"]);
-    expect(precedenceFor(reader, "legiit.com", NOW, "other")).toEqual(["tag", "clicky.visitors.read", "ga4.sessions.read"]);
+    expect(precedenceFor(reader, "legiit.com", NOW, "other")).toEqual(["matomo.visits.read", "tag", "clicky.visitors.read", "ga4.sessions.read"]);
     expect(precedenceFor({ get: () => undefined }, "legiit.com", NOW, "other")).toEqual([]);
   });
 });

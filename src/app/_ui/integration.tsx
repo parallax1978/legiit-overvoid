@@ -91,7 +91,7 @@ function SettingField({ name, state, now, zone, required }: { name: string; stat
           <Icon name="lock" size={18} />
         </span>
       ) : (
-        <input {...common} placeholder={m.placeholder} defaultValue={state?.value ?? ""} required={required && !set} />
+        <input {...common} placeholder={m.placeholder} defaultValue={state?.value ?? m.initial ?? ""} required={required && !set} />
       )}
       <span className="hint" id={hint}>
         {m.help}

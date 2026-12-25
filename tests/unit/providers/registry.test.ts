@@ -42,7 +42,11 @@ describe("provider registry (plan section 9, items 9 and 16)", () => {
     expect(productionBaseUrl("activecampaign", { OV_HOST_ACTIVECAMPAIGN: "https://example.api-us1.com/" })).toBe("https://example.api-us1.com");
     expect(() => productionBaseUrl("blog", { OV_HOST_BLOG: "http://insecure.example" })).toThrow(/https/);
     expect(productionBaseUrl("x", {})).toBe("https://api.x.com");
-    for (const k of allHostKeys()) expect(() => productionBaseUrl(k, Object.fromEntries(allHostKeys().map((h) => [`OV_HOST_${h.replace(/[^a-z0-9]/gi, "_").toUpperCase()}`, `https://${h}.example`])))).not.toThrow();
+    // Any https address may be set for a host, except a pinned one: Matomo's token goes to Legiit's own installation only.
+    const everySet = Object.fromEntries(allHostKeys().map((h) => [`OV_HOST_${h.replace(/[^a-z0-9]/gi, "_").toUpperCase()}`, `https://${h}.example`]));
+    for (const k of allHostKeys().filter((h) => h !== "matomo")) expect(() => productionBaseUrl(k, everySet)).not.toThrow();
+    expect(() => productionBaseUrl("matomo", everySet)).toThrow(/must be https:\/\/analytics\.legiit\.com/);
+    expect(productionBaseUrl("matomo", { ...everySet, OV_HOST_MATOMO: "https://analytics.legiit.com" })).toBe("https://analytics.legiit.com");
   });
 
   it("outside production only emulator hosts named explicitly are used: no documented default, no real provider or Legiit host", () => {

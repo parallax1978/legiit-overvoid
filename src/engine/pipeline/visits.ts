@@ -1,6 +1,6 @@
 /**
- * Visit ingestion (OD-05, OD-06, OD-11). Sessions come from the analytics source Chris connects (GA4, Clicky or the
- * first-party tag) through a read operation whose readKind is "visits". Each visit is classified from its own
+ * Visit ingestion (OD-05, OD-06, OD-11). Sessions come from the analytics source Chris connects (Matomo, GA4, Clicky or
+ * the first-party tag) through a read operation whose readKind is "visits". Each visit is classified from its own
  * permitted first-party evidence: destination group (Legiit.com, Legiit Leads, other), visitor status (new,
  * returning, unknown) and seller status. The campaign that brought the visit is attribution only and never sets a
  * visit's class. Registrations are recorded as outcomes; seller registrations and unclear registrations are
@@ -16,6 +16,7 @@ import { USABLE_CAPABILITY } from "./context";
 import { evidenceClassOfEnv } from "../../core/types";
 import { envClass } from "../deps";
 import { reconcileVisitSources, recordCoverage, recordVisitOutage, siteOf, statedInterval, utcDay } from "../../measurement/visit-sources";
+import { recordGoalDay } from "../../measurement/goal-days";
 import { loadChoices, numOrNull } from "../choices";
 import type { ChoiceReader } from "../../core/operating-choices";
 
@@ -114,6 +115,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
   let inserted = 0;
   let corrected = 0;
   let outcomes = 0;
+  let goalDays = 0;
   let sources = 0;
   const env = envClass(deps);
   for (const r of reads) {
@@ -128,10 +130,17 @@ export const visitsCollectHandler: Handler = async (ctx) => {
     const n = await ctx.tx("ov_reconciler", async (c) => {
       let v = 0;
       let o = 0;
+      let g = 0;
       const touched: Array<{ site: string; day: string }> = [];
       for (const item of res.items as DiscoveryItem[]) {
         if (item.kind === "outcome") {
           o += await recordOutcome(c, item, r.operation, evidenceClassOfEnv(deps.env.name));
+          continue;
+        }
+        if (item.kind === "goal_day") {
+          // Goals and orders the source reports per day. Whether one may count as a result is decided where it is
+          // stored (seller and unclear sign-ups never do); a piece of work is credited as a visit would be.
+          g += await recordGoalDay(c, item, { source: r.operation, accountId: r.account_id, defaultClass: evidenceClassOfEnv(deps.env.name), now, actionFor: (campaignId, day) => campaignAction(c, campaignId, { ...attribution, occurredAt: day }) });
           continue;
         }
         const opts = { sourceConsentRecorded: typeof r.meta?.consentBasis === "string" && r.meta.consentBasis.trim().length > 0 };
@@ -172,13 +181,14 @@ export const visitsCollectHandler: Handler = async (ctx) => {
       }
       // Another source may report the same visits on these sites: decide which source counts before this commits.
       await reconcileVisitSources(c, touched, now, env);
-      return { v, o };
+      return { v, o, g };
     });
     inserted += n.v;
     outcomes += n.o;
+    goalDays += n.g;
     await ctx.tx("ov_app", (c) => c.query(`insert into ov.settings (key, value, updated_at) values ($1, $2, $3) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`, [key, res.cursor, now]));
   }
-  return { kind: "done", result: { sources, visits: inserted, corrected, outcomes } };
+  return { kind: "done", result: { sources, visits: inserted, corrected, outcomes, goalDays } };
 };
 
 /**

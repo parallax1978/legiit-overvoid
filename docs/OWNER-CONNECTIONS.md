@@ -662,6 +662,36 @@ Sources (read 2026-12-19): [Using OAuth 2.0 for Web Server Applications](https:/
 
 See which work brings visitors to Legiit.
 
+### Matomo
+
+**What it adds:** Count visits to Legiit from the Matomo you already run, see which of Overvoid's work brought them, and read the goals and orders Matomo records.
+
+Open **Accounts → Matomo**, then:
+
+1. **Pick a Matomo user who can only view Legiit.** This uses the Matomo Legiit already has at analytics.legiit.com. Nothing new is installed: no second analytics account, no new website in Matomo and no new tracking code on Legiit. In Matomo, create or pick a user whose only permission is **View** on the Legiit website. A Matomo administrator manages users. A token can do whatever its user can do, so do not use a super user or an administrator for this. [Open Legiit's Matomo](https://analytics.legiit.com)
+2. **Create the token.** Sign in to Matomo as that user. Open **Administration** (the gear), then **Personal**, **Security**, and under **Auth tokens** press **Create new token**. Name it Overvoid and leave **Only allow secure requests** ticked. Matomo shows the token once: copy it.
+3. **Find the site ID.** Open Legiit's dashboard in Matomo and look at the address bar: the site ID is the number after **idSite=**. It is also listed under **Administration**, **Websites**, **Manage**.
+4. **Check the Matomo address.** It is already set to https://analytics.legiit.com, Legiit's own Matomo. You can leave it as it is. No other address is accepted, so the token cannot be sent anywhere else. Enter: Matomo address.
+5. **Connect securely.** Overvoid checks the token at once: it reads Matomo's version, the site, its time zone and currency, whether ecommerce is on and which goals exist. It reads reports only and changes nothing in Matomo. This connection was built from Matomo's documentation and tested against a stand-in for Matomo, not against your installation. The check you run here is the first time it talks to your real Matomo, so read what it reports. Enter: Auth token, and Site ID.
+6. **Choose the account and its permissions.** Pick which of the accounts found Overvoid should use, then tick what it may do.
+
+**Charges:** No charge. It is your own Matomo.
+
+- Read only: Overvoid reads Matomo's reports and never changes Matomo or the website's tracking.
+- Only totals are read. Overvoid never asks Matomo for individual visitors, IP addresses or visitor IDs.
+- A visit is credited to Overvoid only when its landing address carries Overvoid's own link marker.
+- Connecting starts nothing by itself: you then choose the site and what Overvoid may read.
+
+<details><summary>Platform rules for each operation (read 2026-12-19)</summary>
+
+- **matomo.visits.read** (read; allowed): Reading a site's own aggregated reports through Matomo's official Reporting API is allowed for a user with at least view access to that site.
+  - An auth token created by a Matomo user who has view access to the Legiit site (a view-only user is recommended: a token carries its user's permissions).
+  - The token is sent only in the body of a POST request, never in a URL.
+  - Aggregated reports only: no visit-level data (the Live API is not used).
+  - Segmented reports need Matomo to process segments on request, or the segments to be saved in Matomo for pre-processing.
+
+</details>
+
 ### Google Analytics
 
 **What it adds:** Count visits to Legiit, tell new visitors from returning ones, and see which work brought them.

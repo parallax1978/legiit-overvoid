@@ -2,7 +2,7 @@ import Link from "next/link";
 import { can, context, integrationsNow, one, read, type Query } from "../../_lib/data";
 import { channel, product } from "../../_lib/words";
 import { visitOutageAction } from "../../actions";
-import { PERIODS, periodOf, series, startOf, trackingOn } from "../../../web/dashboard/overview";
+import { PERIODS, periodOf, series, startOf, trackingOn, VISIT_SOURCE_NAMES } from "../../../web/dashboard/overview";
 import { readiness } from "../../../web/dashboard/integrations";
 import { traffic } from "../../../web/dashboard/traffic";
 import { visitOutages } from "../../../web/dashboard/read";
@@ -18,7 +18,7 @@ type Funnel = { eligible: number; measurable: number; qualified: number; coverag
 type Split = { new: number; returning: number; unknown: number; qualified: number; filtered: number };
 type Visits = { status: string; reason?: string; byDestination?: Record<string, Split | { unmeasured: string }>; funnel?: { overall: Funnel; byDestination: Record<string, Funnel> } };
 type Paid = { managedCampaignId: string; platform: string; externalCampaignId: string; currency: string | null; spendMinor: number | null; sessions: { qualified: number }; costPerQualifiedVisit: Measured; fullyLoaded: { costPerQualifiedVisit: Measured; included: Array<{ category: string; amountMinor: number | null; basis: string; detail: string }> } };
-const SOURCE: Record<string, string> = { tag: "Legiit's tracking tag", "ga4.sessions.read": "Google Analytics", "clicky.visitors.read": "Clicky" };
+const SOURCE: Record<string, string> = VISIT_SOURCE_NAMES;
 const RANK = ["marketplace", "command_center"];
 
 function Change({ now, before, label }: { now: number; before: number | null; label: string }) {
@@ -77,7 +77,7 @@ export default async function Results({ searchParams }: { searchParams: Query })
 
       {!d.on && (
         <Card id="untracked" title="Traffic is not being measured yet">
-          <p>Visits read as unknown, not as zero. Overvoid needs one connection that can see visits to Legiit: Google Analytics, Clicky or Legiit&apos;s own tracking tag. Everything else keeps working without it.</p>
+          <p>Visits read as unknown, not as zero. Overvoid needs one connection that can see visits to Legiit: the Matomo Legiit already runs, Google Analytics, Clicky or Legiit&apos;s own tracking tag. Everything else keeps working without it.</p>
           <p className="row">
             <Link className="btn btn-primary" href="/accounts?show=tracking" prefetch={false}>
               Set up tracking

@@ -22,6 +22,7 @@ import { SIGN_INS, SIGN_IN_IDS, type SignInId } from "./catalog";
 import type { Env } from "./config";
 import { secretRefs, vaultSecretStore } from "./secret-store";
 import type { SecretStore } from "./types";
+import { MATOMO_ADDRESS, MATOMO_HOSTNAME } from "../providers/matomo/host";
 
 export class SettingRefused extends Error {
   readonly status = 400;
@@ -39,6 +40,8 @@ export interface ManagedSetting {
   placeholder?: string;
   /** Fixed choices, where the provider documents exactly which values exist. */
   choices?: Array<{ value: string; label: string }>;
+  /** The value the app uses while nothing is saved, shown in the field so the person sees it. */
+  initial?: string;
   /** The value as it will be stored, or a plain sentence saying what is wrong with it. */
   normalize(raw: string): string;
 }
@@ -125,6 +128,16 @@ const list: ManagedSetting[] = [
   {
     name: "OV_OAUTH_META_CONFIG_ID", label: "Configuration ID", secret: false, help: "The number Meta gives the Facebook Login for Business configuration.",
     normalize: (raw) => (/^\d{6,24}$/.test(raw.trim()) ? raw.trim() : refuse("OV_OAUTH_META_CONFIG_ID", "The configuration ID is a number only. It is listed beside the configuration's name.")),
+  },
+  {
+    // Legiit's existing Matomo, and nothing else: the token is never sent to another address (owner instruction, 2026-12-25).
+    name: "OV_HOST_MATOMO", label: "Matomo address", secret: false, initial: MATOMO_ADDRESS, placeholder: MATOMO_ADDRESS,
+    help: `Legiit's own Matomo. It is already ${MATOMO_ADDRESS}; no other address can be saved, so the token cannot be sent anywhere else.`,
+    normalize: (raw) => {
+      const u = httpsAddress("OV_HOST_MATOMO", "The Matomo address", raw);
+      if (u.hostname.toLowerCase() !== MATOMO_HOSTNAME) refuse("OV_HOST_MATOMO", `The Matomo address must be ${MATOMO_ADDRESS}, the Matomo Legiit already runs. Overvoid sends the token nowhere else, so another address cannot be saved.`);
+      return u.origin;
+    },
   },
   {
     name: "OV_HOST_ACTIVECAMPAIGN", label: "API URL", secret: false, help: "The address shown on ActiveCampaign's Developer page, next to the key.", placeholder: "https://youraccount.api-us1.com",

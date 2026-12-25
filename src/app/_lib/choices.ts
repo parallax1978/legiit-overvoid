@@ -12,7 +12,7 @@ const NAME: Record<string, string> = {
   "events.milestones": "When event reminders go out", "facts.reverify_hours": "How often a fact is checked again", "review.draft_expiry_hours": "How long a draft waits for you", "retention.raw_events_days": "Days visit records are kept", "retention.raw_text_days": "Days collected text is kept", "alerts.usage_outlier_factor": "What counts as unusual usage", "alerts.low_balance_runway_hours": "Low-credit warning ahead of time",
   "connections.state_ttl_seconds": "How long a sign-in may take", "connections.expiry_warning_hours": "Warning before a connection expires", "scheduler.pulse_interval_seconds": "How often the scheduler runs", "gate.repeats": "Times each model test is repeated", "catchup.max_items_after_outage": "Most items caught up after an outage", "reconcile.probe_after_minutes": "When an unclear delivery is checked",
 };
-const TRACKING: Record<string, string> = { tag: "Legiit tracking tag", "clicky.visitors.read": "Clicky", "ga4.sessions.read": "Google Analytics" };
+const TRACKING: Record<string, string> = { "matomo.visits.read": "Matomo", tag: "Legiit tracking tag", "clicky.visitors.read": "Clicky", "ga4.sessions.read": "Google Analytics" };
 const plain = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 export const choiceGroup = (key: string) => GROUP[key.split(".")[0]!] ?? plain(key.split(".")[0]!);
 export const choiceName = (key: string) => NAME[key] ?? plain(key.split(".").slice(1).join(" "));
