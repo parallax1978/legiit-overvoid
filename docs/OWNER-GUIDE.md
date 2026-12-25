@@ -156,6 +156,33 @@ A purchase approver or Chris can revoke, with no second sign-in step, because it
 - **Operating choices** (Chris only): **Learning → Operating values**. Every frequency, volume, cooldown, timing, threshold and period the senders and schedulers read has a recorded source, date, rationale and change trigger; a value with no recorded basis is refused. Starting values with no first-party data say so: they are marked as labelled assumptions or limited trials. The learning loop's own comparison windows (7 days), trial length (14 days) and horizon (30 days) are still fixed in code.
 - **Facts and events** (**Settings → Facts and events**): **Record a claim** with its source so it can be used in copy; **Record an event** so invitations and reminders can go out. Overvoid never invents either.
 
+## Teaching Overvoid
+
+Open any piece from **Content**. Under the piece itself, its page shows:
+
+- **Why it was written this way:** who it is for, their problem, the idea, the approach, the proof it used, what it asks the reader to do and the campaign it belongs to.
+- **What the editor thought:** the verdict in words, six scores out of ten and what it asked to change. The editor judges quality only.
+- **Checks:** the factual review, the seller rule and the rules checked in code, kept apart from the editor. A good verdict from the editor never overrules a check.
+- **Versions:** every version, newest first, with what changed it (a person's request, a person's own wording, or Overvoid writing it again) and the text before and after side by side.
+
+**Answer a private draft** (a reviewer or Chris). A private draft is never sent, whatever you answer:
+
+- **I like this as written** records your answer with the draft. Leave the box ticked to keep the draft as an example of good work: the example is what the writer reads. Without it, the writer is told nothing.
+- **Ask for a rewrite** (say what should change) and **Try another angle** (say which, or leave it to Overvoid) have the draft written again. The page says "Asked for, being prepared" until the new version is there, usually within a few minutes. The old version stays under Versions.
+- **Edit the text** replaces Overvoid's wording with yours. Your wording is checked for facts, policy and the seller rule. It is not rewritten, and the editor does not judge it.
+- **Reject** (a reason is required) sets the draft aside. Asking for a rewrite later opens it again.
+- While a new version is being prepared, the draft takes no other answer. A draft ended by the seller rule, or replaced by a newer one, is never opened again.
+- A piece that is going out is still decided under **Needs attention**. On its own page you can only keep it as an example, which changes nothing about what was approved.
+
+**Examples and preferences** (Chris, or a person who may write shared instructions):
+
+- **Save as an example of good work** or **Save as an example of what to avoid** on any piece's page. One piece is one example: saving it the other way replaces the first. A long piece is kept up to its first 800 characters.
+- **Learning → What you taught Overvoid** lists your preferences, the examples and what people said about pieces. Add a preference in a sentence, for example "Never open with a question." **Switch off** stops one being read; it stays in the list with who added it and when, and can be switched back on.
+- Each time it writes, Overvoid is given the 12 newest preferences and instructions that apply, and up to 3 examples of good work and 3 of what to avoid, starting with examples of the same kind of piece.
+- **Preferences are what you like; lessons are what results showed.** Lessons stay on their own tab and come only from verified real results. Nothing taught here lifts a review, an approval or the seller rule, and a preference or example that reads as recruiting sellers is refused.
+
+**On the Content list:** a line at the top says whether **Approve before publishing** is on, with a link to the setting. **Turned down by the editor** lists the pieces the editor rejected, each with its reason.
+
 ## Stop activity
 
 | To stop | Do this | Effect |

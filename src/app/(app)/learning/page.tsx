@@ -1,14 +1,16 @@
-import { context, one, read, type Query } from "../../_lib/data";
+import { can, context, one, read, type Query } from "../../_lib/data";
 import { CHOICE_ORDER, choiceGroup, choiceName, choiceValue, scopeName } from "../../_lib/choices";
 import { ACTION_KIND, channel, words } from "../../_lib/words";
 import { choiceAction } from "../../actions";
 import { CHOICE_KEYS } from "../../../core/operating-choices";
 import { all } from "../../../db/pool";
 import { activity, learning } from "../../../web/dashboard/read";
+import { taught } from "../../../web/dashboard/teach";
 import { familyName } from "../../../web/dashboard/watching";
 import { Form, OpenTarget, Submit } from "../../_ui/client";
 import { pct } from "../../_ui/format";
 import { At, Badge, Card, count, Empty, Fold, More, PageHead, Tabs, type Tone } from "../../_ui/kit";
+import { TaughtView } from "../../_ui/teach-taught";
 
 export const metadata = { title: "Learning" };
 
@@ -22,14 +24,17 @@ const REVIEW_LABEL: Record<string, string> = {
 };
 const LESSON: Record<string, { label: string; tone: Tone }> = { active: { label: "In use", tone: "good" }, promoted: { label: "In use everywhere", tone: "good" }, trial: { label: "Being tried", tone: "brand" }, rolled_back: { label: "Reversed", tone: "warn" }, withdrawn: { label: "Withdrawn", tone: "idle" }, replaced: { label: "Replaced", tone: "idle" }, expired: { label: "Ended", tone: "idle" } };
 const BASIS: Record<string, { label: string; tone: Tone }> = { verified: { label: "Verified", tone: "good" }, trial: { label: "Limited trial", tone: "brand" }, labelled_assumption: { label: "Assumption", tone: "warn" } };
-const VIEWS = ["lessons", "tests", "playbooks", "values"] as const;
+const VIEWS = ["lessons", "taught", "tests", "playbooks", "values"] as const;
 
-/** What worked, what failed, what changed because of it, what is being tested and why each operating value is what it is. */
+/**
+ * What worked, what failed, what changed because of it, what is being tested and why each operating value is what it
+ * is; and, kept apart from those lessons, what people taught Overvoid themselves about writing.
+ */
 export default async function Learning({ searchParams }: { searchParams: Query }) {
   const q = await searchParams;
   const { s, now, zone } = await context();
   const view = VIEWS.find((v) => v === one(q.view)) ?? "lessons";
-  const d = await read(async (c) => ({ l: await learning(c), next: (await activity(c, now)).upcoming, accounts: new Map((await all<{ id: string; display_name: string }>(c, `select id, display_name from ov.accounts`)).map((a) => [a.id, a.display_name])) }));
+  const d = await read(async (c) => ({ l: await learning(c), t: await taught(c, now), next: (await activity(c, now)).upcoming, accounts: new Map((await all<{ id: string; display_name: string }>(c, `select id, display_name from ov.accounts`)).map((a) => [a.id, a.display_name])) }));
   const { l } = d;
   const running = l.experiments.filter((e) => e.state === "running").length;
   const groups = new Map<string, typeof l.operatingChoices>();
@@ -40,12 +45,13 @@ export default async function Learning({ searchParams }: { searchParams: Query }
   return (
     <div className="page">
       <OpenTarget />
-      <PageHead title="Learning">What real results taught Overvoid, and what it does differently because of them.</PageHead>
+      <PageHead title="Learning">What real results taught Overvoid, what you taught it yourself, and what it does differently because of both.</PageHead>
       <Tabs
         label="What to show"
         current={view}
         items={[
           { id: "lessons", label: "Lessons", count: l.lessons.length, href: "/learning" },
+          { id: "taught", label: "What you taught Overvoid", count: d.t.active, href: "/learning?view=taught" },
           { id: "tests", label: "Tests", count: l.experiments.length, href: "/learning?view=tests" },
           { id: "playbooks", label: "Playbooks", count: l.playbooks.length, href: "/learning?view=playbooks" },
           { id: "values", label: "Operating values", count: l.operatingChoices.length, href: "/learning?view=values" },
@@ -118,6 +124,7 @@ export default async function Learning({ searchParams }: { searchParams: Query }
           </Card>
         </>
       )}
+      {view === "taught" && <TaughtView t={d.t} me={s.userId} mayTeach={can(s, "instruction_editor")} now={now} zone={zone} />}
       {view === "tests" && (
         <Card id="tests" title={running ? `Tests (${running} running)` : "Tests"} pad={false}>
           {l.experiments.length === 0 ? (

@@ -1,1 +1,53 @@
 /* Styles for the teach screens. Tokens and shared components live in globals.css. */
+
+/* The brief: a label column that stays narrow enough for the answer beside it. */
+@media (min-width: 561px) { .teach-terms { grid-template-columns: minmax(140px, 210px) minmax(0, 1fr); } }
+.teach-terms .bullets { margin: 0; }
+.teach-example { display: grid; gap: 4px; margin-top: 10px; white-space: pre-wrap; }
+.teach-example.teach-avoid { border-left-color: var(--bad); background: var(--bad-soft); }
+
+/* The editor's six scores: a name, a number in words and a bar. A low score is said in words, never by colour alone. */
+.teach-scores { display: grid; gap: 12px; }
+@media (min-width: 720px) { .teach-scores { grid-template-columns: 1fr 1fr; gap: 14px 28px; } }
+.teach-score { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; align-items: baseline; }
+.teach-score .hbar-track { grid-column: 1 / -1; display: block; }
+.teach-score .hbar-fill { display: block; }
+.teach-score.low .num { color: var(--bad); }
+.teach-score.low .hbar-fill { background: var(--bad); }
+.teach-problems > li { border-left: 3px solid var(--line-strong); padding-left: 12px; }
+.card-pad > .quote.teach-note { margin-top: 10px; }
+
+/* The checks, each with its own outcome. */
+.teach-checks { display: grid; gap: 12px; }
+.teach-check { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start; }
+.teach-check > span { display: inline-flex; padding-top: 1px; }
+.teach-check strong { display: block; }
+.teach-check .bullets { margin: 4px 0 0; }
+
+/* Answers to a draft: the buttons wrap, and what was asked for reads as a line. */
+.teach-answers { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.teach-answers .btn { white-space: normal; padding-block: 8px; line-height: 1.25; }
+.teach-said { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+dialog:has(.teach-edit) { width: min(760px, calc(100vw - 32px)); }
+.teach-edit > * + * { margin-top: 14px; }
+.teach-edit textarea[name="text"] { min-height: 260px; }
+@media (max-width: 560px) { .teach-answers > .btn, .teach-answers > .inline-form, .teach-answers > .inline-form > .btn { width: 100%; } }
+
+/* Versions: before and after side by side where the card is wide enough, stacked where it is not. */
+.teach-pairs { container-type: inline-size; }
+.teach-pairs > * + * { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+.teach-version > * + * { margin-top: 10px; }
+.teach-version > summary + * { margin-top: 0; }
+.teach-version .fold > * + * { margin-top: 8px; }
+.teach-version .fold > summary + * { margin-top: 0; }
+.teach-ba { display: grid; gap: 14px; }
+.teach-ba > div { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--sunken); min-width: 0; }
+.teach-ba > div > * + * { margin-top: 8px; }
+.teach-ba h4 { color: var(--muted); font-weight: 550; }
+@container (min-width: 640px) { .teach-ba:not(.teach-one) { grid-template-columns: 1fr 1fr; } }
+
+/* What you taught Overvoid. */
+.teach-item { display: grid; gap: 6px; }
+.teach-item.off .teach-text { color: var(--muted); }
+.teach-text { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.teach-line { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }

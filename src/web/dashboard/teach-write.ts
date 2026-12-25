@@ -20,6 +20,7 @@ import { InvalidInput, RECRUITMENT_REFUSAL } from "./write";
 const NOT_ON_RECORD = "That piece is not on record.";
 const NOT_A_DRAFT = "Only a private draft can be answered here. A piece that is going out is decided under Needs attention.";
 const NOTHING_WRITTEN = "Nothing has been written yet, so there is nothing to judge.";
+const BEING_WRITTEN = "A new version of this draft is being prepared. Answer it when it is here.";
 /** What is asked for when someone wants another angle and names none. */
 const ANY_OTHER_ANGLE = "Try a different angle from the one this draft took.";
 
@@ -118,6 +119,14 @@ export async function requestRework(db: Db, s0: WebSession | null, input: unknow
     // The same answer from the same person while the first is still waiting is that request, not a second one.
     const waiting = await one<{ key: string }>(c, `select key from ov.jobs where class = 'rework' and state in ('queued', 'running', 'deferred') and payload = $1::jsonb limit 1`, [JSON.stringify(payload)]);
     if (waiting) return { key: waiting.key, queued: false, example: null };
+    // While a new version is on its way there is nothing to judge: an answer now would be about text nobody has read.
+    const busy = await one(
+      c,
+      `select 1 as x from ov.work_orders w where w.id = $1 and (w.state in ('queued', 'producing', 'checking', 'repairing')
+         or exists (select 1 from ov.jobs j where j.class = 'rework' and j.state in ('queued', 'running', 'deferred') and j.payload->>'workOrderId' = w.id::text and j.payload->>'kind' in ('rewrite', 'angle', 'edit')))`,
+      [p.id],
+    );
+    if (busy) throw new InvalidInput(BEING_WRITTEN);
     const key = `rework:${p.id}:${now.toISOString()}`;
     const r = await c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'rework', $2, $3) on conflict (key) do nothing`, [key, payload, now]);
     if (!r.rowCount) return { key, queued: false, example: null };

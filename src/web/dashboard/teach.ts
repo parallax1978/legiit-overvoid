@@ -29,12 +29,13 @@ export const TAUGHT_KINDS = ["preference", "example_good", "example_bad"] as con
 export type TaughtKind = (typeof TAUGHT_KINDS)[number];
 
 /** What a person answered, in words: as a label, and as what they did. */
-export const REQUEST_WORDS: Record<ReworkKind, { label: string; did: string }> = {
-  approve: { label: "Approved as written", did: "liked it as written" },
-  reject: { label: "Rejected", did: "rejected it" },
-  rewrite: { label: "A rewrite", did: "asked for a rewrite" },
-  angle: { label: "Another angle", did: "asked for another angle" },
-  edit: { label: "Their own wording", did: "wrote it in their own words" },
+/** `waiting` is what the page says between a person asking and Overvoid having done it. */
+export const REQUEST_WORDS: Record<ReworkKind, { label: string; did: string; waiting: string }> = {
+  approve: { label: "Approved as written", did: "liked it as written", waiting: "Asked for, being recorded" },
+  reject: { label: "Rejected", did: "rejected it", waiting: "Asked for, being set aside" },
+  rewrite: { label: "A rewrite", did: "asked for a rewrite", waiting: "Asked for, being prepared" },
+  angle: { label: "Another angle", did: "asked for another angle", waiting: "Asked for, being prepared" },
+  edit: { label: "Their own wording", did: "wrote it in their own words", waiting: "Asked for, being prepared" },
 };
 export const TAUGHT_WORDS: Record<TaughtKind, string> = { preference: "Preference", example_good: "Example of good work", example_bad: "Example of what to avoid" };
 
@@ -79,6 +80,11 @@ const iso = (d: unknown): string | null => {
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.map(str).filter(Boolean) : []);
 const obj = (v: unknown): Record<string, any> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : null);
+/** The creative brief a version was written from. It is stored as the version's brief; a brief that carries it one level down is read too. */
+const storedBrief = (inputs: unknown): Record<string, any> | null => {
+  const b = obj(obj(inputs)?.brief);
+  return obj(b?.creative) ?? b;
+};
 const words = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 /** A recorded phrase as a sentence: its first letter raised and a full stop where it has no ending. */
 export const sentence = (s: string): string => {
@@ -153,7 +159,7 @@ export interface RequestView {
   by: string | null;
   at: string | null;
 }
-/** An answer the engine has dealt with. `unchanged` is its reason when the answer was recorded and nothing else was done. */
+/** An answer the engine has dealt with. `unchanged` is its reason, in its words, when the answer was recorded and nothing else was done. */
 export interface DoneView extends RequestView {
   unchanged: string | null;
 }
@@ -309,7 +315,11 @@ function checksOf(q: Record<string, any>, passed: boolean, relied: Array<{ key: 
 
 function correctionsOf(q: Record<string, any>) {
   const asked: Array<{ code: string; detail: string }> = (Array.isArray(q.repaired) ? q.repaired : []).map((d: any) => ({ code: str(d?.code), detail: str(d?.detail) })).filter((d: { detail: string }) => d.detail);
-  const clean = (t: string) => sentence(t.replace(/^(editor|review|item):\s*/i, ""));
+  // The editor's requests are recorded as "what is wrong Fix: what to do".
+  const clean = (t: string) => {
+    const [what, ...fix] = t.replace(/^(editor|review|item):\s*/i, "").split(/\s+Fix:\s+/);
+    return fix.length ? `${sentence(what!)} How to fix it: ${fix.join(" ").replace(/[.\s]+$/, "")}.` : sentence(what!);
+  };
   return {
     count: Number.isFinite(Number(q.repairs)) ? Number(q.repairs) : 0,
     editor: asked.filter((d) => d.code.startsWith("editor_")).map((d) => clean(d.detail)),
@@ -360,13 +370,13 @@ export async function pieceStory(c: pg.PoolClient, id: string, now: Date): Promi
        from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = $1 order by v.created_at, v.id`,
     [id],
   );
-  const keys = [...new Set(rows.flatMap((r) => [...strs(obj(obj(r.inputs)?.brief)?.proofFactIds), ...strs(r.claims)]))];
+  const keys = [...new Set(rows.flatMap((r) => [...strs(storedBrief(r.inputs)?.proofFactIds), ...strs(r.claims)]))];
   const factRows = keys.length ? await all<{ key: string; value: unknown }>(c, `select key, value from ov.facts where key = any($1::text[])`, [keys]) : [];
   const facts = new Map(factRows.map((f) => [String(f.key), factStatement(String(f.key), f.value)]));
   const jobs = await all<any>(c, `${PENDING_SQL} and j.payload->>'workOrderId' = $2 order by j.created_at desc limit 20`, [now, id]);
   const done = recorded(meta);
   const carried = done.map((d) => d.job).filter((x): x is string => !!x);
-  const unchanged = new Map((carried.length ? await all<{ id: string; why: string }>(c, `select id, result->>'unchanged' as why from ov.jobs where id = any($1::uuid[]) and result ? 'unchanged'`, [carried]) : []).map((r) => [String(r.id), sentence(String(r.why ?? ""))]));
+  const unchanged = new Map((carried.length ? await all<{ id: string; why: string }>(c, `select id, result->>'unchanged' as why from ov.jobs where id = any($1::uuid[]) and result ? 'unchanged'`, [carried]) : []).map((r) => [String(r.id), String(r.why ?? "").trim()]));
   const answer = obj(meta?.verdict);
   const saved = await all<any>(c, `select id, structured, active, created_by, created_at from ov.shared_instructions where scope = $1 and structured->'origin'->>'workOrderId' = $2 order by created_at desc limit 20`, [EDITORIAL, id]);
   const made = rows.map((r) => ({ request: obj(obj(r.inputs)?.request), person: obj(obj(r.inputs)?.person) }));
@@ -378,7 +388,7 @@ export async function pieceStory(c: pg.PoolClient, id: string, now: Date): Promi
     const quality = obj(r.quality) ?? {};
     const content = obj(r.content) ?? {};
     const editor = obj(quality.editor);
-    const brief = obj(inputs.brief);
+    const brief = storedBrief(inputs);
     const { request, person } = made[i]!;
     const before = i > 0 ? rows[i - 1]! : null;
     const cause: Cause = person

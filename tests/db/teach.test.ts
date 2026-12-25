@@ -61,6 +61,8 @@ const story = async (id: string, at = NOW) => (await asWeb(S.viewer!, (c) => tea
 const jobs = async (workOrderId: string) => (await t.su.query(`select id, key, class, payload, state, due_at from ov.jobs where class = 'rework' and payload->>'workOrderId' = $1 order by created_at, key`, [workOrderId])).rows;
 const taughtRows = async () => (await t.su.query(`select id, scope, text, structured, active, created_by from ov.shared_instructions where scope = 'editorial' order by created_at, id`)).rows;
 const forPost = () => t.db.tx("ov_app", (c) => taughtFor(c, { family: "09-organic-social", channel: "x", form: "post" }));
+/** The engine has dealt with every answer waiting on this piece. */
+const settle = (workOrderId: string) => t.su.query(`update ov.jobs set state = 'succeeded' where class = 'rework' and state = 'queued' and payload->>'workOrderId' = $1`, [workOrderId]);
 const counts = async () => (await t.su.query(`select (select count(*) from ov.jobs)::int as jobs, (select count(*) from ov.shared_instructions)::int as taught, (select count(*) from ov.audit_log)::int as audit`)).rows[0];
 
 beforeAll(async () => {
@@ -239,12 +241,19 @@ describe("answering a private draft", () => {
     expect(await write.requestRework(t.db, S.reviewer!, { workOrderId: p.id, kind: "rewrite", note: "Lead with the price." }, later(1))).toEqual({ key: r.key, queued: false, example: null });
     await Promise.all([1, 2, 3].map(() => write.requestRework(t.db, S.reviewer!, { workOrderId: p.id, kind: "rewrite", note: "Lead with the price." }, NOW)));
     expect(await jobs(p.id)).toHaveLength(1);
+    // While that new version is on its way there is nothing to judge: any other answer waits for it.
+    await expect(write.requestRework(t.db, S.owner!, { workOrderId: p.id, kind: "rewrite", note: "Lead with the price." }, later(1))).rejects.toThrow(/new version of this draft is being prepared/);
+    await expect(write.requestRework(t.db, S.reviewer!, { workOrderId: p.id, kind: "approve" }, later(1))).rejects.toThrow(/new version of this draft is being prepared/);
+    await expect(write.requestRework(t.db, S.teacher!, { workOrderId: p.id, kind: "reject", note: "No.", saveAs: "example_bad" }, later(1))).rejects.toThrow(/new version of this draft is being prepared/);
+    expect(await jobs(p.id)).toHaveLength(1);
+    expect((await taughtRows()).filter((x) => x.structured?.origin?.workOrderId === p.id)).toEqual([]);
     // Once the engine has dealt with it, the same key still never makes a second job.
-    await t.su.query(`update ov.jobs set state = 'succeeded' where key = $1`, [r.key]);
+    await settle(p.id);
     expect((await write.requestRework(t.db, S.reviewer!, { workOrderId: p.id, kind: "rewrite", note: "Lead with the price." }, NOW)).queued).toBe(false);
     expect(await jobs(p.id)).toHaveLength(1);
     // Another person asking the same thing, or the same person asking something else, is another request.
     expect((await write.requestRework(t.db, S.owner!, { workOrderId: p.id, kind: "rewrite", note: "Lead with the price." }, later(2))).queued).toBe(true);
+    await settle(p.id);
     expect((await write.requestRework(t.db, S.reviewer!, { workOrderId: p.id, kind: "rewrite", note: "Cut the last line." }, later(3))).queued).toBe(true);
     rows = await jobs(p.id);
     expect(rows.map((j) => j.key).sort()).toEqual([0, 2, 3].map((m) => `rework:${p.id}:${later(m).toISOString()}`));
@@ -268,12 +277,19 @@ describe("answering a private draft", () => {
     expect((await ask(S.reviewer!, { kind: "approve" }, later(1))).payload).toEqual({ ...base, kind: "approve", note: "" });
     expect((await ask(S.reviewer!, { kind: "reject", note: "It sounds like a brochure." }, later(2))).payload).toEqual({ ...base, kind: "reject", note: "It sounds like a brochure." });
     expect((await ask(S.reviewer!, { kind: "angle", note: "Write it for agency owners." }, later(3))).payload).toEqual({ ...base, kind: "angle", note: "Write it for agency owners." });
+    // Each of them waits for the engine, and is read back as asked for, newest first.
+    expect((await story(p.id, later(3))).pending.map((x) => [x.kind, x.status, x.by, x.note])).toEqual([["angle", "waiting", "Riley", "Write it for agency owners."], ["reject", "waiting", "Riley", "It sounds like a brochure."], ["approve", "waiting", "Riley", ""]]);
+    await settle(p.id);
     // No angle named: the request still says what is wanted.
     expect((await ask(S.reviewer!, { kind: "angle", note: " " }, later(4))).payload).toEqual({ ...base, kind: "angle", note: "Try a different angle from the one this draft took." });
+    await settle(p.id);
     expect((await ask(S.reviewer!, { kind: "edit", title: "Vetting a Shopify developer", text: "Ask what broke after launch.\n\nThen ask who fixed it.", note: "Shorter." }, later(5))).payload).toEqual({ ...base, kind: "edit", note: "Shorter.", title: "Vetting a Shopify developer", text: "Ask what broke after launch.\n\nThen ask who fixed it." });
+    await settle(p.id);
     expect((await ask(S.reviewer!, { kind: "edit", text: "Ask what broke after launch." }, later(6))).payload).toEqual({ ...base, kind: "edit", note: "", text: "Ask what broke after launch." });
+    await settle(p.id);
     // A title or a text sent with another kind of answer is not part of that answer.
     expect((await ask(S.reviewer!, { kind: "rewrite", note: "Lead with the price.", title: "Ignored", text: "Ignored" }, later(7))).payload).toEqual({ ...base, kind: "rewrite", note: "Lead with the price." });
+    await settle(p.id);
     // Kept as an example in the same step, by someone who may keep examples: the payload says so and the example exists.
     const kept = await ask(S.teacher!, { kind: "approve", saveAs: "example_good" }, later(8));
     expect(kept.payload).toEqual({ workOrderId: p.id, by: S.teacher!.userId, kind: "approve", note: "", saveAs: "example_good" });
@@ -283,10 +299,8 @@ describe("answering a private draft", () => {
     expect(row.text.startsWith("How to vet a Shopify developer\n\nA Shopify developer's CV")).toBe(true);
     await write.setTaughtActive(t.db, S.owner!, kept.r.example!, false);
     expect(await jobs(p.id)).toHaveLength(8);
-    // Every one of them is waiting for the engine, and is read back as asked for.
     const s = await story(p.id, later(9));
-    expect(s.pending.map((x) => [x.kind, x.status, x.by])).toEqual([["approve", "waiting", "Tess"], ["rewrite", "waiting", "Riley"], ["edit", "waiting", "Riley"], ["edit", "waiting", "Riley"], ["angle", "waiting", "Riley"], ["angle", "waiting", "Riley"], ["reject", "waiting", "Riley"], ["approve", "waiting", "Riley"]]);
-    expect(s.pending[0]!.saveAs).toBe("example_good");
+    expect(s.pending.map((x) => [x.kind, x.status, x.by, x.saveAs])).toEqual([["approve", "waiting", "Tess", "example_good"]]);
   });
 
   it("refuses an answer that says nothing, and answers to anything but a written private draft", async () => {
@@ -306,6 +320,7 @@ describe("answering a private draft", () => {
     await expect(write.requestRework(t.db, S.owner!, { workOrderId: p.id, kind: "approve", saveAs: "preference" }, NOW)).rejects.toThrow(InvalidInput);
     const going = await piece({ preview: false });
     const unwritten = await piece({ versions: [], state: "queued" });
+    const rewriting = await piece({ state: "queued" });
     for (const kind of teach.REWORK_KINDS) {
       const input = { kind, note: "A reason.", text: "Other wording." };
       await expect(write.requestRework(t.db, S.owner!, { workOrderId: NOBODY, ...input }, NOW), kind).rejects.toThrow(/not on record/);
@@ -313,6 +328,8 @@ describe("answering a private draft", () => {
       // Work that is going out is decided where decisions are made, never here.
       await expect(write.requestRework(t.db, S.owner!, { workOrderId: going.id, ...input }, NOW), kind).rejects.toThrow(/Only a private draft/);
       await expect(write.requestRework(t.db, S.owner!, { workOrderId: unwritten.id, ...input }, NOW), kind).rejects.toThrow(/Nothing has been written/);
+      // A draft that is being written again is answered when the new version is here.
+      await expect(write.requestRework(t.db, S.owner!, { workOrderId: rewriting.id, ...input }, NOW), kind).rejects.toThrow(/new version of this draft is being prepared/);
     }
     expect(await counts()).toEqual(before);
   });
@@ -334,6 +351,7 @@ describe("what teaching can never do", () => {
     let m = 100;
     for (const input of [{ kind: "approve" }, { kind: "reject", note: "Too long." }, { kind: "rewrite", note: "Shorter." }, { kind: "angle" }, { kind: "edit", text: "My own words." }, { kind: "approve", saveAs: "example_good" }, { kind: "reject", note: "No.", saveAs: "example_bad" }]) {
       expect((await write.requestRework(t.db, S.owner!, { workOrderId: p.id, ...input }, later(m++))).queued).toBe(true);
+      await settle(p.id);
     }
     const ex = await write.saveExample(t.db, S.owner!, { workOrderId: going.id, kind: "example_good" });
     const pref = await write.addPreference(t.db, S.owner!, { text: "Say what it costs." });
@@ -419,7 +437,7 @@ describe("what the piece page and the Content list read back", () => {
     // The checks are kept apart from the editor: its refusal is not listed among the rules.
     expect(v1.checks).toEqual({ passed: false, facts: { pass: false, problems: ["The order count is not in the facts."] }, sellerRule: { recruits: false, reason: "" }, rules: ["Text: 310 characters, over the 280 this account may post."], relied: [{ key: "claim.orders", statement: "Legiit has completed over one million orders since 2018." }] });
     expect(v2.checks).toMatchObject({ passed: true, facts: { pass: true, problems: [] }, sellerRule: { recruits: false }, rules: [] });
-    expect(v1.corrections).toEqual({ count: 2, editor: ["Opens with the topic as a question and goes straight to a pitch Fix: open with what this reader does not know yet."], checks: ["The order count is not in the facts."] });
+    expect(v1.corrections).toEqual({ count: 2, editor: ["Opens with the topic as a question and goes straight to a pitch. How to fix it: open with what this reader does not know yet."], checks: ["The order count is not in the facts."] });
 
     // The engine deals with the request: it records it on the piece and writes the new version, marked with the request.
     const job = (await jobs(p.id))[0].id as string;
@@ -476,7 +494,7 @@ describe("what the piece page and the Content list read back", () => {
     // An answer the engine recorded without changing anything says why, in the engine's words.
     const job = (await t.su.query(`insert into ov.jobs (key, class, payload, state, due_at, result) values ($1, 'rework', $2, 'succeeded', $3, $4) returning id`, [`rework:${bySeller}:x`, { workOrderId: bySeller, kind: "rewrite", note: "Try again.", by: S.owner!.userId }, NOW, { recorded: "rewrite", unchanged: "the seller rule ended this piece: it is never reopened" }])).rows[0].id;
     await t.su.query(`update ov.work_orders set meta = meta || $2 where id = $1`, [bySeller, { feedback: [{ at: NOW.toISOString(), by: S.owner!.userId, kind: "rewrite", note: "Try again.", job }] }]);
-    expect((await story(bySeller)).requests).toEqual([{ kind: "rewrite", note: "Try again.", byId: S.owner!.userId, by: "Chris", at: NOW.toISOString(), unchanged: "The seller rule ended this piece: it is never reopened." }]);
+    expect((await story(bySeller)).requests).toEqual([{ kind: "rewrite", note: "Try again.", byId: S.owner!.userId, by: "Chris", at: NOW.toISOString(), unchanged: "the seller rule ended this piece: it is never reopened" }]);
   });
 
   it("lists the pieces the editor turned down with its reason, and says whether new pieces wait for approval", async () => {
