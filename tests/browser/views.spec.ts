@@ -30,7 +30,7 @@ const SCREENS: Array<[path: string, heading: string]> = [
 ];
 const DEEPER = [
   "/attention?view=problems", "/opportunities?view=sources", "/activity?view=upcoming", "/learning?view=values", "/accounts?show=publishing", "/accounts?show=tracking",
-  "/accounts/ai", "/accounts/x", "/accounts/forum", "/accounts/facebook", "/accounts/ga4", "/accounts/clicky", "/accounts/getresponse", "/accounts/alerts", "/accounts/blog",
+  "/accounts/ai", "/accounts/x", "/accounts/forum", "/accounts/facebook", "/accounts/matomo", "/accounts/ga4", "/accounts/clicky", "/accounts/getresponse", "/accounts/alerts", "/accounts/blog",
   "/settings/direction", "/settings/instructions", "/settings/priorities", "/settings/facts", "/settings/lists", "/settings/controls", "/settings/brand", "/settings/people", "/settings/developers", "/settings/diagnostics",
 ];
 
@@ -136,6 +136,8 @@ test("from missing tracking straight to its setup; visits read as untracked, nev
   await main.getByRole("link", { name: /tracking|analytics/i }).first().click();
   await expect(page).toHaveURL(/\/accounts/);
   await expect(page.getByRole("main")).toContainText(/Clicky|Google Analytics/);
+  // Legiit's own Matomo is offered there too, as the source to connect first.
+  await expect(page.getByRole("main")).toContainText("Matomo");
 });
 
 test("old bookmarks open the screen that now holds that section", async ({ page }) => {

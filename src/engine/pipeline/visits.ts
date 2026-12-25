@@ -11,7 +11,9 @@ import type { Handler } from "../runner";
 import { all, one } from "../../db/pool";
 import { classifyVisitor, classifyVisitSellerStatus, destinationGroup, type VisitorEvidence } from "../../core/measurement";
 import { isExcludedOutcome, type OutcomeEventType, type RegistrationType } from "../../core/policy/seller-rule";
-import type { DiscoveryItem } from "../../providers/types";
+import type { DiscoveryItem, ReadResult } from "../../providers/types";
+import type { FailureInfo } from "../../core/recovery";
+import { credentialRefused } from "../refused-credential";
 import { USABLE_CAPABILITY } from "./context";
 import { evidenceClassOfEnv } from "../../core/types";
 import { envClass } from "../deps";
@@ -117,6 +119,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
   let outcomes = 0;
   let goalDays = 0;
   let sources = 0;
+  let refused = 0;
   const env = envClass(deps);
   for (const r of reads) {
     const reg = deps.providers.op(r.operation);
@@ -126,7 +129,37 @@ export const visitsCollectHandler: Handler = async (ctx) => {
     const key = `visits.cursor.${r.account_id}.${r.operation}`;
     const cursor = (await ctx.tx("ov_app", (c) => one(c, `select value from ov.settings where key = $1`, [key])))?.value ?? {};
     ctx.usage.providerCalls++;
-    const res = await reg.adapter.read(deps.providerCtx, { operation: r.operation, accountId: r.account_id, externalAccountId: r.external_id, cursor, params: {} });
+    // Whether another source is covering a site this account reports, as of the last two days: a source that cannot
+    // yet attribute its own visits (Matomo before it has seen one of Overvoid's links) leaves its newest days to that
+    // source instead of outranking it. A source that stopped reporting, or reports another site, holds nothing back.
+    // Before this account's first visits its sites are not known, so any source's recent coverage counts.
+    const otherVisitSources = !!(await ctx.tx("ov_app", (c) =>
+      one(
+        c,
+        `select 1 from ov.visit_coverage k
+          where k.source <> $1 and k.status = 'covered' and k.to_at > $3
+            and (not exists (select 1 from ov.visit_source_sites mine where mine.source = $1 and mine.account_id = $2)
+                 or exists (select 1 from ov.visit_source_sites mine
+                             where mine.source = $1 and mine.account_id = $2
+                               and (k.site = mine.site
+                                    or (k.site is null and k.account_id is not null
+                                        and exists (select 1 from ov.visit_source_sites theirs where theirs.source = k.source and theirs.account_id = k.account_id and theirs.site = mine.site)))))
+          limit 1`,
+        [r.operation, r.account_id, new Date(now.getTime() - 2 * 86_400_000)],
+      ),
+    ));
+    let res: ReadResult;
+    try {
+      res = await reg.adapter.read(deps.providerCtx, { operation: r.operation, accountId: r.account_id, externalAccountId: r.external_id, cursor, params: { otherVisitSources } });
+    } catch (e) {
+      // A provider that counts refused credentials towards a lockout is not asked again with the one it refused: the
+      // source waits for a person, and this job goes on to the other sources instead of failing and being retried.
+      const f = (e as { failure?: FailureInfo }).failure;
+      if (!reg.adapter.refusedCredential || f?.class !== "auth_expired") throw e;
+      await ctx.tx("ov_app", (c) => credentialRefused(c, { operation: r.operation, accountId: r.account_id, channel: reg.spec.channel, message: f.message, fix: reg.adapter.refusedCredential!.fix }, now));
+      refused++;
+      continue;
+    }
     const n = await ctx.tx("ov_reconciler", async (c) => {
       let v = 0;
       let o = 0;
@@ -188,7 +221,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
     goalDays += n.g;
     await ctx.tx("ov_app", (c) => c.query(`insert into ov.settings (key, value, updated_at) values ($1, $2, $3) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`, [key, res.cursor, now]));
   }
-  return { kind: "done", result: { sources, visits: inserted, corrected, outcomes, goalDays } };
+  return { kind: "done", result: { sources, visits: inserted, corrected, outcomes, goalDays, ...(refused ? { refused } : {}) } };
 };
 
 /**

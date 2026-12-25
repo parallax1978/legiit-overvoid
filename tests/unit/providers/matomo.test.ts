@@ -39,7 +39,7 @@ beforeEach(() => {
   ctx = { fetch: router.fetch, baseUrl: (k) => `https://${k}.emulator.local`, credential: async (id) => creds[id] ?? null, now: () => now };
 });
 
-const read = (cursor: Record<string, unknown> = {}, externalAccountId = "1") => matomoAdapter.read!(ctx, { operation: OP, accountId: ACCOUNT, externalAccountId, cursor, params: {} });
+const read = (cursor: Record<string, unknown> = {}, externalAccountId = "1", params: Record<string, unknown> = {}) => matomoAdapter.read!(ctx, { operation: OP, accountId: ACCOUNT, externalAccountId, cursor, params });
 const failureOfRead = async (cursor: Record<string, unknown> = {}, externalAccountId = "1") => {
   try {
     await read(cursor, externalAccountId);
@@ -258,6 +258,58 @@ describe("Matomo adapter: pagination and the per-read bound", () => {
   }, 30_000);
 });
 
+describe("Matomo adapter: a day's rows never add up to more than the day's visits", () => {
+  it("when the split between new, returning and unknown shifts between reads, the rows already sent keep their place", async () => {
+    // This Matomo answers the marker and engagement segments but not the one for new visitors, so new and returning
+    // are lower bounds for the ordinary visits whenever a visit through a link is present.
+    matomo.segments = "saved_only";
+    matomo.savedSegments = new Set([SEGMENT_MARKER, SEGMENT_ENGAGED]);
+    matomo.seed({ idSite: "1", day: "2026-12-25", entryUrl: "https://legiit.com/", durationSeconds: 60, actions: 3, visitorType: "new" }, 2);
+    matomo.seed({ idSite: "1", day: "2026-12-25", entryUrl: "https://legiit.com/", durationSeconds: 60, actions: 3, visitorType: "returning" }, 2);
+    const first = await read();
+    expect(visitsOf(first.items).map((v) => v.meta!.analyticsFlag).sort()).toEqual(["new", "new", "returning", "returning"]);
+
+    // A returning visitor now arrives through one of Overvoid's links. Matomo cannot say whether that visit was new,
+    // so the bounds for the ordinary visits drop to one new and two returning, with one unknown.
+    matomo.seed({ idSite: "1", day: "2026-12-25", entryUrl: link(WO1), durationSeconds: 40, actions: 2, visitorType: "returning" });
+    const second = await read(first.cursor);
+    const all = new Map([...visitsOf(first.items), ...visitsOf(second.items)].map((v) => [v.externalId, v]));
+    // Five visits happened and five rows exist: the four ordinary ones already sent and the one through the link.
+    expect(all.size).toBe(5);
+    expect([...all.values()].filter((v) => v.meta!.landingUrl)).toHaveLength(1);
+    expect(visitsOf(second.items).filter((v) => !v.meta!.landingUrl && !all.has(v.externalId))).toHaveLength(0);
+    expect(factsOf(second.cursor)).toMatchObject({ backlogDays: 0, covered: true });
+
+    // A sixth visit is one more row, whatever the bounds now say about which kind it is.
+    matomo.seed({ idSite: "1", day: "2026-12-25", entryUrl: "https://legiit.com/", durationSeconds: 60, actions: 3, visitorType: "new" });
+    const third = await read(second.cursor);
+    for (const v of visitsOf(third.items)) all.set(v.externalId, v);
+    expect(all.size).toBe(6);
+    expect(third.covered).toEqual({ days: ["2026-12-18", "2026-12-25"], calendar: "America/New_York" });
+  });
+
+  it("a day a read leaves out keeps the count of its rows, so they are continued later and not started again", async () => {
+    matomo.segments = "saved_only";
+    matomo.savedSegments = new Set([SEGMENT_MARKER, SEGMENT_ENGAGED]);
+    matomo.seed({ idSite: "1", day: "2026-12-25", entryUrl: "https://legiit.com/", durationSeconds: 60, actions: 3, visitorType: "new" }, 2);
+    matomo.seed({ idSite: "1", day: "2026-12-25", entryUrl: "https://legiit.com/", durationSeconds: 60, actions: 3, visitorType: "returning" }, 2);
+    // Alone, Matomo sends today's four visits.
+    const first = await read({}, "1", { otherVisitSources: false });
+    expect(visitsOf(first.items)).toHaveLength(4);
+    // Another source starts covering the site: today is left to it, and nothing is sent for today.
+    const second = await read(first.cursor, "1", { otherVisitSources: true });
+    expect(visitsOf(second.items)).toHaveLength(0);
+    expect(factsOf(second.cursor)).toMatchObject({ heldFrom: "2026-12-24", markerSeen: false });
+    // A visit through a link verifies Matomo, and the bounds for today's ordinary visits shift (see above). Today is
+    // read again: five visits happened, and five rows exist across all three reads.
+    matomo.seed({ idSite: "1", day: "2026-12-25", entryUrl: link(WO1), durationSeconds: 40, actions: 2, visitorType: "returning" });
+    const third = await read(second.cursor, "1", { otherVisitSources: true });
+    const all = new Set([...visitsOf(first.items), ...visitsOf(second.items), ...visitsOf(third.items)].map((v) => v.externalId));
+    expect(all.size).toBe(5);
+    expect(factsOf(third.cursor)).toMatchObject({ heldFrom: null, markerSeen: true, covered: true });
+  });
+});
+
 describe("Matomo adapter: errors", () => {
   it("reads Matomo's error envelope even when it arrives with HTTP 200", async () => {
     router.inject({ host: HOST, kind: "status", status: 200, body: { result: "error", message: "Date format must be: YYYY-MM-DD, or 'today' or 'yesterday'." } });
@@ -362,6 +414,39 @@ describe("Matomo adapter: primary only once it is verified to see Overvoid's lin
     const fourth = await read(third.cursor);
     expect(factsOf(fourth.cursor)).toMatchObject({ markerSeen: true, covered: true, window: ["2027-01-03", "2027-01-10"], marker: { state: "ok", visits: 0 } });
     expect(fourth.covered).toEqual({ days: ["2027-01-03", "2027-01-10"], calendar: "America/New_York" });
+  });
+});
+
+describe("Matomo adapter: unverified, it never outranks another source on a day that source has not finished", () => {
+  const days = (items: unknown[]) => [...new Set(visitsOf(items).map((v) => v.observedAt.slice(0, 10)))].sort();
+  beforeEach(() => {
+    // Ordinary visits on four days up to today (25 December in New York), none through one of Overvoid's links.
+    for (const day of ["2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"]) matomo.seed({ idSite: "1", day, entryUrl: "https://legiit.com/", durationSeconds: 60, actions: 3, visitorType: "new" }, 2);
+  });
+
+  it("alone, it writes every day: its totals are the only count there is", async () => {
+    const res = await read({}, "1", { otherVisitSources: false });
+    expect(days(res.items)).toEqual(["2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"]);
+    expect(factsOf(res.cursor)).toMatchObject({ markerSeen: false, heldFrom: null });
+    expect(res.covered).toBeUndefined();
+  });
+
+  it("beside another source, today and yesterday are left to that source until a link has been seen", async () => {
+    const first = await read({}, "1", { otherVisitSources: true });
+    expect(days(first.items)).toEqual(["2026-12-22", "2026-12-23"]);
+    expect(factsOf(first.cursor)).toMatchObject({ markerSeen: false, covered: false, heldFrom: "2026-12-24" });
+    expect(first.covered).toBeUndefined();
+    // The held days are not lost: the first visit through a link verifies Matomo, and the same days are then written.
+    matomo.seed({ idSite: "1", day: "2026-12-24", entryUrl: link(WO1), durationSeconds: 40, actions: 2, visitorType: "new" });
+    const second = await read(first.cursor, "1", { otherVisitSources: true });
+    expect(factsOf(second.cursor)).toMatchObject({ markerSeen: true, covered: true, heldFrom: null });
+    expect(days(second.items)).toEqual(["2026-12-24", "2026-12-25"]);
+    expect(visitsOf(second.items)).toHaveLength(5); // two ordinary visits on each day and the one through a link
+    expect(second.covered).toEqual({ days: ["2026-12-18", "2026-12-25"], calendar: "America/New_York" });
+    // Nothing was written twice across the two reads.
+    const ids = [...visitsOf(first.items), ...visitsOf(second.items)].map((v) => v.externalId);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(9);
   });
 });
 

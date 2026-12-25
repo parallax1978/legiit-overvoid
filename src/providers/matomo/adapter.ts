@@ -150,6 +150,11 @@ export interface MatomoFacts {
   covered: boolean;
   /** Days of the window still waiting because of the per-read bound. */
   backlogDays: number;
+  /**
+   * The first of the newest days whose site totals were left to another source in this read, because Matomo is not
+   * yet known to see Overvoid's links; null when nothing was held back.
+   */
+  heldFrom?: string | null;
 }
 
 interface Cursor {
@@ -470,6 +475,9 @@ export const matomoAdapter: ProviderAdapter = {
   id: "matomo",
   hostKeys: [HOST],
   operations: MATOMO_OPERATIONS,
+  // Matomo counts a rejected token towards its brute-force lockout, so a refused token is never sent again by a
+  // scheduled job: the read waits until a person replaces the token or their own check passes.
+  refusedCredential: { fix: "Create a new token in Matomo and replace it on the Matomo card under Accounts. If the token should still work, press Check now there: once that check passes, reading resumes at the next scheduled check." },
 
   async execute() {
     return { outcome: "failed", failure: { class: "policy_denial", message: "read-only" } };
@@ -519,15 +527,26 @@ export const matomoAdapter: ProviderAdapter = {
     const stripped = site.excludesMarker === true || (sourceVisits !== null && sourceVisits > 0 && markerVisits === 0);
     const usable = !marked.marker && !marked.engaged && !stripped && !!site.host;
     const markerSeen = cursor.facts?.markerSeen === true || (usable && markerVisits > 0);
+    // Until then, where another source is covering the same site (the pipeline says so from its coverage evidence of
+    // the last two days), Matomo's two newest days are left to that source. The precedence would otherwise count
+    // Matomo's totals for a day the other source has not finished, and those totals cannot say which visits came
+    // through Overvoid's links. (Two days: the site's yesterday still overlaps today in another source's calendar.)
+    // Alone, or once the other source has stopped reporting, Matomo's totals are the only count there is, so they are
+    // written in full.
+    const heldFrom = !markerSeen && input.params.otherVisitSources === true ? addDays(today, -1) : null;
 
     const items: DiscoveryItem[] = [];
+    // How many ordinary rows each day of the window already has. A day this read does not reach (held back, or past
+    // the per-read bound) keeps its count, so its rows are continued later rather than started again.
     const written: Record<string, [number, number, number]> = {};
+    for (const [day, n] of Object.entries(cursor.written ?? {})) if (isYmd(day) && day >= from && day <= today && Array.isArray(n)) written[day] = [count(n[0]) ?? 0, count(n[1]) ?? 0, count(n[2]) ?? 0];
     let lastWhole: string | null = null;
     let backlogDays = 0;
     if (usable) {
       let left = MAX_UNMARKED_PER_READ;
       let stopped = false;
       for (let day = from; day <= today; day = addDays(day, 1)) {
+        if (heldFrom && day >= heldFrom) continue;
         if (stopped) {
           backlogDays++;
           continue;
@@ -562,10 +581,14 @@ export const matomoAdapter: ProviderAdapter = {
         const unmarkedNew = siteNew === null ? 0 : Math.min(rest, Math.max(0, siteNew - (newKnown ? markedNew : markedDay)));
         const unmarkedReturning = siteReturning === null ? 0 : Math.min(rest - unmarkedNew, Math.max(0, siteReturning - (newKnown ? markedDay - markedNew : markedDay)));
         const want: [number, number, number] = [unmarkedNew, unmarkedReturning, rest - unmarkedNew - unmarkedReturning];
-        const had = cursor.written?.[day] ?? [0, 0, 0];
-        const now: [number, number, number] = [had[0] ?? 0, had[1] ?? 0, had[2] ?? 0];
+        const had = written[day] ?? [0, 0, 0];
+        const now: [number, number, number] = [had[0], had[1], had[2]];
+        // A row once sent is never taken back, so a day's rows only grow, and never past the day's own visits: when
+        // the split between new, returning and unknown shifts between reads (a visit through a link arrives whose
+        // kind Matomo does not give), the rows already sent keep their place and only the difference is added.
+        let room = Math.max(0, rest - (now[0] + now[1] + now[2]));
         (["new", "returning", "unknown"] as const).forEach((kind, k) => {
-          const to = Math.min(want[k]!, now[k]! + left);
+          const to = Math.min(want[k]!, now[k]! + Math.min(left, room));
           for (let i = now[k]!; i < to; i++) {
             const eventId = `matomo:${idSite}:${day}:${kind}:${i}`;
             const meta: Record<string, unknown> = { eventId, consent: "unknown", source: "matomo", site: site.host, reportingDay: true, reportingTimeZone: tz };
@@ -574,11 +597,12 @@ export const matomoAdapter: ProviderAdapter = {
           }
           if (to > now[k]!) {
             left -= to - now[k]!;
+            room -= to - now[k]!;
             now[k] = to;
           }
         });
         written[day] = now;
-        if (now.some((n, k) => n < want[k]!)) {
+        if (now[0] + now[1] + now[2] < rest) {
           stopped = true; // the bound was reached inside this day: it is finished by the next read
           backlogDays++;
         } else lastWhole = day;
@@ -623,6 +647,7 @@ export const matomoAdapter: ProviderAdapter = {
       markerSeen,
       covered: lastWhole !== null && markerSeen,
       backlogDays,
+      heldFrom,
     };
     // Days older than the trailing window are complete and are not read again; a day still waiting is never passed.
     const prior = isYmd(cursor.lastCompleteDate) ? cursor.lastCompleteDate : null;
