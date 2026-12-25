@@ -1,1 +1,77 @@
-/* Styles for the briefing screens. Tokens and shared components live in globals.css. */
+/* Styles for the briefing screens (Overview, Team tasks, What is blocked). Tokens and shared components live in globals.css. */
+
+/* A task or a blocker in a list: a row that opens to the whole of it. */
+.tasks { display: grid; gap: 10px; }
+details.task { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
+details.task > summary { list-style: none; cursor: pointer; padding: 14px 18px; display: grid; gap: 6px; border-radius: var(--radius); }
+details.task > summary::-webkit-details-marker { display: none; }
+details.task > summary:hover { background: var(--sunken); }
+details.task[open] > summary { border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
+.task-title { color: var(--ink); font-weight: 600; font-size: 1.02rem; overflow-wrap: anywhere; }
+.task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.task-open { color: var(--link); font-weight: 550; font-size: 0.9rem; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.task-open::after { content: ""; width: 7px; height: 7px; border-right: 2px solid; border-bottom: 2px solid; transform: rotate(45deg); margin: -3px 2px 0 0; transition: transform 0.12s; }
+details.task[open] > summary .task-open::after { transform: rotate(-135deg); margin-top: 3px; }
+.task-body { padding: 16px 18px 18px; }
+.task-body > * + * { margin-top: 16px; }
+
+/* The parts of an assignment, and the seven parts of a blocker. */
+.assignment { display: grid; gap: 14px; }
+.part h4, .parts dt { color: var(--muted); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; margin-bottom: 4px; }
+.part p, .part li, .parts dd { color: var(--ink); max-width: 76ch; }
+.parts { display: grid; gap: 14px; margin: 0; }
+.parts dd { margin: 0; }
+.parts dt + dd { margin-top: -10px; }
+.task-actions { border-top: 1px solid var(--line); padding-top: 16px; display: grid; gap: 12px; }
+.task-actions .assign { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; max-width: 460px; }
+.team-copy-manual { flex: 1 1 100%; }
+.pieces { display: grid; gap: 10px; }
+.pieces li { display: grid; gap: 1px; }
+
+/* The one job to hand over first. */
+.first-task { border-color: var(--brand-line); border-left: 4px solid var(--brand); }
+.first-task .task-actions { border-top: 0; padding-top: 0; }
+.eyebrow { color: var(--link); font-weight: 650; font-size: 0.82rem; letter-spacing: 0.03em; text-transform: uppercase; }
+
+/* The Overview's briefing: short lines, each with what it is about, one sentence from the records and one way in. */
+.brief { display: grid; margin: 0; }
+.brief > div { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 2px 16px; padding: 12px 22px; align-items: baseline; }
+.brief > div + div { border-top: 1px solid var(--line); }
+.brief dt { color: var(--muted); font-weight: 600; font-size: 0.8rem; letter-spacing: 0.02em; text-transform: uppercase; }
+.brief dd { margin: 0; color: var(--ink); max-width: 96ch; }
+.brief dd .more { margin-left: 4px; white-space: nowrap; }
+.briefing .card-head + .brief, .briefing .card-head + .recs { margin-top: 8px; }
+.briefing > section > .row > h2, .briefing > section > h2 { margin: 0; }
+.briefing .card-head { flex-wrap: wrap; }
+.recs { list-style: none; margin: 0; padding: 0; counter-reset: rec; }
+.recs > li { counter-increment: rec; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 2px 14px; padding: 14px 22px; }
+.recs > li + li { border-top: 1px solid var(--line); }
+.recs > li::before { content: counter(rec); grid-row: 1 / span 3; width: 28px; height: 28px; border-radius: 50%; background: var(--brand-soft); color: var(--link); font-weight: 700; font-size: 0.9rem; display: grid; place-items: center; }
+.recs > li > * { grid-column: 2; }
+.themes { display: grid; gap: 10px; }
+.themes li { border-left: 3px solid var(--brand-line); padding-left: 12px; }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 22px 4px; margin: 0; }
+.pills a.badge { text-decoration: none; }
+.pills a.badge:hover { text-decoration: underline; }
+.handoff { margin: 14px 22px 0; padding: 14px 16px; border: 1px solid var(--brand-line); border-left: 4px solid var(--brand); border-radius: 10px; }
+.handoff > * + * { margin-top: 8px; }
+.acts { padding: 6px 22px 12px; }
+.acts h3 { color: var(--muted); font-size: 0.8rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; padding: 10px 0 6px; border-bottom: 1px solid var(--line); }
+.acts ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; }
+.acts li { display: grid; gap: 1px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.acts li .item-title { text-decoration: none; justify-self: start; }
+.acts li .item-title:hover { text-decoration: underline; }
+details.tech { border-top: 1px solid var(--line); padding-top: 14px; }
+
+@media (max-width: 720px) {
+  details.task > summary { padding: 13px 14px; }
+  .task-body { padding: 14px; }
+  .task-open { margin-left: 0; flex-basis: 100%; }
+  .task-actions .row > .btn, .task-actions .row > .inline-form, .task-actions .row > .inline-form > .btn { flex: 1 1 auto; }
+  .brief > div { grid-template-columns: 1fr; padding: 12px 18px; }
+  .recs > li { padding: 14px 18px; }
+  .pills { padding: 14px 18px 4px; }
+  .handoff { margin: 14px 18px 0; }
+  .acts { padding: 6px 18px 12px; }
+  .acts ul { grid-template-columns: 1fr; }
+}

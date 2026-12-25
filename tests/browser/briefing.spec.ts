@@ -1,0 +1,256 @@
+/**
+ * The executive briefing as the owner uses it. The Overview answers his questions in his order from seeded records,
+ * a blocker opens to its seven parts with its button, and a team task can be copied for Slack, handed to a person and
+ * marked done, after which Overvoid checks it. Nothing here publishes, sends or contacts anyone: the seed is local
+ * test data, every address and name is made up.
+ */
+import { expect, test, type Page } from "@playwright/test";
+import { accessible, fits, openMenu, signIn } from "./person";
+import { seedDiscovery } from "./seed";
+import { startApp, type App } from "./support";
+import { seedAccount, seedBlogImprovement, seedCampaign, seedOpportunity, seedPageReading, seedTicket } from "../support/briefing-seed";
+import { syncTeamTasks } from "../../src/engine/pipeline/team-tasks";
+
+test.describe.configure({ mode: "serial" });
+
+const HOUR = 3_600_000;
+const PAGES = [0, 1, 2].map((i) => `https://legiit.com/categories/sample-${i}`);
+const TASK = "Give 3 pages a full share address";
+// The app's own settings for the X sign-in, so the hourly job and the screens read the same integrations.
+const ENV = { OV_OAUTH_X_CLIENT_ID: "test-client-id", OV_OAUTH_X_CLIENT_SECRET: "test-client-not-a-secret" };
+let app: App;
+
+/** What the hourly job does: bring the team's tasks up to date and re-check the ones marked done. */
+const hourly = () => app.t.db.tx("ov_app", (c) => syncTeamTasks(c, new Date(), { env: ENV, evidenceClass: "simulated" }));
+const shot = (page: Page, name: string, project: string) => page.screenshot({ path: `test-results/briefing-${name}-${project}.png`, fullPage: true });
+
+test.beforeAll(async () => {
+  app = await startApp(
+    { OV_CMO_MODEL: "" },
+    {
+      bare: true,
+      prepare: async (t) => {
+        const now = new Date();
+        await seedDiscovery(t);
+        // As production stands: X is connected for reading only; nothing may publish or send.
+        await seedAccount(t.su, { id: "x-legiit", channel: "x", provider: "x", signIn: "x", name: "@legiit", operations: ["x.search.recent"] });
+        // Improvements to published articles are the largest and most valuable group that waits, as in production.
+        const articles = ["local-seo-guide", "etsy-seo-tools", "hire-a-writer", "link-building-basics", "shopify-seo-checklist", "podcast-booking", "press-release-guide", "video-editing-rates", "logo-design-brief", "email-copy-examples", "amazon-listing-tips", "youtube-seo-basics", "guest-post-outreach", "local-citations", "content-calendar", "landing-page-copy"];
+        for (const [i, slug] of articles.entries()) await seedBlogImprovement(t.su, { slug, title: slug.replace(/-/g, " "), reasons: ["no_internal_links"], impressions: 4200 - i * 200, clicks: 10, position: 8, score: 0.5, now });
+        for (let i = 0; i < 4; i++) await seedOpportunity(t.su, { key: `post-${i}`, family: "09-organic-social", angle: `Buyers ask how to brief an SEO freelancer (${i})`, products: ["marketplace"], score: 0.6, now });
+        for (const url of PAGES) {
+          await seedPageReading(t.su, { url, issues: ["relative_og_url"], at: new Date(now.getTime() - 3 * HOUR) });
+          await seedTicket(t.su, { kind: "relative_og_url", url, detail: { quote: `relative_og_url: og:url is "${new URL(url).pathname}"` }, at: new Date(now.getTime() - 2 * HOUR) });
+        }
+        // One campaign whose plan is written and that waits for a decision; one the strategy proposed, still being planned.
+        await seedCampaign(t.su, { key: "command-center-agencies", title: "Command Center for agencies", state: "ready", product: "command_center" });
+        await seedCampaign(t.su, { key: "seo-for-shops", title: "SEO services for shop owners", state: "proposed" });
+        await t.db.tx("ov_app", (c) => syncTeamTasks(c, now, { env: ENV, evidenceClass: "simulated" }));
+      },
+    },
+  );
+});
+test.afterAll(async () => app?.stop());
+
+test("the Overview answers the owner's questions in his order, from the records", async ({ page }, info) => {
+  await signIn(page, app, "owner");
+  await expect(page.getByRole("heading", { level: 1, name: "Marketing overview" })).toBeVisible();
+  const main = page.getByRole("main");
+  // His nine questions, then every activity, in this order. A first visit has no earlier one to count from.
+  expect((await main.locator("h2:visible").allTextContents()).slice(0, 10)).toEqual([
+    "What Overvoid did, last 24 hours", "Working on now", "Planned next", "Current strategy", "Most valuable recommendations", "Blocked, and why", "What it needs from you", "What it needs from your team", "Results, last 24 hours", "Every marketing activity",
+  ]);
+  await expect(page.locator("#since")).toContainText("No earlier visit of yours is on record");
+  await shot(page, "overview", info.project.name);
+
+  // 1. Found, prepared, sent, learned: each a sentence from the records.
+  const since = page.locator("#since");
+  await expect(since).toContainText("23 opportunities: 2 buyer requests, 16 improvements to Legiit's own pages and 5 others. It also noted 3 problems on Legiit's own pages.");
+  await expect(since).toContainText(/1 piece as a private draft, which can never be sent, version 1 of the marketing strategy, 2 campaign proposals and \d+ assignments for people\./);
+  await expect(since).toContainText("Nothing. No account may publish or send yet.");
+  await expect(since).toContainText("Overvoid learns only from verified real results, and nothing has gone out yet.");
+  // 2 and 3. Now and next.
+  await expect(page.locator("#working")).toContainText("3 of its 5 sources.");
+  await expect(page.locator("#working")).toContainText("1 campaign the strategy proposed. It comes to you for a decision once its plan is written.");
+  await expect(page.locator("#next")).toContainText("Nothing is scheduled: no account may publish or send yet.");
+  await expect(page.locator("#next")).toContainText("each waiting piece is checked again for relevance, quality and permission before anything goes out");
+  // 4. The strategy in force, with the way to the whole of it.
+  await expect(page.locator("#strategy")).toContainText("Seeded strategy.");
+  await expect(page.locator("#strategy").getByRole("link", { name: "Open the strategy" })).toHaveAttribute("href", "/strategy");
+  // 5. Recommendations: what lets the most valuable prepared work go ahead first, each with what waits for it, in
+  // numbers, and one action. Sixteen improvements that name no product (half weight, scored 0.5) outweigh six posts
+  // for the Marketplace (full weight, scored about 0.6): 4.0 against 3.5.
+  const recs = page.locator("#recommendations li");
+  await expect(recs.nth(0)).toContainText("Hand the Legiit blog assignment to Legiit's developers");
+  await expect(recs.nth(0)).toContainText("16 improvements to published articles wait for it.");
+  await expect(recs.nth(0).getByRole("link", { name: "Open the assignment" })).toHaveAttribute("href", /^\/team#task-/);
+  await expect(recs.nth(1)).toContainText("Allow an account to publish posts on X");
+  await expect(recs.nth(1)).toContainText("6 posts for X wait for it.");
+  await expect(recs.nth(1).getByRole("link", { name: "Why, and what to do" })).toHaveAttribute("href", /^\/team\/blockers\?open=.+#blocker-/);
+  await expect(recs.nth(2)).toContainText("Decide the campaign “Command Center for agencies”");
+  await expect(recs.nth(2).getByRole("link", { name: "Read the proposal" })).toHaveAttribute("href", "/strategy/command-center-agencies");
+  await expect(page.locator("#recommendations")).not.toContainText(/bluesky|facebook|instagram|threads/i);
+  // 7 and 8. What it needs from the owner, and from the team, with the developer hand-over impossible to miss.
+  await expect(page.locator("#needs")).toContainText("Decide the campaign “Command Center for agencies”");
+  await expect(page.locator("#needs")).toContainText("Approving it publishes nothing by itself");
+  // The campaign that is still being planned has nothing to decide yet, so it is asked of nobody.
+  await expect(page.locator("#needs")).not.toContainText("SEO services for shop owners");
+  await expect(page.locator("#recommendations")).not.toContainText("SEO services for shop owners");
+  await expect(page.locator("#team")).toContainText("Hand this to Legiit's developers first");
+  await expect(page.locator("#team").getByRole("button", { name: /^Copy for Slack: Build the blog publishing interface/ })).toBeVisible();
+  await expect(page.locator("#team").getByRole("link", { name: "Open team tasks" })).toHaveAttribute("href", "/team");
+  // 9. Results: all traffic to Legiit's site and Overvoid's own visits are two figures, and neither is a zero without a source.
+  const all = page.locator("#measured").getByRole("link", { name: /^Site visits, all sources/ });
+  const own = page.locator("#measured").getByRole("link", { name: /^Visits from Overvoid's links/ });
+  for (const tile of [all, own]) {
+    await expect(tile.locator(".metric-value")).toHaveText("—");
+    await expect(tile).toContainText("Not measured. Tracking off");
+  }
+  await expect(page.locator("#measured").getByRole("link", { name: /^Verified deliveries/ }).locator(".metric-value")).toHaveText("0");
+  // 10. All 22 activities, each in one of the five states with its reason.
+  const acts = page.locator("#activities");
+  await expect(acts.locator("section li")).toHaveCount(22);
+  await expect(acts.locator("section", { has: page.getByRole("heading", { name: "Blocked" }) })).toContainText("SEO");
+  await expect(acts.locator("section", { has: page.getByRole("heading", { name: "Blocked" }) })).toContainText("16 pieces cannot go ahead: the Legiit blog cannot be published to yet.");
+  await expect(acts).toContainText("Operating: 0");
+  await expect(acts.getByRole("heading", { name: "Operating" })).toHaveCount(0);
+  // The engine's own words for a held piece are nowhere a person reads; the technical figures are folded away.
+  await expect(main).not.toContainText("no granted channel or verified destination");
+  await expect(page.locator("#technical")).not.toHaveAttribute("open", "");
+  await expect(page.locator("#chart")).toBeHidden();
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+});
+
+test("the next visit counts from the one before; the period switch still works", async ({ page }) => {
+  // As if the owner had last opened the Overview two hours ago.
+  await app.t.su.query(`update ov.users set overview_seen_at = now() - interval '2 hours', overview_seen_before = null where email = 'owner@example.test'`);
+  await signIn(page, app, "owner");
+  const since = page.locator("#since");
+  await expect(since.getByRole("heading", { name: "Since your last visit" })).toBeVisible();
+  await expect(since).toContainText("You were last here 2 hours ago");
+  // The tasks, the strategy and the campaign were written before that visit; nothing new was found since.
+  await expect(since).toContainText("Nothing new.");
+  await page.getByLabel("Period").selectOption("7d");
+  await expect(page).toHaveURL(/\?period=7d$/);
+  await expect(page.getByRole("heading", { name: "Results, last 7 days" })).toBeVisible();
+  // Changing the period is the same visit: the briefing still counts from the earlier one.
+  await expect(since.getByRole("heading", { name: "Since your last visit" })).toBeVisible();
+  await expect(since).toContainText("You were last here 2 hours ago");
+});
+
+test("a blocker opens to its seven parts, with the button that resolves it", async ({ page }, info) => {
+  await signIn(page, app, "owner");
+  const blocked = page.locator("#blocked");
+  await expect(blocked).toContainText("22 prepared pieces cannot go ahead, for 2 reasons.");
+  const blog = blocked.locator("details.blocker", { hasText: "The Legiit blog cannot be published to yet" });
+  await expect(blog.locator("summary")).toContainText("Needs Legiit's developers");
+  await blog.locator("summary").click();
+  await expect(blog.locator("dl.parts dt")).toHaveText(["What Overvoid wants to do", "What is missing", "Why it matters", "Who can resolve it", "How to resolve it", "What resolving it unlocks", "What Overvoid does in the meantime"]);
+  for (const part of await blog.locator("dl.parts dd").allTextContents()) expect(part.trim().length).toBeGreaterThan(20);
+  await expect(blog.locator("dl.parts")).toContainText("Nothing is released by the change itself");
+  await expect(blog.getByRole("link", { name: "See what the developers need" })).toHaveAttribute("href", "/settings/developers");
+  await expect(blog.getByRole("link", { name: "Open the assignment to hand over" })).toHaveAttribute("href", /^\/team#task-/);
+  await shot(page, "blocker", info.project.name);
+  // Every group, and every piece behind each, is one press further.
+  await blocked.getByRole("link", { name: "See everything that is blocked" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "What is blocked, and why" })).toBeVisible();
+  const x = page.locator("details.blocker", { hasText: /may publish posts on X/ }).first();
+  await x.locator("summary").first().click();
+  await expect(x.locator("dl.parts dt")).toHaveCount(7);
+  await expect(page.getByRole("main")).not.toContainText(/connect (bluesky|facebook|instagram|threads)/i);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+  await shot(page, "blockers", info.project.name);
+});
+
+test("a task is copied for Slack, handed to a person and marked done; then Overvoid checks it", async ({ page }, info) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await signIn(page, app, "owner");
+  // Team tasks is one press away in the menu.
+  await openMenu(page);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Team tasks\b/ }).click();
+  await expect(page).toHaveURL(/\/team$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Team tasks" })).toBeVisible();
+  // The developer hand-over stands above everything else.
+  await expect(page.locator(".first-task")).toContainText("Hand this to Legiit's developers first");
+  const task = page.locator("details.task", { hasText: TASK });
+  await task.locator("summary").click();
+  for (const part of ["The problem", "What Overvoid saw", "Why it matters", "What to do", "Links and files", "Who should do it", "Expected outcome", "Done when"]) await expect(task.getByRole("heading", { name: part, exact: true })).toBeVisible();
+  await shot(page, "team", info.project.name);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+
+  // Copy: plain text on the clipboard, or shown ready to select where the browser refuses. Nothing is sent.
+  await task.getByRole("button", { name: `Copy for Slack: ${TASK}` }).click();
+  const manual = task.locator(".team-copy-manual textarea");
+  await expect(task.getByText("Copied").or(manual)).toBeVisible();
+  const text = (await manual.count()) ? await manual.inputValue() : await page.evaluate(() => navigator.clipboard.readText());
+  expect(text.startsWith(TASK)).toBe(true);
+  for (const part of ["The problem", "What to do", "Done when", PAGES[0]!, `${app.url}/team#task-`]) expect(text).toContain(part);
+  expect(text).not.toMatch(/\*\*|<\/|\]\(/);
+  expect((await app.t.su.query(`select count(*)::int as n from ov.actions`)).rows[0].n).toBe(0);
+
+  // Hand it to a named person.
+  await task.getByLabel(`Who has it: ${TASK}`, { exact: true }).fill("Dana in engineering");
+  await task.getByRole("button", { name: `Save who has it: ${TASK}` }).click();
+  await expect(page.locator("details.task", { hasText: TASK }).locator("summary")).toContainText("With Dana in engineering");
+  // Mark it done: it moves to the finished list and waits for Overvoid's own check.
+  const open = page.locator("details.task", { hasText: TASK });
+  if ((await open.getAttribute("open")) === null) await open.locator("summary").click();
+  await open.getByRole("button", { name: `Mark done: ${TASK}` }).click();
+  await expect(page).toHaveURL(/\/team\?show=finished/);
+  const done = page.locator("details.task", { hasText: TASK });
+  await expect(done.locator("summary")).toContainText(/Marked done/);
+  // Overvoid opens the pages again on its next hourly run and finds the problem gone.
+  for (const url of PAGES) await seedPageReading(app.t.su, { url, issues: [], at: new Date() });
+  await hourly();
+  await page.reload();
+  await expect(done.locator("summary")).toContainText("Checked by Overvoid");
+  if ((await done.getAttribute("open")) === null) await done.locator("summary").click();
+  await expect(done).toContainText("Overvoid opened these pages again. None shows the problem any more.");
+  await shot(page, "team-finished", info.project.name);
+});
+
+test("a viewer reads the tasks and can copy one, but cannot change any", async ({ page }) => {
+  await signIn(page, app, "viewer");
+  await page.goto(`${app.url}/team`);
+  const first = page.locator("details.task").first();
+  await first.locator("summary").click();
+  await expect(first.getByRole("button", { name: /^Copy for Slack/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(Mark done|Dismiss|Reopen|Save who has it)/ })).toHaveCount(0);
+  await expect(first).toContainText("Your role can read tasks but cannot change them.");
+});
+
+test("the briefing, the tasks and the blockers fit from 320 to 1440 pixels and read well in light and dark, every fold open", async ({ page }, info) => {
+  test.setTimeout(180_000);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await signIn(page, app, "owner");
+  await page.waitForLoadState("networkidle");
+  const other = info.project.name === "phone" ? { width: 320, height: 640 } : { width: 1440, height: 970 };
+  const usual = page.viewportSize()!;
+  const problems: string[] = [];
+  for (const path of ["/", "/team", "/team?show=finished", "/team/blockers"]) {
+    await page.emulateMedia({ colorScheme: "light" });
+    const r = await page.goto(`${app.url}${path}`);
+    expect(r!.status(), path).toBe(200);
+    await expect(page.getByRole("heading", { level: 1 }), path).toHaveCount(1);
+    // Everything these screens fold away is open, so the whole assignment, every part of a blocker and the technical
+    // figures are measured too. The chart keeps its own table folded, as it is on every screen that shows a chart.
+    await page.evaluate(() => document.querySelectorAll("main details:not(#chart details)").forEach((d) => ((d as HTMLDetailsElement).open = true)));
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.evaluate(async () => {
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        await Promise.allSettled(document.getAnimations().map((a) => a.finished));
+      });
+      await accessible(page).catch((e: Error) => problems.push(`${path} ${scheme}: ${e.message.replace(/\s+/g, " ").slice(0, 700)}`));
+    }
+    for (const size of [usual, other]) {
+      await page.setViewportSize(size);
+      if (!(await fits(page))) problems.push(`${path}: wider than ${size.width}`);
+    }
+    await page.setViewportSize(usual);
+  }
+  expect(problems).toEqual([]);
+});

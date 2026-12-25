@@ -1,11 +1,17 @@
 /**
  * What needs a person, once, for the navigation count, Overview and Needs attention: decisions, purchase proposals
  * without their values, problems, and the setup that holds back publishing or measurement.
+ *
+ * Setup is recommended by what it would let go ahead, never by its place in a list: each recommendation is an
+ * integration that prepared work is waiting for (src/web/dashboard/blockers.ts), ordered by the value of that work,
+ * and says how many pieces wait for it. An integration nothing waits for is not recommended. Bluesky and Meta's
+ * networks are never recommended (NEVER_RECOMMENDED there).
  */
 import type pg from "pg";
 import { decisionsWaiting, exceptions, proposalsNeedingValues, status } from "../../web/dashboard/read";
 import type { WebSession } from "../../web/session";
 import { trackingOn } from "../../web/dashboard/overview";
+import { blockers, integrationRanking, type Blockers, type IntegrationUnlock } from "../../web/dashboard/blockers";
 import { publishingAccounts, type IntegrationView } from "../../web/dashboard/integrations";
 import type { IconName } from "./icons";
 
@@ -18,20 +24,35 @@ export interface Need {
   link: { href: string; label: string };
 }
 
-export async function attention(c: pg.PoolClient, s: WebSession, now: Date, views: IntegrationView[]) {
+const UNLOCK_ICON: Record<string, IconName> = { developer: "code", permission: "key", connection: "plug", provider: "clock" };
+
+/** One recommendation per integration that prepared work waits for, the most valuable first. */
+export function setupNeeds(ranking: IntegrationUnlock[]): Need[] {
+  return ranking.map((u) => ({
+    id: `unlock-${u.integration}`,
+    icon: UNLOCK_ICON[u.kind] ?? "plug",
+    tone: "brand" as const,
+    title: u.headline,
+    text: u.text,
+    link: { href: u.action.href, label: u.action.label },
+  }));
+}
+
+/** `known` is the blockers model when the caller has already read it, so one page reads it once. */
+export async function attention(c: pg.PoolClient, s: WebSession, now: Date, views: IntegrationView[], known?: Blockers) {
   const decisions = await decisionsWaiting(c, s);
   const proposals = await proposalsNeedingValues(c);
   const problems = await exceptions(c);
   const incidents = (await status(c, now)).openIncidents;
-  const setup: Need[] = [];
-  const accounts = publishingAccounts(views);
-  if (!accounts.allowed) {
-    const half = views.find((v) => ["social", "email", "outreach"].includes(v.spec.group) && ["connected", "awaiting_authorization", "setup_required"].includes(v.status));
-    setup.push(
-      half
-        ? { id: "publishing", icon: "plug", tone: "brand", title: "Publishing is off", text: `${half.spec.title}: ${half.summary}`, link: { href: half.next?.href ?? `/accounts/${half.spec.id}`, label: half.next?.label ?? "Continue setup" } }
-        : { id: "publishing", icon: "plug", tone: "brand", title: "Publishing is off", text: "Choose which account Overvoid can post from.", link: { href: "/accounts?show=publishing", label: "Connect an account" } },
-    );
+  const b = known ?? (await blockers(c, now, views));
+  const setup: Need[] = setupNeeds(integrationRanking(b));
+  // Nothing may publish or send, and nothing prepared waits for an account: say so without picking one to recommend.
+  if (!setup.length && !publishingAccounts(views).allowed) {
+    setup.push({
+      id: "publishing", icon: "plug", tone: "brand", title: "Nothing may publish or send yet",
+      text: "No account has been allowed to. No prepared piece is waiting for one right now, so there is no account to recommend first.",
+      link: { href: "/accounts?show=publishing", label: "See the accounts" },
+    });
   }
   if (!(await trackingOn(c))) setup.push({ id: "tracking", icon: "bars", tone: "brand", title: "Traffic is untracked", text: "Connect analytics to see which work brings visitors to Legiit.", link: { href: "/accounts?show=tracking", label: "Set up tracking" } });
   return { decisions, proposals, problems, incidents, setup };

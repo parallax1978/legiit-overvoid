@@ -41,8 +41,21 @@ export const REVIEW: Record<string, string> = { review_a: "Review replies", revi
 export function reasonFor(reason: string | null, state: string): string | null {
   const r = reason ?? "";
   if (!r) return state === "detected" ? "It has just been found and is waiting to be scored." : null;
-  if (/no granted channel/.test(r)) return "No account you have allowed fits this yet, so nothing is sent. A private draft can still be written.";
-  if (/waiting for a read of the live page/.test(r)) return "Overvoid would change a published Legiit page. It needs the blog connection to read the current version first.";
+  // What selection records when nothing can carry a piece. The Overview's "Blocked and why" names the exact permission
+  // or page each piece waits for (src/web/dashboard/blockers.ts); this is the same thing in one sentence.
+  if (/no granted channel or verified destination/.test(r))
+    return "No account has been given permission to publish or send this kind of piece yet, or the Legiit page it would link to has not passed its check. Nothing is sent. The Overview shows what is missing and who can provide it.";
+  if (/no granted channel/.test(r)) return "No account has been given permission to publish or send this kind of piece yet, so nothing is sent.";
+  if (/waiting for a healthy destination for /.test(r)) return `It waits for a Legiit page for ${products(r.replace(/^.*waiting for a healthy destination for /, "").split(/,\s*/))} that passes Overvoid's check as a visitor sees it. Overvoid checks again by itself.`;
+  if (/waiting for a read of the live page/.test(r)) return "It would change a published article on the Legiit blog. The blog has no publishing interface yet, so Overvoid cannot read the article's current version. Legiit's developers have to build it: see Team tasks.";
+  if (r.startsWith("kept as evidence")) {
+    const where = /request on (\S+?),/.exec(r)?.[1];
+    return `Kept as evidence. It is one person's request${where ? ` on ${where}` : ""}, where Overvoid cannot answer, and Overvoid does not make a public post about one person's thread. The strategy reads it with the rest of the evidence.`;
+  }
+  if (r.startsWith("written as a private draft")) return "Written as a private draft. Its campaign is a proposal until a person approves it.";
+  if (/no verified page to send readers to, or a form/.test(r)) return "Not written yet. Either no Legiit page that passed Overvoid's check exists to send readers to, or the piece is in a form Overvoid does not write itself.";
+  if (r === "its campaign was declined") return "Its campaign was declined, so it was set aside.";
+  if (r === "its campaign was closed") return "Its campaign was closed, so it was set aside.";
   if (/^its evidence did not stand[^:]*: ?/.test(r)) return `The source was read again and did not hold up: ${r.replace(/^its evidence did not stand[^:]*: ?/, "")}.`;
   if (r.startsWith("seller rule")) return "It would have recruited freelancers or sellers, which Overvoid never does.";
   if (r.startsWith("merged")) return "It was combined with another proposal for the same page.";
