@@ -78,7 +78,22 @@ export async function strategyProducts(c: pg.PoolClient): Promise<{ record: Prio
 
 const listed = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
-/** The owner's priorities in words, from the priority record (OD-01 to OD-03, OD-09). No figure is stated. */
+/**
+ * The seller rule as the marketing lead is told it (OD-09), with how the answer is checked. The check is a word filter
+ * (findRecruitmentWording): it cannot tell a sentence that rules recruitment out from one that proposes it, and a match
+ * voids the whole answer, which is then paid for and lost. So the lead is told to leave the subject out.
+ */
+export const SELLER_RULE_IN_WORDS =
+  "Legiit never recruits freelancers or sellers: nothing may encourage anyone to become a seller, to find freelance work, or to move from buying to selling. " +
+  "People who hire freelancers are buyers, and buyers are who this is for. " +
+  "The answer is checked by a word filter that cannot tell a rule from a proposal: wording about recruiting sellers, becoming a seller or looking for freelance work voids the whole answer, also in a sentence that only rules it out. So leave that subject out of the answer entirely.";
+
+const PRIORITIES_MAX = 1500;
+
+/**
+ * The owner's priorities in words, from the priority record (OD-01 to OD-03, OD-09). No figure is stated. The seller
+ * rule always stands at the end in full: were the text ever too long, the list of products before it is what is cut.
+ */
 export function prioritiesInWords(products: readonly StrategyProduct[]): string {
   const of = (cls: PriorityClass) => products.filter((p) => p.priority === cls).map((p) => p.name);
   const parts: string[] = [];
@@ -93,8 +108,7 @@ export function prioritiesInWords(products: readonly StrategyProduct[]): string 
   if (low.length) parts.push(`${listed(low)} ${low.length > 1 ? "are" : "is"} low priority.`);
   parts.push("Selling more to existing sellers is low priority and is not part of this strategy.");
   parts.push("Relevant people rank above reach or traffic. No product has a quota or a guaranteed share, and an easier source of clicks never overrules this order. When nothing qualifies, nothing is published.");
-  parts.push("Legiit never recruits freelancers or sellers: nothing may encourage anyone to become a seller, to find freelance work, or to move from buying to selling.");
-  return parts.join(" ").slice(0, 1500);
+  return `${parts.join(" ").slice(0, PRIORITIES_MAX - SELLER_RULE_IN_WORDS.length - 1)} ${SELLER_RULE_IN_WORDS}`;
 }
 
 // ---- Verified facts, attached to their product ------------------------------------------------------------------

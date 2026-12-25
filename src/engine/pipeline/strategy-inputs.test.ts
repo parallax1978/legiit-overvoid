@@ -1,8 +1,10 @@
 /**
- * Which product a verified fact is about. The statements here are fixtures, not statements about the real products.
+ * Which product a verified fact is about, and the owner's priorities as the marketing lead is told them. The statements
+ * here are fixtures, not statements about the real products.
  */
 import { describe, expect, it } from "vitest";
-import { productOfFact } from "./strategy-inputs";
+import { findRecruitmentWording } from "../../core/policy/seller-rule";
+import { prioritiesInWords, productOfFact, SELLER_RULE_IN_WORDS } from "./strategy-inputs";
 
 const claim = (statement: string, product?: string) => ({ statement, excerpt: statement, ...(product ? { product } : {}) });
 
@@ -42,5 +44,39 @@ describe("the product a verified fact is about", () => {
 
   it("is none for an event record", () => {
     expect(productOfFact("event.webinar-2027-01", { statement: "A webinar about Command Center." }, "https://cc.legiit.com/")).toBeNull();
+  });
+});
+
+describe("the owner's priorities in words", () => {
+  const products = [
+    { id: "marketplace", name: "Legiit marketplace", priority: "primary" as const },
+    { id: "command_center", name: "Legiit Command Center", priority: "primary" as const },
+    { id: "legiit_leads", name: "Legiit Leads", priority: "distant_third" as const },
+    { id: "courses", name: "Legiit courses", priority: "eligible" as const },
+  ];
+
+  it("name the two primary priorities with no preset split, the distant third, and no quota", () => {
+    const t = prioritiesInWords(products);
+    expect(t).toMatch(/^Legiit marketplace and Legiit Command Center are the primary priorities and come first\. There is no preset split between them/);
+    expect(t).toMatch(/Legiit Leads is a distant third, still judged on evidence/);
+    expect(t).toMatch(/Legiit courses is eligible when the evidence supports it, with no fixed rank/);
+    expect(t).toMatch(/No product has a quota or a guaranteed share/);
+    expect(t).not.toMatch(/\d/);
+  });
+
+  it("end with the seller rule in full and tell the lead to leave the subject out, because a restated rule voids the answer too", () => {
+    const t = prioritiesInWords(products);
+    expect(t.endsWith(SELLER_RULE_IN_WORDS)).toBe(true);
+    expect(t).toMatch(/Legiit never recruits freelancers or sellers/);
+    expect(t).toMatch(/also in a sentence that only rules it out\. So leave that subject out of the answer entirely\.$/);
+    // Why the lead is told so: the check that voids an answer matches a sentence that only restates the rule.
+    expect(findRecruitmentWording({ summary: "Nothing in this strategy recruits sellers." }).length).toBeGreaterThan(0);
+  });
+
+  it("never lose the seller rule to the length limit, however many products there are", () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({ id: `p${i}`, name: `A product with a very long name that goes on and on and on, number ${"x".repeat(i + 1)} of the long list of eligible products`, priority: "eligible" as const }));
+    const t = prioritiesInWords([...products, ...many]);
+    expect(t.length).toBeLessThanOrEqual(1500);
+    expect(t.endsWith(SELLER_RULE_IN_WORDS)).toBe(true);
   });
 });
