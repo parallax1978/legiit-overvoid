@@ -100,11 +100,11 @@ export async function seedArticleReading(su: pg.Pool, r: { url: string; title: s
 }
 
 /** A campaign as the planner leaves it (a proposal until a person decides), under a minimal strategy. Returns its id. */
-export async function seedCampaign(su: pg.Pool, k: { key: string; title: string; state?: "proposed" | "ready" | "approved" | "declined" | "closed"; product?: string }): Promise<string> {
+export async function seedCampaign(su: pg.Pool, k: { key: string; title: string; state?: "proposed" | "ready" | "approved" | "declined" | "closed"; product?: string; planned?: boolean }): Promise<string> {
   const strategy =
     (await su.query(`select id from ov.strategies order by version desc limit 1`)).rows[0]?.id ??
     (await su.query(`insert into ov.strategies (version, body, input_hash, reason, evidence_class) values (1, $1, 'seed', 'first', 'simulated') returning id`, [{ summary: "Seeded strategy.", themes: [], needs: [], campaigns: [] }])).rows[0].id;
   return (
-    await su.query(`insert into ov.campaigns (key, strategy_id, product, title, state, seed, proposal, evidence_class) values ($1, $2, $3, $4, $5, '{}', '{}', 'simulated') returning id`, [k.key, strategy, k.product ?? "marketplace", k.title, k.state ?? "proposed"])
+    await su.query(`insert into ov.campaigns (key, strategy_id, product, title, state, seed, proposal, evidence_class) values ($1, $2, $3, $4, $5, '{}', $6::jsonb, 'simulated') returning id`, [k.key, strategy, k.product ?? "marketplace", k.title, k.state ?? "proposed", k.planned === false ? "null" : "{}"])
   ).rows[0].id as string;
 }

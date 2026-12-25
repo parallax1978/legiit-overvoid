@@ -110,6 +110,56 @@ describe("with nothing on record", () => {
     // Nothing has been sent, so no activity can be called operating.
     expect(b.activities.filter((a) => a.state === "operating")).toEqual([]);
   });
+
+  it("while no strategy exists, says what its latest run waits for or found, from that run's own record", async () => {
+    let n = 0;
+    const job = (o: { state: "queued" | "running" | "deferred" | "succeeded"; wake?: string; result?: Record<string, unknown>; minutesAgo?: number }) =>
+      t.su.query(
+        `insert into ov.jobs (key, class, payload, state, due_at, wake_condition, defer_reason, lease_until, result, updated_at, fairness_key, evidence_class)
+         values ($1, 'strategy', '{}', $2, $3, $4, $5, $6, $7, $8, 'strategy', 'simulated')`,
+        [`strategy:test:${++n}`, o.state, at(20), o.wake ?? null, o.wake ? "test" : null, o.state === "running" ? at(10) : null, o.result ? JSON.stringify(o.result) : null, at(-(o.minutesAgo ?? 0))],
+      );
+    const clear = () => t.su.query(`delete from ov.jobs where class = 'strategy'`);
+    const wait = async () => (await read()).strategyWait;
+    // No run on record: nothing is claimed, and the card says only when the first one is written.
+    expect(await wait()).toBeNull();
+
+    // A run that found nothing to build on says so in its own words.
+    await job({ state: "succeeded", result: { skipped: "no statement from a prospective buyer is on record yet, so there is nothing to build a strategy on" }, minutesAgo: 30 });
+    expect(await wait()).toBe("The latest strategy run wrote none: no statement from a prospective buyer is on record yet, so there is nothing to build a strategy on.");
+    // A run still under way is told before one that has finished, however recent that one is.
+    await job({ state: "deferred", wake: "evidence", minutesAgo: 40 });
+    expect(await wait()).toBe("Overvoid is first reading its earlier findings again under the current evidence rule, and will withdraw the ones that do not hold. The first strategy is written from what stands, as soon as that reading is complete.");
+    await clear();
+    await job({ state: "running" });
+    expect(await wait()).toBe("The first strategy is being written now.");
+    await clear();
+    await job({ state: "succeeded", result: { stored: false, reason: "The answer named a product Overvoid does not market." } });
+    expect(await wait()).toBe("The latest strategy run stored none. The answer named a product Overvoid does not market.");
+    await clear();
+    // A run that is only queued says nothing of its own: the card gives the time it is due.
+    await job({ state: "queued" });
+    expect(await wait()).toBeNull();
+    await clear();
+
+    // Waiting for its model: told by why the model is not there yet, as the rest of the briefing tells it.
+    await job({ state: "deferred", wake: "capability" });
+    await t.su.query(`insert into ov.heartbeats (name, at, detail) values ('tick', $1, '{}') on conflict (name) do update set at = excluded.at`, [at(-2)]);
+    try {
+      // Its kind of work has a tested model (none is being tested or waits for credit): the provider did not answer.
+      expect(await wait()).toBe("The model for strategy did not answer when it was asked. Overvoid asks again by itself.");
+      await t.su.query(`insert into ov.settings (key, value) values ('model.candidates', $1)`, [JSON.stringify(["test-double/deterministic"])]);
+      expect(await wait()).toBe("The model you chose for strategy is being tested on Legiit's own cases. The first strategy is written as soon as it has passed.");
+      await t.su.query(`insert into ov.exceptions (kind, scope, summary, if_no_answer) values ('model_gate_needs_credit', 'capability:strategy', 'The test stopped for credit.', 'It waits.')`);
+      expect(await wait()).toBe("The first strategy waits for AI credit: see “Blocked, and why”.");
+    } finally {
+      await t.su.query(`delete from ov.exceptions where kind = 'model_gate_needs_credit'`);
+      await t.su.query(`delete from ov.settings where key = 'model.candidates'`);
+      await t.su.query(`delete from ov.heartbeats where name = 'tick'`);
+      await clear();
+    }
+    expect(await wait()).toBeNull();
+  });
 });
 
 describe("from seeded records", () => {
@@ -119,7 +169,7 @@ describe("from seeded records", () => {
     await seedTicket(t.su, { kind: "seo_low_ctr", url: "https://legiit.com/categories/ctr-0", family: "04-seo", detail: { quote: "CTR 0.5% vs 3.1% expected; 900 impressions" }, at: at(-60) });
     // One campaign whose plan is written and that waits for a decision, and one the strategy proposed that is still being planned.
     await seedCampaign(t.su, { key: "command-center-agencies", title: "Command Center for agencies", state: "ready", product: "command_center" });
-    await seedCampaign(t.su, { key: "seo-for-shops", title: "SEO services for shop owners", state: "proposed" });
+    await seedCampaign(t.su, { key: "seo-for-shops", title: "SEO services for shop owners", state: "proposed", planned: false });
     // The seed stamps these with the database's own clock; the briefing's clock here is the test's.
     await t.su.query(`update ov.strategies set created_at = $1`, [at(-90)]);
     await t.su.query(`update ov.campaigns set created_at = $1, updated_at = $1`, [at(-80)]);
@@ -151,7 +201,7 @@ describe("from seeded records", () => {
     expect(b.campaigns).toEqual([{ key: "command-center-agencies", title: "Command Center for agencies", text: "Its plan is written. Approving it publishes nothing by itself: every piece still needs each approval that applies.", href: "/strategy/command-center-agencies" }]);
     // A campaign that is still being planned has nothing to decide yet: it is work in hand, not a recommendation.
     expect(titles.join(" ")).not.toContain("SEO services for shop owners");
-    expect(line(b.working, "planning")).toBe("1 campaign the strategy proposed. It comes to you for a decision once its plan is written.");
+    expect(line(b.working, "planning")).toBe("1 campaign the strategy proposed. Its plan is being written.");
     // Every recommendation leads somewhere and says what it rests on; none names a network that is never recommended.
     for (const r of b.recommendations) {
       expect(r.action.href.startsWith("/"), r.title).toBe(true);
@@ -161,6 +211,23 @@ describe("from seeded records", () => {
     // The developer hand-over opens the assignment itself.
     const handover = b.recommendations.find((r) => r.title.includes("Legiit's developers"));
     expect(handover?.action).toEqual({ href: expect.stringMatching(/^\/team#task-/), label: "Open the assignment" });
+  });
+
+  it("a campaign whose plan is written can be read while its pieces are written, and is told apart from one with no plan yet", async () => {
+    const id = await seedCampaign(t.su, { key: "hire-a-developer", title: "Hire a developer without the agency", state: "proposed" });
+    await t.su.query(`update ov.campaigns set created_at = $1, updated_at = $1 where id = $2`, [at(-70), id]);
+    try {
+      const b = await read();
+      expect(line(b.working, "planning")).toBe("1 campaign the strategy proposed. Its plan is being written.");
+      expect(line(b.working, "campaigns")).toBe("1 campaign is planned, and you can read its plan now. Its pieces are being written. It comes to you for a decision once they are written.");
+      expect(b.working.find((l) => l.key === "campaigns")?.link).toEqual({ href: "/strategy", label: "Read the plan" });
+      // It waits for no decision yet, so it is not among the campaigns to decide.
+      expect(b.campaigns.map((k) => k.key)).toEqual(["command-center-agencies"]);
+      // A strategy exists here: nothing is said about waiting for the first one.
+      expect(b.strategyWait).toBeNull();
+    } finally {
+      await t.su.query(`delete from ov.campaigns where id = $1`, [id]);
+    }
   });
 
   it("gives each activity its state from its own records", async () => {

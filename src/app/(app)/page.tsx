@@ -240,7 +240,9 @@ export default async function Overview({ searchParams }: { searchParams: Query }
             </>
           ) : (
             <Empty title="No strategy has been written yet">
-              {brief.strategyDue ? (
+              {brief.strategyWait ? (
+                brief.strategyWait
+              ) : brief.strategyDue ? (
                 <>
                   Overvoid writes the first one <At iso={brief.strategyDue} now={now} zone={zone} />, from what it has read by then.
                 </>

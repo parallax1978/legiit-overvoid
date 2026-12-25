@@ -159,6 +159,8 @@ export interface Briefing {
   strategy: { version: number; writtenAt: string; summary: string; themes: Array<{ title: string; product: string; why: string }>; more: number } | null;
   /** When the strategy is written or reviewed next, where the schedule says. */
   strategyDue: string | null;
+  /** While no strategy exists: what its latest run waits for or found, from that run's own record. Null when it gave none. */
+  strategyWait: string | null;
   recommendations: Recommendation[];
   recommendationBasis: string;
   /** Campaigns whose plan is written and that wait for a person's decision, the newest first. */
@@ -246,6 +248,7 @@ export async function briefing(
             (select count(*) from ov.sources where active and last_outcome in ('read', 'unchanged'))::int as reading,
             (select min(next_run_at) from ov.sources where active and next_run_at > $1) as next_read,
             (select count(*) from ov.campaigns where state = 'proposed')::int as planning,
+            (select count(*) from ov.campaigns where state = 'proposed' and proposal = 'null'::jsonb)::int as unplanned,
             (select count(*) from ov.actions where state in ('scheduled', 'eligible', 'deferred'))::int as upcoming,
             (select min(wake_at) from ov.actions where state in ('scheduled', 'eligible', 'deferred') and wake_at > $1) as next_out,
             (select next_due_at from ov.schedules where id = 'strategy' and active) as strategy_due`,
@@ -253,12 +256,14 @@ export async function briefing(
   ))!;
   const checking = o.tasks.filter((t) => t.state === "done" && (!t.check || t.check.pending) && t.checkable).length;
   const working: Line[] = [];
+  let waitsNow: Awaited<ReturnType<typeof modelWaits>> | null = null;
   if (o.orgPaused) working.push({ key: "paused", label: "Paused", text: "Everything is paused. Nothing is worked on until you resume.", link: { href: "/settings/controls", label: "Open the controls" } });
   else if (!o.pulsed) working.push({ key: "idle", label: "Not started", text: "The scheduler has not run yet, so nothing has started.", link: { href: "/settings/diagnostics", label: "See diagnostics" } });
   else {
     // While the models for a kind of work are tested, or their test waits for credit, that work is not being done:
     // the lines below say that it waits, and for what.
     const mw = await modelWaits(c);
+    waitsNow = mw;
     const forWhat = (xs: typeof mw.waits) => (xs.some((x) => x.why === "credit") ? "AI credit: see “Blocked, and why”" : xs.some((x) => x.why === "testing") ? "the models being tested" : "a model that has passed its test");
     const unread = mw.waits.filter((x) => x.capability === "extract");
     working.push({
@@ -279,7 +284,25 @@ export async function briefing(
     }
     const testing = testingLine(mw);
     if (testing) working.push({ key: "testing", label: "Testing", text: testing, link: { href: "/accounts/ai", label: "See which model does what" } });
-    if (w.planning) working.push({ key: "planning", label: "Planning", text: `${count(w.planning, "campaign")} the strategy proposed. ${w.planning === 1 ? "It comes" : "Each comes"} to you for a decision once its plan is written.`, link: { href: "/strategy", label: "Open the strategy" } });
+    // A campaign the strategy proposed has no plan at first. Once planned it can be read, while its pieces are written.
+    const planless = Number(w.unplanned);
+    const drafting = Number(w.planning) - planless;
+    if (planless) {
+      const lead = mw.waits.filter((x) => x.capability === "strategy");
+      working.push({
+        key: "planning", label: "Planning",
+        text: `${count(planless, "campaign")} the strategy proposed. ${planless === 1 ? "Its plan" : "Their plans"} ${lead.length ? `${planless === 1 ? "waits" : "wait"} for ${forWhat(lead)}` : `${planless === 1 ? "is" : "are"} being written`}.`,
+        link: { href: "/strategy", label: "Open the strategy" },
+      });
+    }
+    if (drafting) {
+      const single = drafting === 1;
+      working.push({
+        key: "campaigns", label: "Campaigns",
+        text: `${count(drafting, "campaign")} ${single ? "is" : "are"} planned, and you can read ${single ? "its plan" : "their plans"} now. ${single ? "Its" : "Their"} pieces ${held.length ? `wait for ${waitsFor}` : "are being written"}. ${single ? "It comes" : "Each comes"} to you for a decision once they are written.`,
+        link: { href: "/strategy", label: single ? "Read the plan" : "Read the plans" },
+      });
+    }
     if (w.confirming) working.push({ key: "confirming", label: "Confirming", text: `${count(w.confirming, "piece")} it sent.`, link: { href: "/activity?view=checking", label: "See them" } });
     if (checking) working.push({ key: "checking", label: "Checking", text: `${count(checking, "task")} a person marked done.`, link: { href: "/team?show=finished", label: "See them" } });
     if (!w.making && !w.planning && !w.confirming && !checking) working.push({ key: "quiet", label: "Writing", text: "Nothing right now.", link: null });
@@ -299,6 +322,28 @@ export async function briefing(
     if (w.next_read) next.push({ key: "read", label: "Reading", text: "Its sources are read again", at: iso(w.next_read), link: null });
     if (w.strategy_due) next.push({ key: "strategy", label: "Strategy", text: `${strat ? "The marketing strategy is reviewed" : "The first marketing strategy is written"}${strategyDue ? "" : " at the next run."}`, at: strategyDue, link: { href: "/strategy", label: "Open the strategy" } });
     if (b.blocked) next.push({ key: "recheck", label: "After a fix", text: "When something blocked is resolved, each waiting piece is checked again for relevance, quality and permission before anything goes out.", link: { href: "/team/blockers", label: "See what is blocked" } });
+  }
+
+  // While no strategy exists, its latest run says why: the run still under way if there is one, else the last one.
+  let strategyWait: string | null = null;
+  if (!strat && !o.orgPaused) {
+    const run = await one<{ state: string; wake_condition: string | null; result: Record<string, any> | null }>(
+      c,
+      `select state, wake_condition, result from ov.jobs where class = 'strategy' and state in ('queued', 'running', 'deferred', 'succeeded') order by (state <> 'succeeded') desc, updated_at desc limit 1`,
+    );
+    const lead = (waitsNow?.waits ?? []).filter((x) => x.capability === "strategy");
+    if (run?.state === "running") strategyWait = "The first strategy is being written now.";
+    else if (run?.state === "deferred" && run.wake_condition === "evidence") strategyWait = "Overvoid is first reading its earlier findings again under the current evidence rule, and will withdraw the ones that do not hold. The first strategy is written from what stands, as soon as that reading is complete.";
+    else if (run?.state === "deferred" && run.wake_condition === "capability") {
+      strategyWait = lead.some((x) => x.why === "credit")
+        ? "The first strategy waits for AI credit: see “Blocked, and why”."
+        : lead.some((x) => x.why === "testing")
+          ? "The model you chose for strategy is being tested on Legiit's own cases. The first strategy is written as soon as it has passed."
+          : lead.length
+            ? "The first strategy waits for a model that has passed its test: see “Needs attention”."
+            : "The model for strategy did not answer when it was asked. Overvoid asks again by itself.";
+    } else if (run?.state === "succeeded" && typeof run.result?.skipped === "string") strategyWait = `The latest strategy run wrote none: ${run.result.skipped}.`;
+    else if (run?.state === "succeeded" && run.result?.stored === false && typeof run.result?.reason === "string") strategyWait = `The latest strategy run stored none. ${run.result.reason}`;
   }
 
   // 4. The strategy, in its own words.
@@ -379,7 +424,7 @@ export async function briefing(
 
   return {
     since: { from: from.toISOString(), previousVisit: o.previousVisit, period: PERIODS[o.period].label },
-    accomplished, working, next, strategy, strategyDue,
+    accomplished, working, next, strategy, strategyDue, strategyWait,
     recommendations,
     recommendationBasis: "First what would let the most valuable prepared work go ahead, counting each waiting piece by the score Overvoid recorded for it and by your product priorities. Then campaigns that wait for your decision, then the first job for each group of staff.",
     campaigns: waiting,

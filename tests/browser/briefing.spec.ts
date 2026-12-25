@@ -48,7 +48,7 @@ test.beforeAll(async () => {
         }
         // One campaign whose plan is written and that waits for a decision; one the strategy proposed, still being planned.
         await seedCampaign(t.su, { key: "command-center-agencies", title: "Command Center for agencies", state: "ready", product: "command_center" });
-        await seedCampaign(t.su, { key: "seo-for-shops", title: "SEO services for shop owners", state: "proposed" });
+        await seedCampaign(t.su, { key: "seo-for-shops", title: "SEO services for shop owners", state: "proposed", planned: false });
         await t.db.tx("ov_app", (c) => syncTeamTasks(c, now, { env: ENV, evidenceClass: "simulated" }));
       },
     },
@@ -75,7 +75,7 @@ test("the Overview answers the owner's questions in his order, from the records"
   await expect(since).toContainText("Overvoid learns only from verified real results, and nothing has gone out yet.");
   // 2 and 3. Now and next.
   await expect(page.locator("#working")).toContainText("3 of its 5 sources.");
-  await expect(page.locator("#working")).toContainText("1 campaign the strategy proposed. It comes to you for a decision once its plan is written.");
+  await expect(page.locator("#working")).toContainText("1 campaign the strategy proposed. Its plan is being written.");
   await expect(page.locator("#next")).toContainText("Nothing is scheduled: no account may publish or send yet.");
   await expect(page.locator("#next")).toContainText("each waiting piece is checked again for relevance, quality and permission before anything goes out");
   // 4. The strategy in force, with the way to the whole of it.
