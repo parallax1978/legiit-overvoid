@@ -97,6 +97,48 @@ describe("the marketing strategy", () => {
     expect(s!.inputs.evidenceAvailable).toEqual({ marketplace: 70, command_center: 2 });
   });
 
+  it("reads only what a person said: what Overvoid worked out from its own records is never a buyer statement, and never new evidence", async () => {
+    const { model, seen } = await boot();
+    await seedKnowledge(h!);
+    // Findings made by code. Each is marked "for buyers", which says whom the work is for, not who spoke.
+    let n = 0;
+    const computed = async (source: string, kind: string, summary: string, quote: string) => {
+      const [family, sourceKind] = source.split(":") as [string, string];
+      await h!.su(`insert into ov.sources (id, family, kind, config, active) values ($1, $2, $3, '{}', false) on conflict (id) do nothing`, [source, family, sourceKind]);
+      await h!.su(
+        `insert into ov.findings (signal_ids, source_id, family, kind, summary, quote, url, observed_at, products, evidence_strength, meta, dedupe_key, created_at)
+         values ('{}', $1, $2, $3, $4, $5, $6, $7, '{marketplace}', 0.9, '{"buyerIntent": "buyer"}', $8, $7)`,
+        [source, family, kind, summary, quote, `https://records.example/${++n}`, h!.clock.now(), `computed-${n}`],
+      );
+    };
+    const own = async () => {
+      await computed("09-organic-social:derivatives", "new_long_form", "New video: how to hire an SEO freelancer your clients will trust", "How to hire an SEO freelancer your clients will trust");
+      await computed("01-virtual-cmo:results.review", "result_above_baseline", "Worked on x: hiring a designer", "Three things to settle before you hire a designer.");
+      await computed("19-creators:youtube.creators", "creator_candidate", "A channel for shop owners", "Weekly videos for people who run a shop.");
+    };
+    await own();
+    // With nothing a person said, there is nothing to build on, whatever is marked for buyers.
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "no statement from a prospective buyer is on record yet, so there is nothing to build a strategy on" });
+    expect(calls(model)).toBe(0);
+
+    const said = await seedBuyers(h!);
+    // A need two of those buyers voiced, as family 09 records it: it repeats the first one's words under today's date.
+    await computed("09-organic-social:social.needs", "recurring_need", "What to settle before hiring someone for seo", "Looking to hire an SEO person for a dental practice.");
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 1 });
+    const spoken = [...said.marketplace, ...said.command_center].sort();
+    expect(seen[0].evidence).toHaveLength(6);
+    const [s] = await strategies();
+    expect(s!.inputs.evidence.map((e: any) => e.findingId).sort()).toEqual(spoken);
+    expect(s!.inputs.evidenceAvailable).toEqual({ marketplace: 4, command_center: 2 });
+    expect(JSON.stringify(seen[0].evidence)).not.toMatch(/clients will trust|settle before you hire|run a shop/);
+
+    // Any number of such findings later is not new evidence: the strategy stands and no model is asked.
+    h!.clock.advance(3600);
+    for (let i = 0; i < 4; i++) await own();
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    expect(calls(model)).toBe(1);
+  });
+
   it("is never written from nothing: no verified fact, or no buyer statement, ends with the reason and calls no model", async () => {
     const { model } = await boot();
     await buyerSays(h!, "marketplace", "We need to hire a writer for our shop.");
@@ -118,12 +160,13 @@ describe("the marketing strategy", () => {
     // and one that will stand. Neither has been read again yet.
     const hiring = await buyerSays(h!, "marketplace", "We are hiring a full-time SEO manager, send your CV.", { signal: null, meta: { evidenceRule: EVIDENCE_RULE - 1 } });
     const stands = await buyerSays(h!, "command_center", "Is there one place that tells me what my shop should work on next?", { signal: null, meta: { evidenceRule: EVIDENCE_RULE - 1, itemKind: "page" } });
-    // A finding with no source, and one from a source that reads no public page, are not waiting for anything.
-    const unsourced = await buyerSays(h!, "marketplace", "Who can fix our checkout page this week?", { meta: { evidenceRule: null } });
-    await h!.su(`update ov.findings set source_id = null where id = $1`, [unsourced]);
+    // A statement read from a source that reads no public page is not waiting for anything.
     const fromApi = await buyerSays(h!, "marketplace", "Looking for someone to edit our podcast every week.", { meta: { evidenceRule: null } });
     await h!.su(`insert into ov.sources (id, family, kind, config, active) values ('02-research-listening:x.search', '02-research-listening', 'x.search', '{}', false) on conflict (id) do nothing`);
     await h!.su(`update ov.findings set source_id = '02-research-listening:x.search' where id = $1`, [fromApi]);
+    // A finding no reader can be named for waits for nothing either, and is nobody's statement (discovery never stores one).
+    const unsourced = await buyerSays(h!, "marketplace", "Who can fix our checkout page this week?", { meta: { evidenceRule: null } });
+    await h!.su(`update ov.findings set source_id = null where id = $1`, [unsourced]);
 
     // The scheduled run waits, in plain words, and wakes by itself. It asks nobody, stores nothing, records no problem.
     const waiting = await runNow(h!, "strategy");
@@ -161,9 +204,10 @@ describe("the marketing strategy", () => {
     expect(await h!.su(`select 1 from ov.exceptions`)).toHaveLength(0);
     const stored = (await strategies())[0]!;
     const shown = stored.inputs.evidence.map((e: any) => e.findingId);
-    expect(shown).toHaveLength(9);
-    expect(shown).toEqual(expect.arrayContaining([...ids.marketplace, ...ids.command_center, stands, unsourced, fromApi]));
+    expect(shown).toHaveLength(8);
+    expect(shown).toEqual(expect.arrayContaining([...ids.marketplace, ...ids.command_center, stands, fromApi]));
     expect(shown).not.toContain(hiring);
+    expect(shown).not.toContain(unsourced);
     expect(seen[0].evidence.some((e: any) => /hiring a full-time SEO manager/.test(e.quote))).toBe(false);
   });
 

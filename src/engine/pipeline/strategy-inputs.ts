@@ -19,6 +19,7 @@ import { PRODUCTS } from "../../core/types";
 import { factStatement, offerExpired } from "../../families/claims";
 import { EVIDENCE_RULE, standsSql } from "../../families/evidence";
 import { productsFrom } from "../../families/kit";
+import { allSourceKinds } from "../../families/registry";
 import type { ChannelStateT, RoleInput, StrategyBody } from "../../roles/specs";
 import { channelStates } from "../channel-states";
 import { OUTDATED_FINDING, pageKinds } from "../evidence-rule";
@@ -177,9 +178,22 @@ export interface Evidence {
 }
 
 /**
- * Qualified evidence, newest first: findings the reader judged to be a buyer speaking (meta.buyerIntent), that still
- * stand (not withdrawn, read under the current evidence rule). A finding kept from a public page under an earlier rule
- * waits to be read again (evidence-rule.ts) and is left out until it has been: it may be withdrawn by that reading.
+ * Source kinds whose findings a reader made from somebody's own words: the item went to the extractor, and code then
+ * decided from what its writer was doing whether that can be a buyer (families/qualify.ts).
+ */
+export const readerKinds = (): string[] => allSourceKinds().filter((k) => k.extraction === "model").map((k) => k.id);
+
+/**
+ * Qualified evidence, newest first: what a person said, where the reader judged it to be a buyer speaking
+ * (meta.buyerIntent), that still stands (not withdrawn, read under the current evidence rule). A finding kept from a
+ * public page under an earlier rule waits to be read again (evidence-rule.ts) and is left out until it has been: it
+ * may be withdrawn by that reading.
+ *
+ * Only a finding read from a person's own words counts. A finding Overvoid worked out from its own records (a need
+ * several buyers voiced, one of its own posts that did well, a new video of Legiit's, a creator whose audience fits)
+ * carries the same mark only to say whom the work is for. It is nobody's statement: counted here it would show the
+ * strategist Legiit's own words as a buyer's, repeat a statement already on record, and make new evidence out of none.
+ *
  * Each belongs to the first of `eligible` it names, or to "unknown" when it names none: unknown stays unknown, and the
  * strategist may still recognise whose demand it is. The same words found twice count once.
  */
@@ -189,11 +203,13 @@ export async function qualifiedEvidence(c: pg.PoolClient, eligible: readonly str
     `select f.id, f.summary, f.quote, f.url, f.observed_at, f.created_at, f.products, f.evidence_strength,
             f.meta->>'publishedAt' as said, f.meta->>'signal' as signal, f.meta->>'who' as who, f.meta->>'wants' as wants
        from ov.findings f
+       join ov.sources s on s.id = f.source_id
       where f.meta->>'buyerIntent' = 'buyer' and ${standsSql("f")}
-        and not exists (select 1 from ov.sources s where s.id = f.source_id and ${OUTDATED_FINDING})
+        and s.kind = any($3)
+        and not (${OUTDATED_FINDING})
       order by f.observed_at desc, f.id
       limit ${EVIDENCE_READ}`,
-    [EVIDENCE_RULE, pageKinds()],
+    [EVIDENCE_RULE, pageKinds(), readerKinds()],
   );
   const seen = new Set<string>();
   const out: Array<Evidence & { at: number }> = [];
