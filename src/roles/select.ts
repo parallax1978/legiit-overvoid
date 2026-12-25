@@ -16,6 +16,13 @@
  *      A priced model that has not yet run this role is costed on the role's measured tokens per run on the other
  *      models (the same prompt), labelled as such, so it is not ranked last merely for never having been asked.
  *   3. Ties, and models without a figure, keep the owner's configured order.
+ *   4. Roles where quality comes before cost (RoleSpec.prefer "quality": strategy, campaigns, creative direction,
+ *      copy, replies and editorial judgement; Chris, 2026-12-25, D-071) are not ranked by cost at all. The owner's
+ *      configured order for the capability is the order of preference: the first listed model that is qualified for
+ *      the task takes it, however much cheaper a later one is. A later model takes the work only when the preferred
+ *      one is not qualified for it or did not answer (a failover), and the run record says so. A cheaper model that
+ *      passes the same gate never displaces the preferred one, and no model is asked again because an answer was a
+ *      refusal, a block or a failed check (harness.ts).
  *
  * Nothing here is written: each task reads the same records and decides for itself, so two jobs running at once can
  * use different models for the same capability, and nothing a task decides overwrites a shared setting.
@@ -56,6 +63,10 @@ export interface Selection {
   ranked: CandidateView[];
   /** Configured models that cannot take this task, and why (shown in the run record and the dashboard). */
   excluded: Array<{ modelId: string; why: string }>;
+  /** "quality": ranked in the owner's order of preference; "cost": by expected cost per usable answer. */
+  basis: "quality" | "cost";
+  /** The owner's first choice for the capability: the first model in the configured list. Null when none is configured. */
+  preferred: string | null;
 }
 
 export function certHashFor(input: { capability: string; modelId: string; instructionsHash: string; toolsHash: string; validatorsHash: string; tier: Tier }): string {
@@ -137,6 +148,8 @@ export async function selectModel(c: pg.PoolClient, s: SelectInput): Promise<Sel
   const cap = s.spec.capability;
   const configured = await configuredModels(c, cap);
   const excluded: Selection["excluded"] = [];
+  const basis: Selection["basis"] = s.spec.prefer === "quality" ? "quality" : "cost";
+  const preferred = configured[0] ?? null;
   if (s.pin && !configured.includes(s.pin)) excluded.push({ modelId: s.pin, why: "not in the configured models for this capability" });
   const models = s.pin ? configured.filter((m) => m === s.pin) : configured;
   const hashes = new Map<string, Record<Tier, string>>();
@@ -155,7 +168,7 @@ export async function selectModel(c: pg.PoolClient, s: SelectInput): Promise<Sel
     const certHash = s.tier === "routine" && valid.has(h.routine) ? h.routine : h.demanding;
     eligible.push({ modelId: m, rank, held, certHash });
   });
-  if (!eligible.length) return { tier: s.tier, ranked: [], excluded };
+  if (!eligible.length) return { tier: s.tier, ranked: [], excluded, basis, preferred };
 
   const ids = eligible.map((e) => e.modelId);
   const tokens = expectedTokens(
@@ -198,18 +211,34 @@ export async function selectModel(c: pg.PoolClient, s: SelectInput): Promise<Sel
     return { modelId: e.modelId, configuredRank: e.rank, certifiedFor: e.held, certHash: e.certHash, price, tokens: tk, success, expectedCostPerSuccessMinor: perCall === null ? null : perCall / success.rate };
   });
   ranked.sort((a, b) => {
+    // Quality before cost: the owner's order of preference decides, and the cost figures are kept for the record only.
+    if (basis === "quality") return a.configuredRank - b.configuredRank;
     const ka = a.expectedCostPerSuccessMinor;
     const kb = b.expectedCostPerSuccessMinor;
     if (ka !== null && kb !== null && ka !== kb) return ka - kb;
     if ((ka === null) !== (kb === null)) return ka === null ? 1 : -1;
     return a.configuredRank - b.configuredRank;
   });
-  return { tier: s.tier, ranked, excluded };
+  return { tier: s.tier, ranked, excluded, basis, preferred };
+}
+
+/**
+ * For a quality-first role: why the model taking the task is not the owner's first choice. Null when it is the first
+ * choice, and for cost-ranked roles (where no model is preferred).
+ */
+export function fallbackWhy(sel: Selection, chosen: CandidateView): string | null {
+  if (sel.basis !== "quality" || !sel.preferred || chosen.modelId === sel.preferred) return null;
+  return sel.excluded.find((x) => x.modelId === sel.preferred)?.why ?? "it is not qualified for this task";
 }
 
 /** One line for the run record and the dashboard: why this model, and what else was considered. */
 export function selectionReason(sel: Selection, chosen: CandidateView): string {
   const cost = chosen.expectedCostPerSuccessMinor === null ? (chosen.price ? "cost per usable answer not yet measured" : "price not recorded: cost unknown") : `${(chosen.expectedCostPerSuccessMinor / 100).toFixed(4)} USD expected per usable answer${chosen.tokens?.basis === "role" ? " (tokens estimated from this role's runs on other models)" : ""}`;
   const others = sel.ranked.filter((x) => x.modelId !== chosen.modelId).length;
+  if (sel.basis === "quality") {
+    const why = fallbackWhy(sel, chosen);
+    const place = why ? `fallback for ${sel.preferred} (${why})` : "the preferred model for this work (quality before cost)";
+    return `${sel.tier} task; ${chosen.modelId} certified for ${chosen.certifiedFor}; ${place}; ${cost}${others ? `; ${others} qualified fallback(s) after it` : "; no qualified fallback"}`;
+  }
   return `${sel.tier} task; ${chosen.modelId} certified for ${chosen.certifiedFor}; ${cost} (success ${Math.round(chosen.success.rate * 100)}% from ${chosen.success.source}, n=${chosen.success.runs})${others ? `; ${others} other qualified model(s) ranked after it` : "; the only qualified model"}`;
 }

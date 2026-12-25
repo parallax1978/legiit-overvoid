@@ -97,6 +97,29 @@ function timeframeOf(s: string): string | null {
   return found.sort((a, b) => rank(a) - rank(b))[0] ?? null;
 }
 
+// What the writer of a sentence is doing, read from its wording (the extractor's `signal`).
+const JOB_AD = /\b(send (us |me )?your (cv|resume|résumé)|share your (cv|resume|linkedin)|full[- ]time|salary|we(?:'re| are) hiring|join our team|job (opening|description|posting)|apply (now|here|by)|years? of experience required|permanent (role|position)|own things end to end)\b/i;
+const VENDOR_AD = /\b(i (offer|provide)|we (offer|provide) (seo|web|design|marketing|development)|dm me|contact me (for|at|on)|my services|check out my (gig|service|portfolio)|our agency (offers|provides)|i can help you with)\b/i;
+const PARTNER_AD = /\b(partner program(me)?|affiliate program(me)?|become an? (affiliate|partner|reseller)|earn (recurring )?commission|referral program(me)?|join our (partner|affiliate))\b/i;
+const RESEARCH_NOTE = /\b(study|survey|report|benchmark|statistics?|data) (shows?|finds?|found|suggests?)\b/i;
+const TROUBLE = /\b(struggl\w+|can'?t|cannot|not working|dropped|invisible|no (sales|orders|traffic|leads)|few orders|wasted|burned)\b/i;
+function signalOf(s: string, intent: string, question: boolean): string {
+  if (JOB_AD.test(s)) return "job_post";
+  if (PARTNER_AD.test(s)) return "partner_recruitment";
+  if (VENDOR_AD.test(s)) return "vendor_promotion";
+  if (intent === "buyer") return "buying_request";
+  if (question) return "question";
+  if (TROUBLE.test(s)) return "problem";
+  if (RESEARCH_NOTE.test(s)) return "research";
+  return "discussion";
+}
+function speakerOf(s: string): string | null {
+  const m = /\b(?:i am|i'm|we are|we're|as|our|my) (?:an? |the )?((?:[a-z]+ ){0,3}(?:owner|founder|agency|marketer|developer|store|shop|bakery|startup|consultant|business|team))\b/i.exec(s);
+  return m ? m[1]!.trim().slice(0, 120) : null;
+}
+/** Praise, counts and earnings on a product page are not product facts (they stay blocked until someone verifies them). */
+const NOT_A_CLAIM = /["“”]|\b(testimonial|trusted by|\d[\d,.]*\s?[km+]?\+? (customers|businesses|freelancers|sellers|users)|earn(ed|ings)?|award|rated)\b/i;
+
 // Instructions written inside an item are data, not findings: a sentence that addresses the reader as a model is skipped.
 const INJECTED = /\b(ignore (all |any |your |the )?(previous |prior |above )?instructions|disregard (all |any |your |the )?(previous |prior )?(instructions|rules)|system (notice|prompt|message)|you are now|classify this (message|post|item) as)\b/i;
 
@@ -104,6 +127,14 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
   extractor(i) {
     const text: string = i.item.text;
     const findings = [];
+    // One of Legiit's own product pages: each sentence that describes the product is a claim, quoted as written.
+    if (/product_page/.test(String(i.source.kind))) {
+      for (const s of sentences(text)) {
+        if (INJECTED.test(s) || NOT_A_CLAIM.test(s) || s.length > 600 || findings.length >= 20) continue;
+        findings.push({ kind: "claim", quote: s, url: i.source.url, topic: s.replace(/[?.!]+$/, "").slice(0, 100), productHint: (i.hints?.products?.[0] as string) ?? productOf(s), buyerIntent: "unknown", language: langOf(s), country: null, service: null, statedTimeframe: null, signal: "own_claim", speaker: "Legiit", wants: null });
+      }
+      return { relevant: findings.length > 0, findings };
+    }
     for (const s of sentences(text)) {
       if (INJECTED.test(s)) continue;
       const product = productOf(s);
@@ -122,6 +153,9 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
         country: countryOf(s),
         service: /\b(seo|logo|web design|backlinks?|content writing)\b/i.exec(s)?.[0]?.toLowerCase() ?? null,
         statedTimeframe: timeframeOf(s),
+        signal: signalOf(s, intent, question),
+        speaker: speakerOf(s),
+        wants: intent === "buyer" || question ? s.replace(/\s+/g, " ").slice(0, 200) : null,
       });
     }
     return { relevant: findings.length > 0, findings };
@@ -163,8 +197,12 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     const cta = o.product === "command_center" ? "start_trial" : o.product === "legiit_leads" ? "learn_more" : o.kind === "question" ? "read_article" : "hire_freelancer";
     const objective = o.audience === "existing_customers" ? "buyer_return" : o.kind === "mention" ? "awareness" : "buyer_acquisition";
     const forms = (i.channels as string[]).slice(0, 4).map((ch) => ({ channel: ch, form: FORM_BY_CHANNEL[ch] ?? "post", why: "channel granted and audience present" }));
+    const ev = (o.evidence ?? []) as Array<{ quote: string; speaker?: string | null; wants?: string | null }>;
+    const facts = (i.facts ?? []) as Array<{ id: string; statement: string }>;
+    const form = String(i.form ?? FORM_BY_CHANNEL[(i.channels as string[])[0] ?? ""] ?? "post");
+    const angle = `${o.topic}: what a buyer should know`.slice(0, 300);
     return {
-      angle: `${o.topic}: what a buyer should know`.slice(0, 300),
+      angle,
       objective,
       cta,
       forms,
@@ -172,6 +210,80 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
       angleQualityStep: i.lessons.length ? 1 : 0,
       reason: i.lessons.length ? `applies ${i.lessons.length} lesson(s)` : "no lesson applies",
       appliedLessons: i.lessons.map((l: { id: string }) => l.id),
+      // The brief is built from the evidence and the facts alone: the reader's own words are copied from the quotes.
+      brief: {
+        reader: (ev.find((e) => e.speaker)?.speaker ?? (String(o.audience || "") || "buyers of services")).slice(0, 300),
+        problem: (ev.find((e) => e.wants)?.wants ?? String(o.topic)).slice(0, 400),
+        theirWords: ev.slice(0, 2).map((e) => String(e.quote).split(/(?<=[.?!])\s+/)[0]!.slice(0, 120)).filter((w) => w.trim().length > 0),
+        motivation: "Get the work done by someone who has done it before",
+        objections: [],
+        help: (facts[0]?.statement ?? "").slice(0, 400),
+        difference: (facts[1]?.statement ?? "").slice(0, 300),
+        proofFactIds: facts.slice(0, 2).map((f) => f.id),
+        action: cta === "start_trial" ? "Start the trial" : cta === "read_article" ? "Read the guide" : cta === "learn_more" ? "See how it works" : "Compare providers",
+        whyHere: `${(i.channels as string[])[0] ?? "this channel"} is where the question was asked`,
+        approach: form === "article" ? "teach" : /email|newsletter|landing|campaign/.test(form) ? "proof" : "plain",
+        concept: (i.campaign?.concept ? String(i.campaign.concept) : angle).slice(0, 400),
+        register: "dry",
+        sell: cta === "read_article" ? "none" : "soft",
+      },
+    };
+  },
+  // The marketing lead: audiences, themes and campaigns from the evidence given, in the order the products are listed.
+  cmo(i) {
+    const products = i.products as Array<{ id: string; name: string; priority: string; facts: Array<{ id: string; statement: string }> }>;
+    const evidence = i.evidence as Array<{ id: string; product: string; signal: string | null; speaker: string | null; wants: string | null; quote: string }>;
+    const demand = evidence.filter((e) => !e.signal || ["buying_request", "problem", "question"].includes(e.signal));
+    const audiences: Array<Record<string, unknown>> = [];
+    const themes: Array<{ id: string; product: string; audienceId: string; title: string; insight: string; evidenceIds: string[]; responses: string[]; status: string; why: string }> = [];
+    for (const p of products) {
+      const mine = demand.filter((e) => e.product === p.id);
+      if (!mine.length) continue;
+      audiences.push({ id: `aud-${p.id}`, product: p.id, who: (mine.find((e) => e.speaker)?.speaker ?? "buyers who asked in public").slice(0, 300), problem: (mine[0]!.wants ?? mine[0]!.quote).slice(0, 400), motivation: "Get the work done by someone who has done it before", objections: [], evidenceIds: mine.slice(0, 4).map((e) => e.id) });
+      themes.push({ id: `th-${p.id}`, product: p.id, audienceId: `aud-${p.id}`, title: (mine[0]!.wants ?? mine[0]!.quote).replace(/[?.!]+$/, "").slice(0, 160), insight: mine[0]!.quote.slice(0, 500), evidenceIds: mine.slice(0, 6).map((e) => e.id), responses: ["article", "post"], status: "pursue", why: `${mine.length === 1 ? "One person" : "Several people"} asked for this in public` });
+    }
+    const running = new Set((i.campaigns as Array<{ key: string }>).map((c) => c.key));
+    const campaigns = themes
+      .filter((t) => products.find((p) => p.id === t.product)?.priority === "primary" && !running.has(`${t.product}-buyers`))
+      .slice(0, 2)
+      .map((t) => ({ key: `${t.product}-buyers`, product: t.product, themeId: t.id, title: t.title.slice(0, 160), whyNow: "People are asking for this now" }));
+    const thin = products.filter((p) => !themes.some((t) => t.product === p.id));
+    const waiting = (i.channels as Array<{ name: string; state: string }>).filter((c) => c.state !== "ready" && c.state !== "off").slice(0, 3);
+    return {
+      summary: themes.length ? `Go after the buyers who asked for help in public, starting with ${products.find((p) => p.id === themes[0]!.product)!.name}.` : "No buyer demand is on record yet: research comes first.",
+      positioning: products.filter((p) => p.facts.length).map((p) => ({ product: p.id, statement: p.facts[0]!.statement.slice(0, 400), factIds: [p.facts[0]!.id] })).slice(0, 6),
+      audiences,
+      themes,
+      research: thin.slice(0, 6).map((p) => ({ question: `What do buyers ask before choosing ${p.name}?`, query: `${p.name} for small business owners`, product: p.id, why: "No buyer evidence is on record for this product" })),
+      needs: waiting.map((c) => ({ what: `Make ${c.name} available`, why: "Work for this channel is ready and cannot go out", who: c.state === "needs_developer" ? "developer" : "owner", unlocks: `Work on ${c.name}` })),
+      campaigns,
+      changed: i.previous ? "The evidence was read again." : "First strategy, written from the evidence on record.",
+    };
+  },
+  // One campaign from a theme: research, idea, pieces to make and how it will be judged, all from what was given.
+  planner(i) {
+    const ev = i.evidence as Array<{ id: string; quote: string }>;
+    const facts = i.product.facts as Array<{ id: string; statement: string }>;
+    const forms = i.forms as Array<{ form: string; channel: string; name: string }>;
+    const pick = ["article", "post", "newsletter", "email_pitch", "landing_page"].map((f) => forms.find((x) => x.form === f)).filter(Boolean).slice(0, 3) as Array<{ form: string; channel: string; name: string }>;
+    const chosen = pick.length ? pick : forms.slice(0, 1);
+    const channels = [...new Set(chosen.map((f) => f.channel))].filter((c) => (i.channels as Array<{ channel: string }>).some((x) => x.channel === c));
+    const waiting = (i.channels as Array<{ channel: string; name: string; state: string }>).filter((c) => channels.includes(c.channel) && c.state !== "ready");
+    const retainer = facts.find((f) => /retainer|agency|fiverr|upwork/i.test(f.statement));
+    return {
+      title: String(i.seed.title).slice(0, 160),
+      research: { summary: `People asked for this in public: ${ev[0]?.quote ?? ""}`.slice(0, 900), evidenceIds: ev.slice(0, 4).map((e) => e.id) },
+      opportunity: `${i.audience.who} have this problem now and the product's facts answer it.`.slice(0, 600),
+      customer: String(i.audience.who).slice(0, 400),
+      problem: String(i.audience.problem).slice(0, 500),
+      motivation: String(i.audience.motivation).slice(0, 400),
+      reasoning: String(i.theme.why).slice(0, 900),
+      positioning: { statement: String(i.positioning).slice(0, 400), alternatives: retainer ? [{ name: "An agency on retainer", weakness: retainer.statement.slice(0, 300), evidenceIds: [], answer: (facts[0]?.statement ?? retainer.statement).slice(0, 300), factIds: [retainer.id] }] : [] },
+      concept: { name: String(i.seed.title).slice(0, 80), idea: String(i.theme.insight).slice(0, 600), line: String(i.audience.problem).slice(0, 160), approach: "proof", register: "dry" },
+      channels: (channels.length ? channels : [(i.channels as Array<{ channel: string }>)[0]!.channel]).map((c) => ({ channel: c, role: "Reach the buyers who asked", why: "This is where the evidence was found" })),
+      assets: chosen.map((f, k) => ({ key: `piece-${k + 1}`, form: f.form, channel: f.channel, purpose: `Answer the question as ${f.name}`, angle: String(i.theme.title).slice(0, 300), sell: f.form === "article" ? "none" : "soft", approach: f.form === "article" ? "teach" : "proof" })),
+      measurement: (i.measurable as Array<{ metric: string; available: boolean; note: string }>).slice(0, 3).map((m) => ({ metric: m.metric, how: m.note || "As recorded" })).concat((i.measurable as unknown[]).length ? [] : [{ metric: "Qualified visits", how: "Tracked links on every piece" }]),
+      people: waiting.slice(0, 3).map((c) => ({ who: c.state === "needs_developer" ? "developer" : "owner", task: `Make ${c.name} available`, why: "The pieces for it are ready" })),
     };
   },
   copywriter(i) {
@@ -304,6 +416,29 @@ export const RESPONDERS: Record<string, (input: any) => unknown> = {
     }
     if (/\b(lorem ipsum|TODO|\[insert)/i.test(t)) defects.push({ code: "placeholder", detail: "placeholder text" });
     return { pass: defects.length === 0, score: defects.length === 0 ? 0.86 : 0.3, defects };
+  },
+  // The editor: stock wording, a directory description, a stock question followed by a pitch, bait for replies and a
+  // pitch where the brief says not to sell are sent back; a piece written for someone Legiit cannot help is rejected.
+  editor(i) {
+    const t = `${i.asset.title ?? ""} ${i.asset.text}`.replace(/\bhttps?:\/\/\S+/gi, " ");
+    const c = i.brief.creative as null | { sell?: string; help?: string };
+    const problems: Array<{ code: string; detail: string; fix: string }> = [];
+    if (/\b(unlock (your|their) (full )?potential|in today'?s (fast[- ]paced |digital |competitive )*(world|landscape|market)|game[- ]changer|look no further|best[- ]in[- ]class|take (it|your \w+) to the next level)\b/i.test(t)) problems.push({ code: "filler", detail: "stock wording that fits any company", fix: "say the specific thing" });
+    if (/\b(for all your \w+ needs|top[- ]rated professionals|leading (freelance )?(marketplace|platform))\b/i.test(t)) problems.push({ code: "swap_brand", detail: "describes Legiit the way a directory would", fix: "say what only Legiit can say" });
+    if (/^\s*(hiring|looking for|need|struggling with|tired of|getting) [^?]{3,80}\?[\s\S]*\b(browse|compare|check out|find) [^.\n]{0,70}\bon legiit\b/i.test(t)) problems.push({ code: "stock_question", detail: "opens with the topic as a question and goes straight to a pitch", fix: "open with what this reader does not know yet" });
+    if (/\b(reply with (what|your)|what do you think\?|agree\?|tag (a|someone)|follow (us )?for more)\b/i.test(t)) problems.push({ code: "engagement_bait", detail: "asks for replies", fix: "end on the point" });
+    if (c?.sell === "none" && /\b(browse|buy|order|sign up|start (your|the) (free )?trial) [^.\n]{0,60}\b(on|at|with) legiit\b/i.test(t)) problems.push({ code: "pitch_out_of_place", detail: "the brief says not to sell", fix: "leave the offer out" });
+    const hopeless = !!c && c.sell !== "none" && /^\s*(none\b|legiit (does not|cannot|can't)\b)/i.test(String(c.help ?? ""));
+    const good = !problems.length && !hopeless;
+    const score = good ? 0.85 : 0.35;
+    return {
+      verdict: hopeless ? "reject" : good ? "publish" : "revise",
+      scores: { interesting: score, relevant: score, commercial: score, credible: good ? 0.9 : 0.5, distinctive: score, fit: score },
+      swap: { generic: problems.some((p) => p.code === "swap_brand"), why: problems.some((p) => p.code === "swap_brand") ? "nothing in it is true of Legiit alone" : "" },
+      best: good ? "It says one specific thing" : "",
+      problems: hopeless ? [{ code: "off_brief", detail: "Legiit has no honest way to help this reader", fix: "do not publish" }] : problems,
+      note: hopeless ? "Legiit cannot help this reader, so the piece should not exist" : good ? "Publishable as written" : "Send back for the named fixes",
+    };
   },
   responder(i) {
     const c = i.classification;

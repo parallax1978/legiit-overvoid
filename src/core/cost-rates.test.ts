@@ -26,10 +26,13 @@ describe("provider rates", () => {
       "google/gemini-3.8-flash": [75, 375, null],
       "openai/gpt-6.2-sol": [200, 1000, { fromInputTokens: 272001, inPerMTokMinor: 400, outPerMTokMinor: 1500 }],
       "anthropic/claude-opus-5.5": [400, 2000, null],
+      // Read 2026-12-25: Claude Fable 5.2, $8 in and $40 out per million, no context tier listed.
+      "anthropic/claude-fable-5.2": [800, 4000, null],
     });
-    for (const x of Object.values(m)) {
+    for (const [id, x] of Object.entries(m)) {
       expect(x.source).toMatch(/^https:\/\/ai-gateway\.vercel\.sh\/v1\/models /);
-      expect(x.readAt).toBe("2026-12-21");
+      // Each rate carries the day it was read: the first four with the catalog on the 21st, Fable when it was added.
+      expect(x.readAt, id).toBe(id === "anthropic/claude-fable-5.2" ? "2026-12-25" : "2026-12-21");
       expect(x.applicability).toMatch(/no region pinned and the standard service tier/);
     }
   });

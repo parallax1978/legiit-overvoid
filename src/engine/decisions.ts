@@ -81,7 +81,7 @@ async function pitchChanges(c: pg.PoolClient, a: ActionRow, pa: ActionForPolicy)
 }
 
 function titleFor(a: ActionRow, kinds: RequirementKind[]): string {
-  const what = kinds.includes("rule_c") ? "Pitch proposing Chris" : kinds.includes("review_b") ? "Change to published content" : kinds.includes("purchase") ? "Purchase" : kinds.includes("review_a") ? "Reply or requested item" : "Decision";
+  const what = kinds.includes("rule_c") ? "Pitch proposing Chris" : kinds.includes("review_b") ? "Change to published content" : kinds.includes("purchase") ? "Purchase" : kinds.includes("review_a") ? "Reply or requested item" : kinds.includes("review_o") ? "New piece before publishing" : "Decision";
   return `${what} · ${a.channel}`;
 }
 

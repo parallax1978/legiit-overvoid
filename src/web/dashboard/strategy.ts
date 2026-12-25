@@ -1,0 +1,134 @@
+/**
+ * The current marketing strategy and its campaigns, for the Strategy screen, the Overview briefing and Ask Overvoid.
+ * Read-only: the strategy job writes these records; a person only decides a campaign.
+ */
+import type pg from "pg";
+import { all, one } from "../../db/pool";
+import type { CampaignProposal, StrategyBody } from "../../roles/specs";
+import type { CampaignInputs, StrategyInputs } from "../../engine/pipeline/strategy-types";
+
+export interface ModelUse {
+  /** The model that was asked, and the one that answered when the provider reported it. */
+  modelId: string;
+  servedModelId: string | null;
+  /** Reasoning effort asked for, when one was. */
+  effort: string | null;
+  /** Another model was preferred for this work and this one stood in: the preferred model and why. */
+  fallbackFor: string | null;
+  fallbackWhy: string | null;
+  costUsd: number | null;
+  at: string;
+}
+
+export interface StrategyView {
+  id: string;
+  version: number;
+  body: StrategyBody;
+  inputs: StrategyInputs;
+  reason: string;
+  createdAt: string;
+  model: ModelUse | null;
+}
+
+export interface CampaignAsset {
+  assetKey: string;
+  opportunityId: string;
+  opportunityState: string;
+  /** Why the piece was not written, when it was not. */
+  held: string | null;
+  workOrderId: string | null;
+  workOrderState: string | null;
+  channel: string | null;
+  form: string | null;
+  title: string | null;
+  text: string | null;
+  /** The editor's verdict on the latest version, as produce records it. */
+  editor: Record<string, unknown> | null;
+  versions: number;
+}
+
+export interface CampaignView {
+  id: string;
+  key: string;
+  product: string;
+  title: string;
+  state: "proposed" | "ready" | "approved" | "declined" | "closed";
+  seed: { key: string; product: string; themeId: string; title: string; whyNow: string };
+  proposal: CampaignProposal | null;
+  inputs: CampaignInputs | null;
+  strategyVersion: number | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+  model: ModelUse | null;
+}
+
+const iso = (v: unknown) => new Date(v as string).toISOString();
+
+async function modelUse(c: pg.PoolClient, runId: string | null): Promise<ModelUse | null> {
+  if (!runId) return null;
+  const r = await one(c, `select model_id, served_model_id, selection, cost_usd, created_at from ov.role_runs where id = $1`, [runId]);
+  if (!r) return null;
+  const sel = (r.selection ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+  return { modelId: String(r.model_id), servedModelId: str(r.served_model_id), effort: str(sel.effort), fallbackFor: str(sel.fallbackFor), fallbackWhy: str(sel.fallbackWhy), costUsd: r.cost_usd === null ? null : Number(r.cost_usd), at: iso(r.created_at) };
+}
+
+const strategyOf = async (c: pg.PoolClient, r: Record<string, any>): Promise<StrategyView> => ({
+  id: String(r.id), version: Number(r.version), body: r.body as StrategyBody, inputs: (r.inputs ?? {}) as StrategyInputs, reason: String(r.reason ?? ""), createdAt: iso(r.created_at), model: await modelUse(c, r.role_run_id),
+});
+
+/** The strategy in force (the latest version), or null before the first one. */
+export async function currentStrategy(c: pg.PoolClient): Promise<StrategyView | null> {
+  const r = await one(c, `select * from ov.strategies order by version desc limit 1`);
+  return r ? strategyOf(c, r) : null;
+}
+
+/** Earlier versions, newest first: what changed and when. */
+export async function strategyHistory(c: pg.PoolClient, limit = 12): Promise<Array<{ version: number; createdAt: string; reason: string; changed: string; summary: string }>> {
+  const rows = await all(c, `select version, created_at, reason, body->>'changed' as changed, body->>'summary' as summary from ov.strategies order by version desc limit $1`, [limit]);
+  return rows.map((r) => ({ version: Number(r.version), createdAt: iso(r.created_at), reason: String(r.reason ?? ""), changed: String(r.changed ?? ""), summary: String(r.summary ?? "") }));
+}
+
+const campaignOf = async (c: pg.PoolClient, r: Record<string, any>): Promise<CampaignView> => ({
+  id: String(r.id), key: String(r.key), product: String(r.product), title: String(r.title), state: r.state, seed: r.seed, proposal: (r.proposal ?? null) as CampaignProposal | null,
+  inputs: (r.inputs ?? null) as CampaignInputs | null, strategyVersion: r.strategy_version === null || r.strategy_version === undefined ? null : Number(r.strategy_version),
+  decidedBy: r.decided_by_name ?? null, decidedAt: r.decided_at ? iso(r.decided_at) : null, decisionNote: r.decision_note ?? null, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), model: await modelUse(c, r.role_run_id),
+});
+const CAMPAIGN_SQL = `select k.*, (select version from ov.strategies s where s.id = k.strategy_id) as strategy_version, (select display_name from ov.users u where u.id = k.decided_by) as decided_by_name from ov.campaigns k`;
+
+/** Every campaign, the ones still open first, newest first. */
+export async function campaignList(c: pg.PoolClient): Promise<CampaignView[]> {
+  const rows = await all(c, `${CAMPAIGN_SQL} order by (k.state in ('proposed', 'ready')) desc, k.created_at desc limit 50`);
+  return Promise.all(rows.map((r) => campaignOf(c, r)));
+}
+
+/** One campaign with the pieces written for it, in the order its proposal lists them. */
+export async function campaignDetail(c: pg.PoolClient, key: string): Promise<{ campaign: CampaignView; assets: CampaignAsset[] } | null> {
+  const r = await one(c, `${CAMPAIGN_SQL} where k.key = $1`, [key]);
+  if (!r) return null;
+  const campaign = await campaignOf(c, r);
+  const rows = await all(
+    c,
+    `select o.id as opportunity_id, o.state as opportunity_state, o.meta->>'assetKey' as asset_key, o.decision->>'reason' as held,
+            w.id as work_order_id, w.state as work_order_state, w.channel, w.form, w.meta->>'retired' as retired,
+            v.content, v.quality, (select count(*)::int from ov.asset_versions x where x.asset_id = v.asset_id) as versions
+       from ov.opportunities o
+       left join lateral (select * from ov.work_orders w where w.opportunity_id = o.id order by w.created_at desc limit 1) w on true
+       left join lateral (select av.* from ov.assets a join ov.asset_versions av on av.asset_id = a.id where a.work_order_id = w.id order by av.version desc limit 1) v on true
+      where o.meta->>'campaignId' = $1
+      order by o.created_at`,
+    [campaign.id],
+  );
+  const order = new Map((campaign.proposal?.assets ?? []).map((a, i) => [a.key, i]));
+  const assets: CampaignAsset[] = rows
+    .map((x) => ({
+      assetKey: String(x.asset_key ?? ""), opportunityId: String(x.opportunity_id), opportunityState: String(x.opportunity_state), held: (x.retired as string | null) ?? (x.work_order_id ? null : ((x.held as string | null) ?? null)),
+      workOrderId: x.work_order_id ?? null, workOrderState: x.work_order_state ?? null, channel: x.channel ?? null, form: x.form ?? null,
+      title: (x.content?.title as string | null) ?? null, text: (x.content?.text as string | null) ?? null, editor: (x.quality?.editor as Record<string, unknown> | null) ?? null, versions: Number(x.versions ?? 0),
+    }))
+    .sort((a, b) => (order.get(a.assetKey) ?? 99) - (order.get(b.assetKey) ?? 99));
+  return { campaign, assets };
+}

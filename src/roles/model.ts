@@ -13,6 +13,11 @@ export interface ModelCall<T> {
   schema: z.ZodType<T>;
   timeoutMs: number;
   temperature?: number;
+  /**
+   * How much the model should reason before answering, where the task calls for it (src/roles/effort.ts). Left out,
+   * the provider's own default applies, as it always has for routine work.
+   */
+  reasoning?: "low" | "medium" | "high" | "xhigh";
 }
 
 export interface ModelUsage {

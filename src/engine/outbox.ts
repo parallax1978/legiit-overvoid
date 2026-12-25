@@ -6,7 +6,7 @@
 import type pg from "pg";
 import { one, all } from "../db/pool";
 import { collectRequirements, type ControlState } from "../core/policy/approvals";
-import type { ActionKind, EvidenceClass, SpendEffect } from "../core/types";
+import type { ActionKind, EvidenceClass, ReviewControl, SpendEffect } from "../core/types";
 import { toPolicyAction, type ActionRow } from "./action-model";
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../core/canonical";
@@ -38,7 +38,8 @@ export async function createAction(c: pg.PoolClient, n: NewAction): Promise<{ id
   const existing = await one(c, `select id from ov.actions where action_key = $1`, [n.actionKey]);
   if (existing) return { id: existing.id, created: false };
   const controlsRows = await all(c, `select control, enabled from ov.review_controls`);
-  const controls: ControlState = { review_a: controlsRows.find((r) => r.control === "review_a")?.enabled !== false, review_b: controlsRows.find((r) => r.control === "review_b")?.enabled !== false };
+  // A and B never lapse: a missing row reads as on. The approve-before-publishing option is on only when its row says so.
+  const controls: ControlState = { review_a: controlsRows.find((r) => r.control === "review_a")?.enabled !== false, review_b: controlsRows.find((r) => r.control === "review_b")?.enabled !== false, review_o: controlsRows.find((r) => r.control === "review_o")?.enabled === true };
   const contentHash = contentHashOf(n.payload);
   const draft: ActionRow = {
     id: "new", action_key: n.actionKey, work_order_id: n.workOrderId ?? null, asset_version_id: n.assetVersionId, channel: n.channel, operation: n.operation,
@@ -48,7 +49,7 @@ export async function createAction(c: pg.PoolClient, n: NewAction): Promise<{ id
   };
   // Persist review requirements that apply under the controls as they are now (only A and B are persisted this way;
   // rule C, purchases and exceptions are recomputed on the actual action every time).
-  const req = collectRequirements(toPolicyAction(draft), { openConversationHandles: new Set(), heldReplyDraftIds: new Set() }, controls).requirements.filter((k) => k === "review_a" || k === "review_b");
+  const req = collectRequirements(toPolicyAction(draft), { openConversationHandles: new Set(), heldReplyDraftIds: new Set() }, controls).requirements.filter((k) => k === "review_a" || k === "review_b" || k === "review_o");
   const row = await one(
     c,
     `insert into ov.actions (action_key, work_order_id, asset_version_id, channel, operation, spend_effect, account_id, kind, recipients, attachments, live_target, conversation_id, payload, content_hash, state, requirement_kinds, wake_at, evidence_class)
@@ -65,12 +66,12 @@ export async function createAction(c: pg.PoolClient, n: NewAction): Promise<{ id
  * An action already waiting for another decision gains the requirement in the same entry, with no second request.
  * Work the control does not cover is untouched, and nothing already failed or retired is revived.
  */
-export async function applyControlTurnedOn(c: pg.PoolClient, control: "review_a" | "review_b", now: Date, expiryHours: (channel: string) => number | null): Promise<number> {
+export async function applyControlTurnedOn(c: pg.PoolClient, control: ReviewControl, now: Date, expiryHours: (channel: string) => number | null): Promise<number> {
   const rows = await all<ActionRow>(c, `select * from ov.actions where state in ('eligible', 'scheduled', 'deferred', 'pending_review') order by created_at for update skip locked`);
   const { holdForReview } = await import("./decisions");
   let n = 0;
   for (const a of rows) {
-    const req = collectRequirements(toPolicyAction(a), { openConversationHandles: new Set(), heldReplyDraftIds: new Set() }, { review_a: control === "review_a", review_b: control === "review_b" }).requirements.filter((k) => k === control);
+    const req = collectRequirements(toPolicyAction(a), { openConversationHandles: new Set(), heldReplyDraftIds: new Set() }, { review_a: control === "review_a", review_b: control === "review_b", review_o: control === "review_o" }).requirements.filter((k) => k === control);
     if (!req.length) continue;
     if (a.state === "pending_review" && (await one(c, `select 1 from ov.action_requirements where action_id = $1 and kind = $2`, [a.id, control]))) continue;
     const hours = expiryHours(a.channel);

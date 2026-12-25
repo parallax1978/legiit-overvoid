@@ -93,7 +93,7 @@ export async function humanTouch(c: pg.PoolClient, start: Date, end: Date) {
   return {
     decisions: {
       total: decisions,
-      reviews: (kinds.review_a ?? 0) + (kinds.review_b ?? 0),
+      reviews: (kinds.review_a ?? 0) + (kinds.review_b ?? 0) + (kinds.review_o ?? 0),
       speakingPitches: kinds.rule_c ?? 0,
       purchasesAndAds: kinds.purchase ?? 0,
       other: Object.entries(kinds).filter(([k]) => k.startsWith("exception:")).reduce((s, [, n]) => s + n, 0),

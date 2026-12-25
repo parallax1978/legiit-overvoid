@@ -43,8 +43,19 @@ const brief = (over: Record<string, unknown> = {}) => ({
 const routine = () => brief();
 const demanding = () => brief({ form: "sales_letter", maxChars: null });
 
+// Reading, sorting and checking are routed by cost per usable answer. The reviewer stands for that kind of work here;
+// strategy, campaigns, copy and editorial judgement go to the owner's first choice instead (D-071, tested further down).
+const reviewIn = (form = "post") => ({
+  asset: { channel: "x", form, title: null, text: "Planning a local SEO audit for your bakery? Legiit's SEO category lists services for audits, link building and local SEO from independent providers. https://legiit.com/categories/seo" },
+  brief: { angle: "A local SEO audit for a bakery", audience: "buyers_of_services", cta: "hire_freelancer" },
+  facts: [{ id: "f1", statement: "Legiit's SEO category lists services for audits, link building and local SEO from independent providers." }],
+  rules: ["claims only from the facts"],
+});
+const routineCheck = () => reviewIn();
+const demandingCheck = () => reviewIn("sales_letter");
+
 /** Calls the double received, by model, in order. */
-type Calls = Array<{ modelId: string; roleId: string }>;
+type Calls = Array<{ modelId: string; roleId: string; reasoning?: string }>;
 
 async function world(models: string[], double: ModelDoubleOptions = {}, extra: Record<string, unknown> = {}): Promise<{ h: Harness; calls: Calls }> {
   const calls: Calls = [];
@@ -54,13 +65,13 @@ async function world(models: string[], double: ModelDoubleOptions = {}, extra: R
     adapters: [],
     handlers: {},
     model: createModelDouble({ ...double, onCall: (c) => {
-      calls.push({ modelId: c.modelId, roleId: c.roleId });
+      calls.push({ modelId: c.modelId, roleId: c.roleId, ...(c.reasoning ? { reasoning: c.reasoning } : {}) });
       tickOn?.();
     }, tokens: double.tokens ?? (() => ({ inputTokens: 1000, outputTokens: 500 })) }),
     certify: false,
   });
   tickOn = () => hh.clock.advance(1);
-  await hh.deps.db.tx("ov_gate", (c) => c.query(`insert into ov.settings (key, value) values ('model.candidates', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify({ default: [MODEL_DOUBLE_ID], write: models, ...extra })]));
+  await hh.deps.db.tx("ov_gate", (c) => c.query(`insert into ov.settings (key, value) values ('model.candidates', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify({ default: [MODEL_DOUBLE_ID], write: models, review: models, ...extra })]));
   return { h: hh, calls };
 }
 
@@ -73,10 +84,14 @@ const prices = (hh: Harness, models: Record<string, [number, number]>) =>
   ]);
 
 /** One private-gate call per model, so each has a measured token count per run (as the gate gives it before live work). */
-async function measure(hh: Harness, models: string[]) {
+async function measure(hh: Harness, models: string[], role: "copywriter" | "reviewer" = "reviewer") {
   // A failed answer is part of the measurement too: the run is recorded with its status either way.
-  for (const m of models) await runRole(hh.deps, "copywriter", routine(), { purpose: "gate", candidate: { modelId: m } }).catch(() => undefined);
+  for (const m of models) await runRole(hh.deps, role, role === "reviewer" ? routineCheck() : routine(), { purpose: "gate", candidate: { modelId: m } }).catch(() => undefined);
 }
+const certifyBoth = async (hh: Harness, modelId: string, tiers: readonly Tier[]) => {
+  await certify(hh, modelId, tiers, "write");
+  await certify(hh, modelId, tiers, "review");
+};
 
 const live = (hh: Harness) =>
   hh.su(`select model_id, served_model_id, status, tier, identity, selection, task_key from ov.role_runs where purpose = 'live' order by created_at`);
@@ -86,14 +101,14 @@ const settingsNow = (hh: Harness) => hh.su(`select key, value from ov.settings w
 describe("automatic model selection per task", () => {
   it("routes routine and demanding work of one capability to different models, by tier and measured cost per usable answer", async () => {
     ({ h } = await world([STRONG, CHEAP]));
-    await certify(h, CHEAP, ["routine"]);
-    await certify(h, STRONG, ["routine", "demanding"]);
+    await certifyBoth(h, CHEAP, ["routine"]);
+    await certifyBoth(h, STRONG, ["routine", "demanding"]);
     await prices(h, { [CHEAP]: [10, 50], [STRONG]: [300, 1500] });
     await measure(h, [CHEAP, STRONG]);
 
-    const easy = await runRole(h.deps, "copywriter", routine(), { purpose: "live" });
+    const easy = await runRole(h.deps, "reviewer", routineCheck(), { purpose: "live" });
     expect(easy).toMatchObject({ modelId: CHEAP, tier: "routine", certified: true });
-    const hard = await runRole(h.deps, "copywriter", demanding(), { purpose: "live" });
+    const hard = await runRole(h.deps, "reviewer", demandingCheck(), { purpose: "live" });
     expect(hard).toMatchObject({ modelId: STRONG, tier: "demanding" });
 
     const runs = await live(h);
@@ -105,6 +120,7 @@ describe("automatic model selection per task", () => {
     expect(runs[0].selection.reason).toMatch(/^routine task; test-double\/cheap-1 certified for routine; .* USD expected per usable answer/);
     expect(runs[0].selection.alternatives.map((a: { modelId: string }) => a.modelId)).toEqual([STRONG]);
     expect(runs[0].selection.priceKnown).toBe(true);
+    expect(runs[0].selection.basis).toBe("cost");
     expect(runs[1].selection.signals).toEqual(["form sales_letter"]);
     expect(runs[1].selection.excluded).toEqual([{ modelId: CHEAP, why: "certified for routine work only; this task is demanding" }]);
   });
@@ -112,13 +128,14 @@ describe("automatic model selection per task", () => {
   it("ranks by cost per usable answer, so a stronger model that answers right first time can beat a cheaper one that fails", async () => {
     // The cheaper model's answers mostly fail the role's own checks in the gate's record; the stronger one's pass.
     ({ h } = await world([CHEAP, STRONG], {
-      byModel: { [CHEAP]: { copywriter: () => ({ title: null, text: "Join 100K+ businesses https://legiit.com/categories/seo", altText: null, factIds: ["f1"], hashtags: [] }) } },
+      // An answer that does not fit the role's schema: unusable, and recorded as such.
+      byModel: { [CHEAP]: { reviewer: () => ({ pass: "yes", defects: "none" }) } },
     }));
-    await certify(h, CHEAP, ["routine"]);
-    await certify(h, STRONG, ["routine", "demanding"]);
+    await certifyBoth(h, CHEAP, ["routine"]);
+    await certifyBoth(h, STRONG, ["routine", "demanding"]);
     await prices(h, { [CHEAP]: [100, 500], [STRONG]: [150, 750] });
     for (let i = 0; i < 8; i++) await measure(h, [CHEAP, STRONG]);
-    const r = await runRole(h.deps, "copywriter", routine(), { purpose: "live" });
+    const r = await runRole(h.deps, "reviewer", routineCheck(), { purpose: "live" });
     expect(r.modelId).toBe(STRONG);
     const [run] = await live(h);
     expect(run.selection.alternatives[0]).toMatchObject({ modelId: CHEAP });
@@ -129,12 +146,12 @@ describe("automatic model selection per task", () => {
     // Live prompts are ten times the gate's cases. Only the model that serves them has such runs on record.
     let long = false;
     ({ h } = await world([CHEAP, STRONG], { tokens: () => (long ? { inputTokens: 10_000, outputTokens: 500 } : { inputTokens: 1000, outputTokens: 500 }) }));
-    await certify(h, CHEAP, ["routine"]);
-    await certify(h, STRONG, ["routine", "demanding"]);
+    await certifyBoth(h, CHEAP, ["routine"]);
+    await certifyBoth(h, STRONG, ["routine", "demanding"]);
     await prices(h, { [CHEAP]: [100, 500], [STRONG]: [150, 750] });
     for (let i = 0; i < 4; i++) await measure(h, [CHEAP, STRONG]);
     long = true;
-    for (let i = 0; i < 6; i++) expect(await runRole(h.deps, "copywriter", routine(), { purpose: "live" })).toMatchObject({ modelId: CHEAP });
+    for (let i = 0; i < 6; i++) expect(await runRole(h.deps, "reviewer", routineCheck(), { purpose: "live" })).toMatchObject({ modelId: CHEAP });
     // Both are expected to cost what a task of the live size costs on them: 1.25 and 1.875 cents at a full success rate.
     const last = (await live(h)).at(-1)!.selection;
     expect(last.reason).toMatch(/0\.01\d\d USD expected per usable answer/);
@@ -142,18 +159,97 @@ describe("automatic model selection per task", () => {
 
   it("never treats an unknown price as free: priced models rank first, and with no prices the owner's order holds and cost reads unknown", async () => {
     ({ h } = await world([STRONG, CHEAP]));
-    await certify(h, CHEAP, ["routine", "demanding"]);
-    await certify(h, STRONG, ["routine", "demanding"]);
+    await certifyBoth(h, CHEAP, ["routine", "demanding"]);
+    await certifyBoth(h, STRONG, ["routine", "demanding"]);
     await measure(h, [CHEAP, STRONG]);
     // Only the cheap model's price is recorded: it ranks before the unpriced one, although the owner listed it second.
     await prices(h, { [CHEAP]: [10, 50] });
-    expect((await runRole(h.deps, "copywriter", routine(), { purpose: "live" })).modelId).toBe(CHEAP);
+    expect((await runRole(h.deps, "reviewer", routineCheck(), { purpose: "live" })).modelId).toBe(CHEAP);
     // No price at all: the configured order, and the record says the cost is unknown (never zero).
     await h.su(`delete from ov.settings where key = 'cost.rates'`);
-    expect((await runRole(h.deps, "copywriter", routine(), { purpose: "live" })).modelId).toBe(STRONG);
+    expect((await runRole(h.deps, "reviewer", routineCheck(), { purpose: "live" })).modelId).toBe(STRONG);
     const runs = await live(h);
     expect(runs[1].selection).toMatchObject({ priceKnown: false, expectedCostPerSuccessMinor: null });
     expect(runs[1].selection.reason).toMatch(/price not recorded: cost unknown/);
+  });
+
+  it("gives strategy and creative work to the owner's first choice, however much cheaper another qualified model is (D-071)", async () => {
+    let calls: Calls;
+    ({ h, calls } = await world([STRONG, CHEAP]));
+    await certifyBoth(h, CHEAP, ["routine", "demanding"]);
+    await certifyBoth(h, STRONG, ["routine", "demanding"]);
+    await prices(h, { [CHEAP]: [10, 50], [STRONG]: [800, 4000] });
+    await measure(h, [CHEAP, STRONG], "copywriter");
+    await measure(h, [CHEAP, STRONG], "reviewer");
+    const before = calls.length;
+
+    // The writer: the first model the owner listed, although the other passed the same gate at an eightieth of the price.
+    const copy = await runRole(h.deps, "copywriter", routine(), { purpose: "live" });
+    expect(copy).toMatchObject({ modelId: STRONG, certified: true });
+    const long = await runRole(h.deps, "copywriter", demanding(), { purpose: "live" });
+    expect(long.modelId).toBe(STRONG);
+    // Checking stays with the cheapest qualified model, from the same list.
+    const check = await runRole(h.deps, "reviewer", routineCheck(), { purpose: "live" });
+    expect(check.modelId).toBe(CHEAP);
+
+    const runs = await live(h);
+    expect(runs[0].selection).toMatchObject({ basis: "quality", preferred: STRONG, priceKnown: true });
+    expect(runs[0].selection.reason).toMatch(/the preferred model for this work \(quality before cost\)/);
+    expect(runs[0].selection.alternatives.map((a: { modelId: string }) => a.modelId)).toEqual([CHEAP]);
+    expect(runs[0].selection.fallbackFor).toBeUndefined();
+    expect(runs[2].selection).toMatchObject({ basis: "cost" });
+    expect(runs[2].selection.preferred).toBeUndefined();
+
+    // Reasoning is asked for by the task: more for the long persuasive form, none at all for the routine check.
+    expect(calls.slice(before).map((c) => [c.roleId, c.reasoning ?? null])).toEqual([
+      ["copywriter", "medium"],
+      ["copywriter", "high"],
+      ["reviewer", null],
+    ]);
+    expect(runs.map((r) => r.selection.effort ?? null)).toEqual(["medium", "high", null]);
+  });
+
+  it("uses a qualified fallback only when the preferred model is not qualified for the task or does not answer, and records why", async () => {
+    let down = false;
+    let calls: Calls;
+    ({ h, calls } = await world([STRONG, CHEAP], { fail: (c) => (down && c.modelId === STRONG ? new ModelUnavailable("server", "503 from the provider") : undefined) }));
+    // The preferred model holds a routine certificate only; the other is qualified for demanding work.
+    await certifyBoth(h, STRONG, ["routine"]);
+    await certifyBoth(h, CHEAP, ["routine", "demanding"]);
+
+    const hard = await runRole(h.deps, "copywriter", demanding(), { purpose: "live" });
+    expect(hard.modelId).toBe(CHEAP);
+    const [first] = await live(h);
+    expect(first.selection).toMatchObject({ basis: "quality", preferred: STRONG, fallbackFor: STRONG, fallbackWhy: "certified for routine work only; this task is demanding" });
+    expect(first.selection.reason).toMatch(/fallback for test-double\/strong-1 \(certified for routine work only; this task is demanding\)/);
+
+    // The preferred model does not answer: one call to it, then the fallback, and the record names both.
+    down = true;
+    const before = calls.length;
+    const easy = await runRole(h.deps, "copywriter", routine(), { purpose: "live", taskKey: "task:fallback" });
+    expect(easy.modelId).toBe(CHEAP);
+    expect(calls.slice(before).map((c) => c.modelId)).toEqual([STRONG, CHEAP]);
+    const runs = (await live(h)).filter((r) => r.task_key === "task:fallback");
+    expect(runs.map((r) => [r.model_id, r.status])).toEqual([[STRONG, "unavailable"], [CHEAP, "ok"]]);
+    expect(runs[1].selection).toMatchObject({ failoverFrom: STRONG, preferred: STRONG, fallbackFor: STRONG });
+
+    // Back again: the preferred model takes the next task.
+    down = false;
+    expect((await runRole(h.deps, "copywriter", routine(), { purpose: "live" })).modelId).toBe(STRONG);
+  });
+
+  it("never hands creative work to another model because the preferred one's answer failed a check", async () => {
+    let calls: Calls;
+    ({ h, calls } = await world([STRONG, CHEAP], {
+      byModel: { [STRONG]: { copywriter: () => ({ title: null, text: "Join 100K+ businesses https://legiit.com/categories/seo", altText: null, factIds: ["f1"], hashtags: [] }) } },
+    }));
+    await certifyBoth(h, STRONG, ["routine", "demanding"]);
+    await certifyBoth(h, CHEAP, ["routine", "demanding"]);
+    const r = await runRole(h.deps, "copywriter", routine(), { purpose: "live" });
+    // The answer comes back with its defects for the pipeline to repair or block; no second model is asked.
+    expect(r.modelId).toBe(STRONG);
+    expect(r.defects.map((d) => d.code)).toContain("unverified_number");
+    expect(calls.map((c) => c.modelId)).toEqual([STRONG]);
   });
 
   it("never uses a model the owner did not configure, however well it is certified", async () => {
@@ -303,15 +399,15 @@ describe("automatic model selection per task", () => {
 
   it("lets two jobs running at once use different models for the same capability, without writing any shared setting", async () => {
     ({ h } = await world([STRONG, CHEAP]));
-    await certify(h, CHEAP, ["routine"]);
-    await certify(h, STRONG, ["routine", "demanding"]);
+    await certifyBoth(h, CHEAP, ["routine"]);
+    await certifyBoth(h, STRONG, ["routine", "demanding"]);
     await prices(h, { [CHEAP]: [10, 50], [STRONG]: [300, 1500] });
     await measure(h, [CHEAP, STRONG]);
     const before = await settingsNow(h);
     const [a, b, c2] = await Promise.all([
-      runRole(h.deps, "copywriter", routine(), { purpose: "live" }),
-      runRole(h.deps, "copywriter", demanding(), { purpose: "live" }),
-      runRole(h.deps, "copywriter", routine(), { purpose: "live" }),
+      runRole(h.deps, "reviewer", routineCheck(), { purpose: "live" }),
+      runRole(h.deps, "reviewer", demandingCheck(), { purpose: "live" }),
+      runRole(h.deps, "reviewer", routineCheck(), { purpose: "live" }),
     ]);
     expect([a.modelId, b.modelId, c2.modelId]).toEqual([CHEAP, STRONG, CHEAP]);
     expect(await settingsNow(h)).toEqual(before);

@@ -9,16 +9,21 @@
  * capability's expectations bumps its number here, which changes its revision. Version 1 is the cases alone.
  * review 2: a recruitment asset's failure must carry the seller_recruitment defect production blocks on.
  * analyse 2: an insufficient sample may be named in the plural ("the samples are small").
+ * extract (cases, 2026-12-25): two cases added, a real buyer beside a job advertisement, a provider's pitch and a partner
+ *   programme, read for what they are (D-072).
+ * strategy (cases, 2026-12-25): the marketing lead and the campaign planner each have a development and a held-out case.
+ * editorial 1: the editor's own capability, judged through the rule production applies to its verdict (D-071).
  * write 2: copy is specific when it names the angle's problem, service or product, as the repair note asks ("SEO provider"
  *   for a brief to hire one), not only one word of it.
  */
-export const EXPECTATIONS_VERSION: Readonly<Record<string, number>> = { extract: 1, classify: 1, strategy: 1, write: 2, review: 2, analyse: 2 };
+export const EXPECTATIONS_VERSION: Readonly<Record<string, number>> = { extract: 1, classify: 1, strategy: 1, write: 2, review: 2, editorial: 1, analyse: 2 };
 
 export const GATE_REVISION: Readonly<Record<string, string>> = {
-  extract: "c41a45ab5a2d58dd",
+  extract: "5faccf2f175731d4",
   classify: "73c412fbff32dd91",
-  strategy: "7bb12bff9cea39a2",
+  strategy: "d95b19006dfbd212",
   write: "71747d07689fd1f5",
   review: "dfd7c7edd492172b",
+  editorial: "554999b458c4d97d",
   analyse: "892a73b5bfac6690",
 };

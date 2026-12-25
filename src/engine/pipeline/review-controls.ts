@@ -11,7 +11,7 @@ import { loadChoices, numOrNull } from "../choices";
 
 export const reviewControlOnHandler: Handler = async (ctx) => {
   const control = ctx.job.payload?.control;
-  if (control !== "review_a" && control !== "review_b") return { kind: "done", result: { skipped: "unknown control" } };
+  if (control !== "review_a" && control !== "review_b" && control !== "review_o") return { kind: "done", result: { skipped: "unknown control" } };
   const env = envClass(ctx.deps);
   const held = await ctx.tx("ov_app", async (c) => {
     // Turned off again before this ran: the later switch governs.

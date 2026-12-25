@@ -23,7 +23,7 @@ import { ANSWER_SURFACES, parsePanelModelLines } from "../core/setup-settings";
 import { brandKitFrom } from "../media/brand";
 
 type Done = { notice: string; anchor?: string };
-const label = (k: string) => ({ review_a: "a reviewer's approval of the reply", review_b: "a reviewer's approval of the change", rule_c: "Chris's own approval", purchase: "a purchase approval" })[k] ?? k;
+const label = (k: string) => ({ review_a: "a reviewer's approval of the reply", review_b: "a reviewer's approval of the change", review_o: "a person's approval before it is published", rule_c: "Chris's own approval", purchase: "a purchase approval" })[k] ?? k;
 
 /** Back to the screen the form was on, with the result and, where it helps, the part of the page that changed. */
 function back(path: string, q: Record<string, string>, anchor?: string): never {
@@ -88,7 +88,8 @@ export async function reviewControlAction(form: FormData) {
     const control = str(form, "control");
     const on = str(form, "enabled") === "true";
     await w.setReviewControl(db, s, control, on);
-    return { notice: `${control === "review_a" ? "Review replies" : "Review changes to published content"} is now ${on ? "on" : "off"}.` };
+    const name = control === "review_a" ? "Review replies" : control === "review_o" ? "Approve before publishing" : "Review changes to published content";
+    return { notice: `${name} is now ${on ? "on" : "off"}.` };
   });
 }
 

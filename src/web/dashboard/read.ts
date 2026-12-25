@@ -29,6 +29,7 @@ const DAY = 86_400_000;
 export const REQUIREMENT_LABEL: Record<string, string> = {
   review_a: "Review A · reply or requested item",
   review_b: "Review B · change to published content",
+  review_o: "Approve before publishing · original work",
   rule_c: "Rule C · pitch proposing Chris (owner only)",
   purchase: "Purchase · financial commitment (second sign-in step)",
 };
@@ -154,7 +155,7 @@ export async function status(c: pg.PoolClient, now: Date) {
     pauses: pauses.map((p) => ({ scopeKind: p.scope_kind, scopeId: p.scope_id, reason: p.reason, changedAt: new Date(p.changed_at).toISOString(), by: p.by })),
     pulse: { last: beat("tick"), intervalSeconds: pulse ? Number(pulse.value) : null, basis: pulse?.status ?? null },
     monitor: beat("monitor"),
-    reviewControls: controls.map((r) => ({ control: r.control as "review_a" | "review_b", enabled: r.enabled, changedAt: new Date(r.changed_at).toISOString(), by: r.by })),
+    reviewControls: controls.map((r) => ({ control: r.control as "review_a" | "review_b" | "review_o", enabled: r.enabled, changedAt: new Date(r.changed_at).toISOString(), by: r.by })),
     openIncidents: openIncidents.map((i) => ({ id: i.id, kind: i.kind, scope: i.scope, openedAt: new Date(i.opened_at).toISOString(), detail: i.detail })),
     health,
     alerts: { set: !!alerts?.set, confirmedAt: alerts?.confirmed_at ? new Date(alerts.confirmed_at).toISOString() : null, failing: (alerts?.failing as string | null) ?? null },

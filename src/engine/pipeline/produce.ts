@@ -1,7 +1,9 @@
 /**
- * Production of one work order: strategist (with validated lessons applied) → copywriter with targeted repair from
- * machine-readable defects → network validators → the seller-rule classifier (second check, can only add a block)
- * → a reviewer in fresh context → an immutable asset version → the audience seller gate → the outbox.
+ * Production of one work order: strategist (with validated lessons applied), who writes the creative brief from the
+ * evidence → copywriter with targeted repair from machine-readable defects → network validators → a reviewer in
+ * fresh context (facts and policy) → an editor in fresh context (is it worth publishing: it can send the piece back
+ * or turn it down entirely, D-070) → the seller-rule classifier (second check, can only add a block) → an immutable
+ * asset version → the audience seller gate → the outbox.
  * Replies and changes to published content are created like any other action and are held at dispatch by the
  * policy engine (reviews A and B, rule C, purchases). Nothing here can release a hold.
  */
@@ -23,7 +25,9 @@ import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/t
 import { contentHashOf, createAction } from "../outbox";
 import { openException } from "../exceptions";
 import type { ActionKind, ChannelId, Product } from "../../core/types";
-import { untrusted, adCreativeDefects, foreignUrls, recordUrls } from "../../roles/specs";
+import { untrusted, adCreativeDefects, briefDefects, cleanBrief, foreignUrls, recordUrls, type CreativeBriefT, type RoleOutput } from "../../roles/specs";
+import { editorialDecision, editorRepairs, fillerDefects, type EditorialDecision } from "../../core/editorial";
+import { briefContextFor, taughtInput } from "./brief-context";
 import { chooseVariant, DIMENSIONS } from "./variants";
 import { nextSendTime } from "./timing";
 import { openSequence, recontactHold } from "./sequences";
@@ -89,7 +93,9 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
 
   const loaded = await ctx.tx("ov_app", async (c) => {
     const opp = wo.opportunity_id ? await one(c, `select * from ov.opportunities where id = $1`, [wo.opportunity_id]) : null;
-    const findings = opp?.finding_ids?.length ? await all(c, `select kind, quote, url from ov.findings f where id = any($1) and ${standsSql("f")}`, [opp.finding_ids]) : [];
+    const findings = opp?.finding_ids?.length ? await all(c, `select kind, quote, url, meta->>'who' as who, meta->>'wants' as wants, meta->>'signal' as signal from ov.findings f where id = any($1) and ${standsSql("f")}`, [opp.finding_ids]) : [];
+    // What people taught Overvoid, the current strategy's reading of this product and the piece's campaign (D-070).
+    const context = await briefContextFor(c, wo, opp);
     const { factRows, facts } = await verifiedFactsFor(c, wo, now);
     const factValues = new Map<string, unknown>(factRows.map((f) => [f.key as string, f.value]));
     // Event work states its record as it stands now: a copy written again after the record changed says the new thing.
@@ -107,9 +113,9 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     const audienceRow = wo.audience?.segment ? await one(c, `select * from ov.audiences where id = $1`, [wo.audience.segment]) : null;
     const choices = await loadChoices(c);
     const senderRow = OUTREACH_KINDS.has(wo.action_kind) ? await one(c, `select value from ov.settings where key = 'outreach.sender'`) : null;
-    return { opp, findings, facts, factValues, lessons, account, audienceRow, choices, sender: (senderRow?.value ?? null) as Partial<SenderIdentity> | null };
+    return { opp, findings, facts, factValues, lessons, account, audienceRow, choices, context, sender: (senderRow?.value ?? null) as Partial<SenderIdentity> | null };
   });
-  const { opp, findings, facts, factValues, lessons, account, audienceRow, choices } = loaded;
+  const { opp, findings, facts, factValues, lessons, account, audienceRow, choices, context } = loaded;
   // Work made from a page, a video or an episode that already exists starts with who that content speaks to: the
   // seller-rule classifier reads it before anything is drafted, rendered or scheduled (content-clearance.ts).
   const existing = await ctx.tx("ov_app", (c) => existingContentOf(c, { ...opp?.meta, ...(wo.meta?.before ? { before: wo.meta.before } : {}) }));
@@ -293,6 +299,10 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       return runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(cnt.headlines?.length ? { headlines: cnt.headlines } : {}), ...(cnt.descriptions?.length ? { descriptions: cnt.descriptions } : {}), ...(cnt.altText ? { altText: cnt.altText } : {}), ...(codeLines.length ? { requiredLines: codeLines } : {}), ...(other.length ? { otherSurfaces: other } : {}) }, ...(conversation ? { conversation } : {}), brief: { angle, audience: reviewAudience(wo), cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     };
     let reviewed: { title: string | null; text: string; other: string[]; run: Awaited<ReturnType<typeof reviewOf>> } | null = null;
+    // The creative brief the writer worked from, the editor's reading of the finished piece and what code made of it.
+    let creative: (CreativeBriefT & { guidance?: string[]; examples?: { good: string[]; bad: string[] }; feedback?: string[]; campaign?: typeof context.campaign }) | null = null;
+    let edited: { run: RoleRun<RoleOutput<"editor">>; decision: EditorialDecision; title: string | null; text: string } | null = null;
+    let briefWithheld: string[] = [];
     // Every other model run whose output is in the version (a requested item, a localisation), for its record.
     const otherRuns: Array<{ role: string; run: RoleRun<any> }> = [];
     // A follow-up to a first pitch that proposed Chris (its sequence recorded the approved pitch) is built in code.
@@ -422,15 +432,36 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       content = { ...content, text: [reminder, quoted.join("\n"), ...(footer.length ? [footer.join("\n")] : [])].join("\n\n") };
       codeLines = [reminder, ...quoted, ...footer];
     } else {
-      // Strategy, with validated lessons applied (the strategist may move fit and angle quality one bounded step).
+      // Strategy, with validated lessons applied (the strategist may move fit and angle quality one bounded step). The
+      // strategist is given what people actually wrote, who was speaking and what they wanted, and writes the brief.
+      const evidence = findings.map((f) => ({ quote: String(f.quote), url: String(f.url ?? ""), ...(f.who ? { speaker: String(f.who).slice(0, 120) } : {}), ...(f.wants ? { wants: String(f.wants).slice(0, 200) } : {}), ...(f.signal ? { signal: String(f.signal) } : {}) })).slice(0, 5);
+      const taught = taughtInput(context.taught);
       const s1 = await runRole(deps, "strategist", {
-        opportunity: { id: wo.opportunity_id ?? wo.id, kind: opp?.work_kind ?? wo.kind, product: (wo.products?.[0] as string) ?? "unknown", topic: wo.angle, evidence: findings.map((f) => ({ quote: f.quote, url: f.url })).slice(0, 5), audience: wo.audience?.segment ?? (wo.audience?.intents ?? []).join(","), language: (wo.meta?.locale ?? "en").slice(0, 2), country: wo.meta?.country ?? null },
+        opportunity: { id: wo.opportunity_id ?? wo.id, kind: opp?.work_kind ?? wo.kind, product: (wo.products?.[0] as string) ?? "unknown", topic: wo.angle, evidence, audience: wo.audience?.segment ?? (wo.audience?.intents ?? []).join(","), language: (wo.meta?.locale ?? "en").slice(0, 2), country: wo.meta?.country ?? null },
         facts,
         channels: [wo.channel],
         // A lesson this item explores against is not given as guidance for it: the item tests the arm it set aside.
         lessons: lessons.filter((l) => !exploredIds.includes(l.id)).map((l) => ({ id: l.id, statement: l.statement })),
         playbook: `${wo.family}/${wo.form}`,
+        form: wo.form,
+        ...(context.strategy ? { strategy: context.strategy } : {}),
+        ...(context.campaign ? { campaign: context.campaign } : {}),
+        ...(taught ? { taught } : {}),
       }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+      // The brief as the writer gets it: only words found in the evidence and only facts that exist go on, and a piece
+      // of a campaign keeps the approach, register and amount of selling its plan gave it.
+      const planned = context.planned;
+      // A brief whose idea, action or offer reads as recruitment is never handed to the writer (OD-09, before content
+      // generation): the piece is then written from the angle and the facts alone, and the record says why.
+      briefWithheld = briefDefects(s1.output.brief, evidence, facts).filter((d) => d.code === "recruitment").map((d) => d.detail);
+      creative = briefWithheld.length ? null : {
+        ...cleanBrief(s1.output.brief, evidence, facts),
+        ...(planned?.approach ? { approach: planned.approach } : {}),
+        ...(planned?.register ? { register: planned.register } : {}),
+        ...(planned?.sell ? { sell: planned.sell } : {}),
+        ...taught,
+        ...(context.campaign ? { campaign: context.campaign } : {}),
+      };
       strat = { output: { ...s1.output, cta: ctaForDestination(s1.output.cta, wo.destination_url) }, runId: s1.runId, certHash: s1.certHash };
       variant = chosenVariant;
       applied = lessons.filter((l) => !!chosen?.applied.includes(l.id) && !(l.dimension && wo.variant?.[l.dimension] !== undefined));
@@ -452,6 +483,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         recipientName: (draft.recipients?.[0] as any)?.name ?? null,
         requestedItem: wo.meta?.requestedItem ?? null,
         hook: (variant.hook as "question" | "statement" | undefined) ?? null,
+        ...(creative ? { creative } : {}),
       };
       // Copy, then targeted repair from machine-readable defects, only while repairs make progress.
       copy = await runRole(deps, "copywriter", { brief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
@@ -459,7 +491,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // Validated against the variant actually chosen (a link-free arm carries no destination by design).
       const chosenDraft: WorkOrderDraft = { ...draft, variant: variant as WorkOrderDraft["variant"] };
       const said = wo.action_kind === "original" && wo.account_id ? await ctx.tx("ov_app", (c) => saidBefore(c, wo.account_id, wo.id)) : new Map<string, Date>();
-      const checked = (): Defect[] => [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now), ...repeatDefects(content.text, said)];
+      // Stock wording and requests for engagement are found in code, so the writer is asked to fix exactly that line.
+      const checked = (): Defect[] => [...copy.defects, ...family.validate(content, chosenDraft, factValues), ...channelValidators(content, maxChars, adLimits, deliveryOf(wo, destination), lengthRule), ...offerDefects(creativeFields(content), factValues, now), ...repeatDefects(content.text, said), ...fillerDefects([content.title ?? "", content.text, ...(content.headlines ?? []), ...(content.descriptions ?? [])].join("\n"), wo.form)];
       defects = checked();
       let escalated = false;
       const log = repairLog();
@@ -501,6 +534,53 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
             continue;
           }
           break; // no progress: stop repairing
+        }
+      }
+      // The editor reads the piece once it has passed the checks in code and the review: is it worth a reader's time,
+      // and will it do its commercial job? A piece it sends back is rewritten from its named problems, inside the same
+      // repair limit and only while rewrites make progress; every rewrite passes the checks in code and the review
+      // again before the editor reads it. A piece it turns down is not repaired: the work ends with the reason.
+      if (!defects.length && rv.output.pass) {
+        const editorOf = async (cnt: AssetDraftContent) => {
+          const run = await runRole(deps, "editor", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(cnt.headlines?.length ? { headlines: cnt.headlines } : {}), ...(cnt.descriptions?.length ? { descriptions: cnt.descriptions } : {}) }, brief: { angle: s1.output.angle, creative: creative ? cleanBrief(creative, evidence, facts) : null }, facts, ...(taught ? { taught } : {}) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+          return { run, decision: editorialDecision(run.output, creative?.sell ?? null), title: cnt.title, text: cnt.text };
+        };
+        edited = await editorOf(content);
+        while (edited.decision.outcome === "revise" && repairs < maxRepairs) {
+          const asked = editorRepairs(edited.run.output, edited.decision);
+          const ask = log.ask(asked);
+          for (const d of asked) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
+          const next = await runRole(deps, "copywriter", { brief, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
+          if (!next) break;
+          copy = next;
+          content = toContent(wo, copy.output, destination);
+          defects = checked();
+          repairs++;
+          rv = await reviewOf(content, s1.output.angle, strat.output.cta);
+          if ((defects.length || !rv.output.pass) && repairs < maxRepairs && !rv.output.defects.some((d) => d.code === "seller_recruitment")) {
+            // The rewrite broke something the earlier version had right: one repair of exactly that.
+            const broke = [...defects, ...(rv.output.pass ? [] : rv.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` })))];
+            for (const d of broke) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
+            const fix = await runRole(deps, "copywriter", { brief, repair: log.ask(broke) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
+            if (!fix) break;
+            copy = fix;
+            content = toContent(wo, copy.output, destination);
+            defects = checked();
+            repairs++;
+            rv = await reviewOf(content, s1.output.angle, strat.output.cta);
+          }
+          // A rewrite that no longer passes the checks or the review is not read by the editor: those defects block it.
+          if (defects.length || !rv.output.pass) break;
+          const before = edited.run.output.problems.length;
+          edited = await editorOf(content);
+          if (edited.decision.outcome === "revise" && edited.run.output.problems.length >= before) {
+            // No progress: once on a demanding-tier writer when the routine one could not do it, then stop.
+            if (!escalated && copy.tier === "routine") {
+              escalated = true;
+              continue;
+            }
+            break;
+          }
         }
       }
       reviewed = { title: content.title, text: content.text, other: shownBesides(content, strat.output.cta), run: rv };
@@ -592,6 +672,10 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     for (const d of reachDefects(wo.operation, outgoingOf(wo, content, draft, { destination, ctaType: strat.output.cta }, emailReq).request, destination)) {
       if (!defects.some((x) => x.code === d.code)) defects.push(d);
     }
+    // The editor's verdict stands for the text it read. A piece it would not publish is not sent: one it asked to be
+    // rewritten and that was not made good is blocked with its problems; one it turned down ends here (below).
+    const editorial = edited ? edited.decision : null;
+    if (editorial && editorial.outcome !== "publish" && !defects.some((d) => d.code === "editorial")) defects.push({ code: "editorial", detail: `the editor ${editorial.outcome === "reject" ? "turned it down" : "would not publish it as it is"}: ${editorial.why}`.slice(0, 600) });
     const qualityPassed = defects.length === 0 && review.output.pass && !classifier.output.recruits;
 
     return await ctx.tx("ov_app", async (c) => {
@@ -607,13 +691,14 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         ...designer.map((r) => ({ role: String(r.role_id), runId: String(r.id), certHash: r.cert_hash ?? null, tier: r.tier ?? null })),
         { role: "seller_rule_classifier", runId: classifier.runId, certHash: classifier.certHash, tier: classifier.tier },
         { role: "reviewer", runId: review.runId, certHash: review.certHash, tier: review.tier },
+        ...(edited ? [{ role: "editor", runId: edited.run.runId, certHash: edited.run.certHash, tier: edited.run.tier }] : []),
       ];
       // What the reviewer was given besides the asset, so a review made again at dispatch has the same brief.
       const reviewContext = { angle: strat.output.angle, audience: reviewAudience(wo), cta: strat.output.cta, requiredLines: codeLines };
       const av = await one(
         c,
         `insert into ov.asset_versions (asset_id, version, content, content_hash, inputs, quality, quality_passed, model_cert_hash, claims, rights) values ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), ...(exploredIds.length ? { exploredAgainst: exploredIds } : {}), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") } }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
+        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), ...(exploredIds.length ? { exploredAgainst: exploredIds } : {}), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}), ...(creative ? { brief: creative } : {}), ...(briefWithheld.length ? { briefWithheld } : {}), ...(context.refs.strategyVersion || context.refs.campaignId ? { context: context.refs } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") }, ...(edited ? { editor: { ...edited.run.output, decision: edited.decision } } : {}) }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
       );
       await recordClearance(c, { assetVersionId: av!.id, surfaceHash: surfaceHash(surface), classifier, review, source: "produce", actionId: null });
       // A private preview is not work that went out: no lesson counts it as applied or explored.
@@ -622,6 +707,12 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       }
       if (!wo.preview) for (const id of exploredIds) {
         await c.query(`insert into ov.lesson_explorations (lesson_id, work_order_id, explored_at) values ($1, $2, $3) on conflict do nothing`, [id, wo.id, now]);
+      }
+      // Turned down by the editor: the piece should not exist as it was conceived. The work ends with the reason and is
+      // not written again by itself; the version is kept so the decision can be read.
+      if (editorial?.outcome === "reject" && review.output.pass && !classifier.output.recruits) {
+        await c.query(`update ov.work_orders set state = 'retired', variant = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, variant, { retired: `editor: ${editorial.why}`.slice(0, 600), editorRejected: { at: now.toISOString(), version: av!.id } }, now]);
+        return { kind: "done" as const, result: { retired: "the editor turned it down", why: editorial.why } };
       }
       if (!qualityPassed) {
         await c.query(`update ov.work_orders set state = 'blocked', variant = $2, updated_at = $3 where id = $1`, [wo.id, variant, now]);

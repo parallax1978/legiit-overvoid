@@ -26,6 +26,8 @@ export function createAiSdkModel(resolve: (modelId: string) => LanguageModel): M
           output: Output.object({ schema: call.schema as any }),
           abortSignal: AbortSignal.timeout(call.timeoutMs),
           maxRetries: 0,
+          // The SDK's own call setting (LanguageModelV4CallOptions.reasoning); the gateway passes it to the provider.
+          ...(call.reasoning ? { reasoning: call.reasoning } : {}),
         });
       } catch (e) {
         throw classifyProviderError(e);

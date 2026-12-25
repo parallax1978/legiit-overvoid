@@ -18,7 +18,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const ads = await query((c) => runningAds(c));
   const operator = can(s, "operator");
   const groups: Array<{ label: string; items: NavItem[] }> = [
-    { label: "Workspace", items: [{ href: "/", label: "Overview", icon: "overview" }, { href: "/attention", label: "Needs attention", icon: "inbox", count: f.attention }, { href: "/opportunities", label: "Opportunities", icon: "compass" }, { href: "/content", label: "Content", icon: "file" }, { href: "/activity", label: "Activity", icon: "pulse" }] },
+    { label: "Workspace", items: [{ href: "/", label: "Overview", icon: "overview" }, { href: "/attention", label: "Needs attention", icon: "inbox", count: f.attention }, { href: "/strategy", label: "Strategy", icon: "sparkle" }, { href: "/team", label: "Team tasks", icon: "check" }, { href: "/opportunities", label: "Opportunities", icon: "compass" }, { href: "/content", label: "Content", icon: "file" }, { href: "/activity", label: "Activity", icon: "pulse" }] },
     { label: "Performance", items: [{ href: "/results", label: "Results", icon: "bars" }, { href: "/learning", label: "Learning", icon: "bulb" }, { href: "/spending", label: "Spending", icon: "wallet" }] },
     { label: "Manage", items: [{ href: "/accounts", label: "Accounts", icon: "plug" }, { href: "/settings", label: "Settings", icon: "gear" }] },
   ];

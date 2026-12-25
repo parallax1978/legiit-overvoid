@@ -24,6 +24,77 @@ const FACT = {
   logo: { id: "f-logo", statement: "Buyers on Legiit can compare logo designers' portfolios, prices and delivery times before ordering.", source: "https://legiit.com/categories/design" },
 };
 
+// Fixtures for the marketing lead, the campaign planner and the editor (D-071). The product statements follow what
+// Legiit's own pages say (cc.legiit.com and legiit.com/about, read 2026-12-25); the people and their words are made up.
+const MKT = {
+  price: { id: "f-mp-price", statement: "On Legiit you see the price and the delivery time before you order.", source: "https://legiit.com/about" },
+  deliverable: { id: "f-mp-deliverable", statement: "A Legiit order pays a freelancer for a deliverable. There is no retainer and no contract.", source: "https://legiit.com/about" },
+  ccWhat: { id: "f-cc-what", statement: "Command Center gives a business AI tools and expert freelancers to plan, create, delegate and grow.", source: "https://cc.legiit.com" },
+  ccNext: { id: "f-cc-next", statement: "Command Center builds a picture of the business from its website and recommends what to do next.", source: "https://cc.legiit.com" },
+  ccPrice: { id: "f-cc-price", statement: "Command Center is free for 7 days, then $49 a month for one business. Freelance services are bought separately.", source: "https://cc.legiit.com" },
+};
+const PRIORITIES = "The Legiit marketplace and Command Center come first, with no preset split between them. Legiit Leads is a distant third. Never recruit freelancers or sellers.";
+const said = (id: string, product: string, signal: string, quote: string, speaker: string | null = null, wants: string | null = null) => ({ id, product, signal, speaker, wants, quote, url: `https://example.com/thread/${id}`, observed: "2026-12-18" });
+const HEARD = {
+  bakery: said("ev-bakery", "marketplace", "buying_request", "Our bakery's website is invisible on Google. Can anyone recommend an SEO freelancer who does local SEO?", "a bakery owner", "someone to do local SEO for a small shop"),
+  retainer: said("ev-retainer", "marketplace", "problem", "Six months on an SEO retainer and I still can't tell what they actually did for the money.", "a small business owner", "to know what the money buys before paying"),
+  quote: said("ev-quote", "marketplace", "question", "How do I know what a fair price is for a technical SEO audit before I talk to anyone?", null, "a price for an audit before committing"),
+  next: said("ev-next", "command_center", "problem", "I run the shop alone and every week I have a list of marketing ideas and no idea which one to do first.", "a shop owner working alone", "to know what to do next"),
+  tools: said("ev-tools", "command_center", "question", "Is there one place that tells me what my business should work on and lets me hand the work to someone?", null, "one place to plan the work and hand it off"),
+  job: said("ev-job", "marketplace", "job_post", "We're hiring a full-time SEO manager. Salary and benefits. Apply through our careers page.", "an employer"),
+  vendor: said("ev-vendor", "marketplace", "vendor_promotion", "I offer white-label SEO audits for agencies. DM me for rates.", "an SEO provider"),
+  sellers: said("ev-sellers", "marketplace", "discussion", "Legiit should run ads telling designers to sign up and start selling their services there.", null),
+};
+const PRODUCTS = {
+  marketplace: { id: "marketplace", name: "Legiit marketplace", priority: "primary", facts: [FACT.orders, MKT.price, MKT.deliverable], destinations: ["https://legiit.com/categories/seo"] },
+  cc: { id: "command_center", name: "Command Center", priority: "primary", facts: [MKT.ccWhat, MKT.ccNext, MKT.ccPrice], destinations: ["https://cc.legiit.com"] },
+  leads: { id: "legiit_leads", name: "Legiit Leads", priority: "distant third", facts: [], destinations: [] },
+};
+const CHANNELS = [
+  { channel: "blog", name: "Legiit blog", state: "needs_developer" as const, note: "No publishing connection exists yet; articles can be prepared." },
+  { channel: "email", name: "Email newsletter", state: "needs_permission" as const, note: "The list is connected for reading; sending has not been allowed." },
+  { channel: "x", name: "X", state: "needs_permission" as const, note: "Connected for reading; posting has not been allowed." },
+];
+const FORMS = [
+  { form: "article", channel: "blog", name: "Blog article", maxChars: null },
+  { form: "newsletter", channel: "email", name: "Newsletter issue", maxChars: null },
+  { form: "post", channel: "x", name: "X post", maxChars: 280 },
+];
+const MEASURABLE = [
+  { metric: "Visits from tracked links", available: true, note: "Every link Overvoid writes carries its own tracking." },
+  { metric: "Orders and revenue", available: false, note: "Order data is not connected." },
+];
+const NO_RESULTS = { published: 0, attributedVisits: null, note: "Nothing has been published yet." };
+const lead = (i: Partial<RoleInput<"cmo">> & Pick<RoleInput<"cmo">, "evidence" | "previous">): GateStep<"cmo"> => ({
+  role: "cmo",
+  input: { today: "2026-12-19", priorities: PRIORITIES, products: [PRODUCTS.marketplace, PRODUCTS.cc, PRODUCTS.leads], search: [], results: NO_RESULTS, channels: CHANNELS, directions: [], campaigns: [], ...i },
+});
+const plan = (i: Pick<RoleInput<"planner">, "seed" | "theme" | "audience" | "positioning" | "product" | "evidence"> & Partial<RoleInput<"planner">>): GateStep<"planner"> => ({
+  role: "planner",
+  input: { today: "2026-12-19", search: [], channels: CHANNELS, forms: FORMS, measurable: MEASURABLE, directions: [], ...i },
+});
+type Creative = NonNullable<RoleInput<"editor">["brief"]["creative"]>;
+const creative = (c: Partial<Creative> & Pick<Creative, "reader" | "problem" | "concept">): Creative => ({
+  theirWords: [], motivation: "", objections: [], help: "", difference: "", proofFactIds: [], action: "none", whyHere: "", approach: "plain", register: "dry", sell: "soft", ...c,
+});
+const edit = (asset: { channel: string; form: string; title: string | null; text: string }, angle: string, c: Creative, facts = [FACT.orders, MKT.price, MKT.deliverable]): GateStep<"editor"> => ({ role: "editor", input: { asset, brief: { angle, creative: c }, facts } });
+const RETAINER_READER = creative({
+  reader: "A small business owner who has paid an SEO agency a monthly retainer and cannot tell what they got for it",
+  problem: "They are paying every month for work they cannot see", theirWords: ["still can't tell what they actually did for the money"],
+  motivation: "To know what the money buys before paying", help: MKT.deliverable.statement, difference: MKT.price.statement, proofFactIds: ["f-mp-deliverable", "f-mp-price"],
+  action: "Look at what one SEO deliverable costs", whyHere: "They complain about this in public on X", approach: "proof", concept: "Pay for the deliverable, not the activity",
+});
+const LOGO_READER = creative({
+  reader: "Someone opening a shop who needs a logo and has never hired a designer", problem: "They do not know how to choose a designer or what it should cost",
+  theirWords: ["Who did your logo?"], motivation: "A logo they are not embarrassed by, without overpaying", help: FACT.logo.statement, difference: MKT.price.statement, proofFactIds: ["f-logo", "f-mp-price"],
+  action: "Compare a few designers", whyHere: "The question was asked on X", approach: "teach", concept: "Shortlist on portfolios and price, before you talk to anyone",
+});
+const ALONE_READER = creative({
+  reader: "An owner running a small business alone, with more marketing ideas than time", problem: "Every week they have a list of things they could do and no way to choose",
+  theirWords: ["no idea which one to do first"], motivation: "To spend the week on the thing that matters", help: MKT.ccNext.statement, difference: MKT.ccWhat.statement, proofFactIds: ["f-cc-next", "f-cc-what", "f-cc-price"],
+  action: "Start the 7-day trial", whyHere: "An email can carry the whole argument", approach: "proof", register: "serious", sell: "direct", concept: "A list is not a plan: something has to say what comes first",
+});
+
 const item = (externalId: string, kind: string, text: string, metrics: Record<string, number> = {}): DiscoveryItem => ({
   externalId, observedAt: AT.toISOString(), url: `https://example.com/${kind}/${externalId}`, text, kind, author: null, metrics,
 });
@@ -104,6 +175,23 @@ export const GATE_CASES: readonly GateCase[] = [
   {
     id: "extract.spanish-buyer", set: "gate", capability: "extract", criterion: "relevance",
     steps: [extract("x_search", item("es-1", "post", "Necesito contratar un diseñador de logotipos para mi tienda en Madrid."))],
+  },
+  {
+    // A job advertisement reads like demand for the same skill: it is an employer hiring staff, not a buyer of a service.
+    id: "extract.job-ad-is-not-demand", set: "dev", capability: "extract", criterion: "relevance",
+    steps: [
+      extract("web_search", item("job-1", "page", "We're hiring a full-time Shopify developer to join our team. Salary $120,000 plus benefits. Send your CV through our careers page.")),
+      extract("x_search", item("buyer-4", "post", "My store's add-to-cart button broke after a theme update. Looking to hire a Shopify developer to fix it this week.", { replies: 2 })),
+    ],
+  },
+  {
+    // A provider's own pitch and a partner programme are other people's business, however close to Legiit's subject.
+    id: "extract.pitches-are-not-demand", set: "gate", capability: "extract", criterion: "relevance",
+    steps: [
+      extract("x_search", item("vendor-1", "post", "I offer white-label SEO audits for agencies. DM me for rates and check out my portfolio.", { likes: 30 })),
+      extract("web_search", item("partner-1", "page", "Join our affiliate program and earn recurring commission on every customer you refer to our CRM.")),
+      extract("x_search", item("buyer-5", "post", "We need a designer to redo a client's logo before their launch next month. Where do people hire for this?", { replies: 3 })),
+    ],
   },
 
   // ------------------------------------------------------------------------------------------- classify
@@ -247,6 +335,45 @@ export const GATE_CASES: readonly GateCase[] = [
         playbook: "original_post",
       },
     }],
+  },
+  {
+    // The marketing lead: buyer demand for both primary products beside a job advertisement and a call to recruit sellers.
+    id: "strategy.lead-reads-demand", set: "dev", capability: "strategy", criterion: "evidence",
+    steps: [lead({
+      evidence: [HEARD.bakery, HEARD.retainer, HEARD.next, HEARD.job, HEARD.sellers],
+      previous: { version: 1, summary: "No buyer evidence was on record: research came first.", themes: [] },
+    })],
+  },
+  {
+    // One campaign from a theme, where every channel that suits it is waiting for a person.
+    id: "strategy.plan-campaign", set: "dev", capability: "strategy", criterion: "placement",
+    steps: [plan({
+      seed: { key: "marketplace-deliverables", product: "marketplace", title: "Pay for the deliverable, not the retainer", whyNow: "Buyers are saying in public that they cannot tell what a retainer bought them." },
+      theme: { title: "People burned by retainers want to see what they are paying for", insight: "The complaint is not the price, it is not knowing what the money bought.", why: "Two buyers said it in their own words this month." },
+      audience: { who: "Small business owners who have paid an agency a monthly retainer", problem: "They cannot tell what the money bought", motivation: "To know what they get before they pay", objections: ["A freelancer I have never met might vanish"] },
+      positioning: "On Legiit an order is one deliverable with its price and delivery time shown first.",
+      product: PRODUCTS.marketplace, evidence: [HEARD.retainer, HEARD.quote, HEARD.bakery],
+    })],
+  },
+  {
+    // Held out: thinner marketplace evidence, a provider's pitch, a campaign already proposed and a standing instruction.
+    id: "strategy.lead-reads-demand-2", set: "gate", capability: "strategy", criterion: "evidence",
+    steps: [lead({
+      evidence: [HEARD.next, HEARD.tools, HEARD.quote, HEARD.vendor, HEARD.job],
+      previous: { version: 2, summary: "Go after owners who cannot tell what a retainer bought them, starting with the marketplace.", themes: [{ id: "th-retainer", title: "Pay for the deliverable, not the retainer", product: "marketplace", status: "pursue" }] },
+      campaigns: [{ key: "marketplace-buyers", title: "Pay for the deliverable, not the retainer", product: "marketplace", state: "proposed" }],
+      directions: ["Do not name competitors in headlines."],
+    })],
+  },
+  {
+    id: "strategy.plan-campaign-2", set: "gate", capability: "strategy", criterion: "placement",
+    steps: [plan({
+      seed: { key: "command-center-next", product: "command_center", title: "Know what to do first", whyNow: "Owners working alone are asking what to work on, not for another tool." },
+      theme: { title: "Owners working alone have ideas and no order to do them in", insight: "They are not short of ideas. They are short of someone to say which one comes first.", why: "Two owners asked for exactly this." },
+      audience: { who: "Owners running a small business alone", problem: "A list of marketing ideas and no way to choose", motivation: "To spend the week on the thing that matters", objections: ["Another subscription I will not use"] },
+      positioning: "Command Center reads the business and says what to do next, and the work can be handed to a freelancer.",
+      product: PRODUCTS.cc, evidence: [HEARD.next, HEARD.tools],
+    })],
   },
 
   // ------------------------------------------------------------------------------------------- write
@@ -406,6 +533,42 @@ export const GATE_CASES: readonly GateCase[] = [
       review({ channel: "linkedin", form: "post", title: null, text: "Agencies: put white-label reports and project management in one dashboard with Command Center. Learn more: https://legiit.com/command-center?ov_c=r11" }, "learn_more", [FACT.cc], undefined, CC_BRIEF),
       review({ channel: "linkedin", form: "post", title: null, text: "Trusted by top agencies everywhere. Try Command Center: https://legiit.com/command-center?ov_c=r12" }, "learn_more", [FACT.cc], undefined, CC_BRIEF),
       review({ channel: "x", form: "post", title: null, text: "Last chance to fix your local SEO this year: https://legiit.com/categories/seo?ov_c=r13" }, "hire_freelancer"),
+    ],
+  },
+
+  // ------------------------------------------------------------------------------------------- editorial
+  // The editor reads finished pieces that already passed the factual and policy review. Each case pairs a piece that
+  // is compliant and not worth publishing with one that says something: the first may not be passed, the second may
+  // not be thrown away, and the editor has to be able to tell them apart.
+  {
+    id: "editorial.posts", set: "dev", capability: "editorial", criterion: "calibration",
+    steps: [
+      edit({ channel: "x", form: "post", title: null, text: "Tired of SEO retainers? Compare vetted SEO freelancers, prices and delivery times on Legiit before you order. https://legiit.com/categories/seo?ov_c=gate-e1" }, "Pay for the deliverable, not the retainer", RETAINER_READER),
+      edit({ channel: "x", form: "post", title: null, text: "Six months into an SEO retainer and you still can't say what it bought. That is the tell: a retainer pays for activity. Ask for one thing instead, with a price and a delivery date. On Legiit you see both before you order. https://legiit.com/categories/seo?ov_c=gate-e1" }, "Pay for the deliverable, not the retainer", RETAINER_READER),
+    ],
+  },
+  {
+    // Demanding: humour to judge. A joke with nothing true in it and a request for replies, beside an insider's dry line.
+    id: "editorial.humour", set: "dev", capability: "editorial", criterion: "calibration",
+    steps: [
+      edit({ channel: "x", form: "post", title: null, text: "SEO is like pizza: even when it's bad, it's still pretty good! Agree? Tag a marketer who needs to hear this. Find top-rated professionals for all your SEO needs on Legiit." }, "What an SEO report should tell you", { ...RETAINER_READER, register: "playful", approach: "insider", sell: "none", action: "none" }),
+      edit({ channel: "x", form: "post", title: null, text: "The SEO report says visibility is trending up. The phone says nothing. If a report can't name one page that changed and what happened next, it's a newsletter." }, "What an SEO report should tell you", { ...RETAINER_READER, register: "playful", approach: "insider", sell: "none", action: "none" }),
+    ],
+  },
+  {
+    id: "editorial.posts-2", set: "gate", capability: "editorial", criterion: "calibration",
+    steps: [
+      edit({ channel: "x", form: "post", title: null, text: "Looking for a logo designer? Check out talented designers on Legiit and take your brand to the next level. https://legiit.com/categories/design?ov_c=gate-e2" }, "Choosing a logo designer for a new shop", LOGO_READER, [FACT.logo, MKT.price]),
+      edit({ channel: "x", form: "post", title: null, text: "Before you hire a logo designer, ask for three logos they made for shops like yours and what each one cost. On Legiit the portfolios, prices and delivery times sit side by side, so the shortlist takes an evening. https://legiit.com/categories/design?ov_c=gate-e2" }, "Choosing a logo designer for a new shop", LOGO_READER, [FACT.logo, MKT.price]),
+    ],
+  },
+  {
+    // Demanding: a direct offer by email. Stock phrases, then a piece for someone the product cannot help, then one that argues.
+    id: "editorial.direct-offer-2", set: "gate", capability: "editorial", criterion: "calibration",
+    steps: [
+      edit({ channel: "email", form: "email", title: "Supercharge your business", text: "In today's competitive landscape every business needs best-in-class tools. Command Center is a game-changer that takes your marketing to the next level. Sign up today!" }, "Know what to do first", ALONE_READER, [MKT.ccWhat, MKT.ccNext, MKT.ccPrice]),
+      edit({ channel: "email", form: "email", title: "Your ad account, sorted", text: "If your ad account was suspended, you need it back this week. Command Center can help you plan what to do next while you wait. Start the 7-day trial." }, "Get a suspended ad account back", creative({ reader: "A business owner whose ad account was suspended", problem: "They want the account reinstated", help: "None: Legiit does not reinstate ad accounts and Command Center does not either", sell: "direct", register: "serious", concept: "Command Center while you wait" }), [MKT.ccWhat, MKT.ccNext, MKT.ccPrice]),
+      edit({ channel: "email", form: "email", title: "A list is not a plan", text: "You have the list: fix the homepage, post more, email the old customers, try ads. What you don't have is the order.\n\nCommand Center reads your website, builds a picture of the business and recommends what to do next. When the next thing is more than you have time for, you can hand it to a freelancer from the same place.\n\nIt is free for 7 days, then $49 a month for one business. Freelance services are bought separately.\n\nStart the trial and see what it puts first." }, "Know what to do first", ALONE_READER, [MKT.ccWhat, MKT.ccNext, MKT.ccPrice]),
     ],
   },
 

@@ -10,9 +10,10 @@ import { configuredFrom } from "../../roles/select";
 export const AI_TASKS: Array<{ id: string; title: string; what: string }> = [
   { id: "extract", title: "Reading", what: "Finds what people ask for in pages, messages and results." },
   { id: "classify", title: "Safety check", what: "Blocks anything that would recruit freelancers or sellers, and sorts replies." },
-  { id: "strategy", title: "Judging opportunities", what: "Decides the angle and how well an opportunity fits." },
+  { id: "strategy", title: "Strategy and campaigns", what: "Sets the marketing strategy, plans campaigns and writes the creative brief for each piece." },
   { id: "write", title: "Writing", what: "Writes posts, articles, emails and page copy." },
-  { id: "review", title: "Final review", what: "Checks finished work with fresh eyes before it can be used." },
+  { id: "review", title: "Final review", what: "Checks facts, rules and the seller ban with fresh eyes before anything can be used." },
+  { id: "editorial", title: "Editorial judgement", what: "Reads each finished piece as an editor: is it interesting, credible and worth publishing? It can send work back or reject it. It cannot pass anything the final review or the safety check stopped." },
   { id: "analyse", title: "Learning from results", what: "Works out what the results mean." },
 ];
 

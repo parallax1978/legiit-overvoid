@@ -315,8 +315,9 @@ async function existingContentFor(c: pg.PoolClient, a: ActionRow) {
 async function loadControls(c: pg.PoolClient): Promise<ControlState> {
   const rows = await all(c, `select control, enabled from ov.review_controls`);
   const m = Object.fromEntries(rows.map((r) => [r.control, r.enabled]));
-  // A missing row reads as on: the controls never lapse.
-  return { review_a: m.review_a !== false, review_b: m.review_b !== false };
+  // A missing row reads as on: the controls never lapse. The approve-before-publishing option is the owner's to turn
+  // on; where its row is missing it is off.
+  return { review_a: m.review_a !== false, review_b: m.review_b !== false, review_o: m.review_o === true };
 }
 
 async function nextCheck(c: pg.PoolClient, now: Date, env: "production" | "other"): Promise<Date> {

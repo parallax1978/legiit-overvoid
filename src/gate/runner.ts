@@ -52,7 +52,7 @@ import type { GateCase, GateDefect, StepOutcome } from "./types";
 import { evidenceClassOfEnv } from "../core/types";
 
 /** The order capabilities are certified in: discovery's extraction and the seller-rule classifier come first. */
-export const GATE_ORDER = ["extract", "classify", "strategy", "write", "review", "analyse"] as const;
+export const GATE_ORDER = ["extract", "classify", "strategy", "write", "review", "editorial", "analyse"] as const;
 
 export type GatePhase = "dev" | "gate" | "reverify";
 type Tx = <T>(role: DbRole, fn: (c: pg.PoolClient) => Promise<T>) => Promise<T>;

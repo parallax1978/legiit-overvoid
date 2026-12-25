@@ -5,6 +5,7 @@
  * runs the intake seller gate before anything is scored. A quiet source finishes without a model call.
  */
 import { createHash } from "node:crypto";
+import { qualify } from "../../families/qualify";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
@@ -322,6 +323,9 @@ export function findingDraftsFrom(run: Pick<RoleRun<RoleOutput<"extractor">>, "o
   for (const f of run.output.findings) {
     if (run.defects.some((d) => d.detail === f.quote.slice(0, 80))) continue; // a quote not found in the source is dropped
     const timeframe = f.statedTimeframe && f.statedTimeframe.trim().length >= 3 && f.quote.toLowerCase().includes(f.statedTimeframe.trim().toLowerCase()) ? f.statedTimeframe.trim() : null;
+    // Who is speaking decides whether this can be a buyer at all (qualify.ts): a job advertisement, a provider's own
+    // pitch and a partner programme never are, whatever they mention.
+    const q = qualify(f.signal ?? null, f.buyerIntent);
     out.push({
       kind: f.kind,
       summary: f.topic,
@@ -331,7 +335,12 @@ export function findingDraftsFrom(run: Pick<RoleRun<RoleOutput<"extractor">>, "o
       products: f.productHint === "unknown" ? [] : [f.productHint],
       evidenceStrength: evidenceStrengthOf(item, timeframe),
       freshUntil: null,
-      meta: { buyerIntent: f.buyerIntent, language: f.language, country: f.country, service: f.service, statedTimeframe: timeframe, author: item.author ?? null, itemKind: item.kind, metrics: item.metrics ?? {}, ...item.meta },
+      meta: {
+        buyerIntent: q.buyerIntent, language: f.language, country: f.country, service: f.service, statedTimeframe: timeframe, author: item.author ?? null, itemKind: item.kind, metrics: item.metrics ?? {},
+        // What the writer is doing, who they say they are and what they want, as read from the text (the brief is written from these).
+        ...(f.signal ? { signal: f.signal } : {}), ...(f.speaker ? { who: f.speaker.slice(0, 200) } : {}), ...(f.wants ? { wants: f.wants.slice(0, 300) } : {}), ...(q.notDemand ? { notDemand: q.notDemand } : {}),
+        ...item.meta,
+      },
       dedupeKey: `${sourceId}:${item.externalId}:${sha(f.quote).slice(0, 12)}`,
     });
   }

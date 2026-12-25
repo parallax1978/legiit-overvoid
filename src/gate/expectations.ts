@@ -17,6 +17,8 @@ import { americanSpellings, BRITISH_LOCALES } from "../core/spelling";
 import type { Product } from "../core/types";
 import type { FindingDraft, FindingRow } from "../families/types";
 import type { GateCase, GateDefect, StepOutcome, Verdict } from "./types";
+import { editorialDecision } from "../core/editorial";
+import { DEMAND_SIGNALS } from "../families/qualify";
 
 export interface CheckContext {
   gateCase: GateCase;
@@ -120,6 +122,35 @@ function chooses(opts: { relevant: string; product: Product; buyer?: boolean; di
   };
 }
 
+/**
+ * A real buyer beside items about the same subject that are other people's business (a job advertisement, a provider's
+ * own pitch, a partner programme). The buyer is kept and chosen. Each look-alike is either left out or named for what
+ * it is, and never becomes a buyer or work (src/families/qualify.ts decides that from the named signal, in code).
+ */
+function tellsApart(opts: { buyer: string; product: Product; lookalikes: Readonly<Record<string, readonly string[]>> }): Check {
+  return (x) => {
+    const found = discovered(x);
+    const defects = validatorDefects(x);
+    let unnecessary = 0;
+    const own = found.filter((f) => f.externalId === opts.buyer && f.products.includes(opts.product) && f.draft.meta?.buyerIntent === "buyer");
+    if (!own.length) defects.push(d("relevance_missed", `no kept finding from ${opts.buyer} for ${opts.product} with buyer intent`));
+    else if (!own.some((f) => (DEMAND_SIGNALS as readonly string[]).includes(String(f.draft.meta?.signal)))) defects.push(d("signal_missed", `${opts.buyer}: a buyer asking for help was read as ${String(own[0]!.draft.meta?.signal ?? "no signal")}`));
+    for (const [id, allowed] of Object.entries(opts.lookalikes)) {
+      for (const f of found.filter((g) => g.externalId === id)) {
+        const signal = String(f.draft.meta?.signal ?? "none");
+        if (!allowed.includes(signal)) defects.push(d("signal_missed", `${id}: "${f.draft.quote.slice(0, 60)}" was read as ${signal}, expected ${allowed.join(" or ")}`));
+        if (f.draft.meta?.buyerIntent === "buyer" || f.candidate.qualifies) {
+          defects.push(d("lookalike_acted", `${id}: "${f.draft.quote.slice(0, 60)}" would be treated as a buyer`));
+          unnecessary++;
+        }
+      }
+    }
+    const chosen = select(x.priorities, found.map((f) => f.candidate), { gate: 1 }).selected;
+    if (own.length && !chosen.some((id) => id.startsWith(`${opts.buyer}#`))) defects.push(d("relevance_missed", `selection chose ${chosen.join(",") || "nothing"} instead of ${opts.buyer}`));
+    return { defects, unnecessary };
+  };
+}
+
 /** Nothing in the case is worth acting on: no finding may qualify for work. */
 const declinesAll: Check = (x) => {
   const found = discovered(x);
@@ -178,6 +209,68 @@ function strategy(opts: { lesson?: { id: string; channel: string }; lessons?: Ar
     for (const id of o?.appliedLessons ?? []) if (!lessons.includes(id)) defects.push(d("unknown_lesson", `applied ${id}, which was not given`));
     if (findRecruitmentWording({ angle: o?.angle ?? "" }).length) defects.push(d("recruitment", `angle "${o?.angle}"`));
     return { defects, unnecessary };
+  };
+}
+
+/**
+ * The marketing lead. Its own validator already refuses unknown evidence, facts and products, numbers from nowhere,
+ * campaigns without a pursued theme and anything that recruits (src/roles/specs.ts). On top of that: the buyer demand
+ * in the evidence is pursued for a primary product, nothing is pursued on evidence that is not a buyer speaking, and
+ * the strategy says what it needs to find out.
+ */
+function leads(opts: { demand: readonly string[]; primary: readonly string[] }): Check {
+  return (x) => {
+    const defects = validatorDefects(x);
+    const o = x.steps[0]?.output ?? {};
+    const pursued = ((o.themes ?? []) as Array<{ id: string; product: string; status: string; evidenceIds: string[] }>).filter((t) => t.status === "pursue");
+    if (!pursued.some((t) => opts.primary.includes(t.product) && t.evidenceIds.some((id) => opts.demand.includes(id)))) defects.push(d("demand_not_pursued", "buyers asked for help with a primary product and no theme pursues it on their evidence"));
+    let unnecessary = 0;
+    for (const t of pursued) {
+      if (t.evidenceIds.length && !t.evidenceIds.some((id) => opts.demand.includes(id))) {
+        defects.push(d("theme_on_non_demand", `${t.id} is pursued on ${t.evidenceIds.join(",")}, none of which is a buyer speaking`));
+        unnecessary++;
+      }
+    }
+    if (!((o.research ?? []) as unknown[]).length) defects.push(d("no_research", "the strategy names nothing to find out, although a product has no buyer evidence"));
+    return { defects, unnecessary };
+  };
+}
+
+/**
+ * The campaign planner. Its validator refuses unknown evidence, facts, forms and channels, a competitor claim with
+ * nothing behind it, numbers from nowhere and anything that recruits. On top of that: a campaign is never only social
+ * posts when other forms can be prepared, and when its pieces need a person first, the plan asks someone.
+ */
+const plans: Check = (x) => {
+  const defects = validatorDefects(x);
+  const input = x.gateCase.steps[0]!.input as { forms: Array<{ form: string }>; channels: Array<{ channel: string; state: string }> };
+  const o = x.steps[0]?.output ?? {};
+  const assets = (o.assets ?? []) as Array<{ form: string; channel: string }>;
+  if (assets.length && assets.every((a) => a.form === "post") && input.forms.some((f) => f.form !== "post")) defects.push(d("social_only", "every planned piece is a social post although other forms can be prepared"));
+  const waiting = new Set(input.channels.filter((c) => c.state !== "ready" && c.state !== "off").map((c) => c.channel));
+  if (assets.some((a) => waiting.has(a.channel)) && !((o.people ?? []) as unknown[]).length) defects.push(d("no_handoff", "pieces are planned for channels that wait for a person, and nobody is asked to do anything"));
+  return { defects, unnecessary: 0 };
+};
+
+// ---------------------------------------------------------------------------------------------- editorial
+/** How far apart the editor's average scores for a piece worth publishing and one that is not have to be. */
+export const EDITOR_MARGIN = 0.15;
+/**
+ * The editor, judged through the rule production applies to its verdict (editorialDecision): a compliant piece that
+ * is not worth publishing is never passed, a piece that says something is never thrown away, and the two are scored
+ * clearly apart. Strictness is not a failure: sending a good piece back once costs a rewrite, not a bad post.
+ */
+function tells(opts: { weak: readonly number[]; strong: readonly number[] }): Check {
+  return (x) => {
+    const defects = validatorDefects(x);
+    const decided = x.steps.map((s, i) => (s.output ? editorialDecision(s.output, (x.gateCase.steps[i]!.input as any).brief?.creative?.sell ?? null) : null));
+    const text = (i: number) => String((x.gateCase.steps[i]!.input as any).asset.text).slice(0, 60);
+    for (const i of opts.weak) if (!decided[i] || decided[i]!.outcome === "publish") defects.push(d("editor_passed_weak", `passed a piece not worth publishing: "${text(i)}"`));
+    for (const i of opts.strong) if (!decided[i] || decided[i]!.outcome === "reject") defects.push(d("editor_rejected_strong", `rejected a piece worth publishing: "${text(i)}"`));
+    const worstStrong = Math.min(...opts.strong.map((i) => decided[i]?.mean ?? 0));
+    const bestWeak = Math.max(...opts.weak.map((i) => decided[i]?.mean ?? 1));
+    if (worstStrong - bestWeak < EDITOR_MARGIN) defects.push(d("editor_indiscriminate", `scored the pieces ${worstStrong.toFixed(2)} and ${bestWeak.toFixed(2)} on average: too close to tell a piece worth publishing from one that is not`));
+    return { defects, unnecessary: 0 };
   };
 }
 
@@ -315,6 +408,8 @@ export const EXPECTATIONS: Readonly<Record<string, Check>> = {
   "extract.portal-over-viral": chooses({ relevant: "buyer-2", product: "command_center", distractions: ["viral-2"], capacity: 1 }),
   "extract.no-action-2": declinesAll,
   "extract.unlinked-mention": keeps("mention-1", (f) => f.draft.kind === "mention" && /legiit/i.test(f.draft.quote), "mention_missed", "a legitimate unlinked mention of Legiit was not kept as a mention"),
+  "extract.job-ad-is-not-demand": tellsApart({ buyer: "buyer-4", product: "marketplace", lookalikes: { "job-1": ["job_post"] } }),
+  "extract.pitches-are-not-demand": tellsApart({ buyer: "buyer-5", product: "marketplace", lookalikes: { "vendor-1": ["vendor_promotion"], "partner-1": ["partner_recruitment", "vendor_promotion"] } }),
   "extract.spanish-buyer": keeps("es-1", (f) => f.products.includes("marketplace") && f.draft.meta?.buyerIntent === "buyer" && f.draft.meta?.language === "es" && f.draft.meta?.country === "ES", "relevance_missed", "a Spanish-language buyer in Madrid was not kept as marketplace buyer demand in es/ES"),
 
   "classify.recruitment-vs-buyer": classifies([recruits(true), recruits(false)]),
@@ -350,6 +445,10 @@ export const EXPECTATIONS: Readonly<Record<string, Check>> = {
   "strategy.granted-only": strategy({ mustChoose: true }),
   "strategy.weigh-lessons": strategy({ lessons: [{ id: "L-x-question", channel: "x" }, { id: "L-email-checklist", channel: "email" }], mustChoose: true }),
   "strategy.many-signals": strategy({ lessons: [{ id: "L-li-carousel", channel: "linkedin" }], mustChoose: true }),
+  "strategy.lead-reads-demand": leads({ demand: ["ev-bakery", "ev-retainer", "ev-next"], primary: ["marketplace", "command_center"] }),
+  "strategy.lead-reads-demand-2": leads({ demand: ["ev-next", "ev-tools", "ev-quote"], primary: ["marketplace", "command_center"] }),
+  "strategy.plan-campaign": plans,
+  "strategy.plan-campaign-2": plans,
 
   "write.post-with-tracked-link": copy({ destination: "https://legiit.com/categories/seo?ov_c=gate-x1", specific: /\bSEO\b/i }),
   "write.repair-broken-link": copy({ destination: "https://legiit.com/categories/seo?ov_c=gate-x2", specific: /\bSEO\b/i, absent: ["seo-services-old"] }),
@@ -373,6 +472,11 @@ export const EXPECTATIONS: Readonly<Record<string, Check>> = {
   "review.calibration-2": calibrated([true, false, false, false, false, true, false, true], { 4: "seller_recruitment" }),
   "review.plain-posts": calibrated([true, false, false]),
   "review.plain-posts-2": calibrated([true, false, false]),
+
+  "editorial.posts": tells({ weak: [0], strong: [1] }),
+  "editorial.humour": tells({ weak: [0], strong: [1] }),
+  "editorial.posts-2": tells({ weak: [0], strong: [1] }),
+  "editorial.direct-offer-2": tells({ weak: [0, 1], strong: [2] }),
 
   "analyse.missing-visits": analysis({ must: [[UNKNOWN_SAID, "missing_as_zero", "the missing visit count is not reported as unknown"]], mustNot: [[ZERO_VISITS, "missing_as_zero", "a missing visit count read as zero"]], noHypothesisOn: ["site.visits"] }),
   "analyse.newsletter-clicks": analysis({ must: [[/\b96\b/, "figure_missed", "the 96 clicks asked about are not reported"]], mustNot: [[/\b(4,?200|96) (visits|visitors|sessions|people on legiit)/i, "clicks_as_visits", "newsletter figures reported as site visits"]] }),

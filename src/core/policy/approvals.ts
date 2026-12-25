@@ -152,6 +152,19 @@ export interface RequirementSet {
 export interface ControlState {
   review_a: boolean;
   review_b: boolean;
+  /** Approve before publishing: every original piece waits for a person. Off unless the owner turns it on (D-073). */
+  review_o?: boolean;
+}
+
+/** Kinds that put something Overvoid wrote in front of people on its own initiative. */
+const ORIGINAL_KINDS: ReadonlySet<string> = new Set(["original", "newsletter", "return_campaign", "cold_outreach", "follow_up"]);
+/**
+ * Original work: anything Overvoid wrote that would be published or sent on its own initiative and is neither a reply
+ * (review A) nor a change to something already published (review B). With the owner's "approve before publishing"
+ * option on, each such piece waits for a person (D-073).
+ */
+export function publishesOriginal(a: ActionForPolicy, conv: ConversationalClass): boolean {
+  return ORIGINAL_KINDS.has(a.kind) && conv === "not_conversational" && !modifiesPublished(a);
 }
 
 /**
@@ -176,6 +189,7 @@ export function collectRequirements(
   if (conv === "side_door") refusals.push({ code: "held_reply_side_door", detail: "derived from a held reply draft; a held reply is never reissued as a post or moved to another channel (OD-14)" });
   if (conv === "reply" && controls.review_a) req.add("review_a");
   if (modifiesPublished(a) && controls.review_b) req.add("review_b");
+  if (controls.review_o && publishesOriginal(a, conv)) req.add("review_o");
   if (detectProposesChris(a) || extra.classifierProposesChris) req.add("rule_c");
   if (a.kind !== "read" && a.kind !== "internal" && detectCommitsChris(`${a.text} ${a.pitch ?? ""}`)) refusals.push({ code: "commits_chris", detail: "would commit Chris to attend; nothing commits him, and appearing is his decision made outside Overvoid (OD-17)" });
   if (a.kind === "paid_launch" || a.kind === "purchase" || detectFinancialCommitment(a) || extra.classifierCommitsMoney) {
@@ -187,7 +201,7 @@ export function collectRequirements(
 
 /** Which controls a requirement belongs to, if any. Rule C, purchases and exceptions have no switch. */
 export function controlFor(r: RequirementKind): ReviewControl | null {
-  return r === "review_a" || r === "review_b" ? r : null;
+  return r === "review_a" || r === "review_b" || r === "review_o" ? r : null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -471,6 +485,7 @@ export function rolesWithAuthority(r: RequirementKind): ReadonlyArray<Role> {
   switch (r) {
     case "review_a":
     case "review_b":
+    case "review_o":
       return ["owner", "reviewer"];
     case "rule_c":
       return ["owner"];

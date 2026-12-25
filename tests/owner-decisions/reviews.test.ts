@@ -164,7 +164,8 @@ describe("owner decisions: who can change a review control", () => {
     const o = await outreachWorld(7);
     const { w, editors } = o;
     const controls = async () => Object.fromEntries((await w.q(`select control, enabled from ov.review_controls order by control`)).map((r) => [r.control, r.enabled]));
-    const ON = { review_a: true, review_b: true };
+    // The approve-before-publishing option (D-073) is a third control, off on a new install; nothing here touches it.
+    const ON = { review_a: true, review_b: true, review_o: false };
     const question = "Which SEO services do agencies order most often?";
 
     // A run of approved reviews: four replies held, approved and sent. The control does not relax.
@@ -216,7 +217,7 @@ describe("owner decisions: who can change a review control", () => {
     // Only the owner, signed in on the dashboard, changes a control, and only the one named. A reply arriving afterwards
     // goes on its own; the one already waiting stays waiting (the review-settings suite covers this further).
     await write.setReviewControl(w.h.t.db, owner, "review_a", false, w.h.clock.now());
-    expect(await controls()).toEqual({ review_a: false, review_b: true });
+    expect(await controls()).toEqual({ review_a: false, review_b: true, review_o: false });
     expect(await w.q(`select control, enabled, changed_by from ov.review_control_history`)).toEqual([{ control: "review_a", enabled: false, changed_by: owner.userId }]);
     o.reply(e6, question);
     expect(await until(w, 8, () => repliesTo(w, e6).length === 1)).toBe(true);

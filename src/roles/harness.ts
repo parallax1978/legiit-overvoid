@@ -29,7 +29,8 @@ import { ROLE_SPECS, type RoleId, type RoleInput, type RoleOutput, type RoleSpec
 import { evidenceClassOfEnv } from "../core/types";
 import { assessTask, TIERS, type Assessment, type Tier } from "./difficulty";
 import { identityOf, parseAliases, type Identity } from "./identity";
-import { certHashFor, selectModel, selectionReason, type CandidateView } from "./select";
+import { certHashFor, fallbackWhy, selectModel, selectionReason, type CandidateView } from "./select";
+import { effortFor, type Effort } from "./effort";
 import { envClass } from "../engine/deps";
 import { loadChoices, numOrNull } from "../engine/choices";
 
@@ -229,7 +230,8 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
     const modelId = opts.candidate.modelId;
     const certHash = certHashFor({ capability: spec.capability, modelId, ...hashes, tier });
     const cert = await deps.db.tx("ov_app", (c) => one(c, `select valid from ov.model_certificates where cert_hash = $1`, [certHash]));
-    const r = await callOnce(deps, spec, roleId, parsedIn.data, { modelId, certHash, certified: !!cert?.valid, tier, version, instructions, prompt, prep, opts, taskKey, selection: { reason: "private gate configuration under test", attempt: 1 } });
+    const effort = effortFor(spec, parsedIn.data, tier);
+    const r = await callOnce(deps, spec, roleId, parsedIn.data, { modelId, certHash, certified: !!cert?.valid, tier, version, instructions, prompt, prep, opts, taskKey, effort, selection: { reason: "private gate configuration under test", attempt: 1, ...(effort ? { effort } : {}) } });
     calls.push({ runId: r.runId, modelId, certHash, status: r.status, tier });
     if (r.failure) throw r.failure;
     return finish(r, modelId, certHash, !!cert?.valid, tier);
@@ -256,11 +258,16 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
       excluded: sel.excluded.slice(0, 8),
       expectedCostPerSuccessMinor: chosen.expectedCostPerSuccessMinor,
       priceKnown: !!chosen.price,
+      basis: sel.basis,
+      // Quality-first work: the owner's first choice, and why another model has the task when it is not that one.
+      ...(sel.basis === "quality" && sel.preferred ? { preferred: sel.preferred } : {}),
+      ...(fallbackWhy(sel, chosen) ? { fallbackFor: sel.preferred, fallbackWhy: fallbackWhy(sel, chosen) } : {}),
       ...(failoverFrom ? { failoverFrom } : {}),
       ...(escalatedFrom ? { escalatedFrom } : {}),
       ...(opts.pin ? { pinned: true } : {}),
     };
-    const r = await callOnce(deps, spec, roleId, parsedIn.data, { modelId: chosen.modelId, certHash: chosen.certHash!, certified: true, tier: assessment.tier, version, instructions, prompt, prep, opts, taskKey, selection });
+    const effort = effortFor(spec, parsedIn.data, assessment.tier);
+    const r = await callOnce(deps, spec, roleId, parsedIn.data, { modelId: chosen.modelId, certHash: chosen.certHash!, certified: true, tier: assessment.tier, version, instructions, prompt, prep, opts, taskKey, effort, selection: { ...selection, ...(effort ? { effort } : {}) } });
     calls.push({ runId: r.runId, modelId: chosen.modelId, certHash: chosen.certHash!, status: r.status, tier: assessment.tier });
     tried.push(chosen.modelId);
     if (!r.failure) return finish(r, chosen.modelId, chosen.certHash!, true, assessment.tier);
@@ -295,6 +302,8 @@ interface CallInput {
   opts: RunRoleOptions;
   taskKey: string;
   selection: Record<string, unknown>;
+  /** The reasoning level asked for (effort.ts); none for routine work. */
+  effort?: Effort;
 }
 
 /** One request to the provider for one model, checked and recorded. */
@@ -310,7 +319,7 @@ async function callOnce<I, O>(deps: Deps, spec: RoleSpec<I, O>, roleId: string, 
   let failure: RoleRefused | null = null;
   let unavailable: CallResult<O>["unavailable"];
   try {
-    const res = await deps.model!.generate({ roleId, modelId: x.modelId, system: x.instructions, prompt: x.prompt, schema: spec.output as z.ZodType<O>, timeoutMs: x.prep.timeouts[x.modelId] ?? spec.timeLimitSeconds * 1000 });
+    const res = await deps.model!.generate({ roleId, modelId: x.modelId, system: x.instructions, prompt: x.prompt, schema: spec.output as z.ZodType<O>, timeoutMs: x.prep.timeouts[x.modelId] ?? spec.timeLimitSeconds * 1000, ...(x.effort ? { reasoning: x.effort } : {}) });
     served = res.servedModelId;
     usage = res.usage;
     const id = identityOf(x.modelId, served, x.prep.aliases);

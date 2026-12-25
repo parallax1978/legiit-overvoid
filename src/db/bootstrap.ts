@@ -11,7 +11,7 @@ import type { EnvironmentName } from "../core/policy/engine";
 import { seedRoles } from "../roles/harness";
 import { destinationGroup } from "../core/measurement";
 
-export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "learn", "missed_window_scan", "destination_check", "cost_collect", "health_probe", "alert_deliver", "inbound_poll", "sequence_step", "visits_collect", "paid_monitor", "tag_visits", "connection_watch", "contacts_sync", "scheduler_tune", "model_gate", "retention"] as const;
+export const SCHEDULES = ["report_daily", "report_weekly", "calendar_roll", "learn", "missed_window_scan", "destination_check", "cost_collect", "health_probe", "alert_deliver", "inbound_poll", "sequence_step", "visits_collect", "paid_monitor", "tag_visits", "connection_watch", "contacts_sync", "scheduler_tune", "model_gate", "retention", "strategy", "team_tasks"] as const;
 
 /**
  * Which database a connection reaches, as the server itself reports it: the cluster's system identifier, the

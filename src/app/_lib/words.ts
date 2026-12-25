@@ -35,7 +35,7 @@ export const ACTION_STATE: Record<string, { label: string; tone: "good" | "warn"
   verified: { label: "Delivered and confirmed", tone: "good" }, delivered_not_public: { label: "Delivered, not public", tone: "good" }, failed: { label: "Failed", tone: "bad" }, unverified: { label: "Could not be confirmed", tone: "warn" }, declined: { label: "Rejected", tone: "idle" }, expired: { label: "Expired", tone: "idle" }, retired: { label: "Set aside", tone: "idle" }, voided: { label: "Withdrawn", tone: "idle" },
 };
 export const ACTION_KIND: Record<string, string> = { original: "New post", newsletter: "Newsletter", return_campaign: "Return campaign", cold_outreach: "First email", follow_up: "Follow-up", reply: "Reply", requested_item: "Requested item", modify_published: "Change to published content", paid_launch: "Ad launch", paid_pause: "Ad pause", paid_reduce: "Ad reduction", contacts_import: "Contact import" };
-export const REVIEW: Record<string, string> = { review_a: "Review replies", review_b: "Review changes to published content", rule_c: "Your approval of a speaking pitch", purchase: "Approval of the exact spend" };
+export const REVIEW: Record<string, string> = { review_a: "Review replies", review_b: "Review changes to published content", review_o: "Approve before publishing", rule_c: "Your approval of a speaking pitch", purchase: "Approval of the exact spend" };
 
 /** Why an opportunity has not moved, in plain words; null when there is nothing useful to add. */
 export function reasonFor(reason: string | null, state: string): string | null {

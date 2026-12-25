@@ -50,6 +50,13 @@
       "source": "https://ai-gateway.vercel.sh/v1/models (Vercel AI Gateway model catalog, pricing in USD per token)",
       "readAt": "2026-12-21",
       "applicability": "Claude Opus 5.5: $4.00 per million input tokens and $20.00 per million output tokens, with no context-length tier listed (context window 1,000,000 tokens). Fast mode ($8 / $40) and regional pinning ($4.40 / $22.00) are other prices. Read from the gateway's official catalog on 2026-12-21; the rate applies to requests billed through Vercel AI Gateway with no region pinned and the standard service tier. Overvoid sets neither a region, a fast mode nor a priority or flex tier, so those prices do not apply. This model caches only on request (the catalog lists explicit caching) and Overvoid requests none, so the cache read and write prices do not apply."
+    },
+    "anthropic/claude-fable-5.2": {
+      "inPerMTokMinor": 800,
+      "outPerMTokMinor": 4000,
+      "source": "https://ai-gateway.vercel.sh/v1/models (Vercel AI Gateway model catalog, pricing in USD per token)",
+      "readAt": "2026-12-25",
+      "applicability": "Claude Fable 5.2: $8.00 per million input tokens and $40.00 per million output tokens, with no context-length tier listed (context window 1,000,000 tokens). Reasoning tokens are billed as output tokens. Cached input ($0.20 read, $10.00 write per million), fast mode ($16 / $80) and regional pinning ($8.80 / $44.00) are other prices; Overvoid uses none of them. Read from the gateway's official catalog on 2026-12-25; the rate applies to requests billed through Vercel AI Gateway with no region pinned and the standard service tier. One structured call of 331 input and 70 output tokens was charged $0.005448 on 2026-12-25, which is this rate."
     }
   }
 }

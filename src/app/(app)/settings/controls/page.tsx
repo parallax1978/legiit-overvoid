@@ -13,6 +13,7 @@ export const metadata = { title: "Reviews and pauses" };
 const REVIEWS = {
   review_a: { title: "Review replies", what: "Every outgoing reply or requested item waits for a person: email, messages, comments, forum answers, articles someone asked for.", off: "New replies would go out without a person reading them first." },
   review_b: { title: "Review changes to published content", what: "Every change to something already published waits for a person: articles, landing pages, redirects, video titles and thumbnails.", off: "New changes to published content would go live without a person reading them first." },
+  review_o: { title: "Approve before publishing", what: "Every new piece Overvoid writes waits for a person before it is published or sent: posts, articles, newsletters, return campaigns, first emails and follow-ups. Replies and changes to published content have their own reviews above.", off: "New pieces would be published on accounts you have authorized without a person reading them first. Pieces already waiting stay waiting." },
 } as const;
 const CHANNELS = ["x", "facebook", "instagram", "threads", "linkedin", "youtube", "tiktok", "pinterest", "forum", "bluesky", "reddit", "email", "outreach", "legiit_blog", "site"];
 

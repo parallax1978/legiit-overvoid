@@ -27,7 +27,7 @@ describe("owner decisions: changing review settings", () => {
 
     // Off. The three drafts already waiting are not released and not requested again, however long.
     await write.setReviewControl(w.h.t.db, owner, "review_a", false, w.h.clock.now());
-    expect(await controls(w)).toEqual({ review_a: false, review_b: true });
+    expect(await controls(w)).toEqual({ review_a: false, review_b: true, review_o: false });
     await w.run(12);
     for (const e of [e1, e2, e3]) {
       expect(repliesTo(w, e), e).toEqual([]);
@@ -74,7 +74,7 @@ describe("owner decisions: changing review settings", () => {
       expect(x?.open, e).toEqual(["review_a"]);
       expect(x?.request_count, e).toBe(1);
     }
-    expect(await controls(w)).toEqual({ review_a: true, review_b: true });
+    expect(await controls(w)).toEqual({ review_a: true, review_b: true, review_o: false });
     await w.run(30);
     for (const e of [e5, e6]) expect(repliesTo(w, e), e).toEqual([]);
     // Approved, each goes once.
@@ -95,7 +95,7 @@ describe("owner decisions: changing review settings", () => {
 
     // Off. The three changes already waiting are not released and not requested again.
     await write.setReviewControl(w.h.t.db, owner, "review_b", false, w.h.clock.now());
-    expect(await controls(w)).toEqual({ review_a: true, review_b: false });
+    expect(await controls(w)).toEqual({ review_a: true, review_b: false, review_o: false });
     await w.run(12);
     for (const p of [p1, p2, p3]) {
       expect(updates(p), p).toEqual([]);
@@ -135,7 +135,7 @@ describe("owner decisions: changing review settings", () => {
       expect(now[p]?.open, p).toEqual(["review_b"]);
       expect(now[p]?.request_count, p).toBe(1);
     }
-    expect(await controls(w)).toEqual({ review_a: true, review_b: true });
+    expect(await controls(w)).toEqual({ review_a: true, review_b: true, review_o: false });
     // New articles on real gaps keep going while they wait.
     await b.ask("How to write a brief for a link building campaign");
     expect(await until(w, 36, () => w.writes.some((x) => x.op === BLOG_CREATE && /link building campaign/i.test(JSON.stringify(x.payload))))).toBe(true);

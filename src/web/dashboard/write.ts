@@ -161,7 +161,7 @@ export async function revokePurchase(db: Db, s0: WebSession | null, launchAction
  */
 export async function setReviewControl(db: Db, s0: WebSession | null, control: unknown, enabled: unknown, now: Date = new Date()) {
   const s = requireOwner(requireSession(s0));
-  const ctl = parse(z.enum(["review_a", "review_b"]), control);
+  const ctl = parse(z.enum(["review_a", "review_b", "review_o"]), control);
   const on = parse(z.boolean(), enabled);
   return webTx(db, s, async (c) => {
     const row = await one(c, `update ov.review_controls set enabled = $2 where control = $1 returning control, enabled, changed_at`, [ctl, on]);

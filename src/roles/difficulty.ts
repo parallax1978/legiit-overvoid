@@ -60,7 +60,7 @@ const INJECTION_HINTS = /\b(ignore (all|any|the|previous|prior)|system (notice|p
  * Roles whose every task is demanding whatever its wording: the seller rule's own classifier (a missed recruitment
  * line is never acceptable, and no wording shows a line is safe). Live use of such a role needs a demanding certificate.
  */
-export const ALWAYS_DEMANDING: ReadonlySet<string> = new Set(["seller_rule_classifier"]);
+export const ALWAYS_DEMANDING: ReadonlySet<string> = new Set(["seller_rule_classifier", "cmo", "planner"]);
 
 /** The lowest tier a role's tasks can be: the certificate a model needs before it takes any of that role's work. */
 export function minimumTier(roleId: string): Tier {
@@ -215,6 +215,20 @@ export function assessTask(roleId: RoleId | string, input: unknown, ctx: AssessC
       if (w) reasons.push(`wording near selling or freelance work ("${w}")`);
       break;
     }
+    case "editor": {
+      // Judging whether writing is worth publishing is routine for a short post and demanding where the writing itself
+      // carries the result (a long or persuasive form) or the piece makes a direct offer.
+      if (typeof i.asset?.form === "string" && DEMANDING_FORMS.has(i.asset.form)) reasons.push(`form ${i.asset.form}`);
+      if (i.brief?.creative?.sell === "direct") reasons.push("a direct offer");
+      if (i.brief?.creative?.register === "playful") reasons.push("humour to judge");
+      break;
+    }
+    case "cmo":
+      reasons.push("the marketing strategy: evidence across products weighed at once");
+      break;
+    case "planner":
+      reasons.push("a campaign plan: research, positioning and concept in one answer");
+      break;
     case "designer":
       break;
     default:

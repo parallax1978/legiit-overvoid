@@ -118,9 +118,11 @@ export type ExceptionKind =
   | "crisis_statement"
   | "destructive_change"
   | "out_of_scope";
-export type RequirementKind = "review_a" | "review_b" | "rule_c" | "purchase" | `exception:${ExceptionKind}`;
+export type RequirementKind = "review_a" | "review_b" | "review_o" | "rule_c" | "purchase" | `exception:${ExceptionKind}`;
 
-export type ReviewControl = "review_a" | "review_b";
+/** review_o: the owner's option to approve every original piece before it is published (Chris, 2026-12-25; D-073). */
+export type ReviewControl = "review_a" | "review_b" | "review_o";
+export const REVIEW_CONTROLS: readonly ReviewControl[] = ["review_a", "review_b", "review_o"];
 
 export interface Money {
   amountMinor: number; // integer minor units (cents)
