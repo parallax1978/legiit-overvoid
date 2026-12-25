@@ -113,11 +113,11 @@ describe("with nothing on record", () => {
 
   it("while no strategy exists, says what its latest run waits for or found, from that run's own record", async () => {
     let n = 0;
-    const job = (o: { state: "queued" | "running" | "deferred" | "succeeded"; wake?: string; result?: Record<string, unknown>; minutesAgo?: number }) =>
+    const job = (o: { state: "queued" | "running" | "deferred" | "succeeded"; wake?: string; reason?: string; result?: Record<string, unknown>; minutesAgo?: number }) =>
       t.su.query(
         `insert into ov.jobs (key, class, payload, state, due_at, wake_condition, defer_reason, lease_until, result, updated_at, fairness_key, evidence_class)
          values ($1, 'strategy', '{}', $2, $3, $4, $5, $6, $7, $8, 'strategy', 'simulated')`,
-        [`strategy:test:${++n}`, o.state, at(20), o.wake ?? null, o.wake ? "test" : null, o.state === "running" ? at(10) : null, o.result ? JSON.stringify(o.result) : null, at(-(o.minutesAgo ?? 0))],
+        [`strategy:test:${++n}`, o.state, at(20), o.wake ?? null, o.wake ? (o.reason ?? "test") : null, o.state === "running" ? at(10) : null, o.result ? JSON.stringify(o.result) : null, at(-(o.minutesAgo ?? 0))],
       );
     const clear = () => t.su.query(`delete from ov.jobs where class = 'strategy'`);
     const wait = async () => (await read()).strategyWait;
@@ -129,7 +129,11 @@ describe("with nothing on record", () => {
     expect(await wait()).toBe("The latest strategy run wrote none: no statement from a prospective buyer is on record yet, so there is nothing to build a strategy on.");
     // A run still under way is told before one that has finished, however recent that one is.
     await job({ state: "deferred", wake: "evidence", minutesAgo: 40 });
-    expect(await wait()).toBe("Overvoid is first reading its earlier findings again under the current evidence rule, and will withdraw the ones that do not hold. The first strategy is written from what stands, as soon as that reading is complete.");
+    const reading = "Overvoid is first reading its earlier findings again under the current evidence rule, and will withdraw the ones that do not hold. The first strategy is written from what stands, as soon as that reading is complete.";
+    expect(await wait()).toBe(reading);
+    // So is it while the next scheduled run is queued behind it: that one ends at once, because this one waits.
+    await job({ state: "queued" });
+    expect(await wait()).toBe(reading);
     await clear();
     await job({ state: "running" });
     expect(await wait()).toBe("The first strategy is being written now.");
@@ -155,7 +159,13 @@ describe("with nothing on record", () => {
       // The provider itself did not answer: a wait of its own, which no model test ends.
       await clear();
       await job({ state: "deferred", wake: "provider" });
-      expect(await wait()).toBe("The model provider did not answer when the first strategy was asked for. Nothing was charged, and Overvoid asks again by itself.");
+      const silent = "The model provider did not answer when the first strategy was asked for. Nothing was charged, and Overvoid asks again by itself.";
+      expect(await wait()).toBe(silent);
+      // A rate limit or a fault of the model's own also ends when another model passes, so the job records that wake.
+      // It is still told as the provider not answering, from the reason the job recorded, not as a missing model.
+      await clear();
+      await job({ state: "deferred", wake: "capability", reason: "the model provider did not answer. Its rate limit was reached. Overvoid tries again by itself" });
+      expect(await wait()).toBe(silent);
     } finally {
       await t.su.query(`delete from ov.exceptions where kind = 'model_gate_needs_credit'`);
       await t.su.query(`delete from ov.settings where key = 'model.candidates'`);

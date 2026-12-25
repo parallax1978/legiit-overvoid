@@ -18,6 +18,11 @@ export const WAKE_MODEL = "capability";
 export const WAKE_PROVIDER = "provider";
 /** A scheduled strategy run waits for earlier findings to be read again under the current evidence rule. */
 export const WAKE_EVIDENCE = "evidence";
+/**
+ * How the recorded reason of a job begins when the model provider did not take its call. Such a wait ends on either
+ * wake above, by what stopped the call, so a screen tells it from a wait for a tested model by these words.
+ */
+export const PROVIDER_SILENT = "the model provider did not answer.";
 
 /**
  * Findings kept from public pages under an earlier evidence rule that the re-reading has not tried yet: never

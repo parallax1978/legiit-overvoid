@@ -30,7 +30,7 @@ import type { Handler, JobCtx } from "../runner";
 import { applyStrategy, repairProposal, repairStrategy, storeStrategy } from "./strategy-apply";
 import { campaignRow, closeUnplanned, enqueueCheck, plannerForms, plannerInput, retireCampaignPieces, seedContext, settleCampaign, storeCampaignPlan } from "./strategy-campaign";
 import { gatherCampaign, gatherStrategy, type StrategyRecords } from "./strategy-inputs";
-import { stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER } from "./strategy-wake";
+import { PROVIDER_SILENT, stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER } from "./strategy-wake";
 import type { StrategyInputs } from "./strategy-types";
 
 export type StrategyTrigger = "first" | "owner" | "direction" | "channels" | "new_evidence" | "weekly";
@@ -234,7 +234,7 @@ async function waitForProvider(ctx: JobCtx, e: RoleRefused, what: "strategy" | "
     });
     return num(await loadChoices(c), "scheduler.pulse_interval_seconds", [], ctx.now, env);
   });
-  return { kind: "defer", dueAt: new Date(ctx.now.getTime() + wait * 4 * 1000), wake: u.wake, reason: ["the model provider did not answer.", u.why, "Overvoid tries again by itself"].filter(Boolean).join(" ") };
+  return { kind: "defer", dueAt: new Date(ctx.now.getTime() + wait * 4 * 1000), wake: u.wake, reason: [PROVIDER_SILENT, u.why, "Overvoid tries again by itself"].filter(Boolean).join(" ") };
 }
 
 /** What a scheduled run says while earlier findings have not been tried yet by the re-reading. */

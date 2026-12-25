@@ -129,8 +129,12 @@ export function testingLine(w: ModelWaits): string | null {
 export function modelWaitOf(e: { kind: string; scope: string }, w: ModelWaits): ModelWait["why"] | null {
   if (e.kind !== "capability" || !e.scope.startsWith("capability:")) return null;
   if (!w.waits.length || w.unexplained > 0) return null;
-  const own = w.waits.find((x) => e.scope === `capability:${x.capability}`);
+  const named = e.scope.slice("capability:".length);
+  const own = w.waits.find((x) => x.capability === named);
   if (own) return own.why;
+  // It names a kind of work that has a tested model: what it waits for is something else (the model provider did not
+  // answer, say), and another kind of work's reason would be untrue of it. It is shown as written.
+  if (ORDER.includes(named)) return null;
   // A record that names no kind of work stands for whichever work waits: credit first, since that needs the owner.
   return w.waits.some((x) => x.why === "credit") ? "credit" : w.waits.some((x) => x.why === "testing") ? "testing" : "problem";
 }

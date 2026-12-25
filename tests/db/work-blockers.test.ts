@@ -178,6 +178,9 @@ describe("work that waits for a tested model", () => {
     expect(MODEL_WAIT_FIX.credit.link.href).toBe(`/team/blockers?open=${encodeURIComponent(CREDIT_KEY)}`);
     // One that names its work is told by that work's own reason.
     expect(modelWaitOf({ kind: "capability", scope: "capability:editorial" }, w)).toBe("problem");
+    // One that names work with a tested model waits for something else (its provider did not answer, say): another
+    // kind of work's reason is not borrowed for it, and it is shown as written.
+    expect(modelWaitOf({ kind: "capability", scope: "capability:strategy" }, w)).toBeNull();
     // A reply that no account may answer is another matter, and so is every other kind of problem.
     expect(modelWaitOf({ kind: "capability", scope: "reply:account-1" }, w)).toBeNull();
     expect(modelWaitOf({ kind: "source_failing", scope: "capability:write" }, w)).toBeNull();

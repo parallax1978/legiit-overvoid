@@ -6,6 +6,7 @@
  */
 import type pg from "pg";
 import { all, one } from "../../db/pool";
+import { PROVIDER_SILENT, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER } from "../../engine/pipeline/strategy-wake";
 import { FAMILIES } from "../../families/all";
 import { integrationRanking, productName, type BlockerGroup, type Blockers, type IntegrationUnlock } from "./blockers";
 import { publishingAccounts, type IntegrationView } from "./integrations";
@@ -327,14 +328,18 @@ export async function briefing(
   // While no strategy exists, its latest run says why: the run still under way if there is one, else the last one.
   let strategyWait: string | null = null;
   if (!strat && !o.orgPaused) {
-    const run = await one<{ state: string; wake_condition: string | null; result: Record<string, any> | null }>(
+    // A run that is being written or waits is how things stand now, also when a later scheduled run ended because of it.
+    const run = await one<{ state: string; wake_condition: string | null; defer_reason: string | null; result: Record<string, any> | null }>(
       c,
-      `select state, wake_condition, result from ov.jobs where class = 'strategy' and state in ('queued', 'running', 'deferred', 'succeeded') order by (state <> 'succeeded') desc, updated_at desc limit 1`,
+      `select state, wake_condition, defer_reason, result from ov.jobs where class = 'strategy' and state in ('queued', 'running', 'deferred', 'succeeded')
+        order by (state in ('running', 'deferred')) desc, (state <> 'succeeded') desc, updated_at desc limit 1`,
     );
     const lead = (waitsNow?.waits ?? []).filter((x) => x.capability === "strategy");
+    const silent = "The model provider did not answer when the first strategy was asked for. Nothing was charged, and Overvoid asks again by itself.";
     if (run?.state === "running") strategyWait = "The first strategy is being written now.";
-    else if (run?.state === "deferred" && run.wake_condition === "evidence") strategyWait = "Overvoid is first reading its earlier findings again under the current evidence rule, and will withdraw the ones that do not hold. The first strategy is written from what stands, as soon as that reading is complete.";
-    else if (run?.state === "deferred" && run.wake_condition === "capability") {
+    else if (run?.state === "deferred" && (run.wake_condition === WAKE_PROVIDER || String(run.defer_reason ?? "").startsWith(PROVIDER_SILENT))) strategyWait = silent;
+    else if (run?.state === "deferred" && run.wake_condition === WAKE_EVIDENCE) strategyWait = "Overvoid is first reading its earlier findings again under the current evidence rule, and will withdraw the ones that do not hold. The first strategy is written from what stands, as soon as that reading is complete.";
+    else if (run?.state === "deferred" && run.wake_condition === WAKE_MODEL) {
       strategyWait = lead.some((x) => x.why === "credit")
         ? "The first strategy waits for AI credit: see “Blocked, and why”."
         : lead.some((x) => x.why === "testing")
@@ -342,8 +347,7 @@ export async function briefing(
           : lead.length
             ? "The first strategy waits for a model that has passed its test: see “Needs attention”."
             : "The first strategy waits for a tested model for this work, and is written once there is one.";
-    } else if (run?.state === "deferred" && run.wake_condition === "provider") strategyWait = "The model provider did not answer when the first strategy was asked for. Nothing was charged, and Overvoid asks again by itself.";
-    else if (run?.state === "succeeded" && typeof run.result?.skipped === "string") strategyWait = `The latest strategy run wrote none: ${run.result.skipped}.`;
+    } else if (run?.state === "succeeded" && typeof run.result?.skipped === "string") strategyWait = `The latest strategy run wrote none: ${run.result.skipped}.`;
     else if (run?.state === "succeeded" && run.result?.stored === false && typeof run.result?.reason === "string") strategyWait = `The latest strategy run stored none. ${run.result.reason}`;
   }
 
