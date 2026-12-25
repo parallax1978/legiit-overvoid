@@ -31,6 +31,7 @@ import { familyById, sourceKindById } from "../../families/registry";
 import { foundPageRelevance } from "../../families/sources";
 import type { FamilyContext, FindingDraft, FindingRow, OpportunityDraft, SourceKindDef } from "../../families/types";
 import type { DiscoveryItem } from "../../providers/types";
+import { wakeStrategyAfterRereading } from "./strategy-wake";
 import { OUTDATED_FINDING, PAGE_OPERATION, outdatedCount, pageKinds } from "../evidence-rule";
 import { OPEN_OPPORTUNITY_SQL, retireOpportunity, retireUnsentWork, type Open } from "../content-clearance";
 import { loadChoices, numOrNull } from "../choices";
@@ -135,6 +136,8 @@ export const evidenceRecheckHandler: Handler = async (ctx) => {
       tally.workRetired += r.workRetired;
     }
     if (tally.opportunities) await enqueue(c, { key: `select:${Math.floor(now.getTime() / 60_000)}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" });
+    // A strategy run that waited for this reading starts at the next pulse once nothing is left untried.
+    await wakeStrategyAfterRereading(c, now);
     return n;
   });
   return { kind: "done", result: { rule: EVIDENCE_RULE, ...tally, left } };

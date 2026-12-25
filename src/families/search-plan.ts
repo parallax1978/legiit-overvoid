@@ -56,14 +56,22 @@ export function servicePhrase(name: string): string | null {
   return /\bservices?$/.test(n) ? n.replace(/\s+services?$/, "") : n;
 }
 
-/** Work Command Center does for owners and agencies, in the words of https://legiit.com/llms.txt (read 2026-12-22): it
- * identifies what needs work, connects owners with freelancers, manages purchased work and tracks progress. */
+/**
+ * The problems Command Center answers, as an owner would put them in a forum. What the product is comes from Legiit's
+ * own pages as the brief for this work quotes them (https://cc.legiit.com/): it reads a business's website, gives a
+ * plan and the next thing to do, and offers tools or a freelancer to carry it out. It is not an agency's client portal:
+ * the two questions about managing freelancers' and clients' work that stood here looked for a different product.
+ * Each line is one need the product's own page names; the list is not a share of anything.
+ */
 const COMMAND_CENTER_NEEDS = [
   "how do I know what my website needs fixed first, small business owner",
-  "how do you keep track of work from several freelancers",
-  "how do agencies manage outsourced work for many clients",
+  "small business owner, I do not know what marketing to do next",
+  "I do all the marketing for my business myself and do not know what to focus on",
+  "how do I get a marketing plan for my small business without hiring an agency",
+  "too many AI tools for my business, is there one place that tells me what to work on",
   "what should I outsource first in my small business",
   "website traffic dropped and I do not know what to work on next",
+  "is there a tool that tells a small business what to do next and helps get it done",
 ];
 
 /** Work Legiit Leads does (https://legiitleads.com, read 2026-12-22): finding prospects with documented problems. */
@@ -85,8 +93,13 @@ const interleave = (...lists: PlannedSearch[][]): PlannedSearch[] => {
   return out;
 };
 
-/** The queries of one lane, in the order they take turns. Queries that could look for sellers are never made (OD-09). */
-export function searchesFor(lane: SearchLane, categories: readonly CategoryFact[], staffQueries: readonly string[] = [], year = new Date().getUTCFullYear()): PlannedSearch[] {
+/**
+ * The queries of one lane, in the order they take turns. Queries that could look for sellers are never made (OD-09).
+ * `research` holds what the marketing strategy in force wants found out (its research questions): they are searched in
+ * the demand lane the way staff's own listening queries are, under the same filters, and are never written into the
+ * staff's list.
+ */
+export function searchesFor(lane: SearchLane, categories: readonly CategoryFact[], staffQueries: readonly string[] = [], year = new Date().getUTCFullYear(), research: readonly string[] = []): PlannedSearch[] {
   const phrases = (level: "category" | "subcategory") => [...new Set(categories.filter((c) => (c.level === "category") === (level === "category")).map((c) => servicePhrase(c.name)).filter((p): p is string => !!p))];
   const top = phrases("category");
   const subs = phrases("subcategory").filter((p) => !top.includes(p));
@@ -95,6 +108,7 @@ export function searchesFor(lane: SearchLane, categories: readonly CategoryFact[
   const lists: Record<SearchLane, PlannedSearch[]> = {
     demand: [
       ...staffQueries.map((q) => ({ q, recency: "month" as const, ...open })),
+      ...research.map((q) => ({ q, recency: "month" as const, ...open })),
       // The two primary products take turns; each category is asked for before any subcategory is.
       ...interleave(
         [...top, ...subs].map((s) => ({ q: `looking to hire someone for ${s}, who do you recommend`, recency: "month" as const, ...open })),

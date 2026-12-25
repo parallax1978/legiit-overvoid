@@ -2716,6 +2716,7 @@
       "tests": [
         "tests/db/blog-backlog.test.ts",
         "tests/db/campaign-pieces.test.ts",
+        "tests/db/channel-states.test.ts",
         "tests/db/existing-content.test.ts",
         "tests/families/04-seo.test.ts",
         "tests/families/05-ai-search.test.ts",
@@ -2853,6 +2854,7 @@
       },
       "code": "src/providers/bluesky",
       "tests": [
+        "tests/db/integration-ranking.test.ts",
         "tests/unit/providers/bluesky.test.ts"
       ]
     },
@@ -3136,6 +3138,9 @@
       },
       "code": "src/providers/discourse",
       "tests": [
+        "tests/db/blockers.test.ts",
+        "tests/db/channel-states.test.ts",
+        "tests/db/integration-ranking.test.ts",
         "tests/unit/providers/discourse.test.ts"
       ]
     },
@@ -3289,7 +3294,10 @@
       },
       "code": "src/providers/discourse",
       "tests": [
+        "tests/db/blockers.test.ts",
         "tests/db/campaign-pieces.test.ts",
+        "tests/db/channel-states.test.ts",
+        "tests/db/strategy.test.ts",
         "tests/families/12-community.test.ts",
         "tests/unit/providers/discourse.test.ts",
         "tests/unit/providers/link-delivery.test.ts"
@@ -3339,6 +3347,8 @@
       },
       "code": "src/providers/facebook",
       "tests": [
+        "tests/db/blockers.test.ts",
+        "tests/db/integration-ranking.test.ts",
         "tests/unit/providers/facebook.test.ts"
       ]
     },
@@ -3611,6 +3621,7 @@
       "code": "src/providers/ga4",
       "tests": [
         "tests/db/attribution-window.test.ts",
+        "tests/db/integration-ranking.test.ts",
         "tests/db/matomo.test.ts",
         "tests/db/measurement.test.ts",
         "tests/db/pipeline.test.ts",
@@ -4801,6 +4812,7 @@
       "code": "src/providers/linkedin",
       "tests": [
         "tests/db/campaign-pieces.test.ts",
+        "tests/db/channel-states.test.ts",
         "tests/db/opportunity-groups.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/linkedin.test.ts"
@@ -4941,7 +4953,9 @@
       "code": "src/providers/matomo",
       "tests": [
         "tests/browser/matomo.spec.ts",
+        "tests/db/integration-ranking.test.ts",
         "tests/db/matomo.test.ts",
+        "tests/db/team-tasks.test.ts",
         "tests/unit/measurement/goal-days.test.ts",
         "tests/unit/measurement/visit-sources.test.ts",
         "tests/unit/providers/matomo.test.ts"
@@ -6496,12 +6510,15 @@
       "tests": [
         "tests/browser/matomo.spec.ts",
         "tests/db/attribution-window.test.ts",
+        "tests/db/blockers.test.ts",
         "tests/db/campaign-pieces.test.ts",
         "tests/db/catch-up.test.ts",
+        "tests/db/channel-states.test.ts",
         "tests/db/clearance.test.ts",
         "tests/db/daily-limits.test.ts",
         "tests/db/dashboard.test.ts",
         "tests/db/frequency-steps.test.ts",
+        "tests/db/integration-ranking.test.ts",
         "tests/db/lasting-lessons.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/matomo.test.ts",
@@ -6513,6 +6530,7 @@
         "tests/db/repeat-topic.test.ts",
         "tests/db/rework.test.ts",
         "tests/db/send-order.test.ts",
+        "tests/db/team-tasks.test.ts",
         "tests/db/visit-sources.test.ts",
         "tests/families/01-virtual-cmo.test.ts",
         "tests/families/02-research-listening.test.ts",
@@ -6667,10 +6685,16 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/browser/briefing.spec.ts",
+        "tests/db/blockers.test.ts",
+        "tests/db/briefing.test.ts",
         "tests/db/continuous-discovery.test.ts",
+        "tests/db/integration-ranking.test.ts",
         "tests/db/operating-stages.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/sources.test.ts",
+        "tests/db/team-tasks.test.ts",
+        "tests/db/team-write.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",

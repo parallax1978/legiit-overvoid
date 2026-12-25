@@ -9,6 +9,7 @@ import { pagesNeedingRevision } from "./blog-pages";
 import { evaluateContact, firstPartyEligibility } from "../core/policy/contact-eligibility";
 import { findRecruitmentWording } from "../core/policy/seller-rule";
 import type pg from "pg";
+import { PRODUCTS, type Product } from "../core/types";
 import type { DiscoveryItem } from "../providers/types";
 import type { FindingDraft, FindingRow, SourceKindDef } from "./types";
 import { productsFrom } from "./kit";
@@ -609,7 +610,7 @@ const DEMAND_PAGE_CHARS = 12_000;
  *   one, a closed one or one on a page that gives no date is kept as a lasting topic with no deadline, weighs less the
  *   older it is, and is never presented as a current request.
  */
-export function demandFinding(d: FindingDraft, item: DiscoveryItem): FindingDraft | null {
+export function demandFinding(d: FindingDraft, item: DiscoveryItem, source?: { config?: Record<string, any> }): FindingDraft | null {
   const intent = d.meta?.buyerIntent;
   if (intent === "not_buyer") return null;
   if (intent !== "buyer" && !["question", "complaint"].includes(d.kind)) return null;
@@ -617,7 +618,10 @@ export function demandFinding(d: FindingDraft, item: DiscoveryItem): FindingDraf
   if (demandRejection(item, d.quote)) return null;
   const found = item.meta?.found as { publishedAt?: string | null; country?: string | null; context?: string | null } | undefined;
   const reading = readDemand(item, d.quote, found?.publishedAt ?? null, d.observedAt);
-  const searchedFor = d.products.length ? null : productOfNeed(found?.context ?? "");
+  // The product whose need was searched for, when the page names none: one of the standing questions per product, or
+  // a research question of the marketing strategy in force (the reader's config says which product each asked about).
+  const asked = source?.config?.researchProducts?.[found?.context ?? ""];
+  const searchedFor = d.products.length ? null : (productOfNeed(found?.context ?? "") ?? (typeof asked === "string" && (PRODUCTS as readonly string[]).includes(asked) ? (asked as Product) : null));
   return {
     ...d,
     products: searchedFor ? [searchedFor] : d.products,
@@ -646,7 +650,7 @@ export function demandFinding(d: FindingDraft, item: DiscoveryItem): FindingDraf
  */
 export const WEB_DEMAND: SourceKindDef = {
   id: "web.demand", operation: "web.page.fetch", needsAccount: false, extraction: "model", params: (s) => ({ urls: s.config.urls, maxText: DEMAND_PAGE_CHARS }), readsFoundPages: true, asksFirst: true,
-  refine: (d, item) => demandFinding(d, item),
+  refine: (d, item, source) => demandFinding(d, item, source),
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -1038,16 +1042,27 @@ export const EDITORIAL_GAPS: SourceKindDef = {
   },
 };
 
+/** A buyer who asks, in their own words, for software to run an agency's client work. */
+const ASKS_AGENCY_SOFTWARE = /\b(agency (software|crm|dashboard|tools?)|client portal|white[- ]label)\b/i;
+
 /**
- * What a buyer's finding asks for, as the topic of an original post: help with a service (the marketplace), software
- * to run an agency (Command Center) or a list of leads (Legiit Leads). The product decides, never a word in the text:
- * a web design agency that wants agency software is not hiring for web design. Null: no single need is named.
+ * What a buyer's finding asks for, as the topic of an original post: help with a service (the marketplace), knowing
+ * what the business should work on next (Command Center) or a list of leads (Legiit Leads). The product decides, never
+ * a word in the text: a web design agency that wants agency software is not hiring for web design. Null: no single
+ * need is named.
+ *
+ * Command Center has one need (its key keeps its first name, from when the product was taken for agency software; it
+ * is internal and never shown). The post's topic is the question the buyer put: what to work on next, which is what
+ * the product's own pages say it answers, or what to check in agency software where that is what they asked for.
  */
 export function needOf(r: Pick<FindingRow, "products" | "quote" | "summary" | "meta">): { key: string; angle: string; service: string | null } | null {
   const products = productsFrom(r);
   const service = String(r.meta?.service ?? "").trim().toLowerCase();
   if (products.includes("marketplace")) return service ? { key: `service:${service}`, angle: `What to settle before hiring someone for ${service}`, service } : null;
-  if (products.includes("command_center")) return { key: "agency_software", angle: "What to check before choosing agency software", service: null };
+  if (products.includes("command_center")) {
+    const agency = ASKS_AGENCY_SOFTWARE.test(`${r.quote ?? ""} ${r.summary ?? ""}`);
+    return { key: "agency_software", angle: agency ? "What to check before choosing agency software" : "How to decide what your business should work on next", service: null };
+  }
   if (products.includes("legiit_leads")) return { key: "leads", angle: "What to check before buying a list of leads", service: null };
   return !products.length && service ? { key: `service:${service}`, angle: `What to settle before hiring someone for ${service}`, service } : null;
 }
