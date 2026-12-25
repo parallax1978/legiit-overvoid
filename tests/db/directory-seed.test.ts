@@ -45,7 +45,9 @@ describe("directory seed", () => {
     await installed("staging");
     const rows = (await dbs.at(-1)!.su.query(`select key, status, sources->0->>'url' as url, sources->0->>'excerpt' as excerpt from ov.facts order by key`)).rows;
     expect(rows.map((r) => r.key)).toEqual(CLAIMS_SEED.map((c) => c.key).sort());
-    expect(rows.every((r) => r.status === "unverified" && r.url.startsWith("https://legiit.com/") && r.excerpt.length > 20)).toBe(true);
+    // Each is read on a page of Legiit's own: legiit.com, or Command Center's page at cc.legiit.com.
+    expect(rows.every((r) => r.status === "unverified" && /^https:\/\/(?:cc\.)?legiit\.com\//.test(r.url) && r.excerpt.length > 20)).toBe(true);
+    expect(rows.filter((r) => r.url.startsWith("https://cc.legiit.com/")).every((r) => r.key.startsWith("claim.command-center-"))).toBe(true);
     // The Legiit Leads trial is stated differently on two of Legiit's own pages, so no claim gives its length (plan section 2).
     expect(CLAIMS_SEED.filter((c) => /leads/i.test(c.statement)).some((c) => /\bdays?\b|trial/i.test(c.statement))).toBe(false);
     expect(CLAIMS_SEED.flatMap((c) => findRecruitmentWording({ statement: c.statement }))).toEqual([]);

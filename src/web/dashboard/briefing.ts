@@ -335,7 +335,7 @@ export async function briefing(
         order by (state in ('running', 'deferred')) desc, (state <> 'succeeded') desc, updated_at desc limit 1`,
     );
     const lead = (waitsNow?.waits ?? []).filter((x) => x.capability === "strategy");
-    const silent = "The model provider did not answer when the first strategy was asked for. Nothing was charged, and Overvoid asks again by itself.";
+    const silent = "The model provider did not answer when the first strategy was asked for. Overvoid asks again by itself.";
     if (run?.state === "running") strategyWait = "The first strategy is being written now.";
     else if (run?.state === "deferred" && (run.wake_condition === WAKE_PROVIDER || String(run.defer_reason ?? "").startsWith(PROVIDER_SILENT))) strategyWait = silent;
     else if (run?.state === "deferred" && run.wake_condition === WAKE_EVIDENCE) strategyWait = "Overvoid is first reading its earlier findings again under the current evidence rule, and will withdraw the ones that do not hold. The first strategy is written from what stands, as soon as that reading is complete.";

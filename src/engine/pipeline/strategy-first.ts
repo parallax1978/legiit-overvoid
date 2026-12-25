@@ -11,15 +11,23 @@
  * - nothing is held while the strategy work cannot run: the marketing lead, the campaign planner or the reader of
  *   their evidence has no tested model. Those first tests are therefore never held;
  * - a job the scheduler would not take now is not waited for: one in a paused scope, one of an isolated job class, and
- *   one that set its own later time to try again;
+ *   one that set its own later time to try again because no tested model can do its work;
  * - a strategy run that waits for earlier findings to be read again is waited for only while that reading is under
  *   way (its job is running or due), not between its hourly tries at pages that did not load.
+ *
+ * One job that set its own later time is waited for all the same: one that waits for the model provider itself, which
+ * refused the account (as when its credit has run out) or could not be reached. What it waits for is what a test would
+ * use: while the provider takes no call a test could not run either, and when credit comes back the job asks at its
+ * next look, a few pulses later. Without this a test could begin in between and spend the new credit first. The price
+ * is known: if the provider keeps refusing the account for the strategy's work alone, the tests of other work wait
+ * with it until the owner puts the provider right. The wait's own record says what is wrong and what to do.
  */
 import type pg from "pg";
 import type { Deps } from "../deps";
 import { one, type DbRole } from "../../db/pool";
 import { PAUSED } from "../jobs";
 import { refusalBeforeCall } from "../../roles/harness";
+import { WAKE_EVIDENCE, WAKE_PROVIDER } from "./strategy-wake";
 
 /** What the model check reports for a test it holds. */
 export const STRATEGY_FIRST = "waits for the marketing strategy and the planning of its campaigns, which go first";
@@ -36,7 +44,8 @@ const WAITING = `
      and (j.state = 'running'
           or (j.state in ('queued', 'deferred') and not (${PAUSED})
               and (j.due_at <= $1
-                   or (j.wake_condition = 'evidence' and exists (
+                   or j.wake_condition = '${WAKE_PROVIDER}'
+                   or (j.wake_condition = '${WAKE_EVIDENCE}' and exists (
                          select 1 from ov.jobs e where e.class = 'evidence_recheck'
                             and (e.state = 'running' or (e.state in ('queued', 'deferred') and e.due_at <= $1)))))))
    limit 1`;

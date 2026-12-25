@@ -159,6 +159,18 @@ describe("what an opportunity records", () => {
     // Mentioning the subject elsewhere is not asking for it.
     expect(said("Time tracking software", "Need something that tracks hours, our tasks and reports live elsewhere.", ["command_center"])).toBe(true);
     expect(said("Accounting firm", "Our outreach is fine. We need an accountant for our agency.", ["legiit_leads"])).toBe(true);
+    // What Command Center's own page says it does (cc.legiit.com, read 2026-12-25): help deciding what comes next, a
+    // plan, being found on Google and in AI answers, drafts and briefs, handing work on, all in one place. A business
+    // owner who asks for one of these is asking for the product.
+    for (const service of ["Marketing plan", "Growth strategy for a small shop", "Marketing guidance", "Help deciding what to do next", "Marketing prioritization", "A plan for my business", "AEO tools", "GEO and AI search visibility", "Keyword research", "Content briefs", "Article drafts and social captions", "Brand guide", "All-in-one AI business tool", "AI advisors"]) {
+      expect([service, offer(service, ["command_center"]).notOffered]).toEqual([service, false]);
+    }
+    expect(said("Marketing help", "I want a marketing plan for my store without hiring an agency.", ["command_center"])).toBe(false);
+    expect(said("Business advice", "Small business owner here. I need to know what to work on first to get more customers.", ["command_center"])).toBe(false);
+    // It is still held to that page: these are not on it.
+    for (const service of ["Payroll software", "Geo-fencing ads", "Inventory tracking", "Phone system for our office", "Bookkeeping", "A payment plan for a laptop"]) {
+      expect([service, offer(service, ["command_center"]).notOffered]).toEqual([service, true]);
+    }
     // A second product tag does not excuse the first from showing it.
     expect(offer("Employer of Record", ["marketplace", "command_center"])).toMatchObject({ notOffered: true });
     expect(offer("Technical SEO audit", ["marketplace", "legiit_leads"])).toMatchObject({ notOffered: false, products: ["marketplace"], evidence: expect.stringMatching(/technical seo/) });

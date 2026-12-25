@@ -14,10 +14,11 @@ import { simAdapters, simWorld } from "../support/sim-adapters";
 import { discourseTopic, hackerNewsComment, serving, sitePage } from "../support/forum-pages";
 import directory from "../fixtures/legiit-directory.json";
 import { coreHandlers } from "../../src/engine/handlers";
-import { createModelDouble } from "../../packages/emulators/src/model-double";
+import { createModelDouble, RESPONDERS } from "../../packages/emulators/src/model-double";
 import { webAdapter } from "../../src/providers/web";
 import { insertOpportunity } from "../../src/engine/pipeline/discover";
 import { awaitingEvidence, outdatedCount, workAwaitsEvidence } from "../../src/engine/evidence-rule";
+import { stillToRead } from "../../src/engine/pipeline/strategy-wake";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
 
 let h: Harness | undefined;
@@ -301,6 +302,57 @@ describe("re-reading what was kept under an earlier evidence rule (D-067)", () =
     // again from what stands.
     expect((await finding(u1)).meta.withdrawn.reason).toMatch(/counted again from what stands/);
     expect(await opp(U)).toMatchObject({ state: "retired", decision: { reason: expect.stringMatching(/counted again from what stands/) } });
+    expect(w.writes).toEqual([]);
+  }, 240_000);
+
+  it("counts a page the reader cannot read as tried: nothing waits for it for good, and after the last try what was kept from it is withdrawn", async () => {
+    const ASK_HARD = "I’m looking for a Shopify developer to rebuild our product pages before spring.";
+    const hard = discourseTopic({ id: 930020, title: "Need a Shopify developer for product pages", board: "Ask & Offer", question: true, posts: [{ author: "Fern_Goods", at: ago(4), says: ["Hello all.", ASK_HARD] }] });
+    const web = serving({ [hard.url]: hard.html, [current.url]: current.html });
+    const w = simWorld();
+    // The reader answers in a form no reading can be made from, for this one page, every time it is asked.
+    const model = createModelDouble({ overrides: { extractor: (i: any) => (String(i.item.text).includes("rebuild our product pages") ? { relevant: true, findings: "not a list of findings" } : RESPONDERS.extractor!(i)) } });
+    h = await harness({ adapters: [...simAdapters(w).filter((a) => a.id !== "simweb"), webAdapter], handlers: coreHandlers, model, certify: true, fetch: web.fetch as never, start: START });
+    for (const d of directory as Array<{ name: string; level: string; parent: string | null; url: string }>) await h.su(`insert into ov.facts (key, value, status, verified_at) values ($1, $2, 'verified', $3)`, [`category:${d.parent ? `${d.parent}/` : ""}${d.name}`, d, h.clock.now()]);
+    const DEMAND = "02-research-listening:web.demand";
+    await h.su(`insert into ov.sources (id, family, kind, config, active) values ($1, '02-research-listening', 'web.demand', '{}', false) on conflict (id) do nothing`, [DEMAND]);
+    const f1 = await stored(DEMAND, hard.url, ASK_HARD, { service: "Shopify developer", summary: "Shopify developer for product pages", searchDate: ago(4) });
+    const d1 = await stored(DEMAND, current.url, ASK_NOW, { service: "Ongoing Shopify developer for store development", summary: "Ongoing Shopify developer hire", searchDate: ago(6) });
+    await h.su(`update ov.findings set meta = meta - 'evidenceRule'`);
+    const untried = async () => {
+      const c = await h!.t.su.connect();
+      try {
+        return await stillToRead(c);
+      } finally {
+        c.release();
+      }
+    };
+    expect(await untried()).toBe(2);
+    const rechecks = async () => (await one(`select count(*)::int n from ov.jobs where class = 'evidence_recheck' and state = 'succeeded'`)).n as number;
+
+    // The first run: the page that reads is settled, and the other is recorded as tried with what the reader did.
+    await pulses(4, async () => (await rechecks()) >= 1);
+    expect((await finding(d1)).meta).toMatchObject({ signal: "buying_request", buyerIntent: "buyer", evidenceRule: EVIDENCE_RULE });
+    const first = await finding(f1);
+    expect(first.meta.withdrawn).toBeUndefined();
+    expect(first.meta.evidenceRecheck).toMatchObject({ tries: 1, last: "the reader could not read the page again: its answer did not have the form a reading needs" });
+    // Nothing is left untried, so nothing that waits for the re-reading waits for this page. It still does not stand.
+    expect(await untried()).toBe(0);
+    const c1 = await h.t.su.connect();
+    try {
+      expect(await outdatedCount(c1)).toBe(1);
+    } finally {
+      c1.release();
+    }
+
+    // It is asked for again at the next hours. After the last try what was kept from it is withdrawn, with the reason.
+    for (let k = 2; k <= 3; k++) {
+      h.clock.advance(3600);
+      await pulses(4, async () => (await rechecks()) >= k);
+    }
+    expect((await finding(f1)).meta.withdrawn.reason).toBe("the page could not be read again to check it (the reader could not read the page again: its answer did not have the form a reading needs)");
+    expect((await finding(f1)).strength).toBe(0);
+    expect((await one(`select count(*)::int n from ov.role_runs where role_id = 'extractor' and status = 'schema_invalid'`)).n).toBe(3);
     expect(w.writes).toEqual([]);
   }, 240_000);
 });

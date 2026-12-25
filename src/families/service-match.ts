@@ -281,14 +281,26 @@ export function tradesInAccess(text: string): boolean {
 // ------------------------------------------------------------------------------------------------
 
 /**
- * What Legiit's software products do, in the words their own pages use (legiit.com/about and legiitleads.com, read
- * 2026-12-23): Command Center is where a business manages the work it buys and sees problems such as weak SEO flagged;
- * Legiit Leads finds local businesses to sell SEO and related services to. A buyer who names something else is not
- * asking for these products, whatever product the reading suggested.
+ * What Legiit's software products do, in the words their own pages use: Command Center is where a business manages
+ * the work it buys and sees problems such as weak SEO flagged (legiit.com/about, read 2026-12-23), and it is an
+ * owner's tool for the rest of what its own page names (below); Legiit Leads finds local businesses to sell SEO and
+ * related services to (legiitleads.com, read 2026-12-23). A buyer who names something else is not asking for these
+ * products, whatever product the reading suggested.
  */
+const MANAGES_BOUGHT_WORK =
+  /\b(?:seo|search rankings?|audits?|site health|analytics|reports?|reporting|dashboards?|portals?|white[- ]label|approvals?|workflows?|operations|projects?|tasks?|(?:manag\w*|coordinat\w*|oversee\w*|organi[sz]\w*)\b[^.]{0,60}\b(?:freelanc\w*|contractors?|vendors?|agenc\w*|clients?|stores?|sites?|websites?|teams?|work|orders?|deliverables?|outsourc\w*)|(?:freelanc\w*|contractors?|vendors?|agency|client|store|website|work|marketing|business) (?:management|operating system|software|platform))\b/i;
+/**
+ * Command Center in the words of its own page (cc.legiit.com, read 2026-12-25, D-084): help deciding what comes next,
+ * a plan and a direction, being found on Google and in AI answers (SEO, GEO and AEO tools, keyword and question
+ * research), article drafts, briefs, captions, brand guides and images, handing work to a freelancer, and all of it
+ * in one place. Before this, a business owner who asked for a marketing plan or for what to do next was told that
+ * nothing on the product's pages says it does this, and the need was never taken up.
+ */
+const OWNERS_TOOL =
+  /\b(?:next steps?|what comes next|what (?:\w+ ){0,2}(?:to|should (?:i|we)) (?:do|work on|focus on|fix|prioriti[sz]e)\b[^.]{0,20}?\b(?:next|first)|priorit(?:ies|i[sz]\w+)|(?:marketing|growth|business|content|seo|search|digital|brand|go[- ]to[- ]market|launch) (?:plan\w*|strateg\w*|roadmaps?|direction|guidance|advice|priorit\w*|recommendations?)|(?:plan|strategy|roadmap)s? (?:for|to grow) (?:my|our|the|a|an) (?:small |local |online |new )?(?:business|company|shop|store|site|website|brand|startup|practice|agency|marketing)|(?:geo|aeo)(?![- ]?(?:fenc|target|locat|tag|graph))|(?:generative|answer) engine optimi[sz]ation|ai (?:tools?|assistants?|advisors?|search|answers?|overviews?|visibility|focus groups?)|keywords? research|customer questions|content (?:ideas?|starters?|drafts?|briefs?|tools?|creation)|article drafts?|(?:writer'?s?|creative) briefs?|landing[- ]page starters?|social (?:media )?captions?|brand (?:guides?|voice)|image (?:creation|generation)|delegat\w*|all[- ]in[- ]one|(?:one|a single) (?:place|tool|dashboard|platform|app))\b/i;
+const either = (...r: RegExp[]) => new RegExp(r.map((x) => `(?:${x.source})`).join("|"), "i");
 const PRODUCT_DOES: Record<string, RegExp> = {
-  command_center:
-    /\b(?:seo|search rankings?|audits?|site health|analytics|reports?|reporting|dashboards?|portals?|white[- ]label|approvals?|workflows?|operations|projects?|tasks?|(?:manag\w*|coordinat\w*|oversee\w*|organi[sz]\w*)\b[^.]{0,60}\b(?:freelanc\w*|contractors?|vendors?|agenc\w*|clients?|stores?|sites?|websites?|teams?|work|orders?|deliverables?|outsourc\w*)|(?:freelanc\w*|contractors?|vendors?|agency|client|store|website|work|marketing|business) (?:management|operating system|software|platform))\b/i,
+  command_center: either(MANAGES_BOUGHT_WORK, OWNERS_TOOL),
   legiit_leads: /\b(?:leads?|prospect\w*|cold (?:email|outreach|calling)|outreach|find(?:ing)? (?:new )?(?:clients?|customers?)|client acquisition)\b/i,
 };
 

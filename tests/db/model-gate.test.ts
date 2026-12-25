@@ -763,10 +763,19 @@ describe("strategy work goes before further model tests", () => {
     await certifyFor(h, "extract");
     expect(await first(h)).toBe(STRATEGY_FIRST);
 
-    // A run that set its own later time to try again is not waited for.
+    // A run that set its own later time to try again, for want of a tested model, is not waited for.
     await clearJobs(h);
     await job(h, { key: "strategy:c", cls: "strategy", state: "deferred", inSeconds: 3600, wake: "capability" });
     expect(await first(h)).toBeNull();
+
+    // One that waits for the provider itself is: a test would spend the credit it waits for. The planning of a
+    // campaign that waits so holds a test too, and neither does once everything is paused.
+    await clearJobs(h);
+    await job(h, { key: "strategy:p", cls: "strategy", state: "deferred", inSeconds: 3600, wake: "provider" });
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+    await h.su(`insert into ov.pause_controls (scope_kind, scope_id, paused, reason) values ('org', 'org', true, 'test')`);
+    expect(await first(h)).toBeNull();
+    await h.su(`delete from ov.pause_controls`);
 
     // One that waits for earlier findings to be read again is waited for only while that reading is under way.
     await clearJobs(h);

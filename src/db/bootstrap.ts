@@ -133,6 +133,12 @@ export async function seedDirectory(c: pg.PoolClient | pg.Client): Promise<void>
  * page shows those words, and the daily re-read withdraws it when the page stops showing them. Staff may record any of
  * them again with other words. Read signed out on 2026-12-22.
  *
+ * Command Center's own page (cc.legiit.com, read signed out on 2026-12-25) says what the product does today: an
+ * owner's tool for deciding what to do next, being found in search and in AI answers, making content, and handing
+ * work to a freelancer. Legiit's About page still describes it by one older example. Each statement below keeps to
+ * what its one excerpt says, so the strategy, the campaign plans and the copy can name what the product really does
+ * and nothing else (D-084).
+ *
  * Left out until reconciled, because Legiit's own pages disagree or give no source: the Legiit Leads trial (first 7
  * days free on /about, 14 days on legiitleads.com/plans), "100K+ businesses", "55-point vetting", revenue, response
  * times and testimonials.
@@ -161,6 +167,114 @@ export const CLAIMS_SEED: ReadonlyArray<{ key: string; statement: string; url: s
     statement: "Command Center is free to try for 7 days on the Business plan.",
     url: "https://legiit.com/pricing",
     excerpt: "Try Command Center Free For 7 Days",
+  },
+  {
+    key: "claim.command-center-about",
+    statement: "Command Center gives a business AI tools and expert freelancers to help it plan, create, delegate, and grow.",
+    url: "https://cc.legiit.com/",
+    excerpt: "AI tools and expert freelancers to help you plan, create, delegate, and grow.",
+  },
+  {
+    key: "claim.command-center-next-step",
+    statement: "Command Center helps a business owner decide what comes next, create what they need, and get the work done.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Get help deciding what comes next, creating what you need, and getting the work done.",
+  },
+  {
+    key: "claim.command-center-business-context",
+    statement: "Command Center builds its picture of a business from the business's website: its details, offers, customer profiles, and brand voice. The owner can review and refine it.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Build from your business details, offers, customer profiles, and brand voice. Command Center creates that context from your website, so you can review and refine it as you get started.",
+  },
+  {
+    key: "claim.command-center-lara",
+    statement: "In Command Center a business owner works through next steps with Lara, explores ideas with AI advisors, and develops direction with strategy tools.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Work through your next steps with Lara, explore ideas with AI advisors, and develop your direction with strategy tools.",
+  },
+  {
+    key: "claim.command-center-do-this-next",
+    statement: "Command Center includes Lara assistance and “Do This Next” recommendations.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Lara assistance and “Do This Next” recommendations",
+  },
+  {
+    key: "claim.command-center-strategy-tools",
+    statement: "Command Center includes strategy tools, experiments, AI advisors, and AI focus groups.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Strategy, experiments, AI advisors, and AI focus groups",
+  },
+  {
+    key: "claim.command-center-found",
+    statement: "Command Center's search tools are there to give potential customers more ways to find a business when they search for what it sells.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Give potential customers more ways to find your business when they search for what you sell.",
+  },
+  {
+    key: "claim.command-center-search-tools",
+    statement: "Command Center has built-in SEO, GEO, and AEO tools to research relevant searches, generate answers, and create content around those opportunities.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Use built-in SEO, GEO, and AEO tools to research relevant searches, generate answers, and create content around those opportunities.",
+  },
+  {
+    key: "claim.command-center-coverage",
+    statement: "Command Center finds articles and “best-of” lists a business can approach for coverage, with contact routes where available.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Find articles and “best-of” lists to approach for coverage, with contact routes where available.",
+  },
+  {
+    key: "claim.command-center-content",
+    statement: "In Command Center a business can turn a topic into an article draft, build a brief for a writer, or create social captions and images.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Turn a topic into an article draft, build a brief for a writer, or create social captions and images.",
+  },
+  {
+    key: "claim.command-center-creates",
+    statement: "In Command Center a business can build article drafts, briefs, landing-page starters, customer answers, social captions, brand guides, and images, all informed by its business context.",
+    url: "https://cc.legiit.com/",
+    excerpt: "You can build article drafts, briefs, landing-page starters, customer answers, social captions, brand guides, and images—all informed by your business context.",
+  },
+  {
+    key: "claim.command-center-freelancers",
+    statement: "In Command Center a business owner can use the tools themselves or choose a Legiit freelancer to help carry out the work.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Use the tools yourself or choose a Legiit freelancer to help carry out the work.",
+  },
+  {
+    key: "claim.command-center-services-separate",
+    statement: "Freelance services are purchased separately from Command Center.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Freelance services are purchased separately.",
+  },
+  {
+    key: "claim.command-center-tracking",
+    statement: "Command Center keeps tasks and orders connected to the business, with reports and analytics available to review progress.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Keep tasks and orders connected to your business, with reports and analytics available to review progress.",
+  },
+  {
+    key: "claim.command-center-control",
+    statement: "Command Center does not publish or run everything automatically. It helps a business owner plan, create, and make decisions, while keeping them in control of reviewing and putting the work into action.",
+    url: "https://cc.legiit.com/",
+    excerpt: "Does Command Center publish or run everything automatically? No. It helps you plan, create, and make decisions, while keeping you in control of reviewing and putting the work into action.",
+  },
+  {
+    key: "claim.command-center-price",
+    statement: "Command Center is free for 7 days, then $49 a month for one business.",
+    url: "https://cc.legiit.com/",
+    excerpt: "7 days free. Then $49/month for one business.",
+  },
+  {
+    key: "claim.command-center-credits",
+    statement: "The Command Center plan includes 50,000 AI credits each month.",
+    url: "https://cc.legiit.com/",
+    excerpt: "50,000 AI credits each month",
+  },
+  {
+    key: "claim.command-center-more-businesses",
+    statement: "One business is included in Command Center, and additional businesses can be added for $10 per month each.",
+    url: "https://cc.legiit.com/",
+    excerpt: "One business is included, and additional businesses can be added for $10 per month each.",
   },
   {
     key: "claim.legiit-leads",

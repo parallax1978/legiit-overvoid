@@ -35,6 +35,10 @@ function pageReader(op: string, provider: string, answer: (url: string) => Recor
   return { adapter, reads };
 }
 const ABOUT = CLAIMS_SEED.filter((c) => c.url.endsWith("/about")).map((c) => c.excerpt);
+/** Command Center's own page, which serves its words in plain HTML. */
+const OWN_PAGE = "https://cc.legiit.com/";
+const COMMAND_CENTER = CLAIMS_SEED.filter((c) => c.url === OWN_PAGE);
+const page = (about: string) => (u: string) => ({ text: u.endsWith("/about") ? about : u === OWN_PAGE ? COMMAND_CENTER.map((c) => c.excerpt).join("\n") : "Your payment is being processed" });
 const claims = async () => Object.fromEntries((await h!.su(`select key, status from ov.facts where key like 'claim.%' order by key`)).map((r: any) => [r.key, r.status]));
 const settle = async (n = 3) => {
   for (let i = 0; i < n; i++) {
@@ -46,7 +50,7 @@ const settle = async (n = 3) => {
 describe("Legiit's own statements about its products", () => {
   it("are unverified until the app reads the page, in a browser where the plain page does not show them, and are withdrawn when the page changes", async () => {
     let about = ABOUT.join(" ");
-    const plain = pageReader("web.page.fetch", "web", (u) => ({ text: u.endsWith("/about") ? about : "Your payment is being processed" }));
+    const plain = pageReader("web.page.fetch", "web", (u) => page(about)(u));
     const browser = pageReader("legiit.pages.render", "legiit", (u) => ({ mainOffer: u.endsWith("/pricing") ? "Try Command Center Free For 7 Days\nCommand Center pricing" : "About Legiit", mainText: "About Legiit" }));
     h = await harness({ adapters: [plain.adapter, browser.adapter], handlers: coreHandlers, model: null });
     await asInstaller(h, (c) => seedClaims(c, h!.clock.now()));
@@ -58,6 +62,9 @@ describe("Legiit's own statements about its products", () => {
     // Only the page whose plain HTML did not show the words was opened in the browser.
     expect(new Set(browser.reads)).toEqual(new Set(["https://legiit.com/pricing"]));
     expect((await facts()).facts.map((f) => f.id)).toContain("claim.command-center");
+    // What Command Center's own page says it does is among them: more than the one older example on the About page.
+    expect(COMMAND_CENTER.length).toBeGreaterThan(10);
+    expect((await facts()).facts.map((f) => f.id)).toEqual(expect.arrayContaining(COMMAND_CENTER.map((c) => c.key)));
     // The page a statement was read on stays in the record; a writer gets the words, not an address to link.
     expect(JSON.stringify((await facts()).facts)).not.toMatch(/https?:/);
     // A redeploy adds nothing and asks for no other reading.
@@ -69,6 +76,8 @@ describe("Legiit's own statements about its products", () => {
     await settle();
     expect((await claims())["claim.command-center"]).toBe("unverified");
     expect((await claims())["claim.marketplace"]).toBe("verified");
+    // What its own page still says stands.
+    expect((await claims())["claim.command-center-next-step"]).toBe("verified");
   });
 
   it("a page that cannot be rendered now leaves the claim as it was, never verified on a guess", async () => {

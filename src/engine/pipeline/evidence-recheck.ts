@@ -56,6 +56,19 @@ interface Tally {
   waitingFor?: string;
 }
 
+/**
+ * What the reader's refusal says when it was asked about a page and gave nothing usable: no answer in time, an answer
+ * in the wrong form from every tested model, or a request the provider rejected. Each is about that one page. A missing
+ * model, a provider that takes no calls and a model served under another name are not: nobody was asked, the page
+ * waits and no try is counted.
+ */
+const READER_GAVE_NOTHING: Record<string, string> = { timeout: "it did not answer in time", schema_invalid: "its answer did not have the form a reading needs", error: "the request was rejected" };
+/**
+ * After this many such refusals in a row, with no page read in between, the reader itself is in doubt and the rest of
+ * the run does not ask it: one bad hour at the provider costs tries on a few pages, never on all of them.
+ */
+const IN_A_ROW = 3;
+
 export const evidenceRecheckHandler: Handler = async (ctx) => {
   const { deps, now } = ctx;
   const reg = deps.providers.op(PAGE_OPERATION);
@@ -67,11 +80,13 @@ export const evidenceRecheckHandler: Handler = async (ctx) => {
   const tally: Tally = { pages: 0, kept: 0, withdrawn: 0, unread: 0, opportunities: 0, retired: 0, workRetired: 0 };
   const done: string[] = [];
   let noReader = false;
+  let nothingInARow = 0;
   for (;;) {
     // Stop with a third of the lease left; what is left continues in the next run.
     if (leaseUntil !== null && leaseUntil - deps.clock.now().getTime() < (leaseUntil - now.getTime()) / 3) break;
     const next = await ctx.tx("ov_app", (c) =>
-      one(c, `select f.source_id, f.url from ov.findings f join ov.sources s on s.id = f.source_id where ${OUTDATED_FINDING} and not ((f.source_id || ' ' || f.url) = any($3::text[])) order by f.created_at, f.id limit 1`, [EVIDENCE_RULE, kinds, done]),
+      // What has not been tried yet comes first, so a page that keeps failing never holds the others back.
+      one(c, `select f.source_id, f.url from ov.findings f join ov.sources s on s.id = f.source_id where ${OUTDATED_FINDING} and not ((f.source_id || ' ' || f.url) = any($3::text[])) order by ((f.meta->'evidenceRecheck'->>'tries') is not null), f.created_at, f.id limit 1`, [EVIDENCE_RULE, kinds, done]),
     );
     if (!next) break;
     done.push(`${next.source_id} ${next.url}`);
@@ -110,14 +125,25 @@ export const evidenceRecheckHandler: Handler = async (ctx) => {
       try {
         const run = await runRole(deps, "extractor", extractorInput(source.kind, page, now), { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
         readings = findingDraftsFrom(run, page, source.id);
+        nothingInARow = 0;
       } catch (e) {
         if (e instanceof LeaseLost || !(e instanceof RoleRefused)) throw e;
-        tally.unread += kept.length;
-        tally.waiting = (tally.waiting ?? 0) + 1;
-        tally.waitingFor = `${e.code}: ${redact(e.message).slice(0, 200)}`;
-        // Every other page read by a model would be refused the same way: stop asking in this run.
-        if (["no_model", "no_model_choice", "not_certified", "no_qualified_model"].includes(e.code)) noReader = true;
-        continue;
+        const gaveNothing = Object.hasOwn(READER_GAVE_NOTHING, e.code);
+        if (gaveNothing && ++nothingInARow <= IN_A_ROW) {
+          // The reader was asked about this page and gave nothing usable. That is a try, like a page that could not be
+          // loaded: it is asked for again at later runs, and after the last try what was kept from it is withdrawn.
+          // Without the count a page the reader can never read would stay "not yet tried" for good, and everything
+          // that waits for the re-reading (a scheduled strategy among it) would wait with it.
+          failure = `the reader could not read the page again: ${READER_GAVE_NOTHING[e.code]}`;
+          item = null;
+        } else {
+          tally.unread += kept.length;
+          tally.waiting = (tally.waiting ?? 0) + 1;
+          tally.waitingFor = `${e.code}: ${redact(e.message).slice(0, 200)}`;
+          // Every other page read by a model would be refused the same way: stop asking in this run.
+          if (gaveNothing || ["no_model", "no_model_choice", "not_certified", "no_qualified_model"].includes(e.code)) noReader = true;
+          continue;
+        }
       }
     }
     const r = await ctx.tx("ov_app", (c) => recheckPage(c, { source, kind, url: String(next.url), item, failure, readings, now }));

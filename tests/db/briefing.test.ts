@@ -159,7 +159,7 @@ describe("with nothing on record", () => {
       // The provider itself did not answer: a wait of its own, which no model test ends.
       await clear();
       await job({ state: "deferred", wake: "provider" });
-      const silent = "The model provider did not answer when the first strategy was asked for. Nothing was charged, and Overvoid asks again by itself.";
+      const silent = "The model provider did not answer when the first strategy was asked for. Overvoid asks again by itself.";
       expect(await wait()).toBe(silent);
       // A rate limit or a fault of the model's own also ends when another model passes, so the job records that wake.
       // It is still told as the provider not answering, from the reason the job recorded, not as a missing model.
