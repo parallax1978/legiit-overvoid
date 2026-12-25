@@ -131,5 +131,3 @@ insert into ov.review_controls (control, enabled)
   values ('review_o', exists (select 1 from ov.env_identity where name = 'production'))
   on conflict (control) do nothing;
 alter table ov.review_controls enable trigger review_controls_guard;
-insert into ov.review_control_history (control, enabled, changed_by)
-  select control, enabled, null from ov.review_controls where control = 'review_o';
