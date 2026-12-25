@@ -11,7 +11,7 @@ import { startApp, type App } from "./support";
 import { seedAccount, seedBlogImprovement, seedCampaign, seedOpportunity, seedPageReading, seedTicket } from "../support/briefing-seed";
 import { openException } from "../../src/engine/exceptions";
 import { syncTeamTasks } from "../../src/engine/pipeline/team-tasks";
-import { describeCreditStop } from "../../src/gate/credit-words";
+import { describeCreditStop, PROVIDER_REFUSED_WHY } from "../../src/gate/credit-words";
 import { issueCertificates } from "../../src/roles/harness";
 import { MODEL_DOUBLE_ID } from "../../packages/emulators/src/model-double";
 
@@ -283,6 +283,41 @@ test("AI credit that ran short is one blocker for the work that waits, asked of 
   expect(await fits(page)).toBe(true);
   await accessible(page);
   await shot(page, "credit", info.project.name);
+});
+
+test("when the provider refuses for want of credit, what waits for it is part of the same one item, without the provider's raw words", async ({ page }, info) => {
+  // As production recorded it on the day the credit ran out: a campaign plan's wait with the provider's own words,
+  // and a web search the gateway would not run. The test of the models for writing had already stopped (above).
+  const plan = `A campaign plan waits because the model provider did not answer, and it tries again by itself. ${PROVIDER_REFUSED_WHY} The provider's own words: "AI Gateway requires a positive credit balance for all requests (including BYOK requests). Buy AI Gateway Credit at https://vercel.example.test/ai-gateway?modal=top-up.".`;
+  await app.t.db.tx("ov_app", async (c) => {
+    await openException(c, { kind: "capability", scope: "capability:strategy", summary: plan, tried: ["asked once, and put off"], ifNoAnswer: "It asks again by itself.", smallestFix: "If the account has no credit left, adding credit is the owner's decision." });
+    await openException(c, { kind: "source_setup", scope: "operation:web.search.query", summary: "Search the public web for demand, mentions and prospects is waiting: web.search.query failed: credits_exhausted: AI Gateway has no credit left for web searches", tried: [], ifNoAnswer: "The source is read again at its next run.", smallestFix: "Add credit at the provider." });
+  });
+  await signIn(page, app, "owner");
+  const needs = page.locator("#needs");
+  // One item for the one cause, naming everything that waits for it.
+  await expect(needs.getByRole("heading", { name: /^AI credit/ })).toHaveCount(1);
+  await expect(needs.getByRole("heading", { name: "AI credit has run out: campaign plans, writing and web searches wait for it" })).toBeVisible();
+  for (const raw of ["The provider's own words", "BYOK", "credits_exhausted", "web.search.query", "did not answer"]) await expect(needs).not.toContainText(raw);
+  const credit = page.locator("#blocked details.blocker", { hasText: "AI credit has run out" });
+  await expect(credit).toHaveCount(1);
+  await credit.locator("summary").click();
+  await expect(credit.locator("dl.parts dt")).toHaveCount(7);
+  await expect(credit.locator("dl.parts")).toContainText("Go on with campaign plans and web searches.");
+  await expect(credit.locator("dl.parts")).toContainText("Since those figures were read, the provider has begun to refuse every request for this account");
+  await expect(credit.locator("dl.parts")).toContainText("Campaign plans and web searches go ahead at their next try, with nothing to do in Overvoid.");
+  await expect(credit.locator("dl.parts")).toContainText("Everything that needs no model keeps running");
+  await expect(credit.locator("dl.parts")).not.toContainText("BYOK");
+  await shot(page, "credit-refused-overview", info.project.name);
+  // The technical records keep the provider's words, under Needs attention, with the fix that is true now.
+  await page.goto(`${app.url}/attention?view=problems`);
+  for (const text of ["The provider's own words", "credits_exhausted"]) {
+    const record = page.locator("#exceptions li", { hasText: text });
+    await expect(record).toContainText("To fix it: Nothing to change in Overvoid. The model provider refuses requests because the account has no credit left.");
+    await expect(record.getByRole("link", { name: "Why, and what to do" })).toHaveAttribute("href", "/team/blockers?open=credit%3Aai");
+  }
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
 });
 
 test("the briefing, the tasks and the blockers fit from 320 to 1440 pixels and read well in light and dark, every fold open", async ({ page }, info) => {

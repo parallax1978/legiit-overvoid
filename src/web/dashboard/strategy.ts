@@ -7,6 +7,7 @@ import { all, one } from "../../db/pool";
 import type { CampaignProposal, StrategyBody } from "../../roles/specs";
 import type { CampaignInputs, StrategyInputs } from "../../engine/pipeline/strategy-types";
 import { citedText, type CitedRefs } from "./cited";
+import { creditRefused } from "./work-blockers";
 
 export interface ModelUse {
   /** The model that was asked, and the one that answered when the provider reported it. */
@@ -64,6 +65,12 @@ export interface CampaignView {
   createdAt: string;
   updatedAt: string;
   model: ModelUse | null;
+  /**
+   * For a campaign whose plan is not written: what its planning job waits for, when it waits. `credit` when the
+   * provider refuses for want of credit (the credit blocker has the whole answer); otherwise `reason` is the job's
+   * own clause, read after "It is waiting:". Null while the plan is being written, and once it is.
+   */
+  planWait: { credit: boolean; reason: string; nextTryAt: string | null } | null;
 }
 
 const iso = (v: unknown) => new Date(v as string).toISOString();
@@ -113,7 +120,8 @@ export async function strategyRefs(c: pg.PoolClient, ids: ReadonlyArray<string |
  * A campaign as stored. Why the strategy proposed it is the strategy's own sentence and cites by the strategy's ids:
  * it is given in a reader's words ("statement 7"), from what was stored beside that strategy.
  */
-const campaignOf = async (c: pg.PoolClient, r: Record<string, any>, refs: Map<string, CitedRefs>): Promise<CampaignView> => ({
+const campaignOf = async (c: pg.PoolClient, r: Record<string, any>, refs: Map<string, CitedRefs>, waits: Map<string, CampaignView["planWait"]> = new Map()): Promise<CampaignView> => ({
+  planWait: waits.get(String(r.id)) ?? null,
   id: String(r.id), key: String(r.key), product: String(r.product), title: String(r.title), state: r.state,
   seed: r.seed && typeof r.seed.whyNow === "string" ? { ...r.seed, whyNow: citedText(r.seed.whyNow, refs.get(String(r.strategy_id)) ?? {}) } : r.seed,
   proposal: (r.proposal ?? null) as CampaignProposal | null,
@@ -126,14 +134,34 @@ const CAMPAIGN_SQL = `select k.*, (select version from ov.strategies s where s.i
 export async function campaignList(c: pg.PoolClient): Promise<CampaignView[]> {
   const rows = await all(c, `${CAMPAIGN_SQL} order by (k.state in ('proposed', 'ready')) desc, k.created_at desc limit 50`);
   const refs = await strategyRefs(c, rows.map((r) => r.strategy_id as string | null));
-  return Promise.all(rows.map((r) => campaignOf(c, r, refs)));
+  const waits = await planWaits(c, rows);
+  return Promise.all(rows.map((r) => campaignOf(c, r, refs, waits)));
+}
+
+/**
+ * What the planning of each not yet planned campaign waits for, by campaign id, from its planning job. A job that is
+ * queued or running is not waiting: the plan is being written.
+ */
+async function planWaits(c: pg.PoolClient, rows: ReadonlyArray<Record<string, any>>): Promise<Map<string, CampaignView["planWait"]>> {
+  const planless = rows.filter((r) => r.state === "proposed" && !r.proposal?.research).map((r) => String(r.id));
+  if (!planless.length) return new Map();
+  const jobs = await all<{ id: string; wake_condition: string | null; defer_reason: string | null; due_at: Date }>(
+    c,
+    `select payload->>'campaignId' as id, wake_condition, defer_reason, due_at from ov.jobs
+      where class = 'campaign_plan' and state = 'deferred' and payload->>'campaignId' = any($1) and not (payload ? 'check') and not (payload ? 'closed')
+      order by due_at`,
+    [planless],
+  );
+  if (!jobs.length) return new Map();
+  const credit = (await creditRefused(c)).includes("campaign plans");
+  return new Map(jobs.map((j) => [String(j.id), { credit: credit && j.wake_condition === "provider", reason: String(j.defer_reason ?? ""), nextTryAt: j.due_at ? iso(j.due_at) : null }]));
 }
 
 /** One campaign with the pieces written for it, in the order its proposal lists them. */
 export async function campaignDetail(c: pg.PoolClient, key: string): Promise<{ campaign: CampaignView; assets: CampaignAsset[] } | null> {
   const r = await one(c, `${CAMPAIGN_SQL} where k.key = $1`, [key]);
   if (!r) return null;
-  const campaign = await campaignOf(c, r, await strategyRefs(c, [r.strategy_id as string | null]));
+  const campaign = await campaignOf(c, r, await strategyRefs(c, [r.strategy_id as string | null]), await planWaits(c, [r]));
   const rows = await all(
     c,
     `select o.id as opportunity_id, o.state as opportunity_state, o.meta->>'assetKey' as asset_key, o.decision->>'reason' as held,

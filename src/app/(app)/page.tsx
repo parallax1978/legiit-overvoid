@@ -8,7 +8,7 @@ import { figures, opportunityList, PERIODS, periodOf, series, startOf, type Seri
 import { previews, status } from "../../web/dashboard/read";
 import { workBlockers } from "../../web/dashboard/work-blockers";
 import { DEPARTMENT_NAMES, isToDo, slackText, taskHref, taskStatus, teamSummary, teamTasks } from "../../web/dashboard/team";
-import { attention, incidentNeed, problemNeed, TOLD_AS_BLOCKER, workNeed, type Need } from "../_ui/attention";
+import { attention, carriedByStaff, incidentNeed, problemNeed, TOLD_AS_BLOCKER, workNeed, type Need } from "../_ui/attention";
 import { BlockerCard } from "../_ui/briefing-blocker";
 import { NeedRow } from "../_ui/needs";
 import { LineChart } from "../_ui/chart";
@@ -128,7 +128,8 @@ export default async function Overview({ searchParams }: { searchParams: Query }
     ...brief.campaigns.map((k) => ({ id: `campaign-${k.key}`, icon: "megaphone" as const, tone: "warn" as const, title: `Decide the campaign “${k.title}”`, text: k.text, link: { href: k.href, label: "Read the proposal" } })),
     // A problem the credit blocker explains, or one that only says work waits for a model whose reason is told
     // elsewhere on this screen (the blocker, or "Testing" under Working on now), is not asked of the reader twice.
-    ...needs.problems.filter((e) => !(TOLD_AS_BLOCKER.has(e.kind) && d.work.length) && !e.told).map(problemNeed),
+    // One that an assignment for staff carries is the team's, in the next column.
+    ...needs.problems.filter((e) => !(TOLD_AS_BLOCKER.has(e.kind) && d.work.length) && !e.told && !carriedByStaff(e, d.tasks)).map(problemNeed),
     ...needs.setup.filter((n) => !notYours.has(n.id)),
   ];
 

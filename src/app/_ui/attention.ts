@@ -13,7 +13,7 @@ import type { WebSession } from "../../web/session";
 import { trackingOn } from "../../web/dashboard/overview";
 import { blockers, integrationRanking, type Blockers, type IntegrationUnlock, type BlockerGroup } from "../../web/dashboard/blockers";
 import { publishingAccounts, type IntegrationView } from "../../web/dashboard/integrations";
-import { MODEL_WAIT_FIX, modelWaitOf, modelWaits } from "../../web/dashboard/work-blockers";
+import { CREDIT_REFUSED_FIX, creditRefusal, MODEL_WAIT_FIX, modelWaitOf, modelWaits } from "../../web/dashboard/work-blockers";
 import type { IconName } from "./icons";
 
 export interface Need {
@@ -47,6 +47,8 @@ export async function attention(c: pg.PoolClient, s: WebSession, now: Date, view
   // known (credit ran short, the models are being tested, the test ended in its own problem), the record says that.
   const waits = await modelWaits(c);
   const problems = (await exceptions(c)).map((e) => {
+    // A wait the provider itself puts down to credit is part of the credit blocker, which names it among what waits.
+    if (creditRefusal(e)) return { ...e, smallestFix: CREDIT_REFUSED_FIX.text, link: CREDIT_REFUSED_FIX.link, told: "credit" as const };
     const told = modelWaitOf(e, waits);
     return told ? { ...e, smallestFix: MODEL_WAIT_FIX[told].text, link: MODEL_WAIT_FIX[told].link, told } : { ...e, told };
   });
@@ -87,6 +89,17 @@ export function incidentNeed(i: { id: string; kind: string; scope: string }): Ne
   return { id: `incident-${i.id}`, icon: "alert", tone: "bad", ...k, link: { href: "/settings/diagnostics", label: "See what happened" } };
 }
 export const problemNeed = (e: { id: string; summary: string; smallestFix: string | null }): Need => ({ id: `problem-${e.id}`, icon: "alert", tone: "warn", title: e.summary, text: e.smallestFix ?? "", link: { href: `/attention?view=problems#e-${e.id}`, label: "See the fix" } });
+
+/**
+ * Problems that an assignment for staff carries in full, by the assignment's key (src/engine/pipeline/team-tasks.ts):
+ * the pages that stopped working are the developers' to fix, and their assignment lists each one. While that
+ * assignment is to be done, the problem is the team's on the Overview, not asked of the reader as well.
+ */
+export const STAFF_TASK_OF: Readonly<Record<string, string>> = { destinations_failing: "ticket:destination_failing" };
+export function carriedByStaff(e: { kind: string }, tasks: ReadonlyArray<{ key: string; department: string; state: string }>): boolean {
+  const key = STAFF_TASK_OF[e.kind];
+  return key !== undefined && tasks.some((t) => t.key === key && t.department !== "owner" && (t.state === "open" || t.state === "assigned"));
+}
 
 /** Problems that a work blocker already explains in full (work-blockers.ts): shown once, as that blocker. */
 export const TOLD_AS_BLOCKER: ReadonlySet<string> = new Set(["model_gate_needs_credit"]);

@@ -7,10 +7,12 @@ import { bootstrap } from "../../src/db/bootstrap";
 import { TEST_HOST } from "../support/harness";
 import { resolveSession, webTx, type WebSession } from "../../src/web/session";
 import { openException, resolveException, resolveModelWaits } from "../../src/engine/exceptions";
-import { describeCreditStop, type CreditStop } from "../../src/gate/credit-words";
+import { describeCreditStop, PROVIDER_REFUSED_WHY, type CreditStop } from "../../src/gate/credit-words";
 import { issueCertificates } from "../../src/roles/harness";
 import { MODEL_DOUBLE_ID } from "../../packages/emulators/src/model-double";
-import { CREDIT_KEY, MODEL_WAIT_FIX, modelWaitOf, modelWaits, testingLine, workBlockers, type ModelWaits } from "../../src/web/dashboard/work-blockers";
+import { CREDIT_KEY, CREDIT_REFUSED_FIX, creditRefusal, MODEL_WAIT_FIX, modelWaitOf, modelWaits, testingLine, workBlockers, type ModelWaits } from "../../src/web/dashboard/work-blockers";
+import { attention, carriedByStaff } from "../../src/app/_ui/attention";
+import { integrationFacts, integrationViews } from "../../src/web/dashboard/integrations";
 
 const NOW = new Date("2027-01-04T12:00:00Z");
 let t: TestDb;
@@ -193,5 +195,110 @@ describe("work that waits for a tested model", () => {
     await t.db.tx("ov_app", (c) => resolveModelWaits(c, "write", NOW));
     const open = await t.su.query(`select scope from ov.exceptions where kind = 'capability' and state = 'open' order by scope`);
     expect(open.rows.map((r) => r.scope)).toEqual(["capability:test_double_in_production", "reply:account-1"]);
+  });
+});
+
+describe("the provider refuses for want of credit", () => {
+  // What a campaign-plan job records when the provider refused the account (src/engine/pipeline/strategy.ts), with the
+  // provider's own words, and what a web search records when the gateway answers "payment required".
+  const PLAN = `A campaign plan waits because the model provider did not answer, and it tries again by itself. ${PROVIDER_REFUSED_WHY} The provider's own words: "AI Gateway requires a positive credit balance for all requests (including BYOK requests). Buy AI Gateway Credit at https://vercel.example.test/ai-gateway?modal=top-up.".`;
+  const SEARCH = "Search the public web for demand, mentions and prospects is waiting: web.search.query failed: credits_exhausted: AI Gateway has no credit left for web searches";
+  const plan = { kind: "capability", scope: "capability:strategy", summary: PLAN };
+  const search = { kind: "source_setup", scope: "operation:web.search.query", summary: SEARCH };
+  const open = (e: { kind: string; scope: string; summary: string }) =>
+    t.db.tx("ov_app", (c) => openException(c, { ...e, tried: [], ifNoAnswer: "It asks again by itself.", smallestFix: "If the account has no credit left, adding credit is the owner's decision." }));
+  const close = () => t.su.query(`update ov.exceptions set state = 'resolved', resolved_at = now() where state = 'open'`);
+
+  it("knows such a record by the provider's own terms, and no other", () => {
+    expect(creditRefusal(plan)).toBe("campaign plans");
+    expect(creditRefusal({ ...plan, summary: PLAN.replace("A campaign plan", "The marketing strategy") })).toBe("the marketing strategy");
+    expect(creditRefusal(search)).toBe("web searches");
+    // The provider refused over the key: that says nothing of credit.
+    expect(creditRefusal({ ...plan, summary: PLAN.replace(/own words: "[^"]*"/, 'own words: "Invalid API key"') })).toBeNull();
+    // The provider gave no words at all, or the wait was for an outage: nothing is claimed.
+    expect(creditRefusal({ ...plan, summary: `A campaign plan waits because the model provider did not answer, and it tries again by itself. ${PROVIDER_REFUSED_WHY}` })).toBeNull();
+    expect(creditRefusal({ ...plan, summary: "A campaign plan waits because the model provider did not answer, and it tries again by itself. It could not be reached." })).toBeNull();
+    // Another provider's credit (a network's own API) is not this account's.
+    expect(creditRefusal({ kind: "source_setup", scope: "operation:x.search.recent", summary: "Listening on X is waiting: x.search.recent failed: credits_exhausted: no credits" })).toBeNull();
+    expect(creditRefusal({ kind: "source_failing", scope: "operation:web.search.query", summary: SEARCH })).toBeNull();
+  });
+
+  it("is one blocker that names everything waiting for the credit, with no test stopped", async () => {
+    await close();
+    await open(plan);
+    await open(search);
+    const [g, ...rest] = await read();
+    expect(rest).toEqual([]);
+    expect(g!.key).toBe(CREDIT_KEY);
+    expect(g!.title).toBe("AI credit has run out: campaign plans and web searches wait for it");
+    expect(g!.what).toBe("campaign plans and web searches");
+    expect(g!.count).toBe(2);
+    expect(g!.wants).toBe("Go on with campaign plans and web searches.");
+    expect(g!.missing).toBe("Credit at the model provider (Vercel AI Gateway). The provider now refuses every request for this account: by its own words, the account has no credit left.");
+    expect(g!.why).toBe("The provider refuses every request while the account has no credit, so campaign plans and web searches wait and ask again by themselves.");
+    expect(g!.unlocks).toBe("Campaign plans and web searches go ahead at their next try, with nothing to do in Overvoid.");
+    expect(g!.meanwhile).toMatch(/^Everything that needs no model keeps running/);
+    expect(g!.who.resolver).toBe("owner");
+    // The provider's raw words stay out of the blocker.
+    expect(JSON.stringify(g)).not.toMatch(/BYOK|vercel\.example\.test|credits_exhausted/);
+  });
+
+  it("joins the tests that stopped for the same credit: one blocker, everything named once, in the order it happens", async () => {
+    await close();
+    await record("strategy", stop("strategy", true));
+    await record("write", stop("write", false));
+    await record("editorial", stop("editorial", false, { done: 0 }));
+    await open(plan);
+    await open(search);
+    const groups = await read();
+    expect(groups).toHaveLength(1);
+    const g = groups[0]!;
+    expect(g.title).toBe("AI credit has run out: campaign plans, writing, editorial judgement and web searches wait for it");
+    expect(g.count).toBe(4);
+    expect(g.missing).toMatch(/Since those figures were read, the provider has begun to refuse every request for this account: by its own words, the account has no credit left\.$/);
+    expect(g.why).toMatch(/^The provider refuses every request while the account has no credit, so campaign plans and web searches wait and ask again by themselves\. Until a model has passed, /);
+    expect(g.wants).toMatch(/^Go on with campaign plans and web searches\. Test the models you chose for strategy, writing and editorial judgement/);
+
+    // On the list of what needs a person, the two records are told by the blocker: its fix and its link, once.
+    const problems = await webTx(t.db, owner, async (c) => (await attention(c, owner, NOW, integrationViews(await integrationFacts(c, {}, [])))).problems);
+    const told = problems.filter((e) => e.kind === "capability" || e.kind === "source_setup");
+    expect(told.map((e) => e.told)).toEqual(["credit", "credit"]);
+    for (const e of told) expect([e.smallestFix, e.link]).toEqual([CREDIT_REFUSED_FIX.text, CREDIT_REFUSED_FIX.link]);
+    expect(CREDIT_REFUSED_FIX.link.href).toBe(`/team/blockers?open=${encodeURIComponent(CREDIT_KEY)}`);
+  });
+
+  it("a plan is not named apart when the whole of strategy waits for its test", async () => {
+    await close();
+    await record("strategy", stop("strategy", false));
+    await open(plan);
+    const [g] = await read();
+    expect(g!.title).toBe("AI credit ran short: strategy and campaigns waits for it");
+    expect(g!.count).toBe(1);
+  });
+
+  it("a refusal over the key is a problem of its own, never the credit blocker", async () => {
+    await close();
+    await open({ ...plan, summary: PLAN.replace(/own words: "[^"]*"/, 'own words: "Invalid API key"') });
+    expect(await read()).toEqual([]);
+    const problems = await webTx(t.db, owner, async (c) => (await attention(c, owner, NOW, integrationViews(await integrationFacts(c, {}, [])))).problems);
+    expect(problems.find((e) => e.kind === "capability")!.told).toBeNull();
+  });
+});
+
+describe("a problem that an assignment for staff carries", () => {
+  const task = (over: Partial<{ key: string; department: string; state: string }> = {}) => ({ key: "ticket:destination_failing", department: "developer", state: "open", ...over });
+
+  it("is the team's while that assignment is to be done, and the reader's otherwise", () => {
+    const failing = { kind: "destinations_failing" };
+    expect(carriedByStaff(failing, [task()])).toBe(true);
+    expect(carriedByStaff(failing, [task({ state: "assigned" })])).toBe(true);
+    // No assignment yet, one that is finished or dismissed, or one for the owner: the reader is still told.
+    expect(carriedByStaff(failing, [])).toBe(false);
+    expect(carriedByStaff(failing, [task({ state: "done" })])).toBe(false);
+    expect(carriedByStaff(failing, [task({ state: "dismissed" })])).toBe(false);
+    expect(carriedByStaff(failing, [task({ department: "owner" })])).toBe(false);
+    expect(carriedByStaff(failing, [task({ key: "ticket:tracking_loss" })])).toBe(false);
+    // Any other kind of problem is never handed off this way.
+    expect(carriedByStaff({ kind: "source_failing" }, [task()])).toBe(false);
   });
 });

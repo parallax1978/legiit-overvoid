@@ -3,6 +3,7 @@
  * pieces of work that enter the ordinary intake carrying their campaign, their own key and their form. The
  * deterministic model double stands in for the model throughout.
  */
+import type pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createModelDouble, RESPONDERS } from "@overvoid/emulators";
 import { harness, type Harness } from "../support/harness";
@@ -15,6 +16,8 @@ import { CAMPAIGN_FORMS, isCampaignPiece } from "../../src/families/campaign-for
 import { ModelUnavailable } from "../../src/roles/model";
 import { ROLE_SPECS, type CampaignProposal } from "../../src/roles/specs";
 import * as cmo from "../../src/cmo/service";
+import { campaignList } from "../../src/web/dashboard/strategy";
+import { workBlockers } from "../../src/web/dashboard/work-blockers";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -59,6 +62,16 @@ async function draftFor(o: Record<string, any>, state: "queued" | "preview" | "r
       [o.id, o.channel, o.angle, h!.clock.now(), state, gate, o.meta.form, meta, state !== "measuring"],
     )
   )[0]!.id;
+}
+
+/** One read of the records, as a dashboard screen makes it. */
+async function onScreen<T>(f: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  const c = await h!.t.su.connect();
+  try {
+    return await f(c);
+  } finally {
+    c.release();
+  }
 }
 
 /** A signed-in person with no special role, as the chat sees them (the same person when asked for again). */
@@ -301,6 +314,14 @@ describe("campaigns", () => {
     // Ask Overvoid says why each plan waits.
     const told = (await cmo.strategy(h!.deps.db, await viewer())) as any;
     expect(told.campaigns.map((k: any) => [k.key, k.plan, k.planWaitsFor]).sort()).toEqual([["command_center-buyers", null, REFUSED], ["marketplace-buyers", null, REFUSED]]);
+    // So do the screens: the provider put its refusal down to the account's money, so each campaign waits for AI
+    // credit, with the time of its next try, and the credit blocker names the plans among what waits.
+    const shown = await onScreen((c) => campaignList(c));
+    expect(shown.map((k) => [k.key, k.planWait?.credit, k.planWait?.reason]).sort()).toEqual([["command_center-buyers", true, REFUSED], ["marketplace-buyers", true, REFUSED]]);
+    expect(shown.map((k) => k.planWait?.nextTryAt).sort()).toEqual(put.map((j) => j.due_at.toISOString()).sort());
+    const [credit, ...others] = await onScreen((c) => workBlockers(c));
+    expect(others).toEqual([]);
+    expect(credit!.title).toBe("AI credit has run out: campaign plans wait for it");
 
     // The strategy job's own runs leave them alone: each campaign has its planning job waiting.
     const due = Math.max(...put.map((j) => j.due_at.getTime()));
@@ -324,6 +345,8 @@ describe("campaigns", () => {
     expect(await h!.su(`select kind, state from ov.exceptions`)).toEqual([{ kind: "capability", state: "resolved" }]);
     const after = (await cmo.strategy(h!.deps.db, await viewer())) as any;
     expect(after.campaigns.map((k: any) => k.planWaitsFor)).toEqual([null, null]);
+    expect((await onScreen((c) => campaignList(c))).map((k) => k.planWait)).toEqual([null, null]);
+    expect(await onScreen((c) => workBlockers(c))).toEqual([]);
   });
 
   it("a planner call the provider took and then cut off may have been paid for: the campaign's plan is recorded as failed, not asked for again by itself", async () => {

@@ -10,7 +10,7 @@ import { decideCampaignAction } from "../../../strategy-actions";
 import { CitedList } from "../../../_ui/cited";
 import { Form, Submit } from "../../../_ui/client";
 import { At, Badge, Card, count, Fold, More, PageHead, type Tone } from "../../../_ui/kit";
-import { CAMPAIGN_STATE, CHANNEL_STATE, Evidence, Facts, PERSON, sentence, WrittenBy } from "../parts";
+import { CAMPAIGN_STATE, CHANNEL_STATE, CREDIT_BLOCKER_HREF, Evidence, Facts, PERSON, planWaitWords, sentence, WrittenBy } from "../parts";
 
 const KEY = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 /** One read of the campaign for the page and for its title. */
@@ -147,7 +147,7 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
   const cited = stored ? citedItems(wordingOf(stored), refs) : [];
   const channels = new Map((inputs?.channels ?? []).map((c) => [c.channel, c]));
   const forms = inputs?.forms ?? [];
-  const st = CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" };
+  const st = planWaitWords(k.planWait) ?? CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" };
   const reviewer = can(s, "reviewer");
   const nameOf = (c: string) => channels.get(c)?.name ?? channelName(c);
   const formOf = (form: string, c: string) => forms.find((f) => f.form === form && f.channel === c)?.name ?? forms.find((f) => f.form === form)?.name ?? (form ? words(form) : piece(c));
@@ -202,13 +202,28 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
       ) : !p ? (
         <Card id="plan" title="The plan is not written yet">
           <p>The strategy proposed this campaign. Overvoid has not written its plan yet, so there is nothing to decide.</p>
+          {k.planWait?.credit ? (
+            <p>
+              <strong>It waits for AI credit.</strong> The model provider refuses requests while the account has no credit left. Overvoid asks again by itself
+              {k.planWait.nextTryAt ? (
+                <>
+                  , next <At iso={k.planWait.nextTryAt} now={now} zone={zone} />
+                </>
+              ) : null}
+              , and writes the plan as soon as the provider answers. <More href={CREDIT_BLOCKER_HREF}>Why, and what to do</More>
+            </p>
+          ) : k.planWait ? (
+            <p>It is waiting: {sentence(k.planWait.reason)}</p>
+          ) : null}
           {k.seed?.whyNow && (
             <p>
               <strong>Why now:</strong> {sentence(k.seed.whyNow)}
             </p>
           )}
           <p className="small muted">
-            {st.means} <More href="/strategy#themes">See the strategy&apos;s themes</More>
+            {/* What the plan waits for is said in full above: not a second time here. */}
+            {k.planWait ? null : `${st.means} `}
+            <More href="/strategy#themes">See the strategy&apos;s themes</More>
           </p>
         </Card>
       ) : (

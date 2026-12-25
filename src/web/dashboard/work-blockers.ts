@@ -1,15 +1,16 @@
 /**
  * What holds back a whole kind of work, not single prepared pieces: testing of the models for that work stopped because
- * credit at the model provider ran short. Every kind of work that waits for the same credit is one group ("group
- * shared dependencies together"), told in the same seven parts as a blocker of prepared pieces (blockers.ts), so the
- * same card shows it.
+ * credit at the model provider ran short, or the provider refuses requests because the account has none left. Every
+ * kind of work that waits for the same credit is one group ("group shared dependencies together"), told in the same
+ * seven parts as a blocker of prepared pieces (blockers.ts), so the same card shows it.
  *
- * Read from the open problems the model check recorded (src/gate/runner.ts, needsCredit). Nothing is written here,
- * and nothing is bought anywhere: credit is added by the owner alone, at the provider (owner decision 26).
+ * Read from the open problems the model check recorded (src/gate/runner.ts, needsCredit) and from the waits that say,
+ * in the provider's own terms, that it refuses for want of credit (creditRefusal). Nothing is written here, and
+ * nothing is bought anywhere: credit is added by the owner alone, at the provider (owner decision 26).
  */
 import type pg from "pg";
 import { all } from "../../db/pool";
-import { readCreditStop, WORK_NAME, type CreditStop } from "../../gate/credit-words";
+import { PROVIDER_REFUSED_WHY, readCreditStop, WORK_NAME, type CreditStop } from "../../gate/credit-words";
 import { workWithoutModel } from "./ai";
 import type { BlockerGroup } from "./blockers";
 
@@ -59,6 +60,38 @@ function missingFrom(stops: Array<{ capability: string; facts: CreditStop | null
 }
 /** The order the kinds of work are named in: the order a piece passes through them. */
 const ORDER = ["extract", "classify", "strategy", "write", "review", "editorial", "analyse"];
+
+/**
+ * What waits, when an open problem says the model provider refuses for want of credit; null for any other problem.
+ *
+ * Two records say so without interpretation. A job's wait for the provider (strategy.ts, waitForProvider) where the
+ * provider refused the account and its own words speak of the account's money (credit, funds, payment): a refusal
+ * over a key or over access to a model says nothing of that and stays a problem of its own. And a web search the
+ * gateway answered with "payment required" (web-search.ts, class credits_exhausted): the same account's credit pays
+ * for searches.
+ */
+const SPEAKS_OF_CREDIT = /\bcredits?\b|\binsufficient funds\b|\bpayment required\b/i;
+export function creditRefusal(e: { kind: string; scope: string; summary: string }): string | null {
+  if (e.kind === "source_setup" && e.scope === "operation:web.search.query" && e.summary.includes(": credits_exhausted: ")) return "web searches";
+  if (e.kind !== "capability" || !e.summary.includes(PROVIDER_REFUSED_WHY)) return null;
+  const words = /The provider's own words: "([\s\S]*)/.exec(e.summary)?.[1] ?? "";
+  if (!SPEAKS_OF_CREDIT.test(words)) return null;
+  if (e.summary.startsWith("A campaign plan waits")) return "campaign plans";
+  if (e.summary.startsWith("The marketing strategy waits")) return "the marketing strategy";
+  return WORK_NAME[e.scope.replace(/^capability:/, "")] ?? "work that needs a model";
+}
+
+/** The work the provider refuses for want of credit right now, each kind named once, from the open problems. */
+export async function creditRefused(c: pg.PoolClient): Promise<string[]> {
+  const open = await all<{ kind: string; scope: string; summary: string }>(c, `select kind, scope, summary from ov.exceptions where state = 'open' and kind in ('capability', 'source_setup') order by created_at, scope`);
+  return [...new Set(open.map(creditRefusal).filter((x): x is string => x !== null))];
+}
+
+/** What to do about such a record: the credit blocker carries the whole answer. */
+export const CREDIT_REFUSED_FIX = {
+  text: "Nothing to change in Overvoid. The model provider refuses requests because the account has no credit left. Adding credit at the provider is the fix; this then goes on by itself.",
+  link: { href: `/team/blockers?open=${encodeURIComponent(CREDIT_KEY)}`, label: "Why, and what to do" },
+};
 
 /** A kind of work with no tested model now, and why it waits. */
 export interface ModelWait {
@@ -165,17 +198,28 @@ export async function workBlockers(c: pg.PoolClient): Promise<BlockerGroup[]> {
       return { ...r, facts, live: facts?.live === true };
     })
     .sort((a, b) => ORDER.indexOf(a.capability) - ORDER.indexOf(b.capability));
-  if (!stops.length) return [];
+  // Work the provider refuses for want of credit, in its own terms (the campaign plans, the web searches): the same
+  // dependency, so the same blocker. A plan or a strategy is not named again when its whole kind of work waits anyway.
+  const strategyHeld = stops.some((r) => !r.live && r.capability === "strategy");
+  const refused = (await creditRefused(c)).filter((x) => !(strategyHeld && (x === "campaign plans" || x === "the marketing strategy")));
+  if (!stops.length && !refused.length) return [];
   const held = stops.filter((r) => !r.live);
   // In a list of several, "strategy and campaigns" is said as "strategy", so the list reads as a list.
   const names = (xs: typeof stops) => list(xs.map((r) => (xs.length > 1 && r.capability === "strategy" ? "strategy" : WORK_NAME[r.capability]!)));
   const all_ = names(stops);
+  // Everything that waits, in the order it happens: the plans, the kinds of work with no tested model, the searches.
+  const searches = refused.filter((x) => x === "web searches");
+  const waiting = [...refused.filter((x) => x !== "web searches"), ...held.map((r) => (held.length + refused.length > 1 && r.capability === "strategy" ? "strategy" : WORK_NAME[r.capability]!)), ...searches];
+  const one = (xs: string[]) => xs.length === 1 && !xs[0]!.endsWith("s");
   const why = [
+    refused.length ? `The provider refuses every request while the account has no credit, so ${list(refused)} ${one(refused) ? "waits" : "wait"} and ${one(refused) ? "asks" : "ask"} again by ${one(refused) ? "itself" : "themselves"}.` : "",
     held.length ? `Until a model has passed, ${list(held.map((r) => STOPS[r.capability]!))}.` : "",
     stops.length > held.length
       ? `For ${names(stops.filter((r) => r.live))} the first choice has already passed and does the work. What waits there is the test of the fallback models: without a tested fallback, that work stops if the first choice becomes unavailable.`
       : "",
   ].filter(Boolean).join(" ");
+  const tests = stops.length ? `Test the models you chose for ${all_} on Legiit's own cases, and then do that work with the first one that passes. No model does marketing work for Legiit before it has passed.` : "";
+  const refusedNow = "The provider now refuses every request for this account: by its own words, the account has no credit left.";
   return [
     {
       key: CREDIT_KEY,
@@ -184,9 +228,16 @@ export async function workBlockers(c: pg.PoolClient): Promise<BlockerGroup[]> {
       integrationTitle: null,
       operation: null,
       identity: "legiit",
-      title: held.length ? `AI credit ran short: ${names(held)} ${held.length === 1 ? "waits" : "wait"} for it` : `AI credit ran short before the fallback models for ${all_} were tested`,
-      wants: `Test the models you chose for ${all_} on Legiit's own cases, and then do that work with the first one that passes. No model does marketing work for Legiit before it has passed.`,
-      missing: missingFrom(stops) ?? `Credit at the model provider (Vercel AI Gateway). ${stops.map((r) => r.summary).join(" ")}`,
+      title: refused.length
+        ? `AI credit has run out: ${list(waiting)} ${one(waiting) ? "waits" : "wait"} for it`
+        : held.length
+          ? `AI credit ran short: ${names(held)} ${held.length === 1 ? "waits" : "wait"} for it`
+          : `AI credit ran short before the fallback models for ${all_} were tested`,
+      wants: [refused.length ? `Go on with ${list(refused)}.` : "", tests].filter(Boolean).join(" "),
+      missing: [
+        stops.length ? (missingFrom(stops) ?? `Credit at the model provider (Vercel AI Gateway). ${stops.map((r) => r.summary).join(" ")}`) : "Credit at the model provider (Vercel AI Gateway).",
+        refused.length ? (stops.length ? `Since those figures were read, the provider has begun to refuse every request for this account: by its own words, the account has no credit left.` : refusedNow) : "",
+      ].filter(Boolean).join(" "),
       why,
       who: { resolver: "owner", text: "You. Only you add credit or change billing at a provider. Overvoid never buys anything, and no staff role can approve it." },
       how: [
@@ -194,15 +245,22 @@ export async function workBlockers(c: pg.PoolClient): Promise<BlockerGroup[]> {
         "Add credit. The figure under What is missing covers the tests only, as far as their cost has been measured. The work that follows the tests needs credit as well.",
         "Nothing needs to be done in Overvoid. At its next check, within about 15 minutes, it reads the balance again and continues where it stopped. No answer that was already paid for is asked again.",
       ],
-      unlocks: held.length
-        ? `${cap(names(held))} by the model you chose, tested on Legiit's own cases. What waited for it is then written and judged in its turn. Nothing is published by this: every piece still needs each approval that applies.`
-        : `A tested fallback for ${all_}, so the work keeps going if the first choice becomes unavailable.`,
-      meanwhile: "Finding and reading sources, scoring, measurement and every kind of work that already has a tested model keep running, on the credit that is kept back for them.",
+      unlocks: [
+        refused.length ? `${cap(list(refused))} ${one(refused) ? "goes" : "go"} ahead at ${one(refused) ? "its" : "their"} next try, with nothing to do in Overvoid.` : "",
+        held.length
+          ? `${cap(names(held))} by the model you chose, tested on Legiit's own cases. What waited for it is then written and judged in its turn. Nothing is published by this: every piece still needs each approval that applies.`
+          : stops.length
+            ? `A tested fallback for ${all_}, so the work keeps going if the first choice becomes unavailable.`
+            : "",
+      ].filter(Boolean).join(" "),
+      meanwhile: refused.length
+        ? "Everything that needs no model keeps running: pages are fetched and saved to be read later, destinations are checked, results are measured and the schedule is kept. Nothing that needs a model can run until credit is there."
+        : "Finding and reading sources, scoring, measurement and every kind of work that already has a tested model keep running, on the credit that is kept back for them.",
       action: { label: "See AI cost", href: "/spending#by-model" },
       more: [{ label: "See which model does what", href: "/accounts/ai" }],
-      what: held.length ? names(held) : "the test of the fallback models",
+      what: waiting.length ? list(waiting) : "the test of the fallback models",
       alternatives: [],
-      count: Math.max(1, held.length),
+      count: Math.max(1, waiting.length),
       drafted: 0,
       pieces: [],
       value: 0,

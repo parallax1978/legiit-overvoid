@@ -11,7 +11,7 @@ import { Form, Submit } from "../../_ui/client";
 import { Icon } from "../../_ui/icons";
 import { At, Badge, Card, count, Fold, More, PageHead } from "../../_ui/kit";
 import { list } from "../accounts/ai/observed";
-import { CAMPAIGN_STATE, CHANNEL_STATE, Evidence, Facts, PERSON, RESPONSE, sentence, THEME_STATUS, WrittenBy } from "./parts";
+import { CAMPAIGN_STATE, CHANNEL_STATE, Evidence, Facts, PERSON, planWaitWords, RESPONSE, sentence, THEME_STATUS, WrittenBy } from "./parts";
 import { strategyGround, strategyRequest, type StrategyGround, type StrategyRequest } from "./request";
 
 export const metadata = { title: "Strategy" };
@@ -93,7 +93,8 @@ function Ground({ g, qualified, now, zone }: { g: StrategyGround; qualified: boo
 }
 
 function CampaignRow({ k, now, zone }: { k: CampaignView; now: Date; zone: string }) {
-  const st = CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" };
+  // A plan that waits says what for, in place of "Being planned".
+  const st = planWaitWords(k.planWait) ?? CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" };
   // Closed by Overvoid before a plan was written: its record says why ("Not planned. <reason>").
   const unplanned = k.state !== "proposed" && !k.proposal?.research;
   return (

@@ -42,6 +42,15 @@ export const CAMPAIGN_STATE: Record<string, { label: string; tone: Tone; means: 
   declined: { label: "Declined", tone: "idle", means: "A person declined it. Nothing more is written for it and none of its pieces is sent." },
   closed: { label: "Closed", tone: "idle", means: "Overvoid closed it. Nothing more is written for it." },
 };
+/** Where the credit blocker is told in full (src/web/dashboard/work-blockers.ts, CREDIT_KEY). */
+export const CREDIT_BLOCKER_HREF = "/team/blockers?open=credit%3Aai";
+/** A campaign whose plan waits: the badge and the sentence, in place of "Being planned". */
+export function planWaitWords(w: { credit: boolean; reason: string } | null): { label: string; tone: Tone; means: string } | null {
+  if (!w) return null;
+  if (w.credit) return { label: "Waiting for AI credit", tone: "warn", means: "The strategy proposed it. Its plan waits for AI credit: the model provider refuses requests while the account has none." };
+  return { label: "Plan waiting", tone: "idle", means: `The strategy proposed it. Its plan is not written yet. It is waiting: ${sentence(w.reason)}` };
+}
+
 export const CHANNEL_STATE: Record<string, { label: string; tone: Tone }> = {
   ready: { label: "Ready", tone: "good" },
   needs_permission: { label: "Connected, not allowed to publish", tone: "warn" },

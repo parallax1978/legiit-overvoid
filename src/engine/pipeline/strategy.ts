@@ -21,6 +21,7 @@ import type pg from "pg";
 import { all, one } from "../../db/pool";
 import { redact } from "../../core/redact";
 import { evidenceClassOfEnv, type EvidenceClass } from "../../core/types";
+import { PROVIDER_REFUSED_WHY } from "../../gate/credit-words";
 import { effortFor } from "../../roles/effort";
 import { RoleRefused, runRole } from "../../roles/harness";
 import { ROLE_SPECS } from "../../roles/specs";
@@ -244,7 +245,7 @@ function unanswered(e: RoleRefused): { why: string; fix: string; words: string; 
     case "provider_refused":
       return {
         words, wake: WAKE_PROVIDER,
-        why: "It refused the request for this account. That happens when the account has no credit left, or when its key or its access to the model is not accepted.",
+        why: PROVIDER_REFUSED_WHY,
         fix: "If the account has no credit left, adding credit is the owner's decision, made at the provider and never by Overvoid. If its key is no longer accepted, check the provider under Accounts → AI providers and models. The work then goes on by itself.",
       };
     case "network":

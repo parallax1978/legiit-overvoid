@@ -14,7 +14,7 @@ import { PERIODS, startOf, trackingOn, type Period } from "./overview";
 import { citedText, type CitedRefs } from "./cited";
 import { currentStrategy } from "./strategy";
 import { isToDo, taskForBlocker, taskHref, type TeamTask } from "./team";
-import { modelWaits, testingLine } from "./work-blockers";
+import { creditRefused, modelWaits, testingLine } from "./work-blockers";
 
 /** The kinds of model work a written piece passes through: while one has no tested model, no piece is finished. */
 const PIECE_WORK: ReadonlySet<string> = new Set(["strategy", "write", "classify", "review", "editorial"]);
@@ -266,13 +266,16 @@ export async function briefing(
     // the lines below say that it waits, and for what.
     const mw = await modelWaits(c);
     waitsNow = mw;
-    const forWhat = (xs: typeof mw.waits) => (xs.some((x) => x.why === "credit") ? "AI credit: see “Blocked, and why”" : xs.some((x) => x.why === "testing") ? "the models being tested" : "a model that has passed its test");
+    const CREDIT = "AI credit: see “Blocked, and why”";
+    const forWhat = (xs: typeof mw.waits) => (xs.some((x) => x.why === "credit") ? CREDIT : xs.some((x) => x.why === "testing") ? "the models being tested" : "a model that has passed its test");
+    // The provider refuses every request while the account has no credit: work with a tested model waits all the same.
+    const refused = await creditRefused(c);
     const unread = mw.waits.filter((x) => x.capability === "extract");
     working.push({
       key: "reading", label: "Reading",
       text:
         (!w.sources ? "No source is set up to be read yet." : !w.reading ? `None of its ${count(w.sources, "source")} has answered yet.` : w.reading === w.sources ? (w.sources === 1 ? "Its one source." : `All ${w.sources} of its sources.`) : `${w.reading} of its ${w.sources} sources.`) +
-        (unread.length && w.sources ? ` What they return is kept, and read later: reading it waits for ${forWhat(unread)}.` : ""),
+        (unread.length && w.sources ? ` What they return is kept, and read later: reading it waits for ${forWhat(unread)}.` : refused.length && w.sources ? ` What they return is kept, and read later: reading it waits for ${CREDIT}.` : ""),
       link: { href: "/opportunities?view=sources", label: "See the sources" },
     });
     const held = mw.waits.filter((x) => PIECE_WORK.has(x.capability));
@@ -293,7 +296,9 @@ export async function briefing(
       const lead = mw.waits.filter((x) => x.capability === "strategy");
       working.push({
         key: "planning", label: "Planning",
-        text: `${count(planless, "campaign")} the strategy proposed. ${planless === 1 ? "Its plan" : "Their plans"} ${lead.length ? `${planless === 1 ? "waits" : "wait"} for ${forWhat(lead)}` : `${planless === 1 ? "is" : "are"} being written`}.`,
+        text: `${count(planless, "campaign")} the strategy proposed. ${planless === 1 ? "Its plan" : "Their plans"} ${
+          lead.length ? `${planless === 1 ? "waits" : "wait"} for ${forWhat(lead)}` : refused.includes("campaign plans") ? `${planless === 1 ? "waits" : "wait"} for ${CREDIT}` : `${planless === 1 ? "is" : "are"} being written`
+        }.`,
         link: { href: "/strategy", label: "Open the strategy" },
       });
     }

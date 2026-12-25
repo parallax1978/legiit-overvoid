@@ -12,6 +12,8 @@ import { ACTIVITY_STATES, activityState, briefing, noteVisit, sentences, VISIT_G
 import { status } from "../../src/web/dashboard/read";
 import { teamTasks } from "../../src/web/dashboard/team";
 import { syncTeamTasks } from "../../src/engine/pipeline/team-tasks";
+import { openException } from "../../src/engine/exceptions";
+import { PROVIDER_REFUSED_WHY } from "../../src/gate/credit-words";
 import { FAMILIES } from "../../src/families/all";
 import { seedAccount, seedBlogImprovement, seedCampaign, seedOpportunity, seedTicket } from "../support/briefing-seed";
 
@@ -245,6 +247,26 @@ describe("from seeded records", () => {
       expect(b.strategyWait).toBeNull();
     } finally {
       await t.su.query(`delete from ov.campaigns where id = $1`, [id]);
+    }
+  });
+
+  it("says that a plan and the reading wait for AI credit when the provider refuses for want of it", async () => {
+    // What a campaign-plan job records when the provider refuses the account for want of credit (strategy.ts).
+    const summary = `A campaign plan waits because the model provider did not answer, and it tries again by itself. ${PROVIDER_REFUSED_WHY} The provider's own words: "AI Gateway requires a positive credit balance for all requests.".`;
+    const { id } = await t.db.tx("ov_app", (c) => openException(c, { kind: "capability", scope: "capability:strategy", summary, tried: [], ifNoAnswer: "It asks again by itself.", smallestFix: "Adding credit is the owner's decision." }));
+    // A source that answers: what it returns is still fetched and kept, while reading it needs the model.
+    await t.su.query(`insert into ov.sources (id, family, kind, config, active, next_run_at, last_outcome) values ('seed:credit-test', '02-research-listening', 'web.demand', '{}', true, $1, 'read')`, [at(60)]);
+    try {
+      const b = await read();
+      expect(line(b.working, "planning")).toBe("1 campaign the strategy proposed. Its plan waits for AI credit: see “Blocked, and why”.");
+      expect(line(b.working, "reading")).toBe("Its one source. What they return is kept, and read later: reading it waits for AI credit: see “Blocked, and why”.");
+      await t.su.query(`update ov.exceptions set state = 'resolved', resolved_at = now() where id = $1`, [id]);
+      const after = await read();
+      expect(line(after.working, "planning")).toBe("1 campaign the strategy proposed. Its plan is being written.");
+      expect(line(after.working, "reading")).toBe("Its one source.");
+    } finally {
+      await t.su.query(`update ov.exceptions set state = 'resolved', resolved_at = now() where id = $1 and state = 'open'`, [id]);
+      await t.su.query(`delete from ov.sources where id = 'seed:credit-test'`);
     }
   });
 

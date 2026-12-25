@@ -4,6 +4,13 @@
  */
 
 /** What each kind of work is called on the dashboard (src/web/dashboard/ai.ts lists the same kinds with their titles). */
+/**
+ * What a job records when the model provider refused the account itself (HTTP 401, 402 or 403), ahead of the
+ * provider's own words (src/engine/pipeline/strategy.ts). The dashboard knows such a record by this sentence
+ * (src/web/dashboard/work-blockers.ts, creditRefusal).
+ */
+export const PROVIDER_REFUSED_WHY = "It refused the request for this account. That happens when the account has no credit left, or when its key or its access to the model is not accepted.";
+
 export const WORK_NAME: Record<string, string> = {
   extract: "reading",
   classify: "the safety check",
