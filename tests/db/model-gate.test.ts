@@ -13,13 +13,15 @@ import { EVIDENCE_RULE } from "../../src/families/evidence";
 import { harness, TEST_HOST, type Harness } from "../support/harness";
 import { createModelDouble, MODEL_DOUBLE_ID, RESPONDERS } from "../../packages/emulators/src/model-double";
 import { ModelOutputInvalid, ModelRequestRejected, type ModelCall } from "../../src/roles/model";
-import { runRole, insertRoleVersion } from "../../src/roles/harness";
+import { runRole, insertRoleVersion, issueCertificates } from "../../src/roles/harness";
 import { ROLE_SPECS } from "../../src/roles/specs";
 import { GATE_CASES, casesFor } from "../../src/gate/cases";
 import { REPAIR_NOTES } from "../../src/gate/notes";
 import { creditReader, GATE_ORDER, gateTx, modelGateHandler, runGate, type GateEnv } from "../../src/gate/runner";
 import { readCreditStop } from "../../src/gate/credit-words";
 import { openException } from "../../src/engine/exceptions";
+import { STRATEGY_FIRST, strategyWorkFirst } from "../../src/engine/pipeline/strategy-first";
+import type { Handler } from "../../src/engine/runner";
 import { modelWaitOf, modelWaits, testingLine } from "../../src/web/dashboard/work-blockers";
 
 let h: Harness | undefined;
@@ -693,4 +695,175 @@ describe("scenario 5: the private model gate", () => {
     expect((await h.su(`select count(*)::int as n from ov.jobs where key like 'model_gate:continue:%'`))[0]!.n).toBeGreaterThan(0);
     expect(await h.su(`select capability, status from ov.gate_attempts order by capability`)).toEqual(GATE_ORDER.map((c) => ({ capability: c, status: "passed" })).sort((a, b) => a.capability.localeCompare(b.capability)));
   }, 120_000);
+});
+
+/**
+ * Strategy work goes before further model tests (D-083): the marketing strategy and the plan of each campaign ask
+ * their model once, and the model check draws on the same prepaid credit. While that work is about to ask, or is
+ * asking, no test is begun or continued; a test is never held for work that cannot run or would not be taken up.
+ */
+describe("strategy work goes before further model tests", () => {
+  const certifyFor = (x: Harness, ...capabilities: string[]) =>
+    x.t.db.tx("ov_gate", async (c) => {
+      for (const capability of capabilities) await issueCertificates(c, { capability, modelId: MODEL_DOUBLE_ID, report: { fixture: "test" }, at: x.clock.now() });
+    });
+  const first = (x: Harness) => strategyWorkFirst(x.deps, gateTx(x.deps.db.tx), x.clock.now());
+  const withStrategyFirst = (x: Harness, outOfTime: () => boolean = () => false): GateEnv => ({ ...envFor(x, outOfTime), workFirst: () => first(x) });
+  /** A job as the engine would have left it: due now unless `inSeconds` says later. */
+  const job = (x: Harness, o: { key: string; cls: string; state?: "queued" | "deferred" | "running"; inSeconds?: number; wake?: string; payload?: Record<string, unknown> }) =>
+    x.su(
+      `insert into ov.jobs (key, class, payload, state, due_at, wake_condition, defer_reason, lease_until, fairness_key, evidence_class)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $2, 'simulated')`,
+      [o.key, o.cls, o.payload ?? {}, o.state ?? "queued", new Date(x.clock.now().getTime() + (o.inSeconds ?? 0) * 1000), o.wake ?? null, o.wake ? "test" : null, o.state === "running" ? new Date(x.clock.now().getTime() + 600_000) : null],
+    );
+  const clearJobs = (x: Harness) => x.su(`delete from ov.jobs where class in ('strategy', 'campaign_plan', 'evidence_recheck')`);
+
+  it("a strategy run that is due holds every test, begun or not; once it has run the tests go on where they stopped", async () => {
+    const calls: string[] = [];
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({ onCall: (c) => calls.push(c.roleId) }) });
+    await certifyFor(h, "extract", "strategy");
+    // One question of the analyst's test is asked and the slice ends: a test that has begun.
+    expect(statuses(await runGate(withStrategyFirst(h, () => true), ["analyse"]))).toEqual([{ capability: "analyse", status: "paused" }]);
+    const asked = calls.length;
+    expect(asked).toBeGreaterThan(0);
+    const kept = (await h.su(`select count(*)::int as n from ov.gate_results`))[0]!.n;
+
+    await job(h, { key: "strategy:scheduled", cls: "strategy" });
+    const held = await runGate(withStrategyFirst(h), ["write", "analyse"]);
+    expect(held).toEqual({ results: [{ capability: "write", status: "waiting", detail: STRATEGY_FIRST }, { capability: "analyse", status: "waiting", detail: STRATEGY_FIRST }], more: false });
+    // Nothing was asked, no test of the writer was begun, and the answers the analyst's test has are kept.
+    expect(calls.length).toBe(asked);
+    expect(await h.su(`select capability, status from ov.gate_attempts order by capability`)).toEqual([{ capability: "analyse", status: "running" }]);
+    expect((await h.su(`select count(*)::int as n from ov.gate_results`))[0]!.n).toBe(kept);
+
+    // The strategy run has finished: the analyst's test goes on from its kept answers and passes.
+    await h.su(`update ov.jobs set state = 'succeeded' where class = 'strategy'`);
+    expect(statuses(await runGate(withStrategyFirst(h), ["analyse"]))).toEqual([{ capability: "analyse", status: "passed" }]);
+    expect((await h.su(`select count(*)::int as n from ov.gate_attempts where capability = 'analyse'`))[0]!.n).toBe(1);
+  }, 90_000);
+
+  it("no test is held for strategy work that cannot run or that the scheduler would not take now", async () => {
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({}) });
+    expect(await first(h)).toBeNull();
+
+    // A run is due, but the marketing lead and the planner have no tested model: their own test must not wait for it.
+    await certifyFor(h, "extract");
+    await job(h, { key: "strategy:a", cls: "strategy" });
+    expect(await first(h)).toBeNull();
+    expect(statuses(await runGate(withStrategyFirst(h), ["strategy"]))).toEqual([{ capability: "strategy", status: "passed" }]);
+    // Now it can run, and it is due: everything else waits for it. The same while it is running.
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+    await clearJobs(h);
+    await job(h, { key: "strategy:b", cls: "strategy", state: "running" });
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+
+    // The reader of its evidence lost its tested model: the strategy cannot be written, so nothing waits for it.
+    await h.su(`delete from ov.model_certificates where capability = 'extract'`);
+    expect(await first(h)).toBeNull();
+    await certifyFor(h, "extract");
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+
+    // A run that set its own later time to try again is not waited for.
+    await clearJobs(h);
+    await job(h, { key: "strategy:c", cls: "strategy", state: "deferred", inSeconds: 3600, wake: "capability" });
+    expect(await first(h)).toBeNull();
+
+    // One that waits for earlier findings to be read again is waited for only while that reading is under way.
+    await clearJobs(h);
+    await job(h, { key: "strategy:d", cls: "strategy", state: "deferred", inSeconds: 3600, wake: "evidence" });
+    expect(await first(h)).toBeNull();
+    await job(h, { key: "evidence_recheck:later", cls: "evidence_recheck", inSeconds: 3600 });
+    expect(await first(h)).toBeNull();
+    await job(h, { key: "evidence_recheck:now", cls: "evidence_recheck" });
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+
+    // A job the scheduler would not take: everything is paused, or its job class is isolated.
+    await clearJobs(h);
+    await job(h, { key: "strategy:e", cls: "strategy" });
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+    await h.su(`insert into ov.pause_controls (scope_kind, scope_id, paused, reason) values ('org', 'org', true, 'test')`);
+    expect(await first(h)).toBeNull();
+    await h.su(`delete from ov.pause_controls`);
+    await h.su(`insert into ov.job_class_isolation (job_class, isolated_at, reason) values ('strategy', $1, 'test')`, [h.clock.now()]);
+    expect(await first(h)).toBeNull();
+    await h.su(`delete from ov.job_class_isolation`);
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+  }, 90_000);
+
+  it("the planning of a campaign that has no plan yet goes first too; a planned, declined or closed one holds nothing", async () => {
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({}) });
+    await certifyFor(h, "extract", "strategy");
+    const strategy = (await h.su(`insert into ov.strategies (version, body, input_hash, reason, evidence_class) values (1, '{}', 'test', 'first', 'simulated') returning id`))[0]!.id;
+    const campaign = async (key: string, o: { state?: string; proposal?: unknown } = {}) =>
+      (await h!.su(
+        `insert into ov.campaigns (key, strategy_id, product, title, seed, proposal, state, evidence_class) values ($1, $2, 'marketplace', 'A campaign', '{}', $3::jsonb, $4, 'simulated') returning id`,
+        [key, strategy, JSON.stringify(o.proposal ?? null), o.state ?? "proposed"],
+      ))[0]!.id as string;
+
+    const unplanned = await campaign("unplanned");
+    await job(h, { key: "campaign_plan:unplanned", cls: "campaign_plan", payload: { campaignId: unplanned } });
+    expect(await first(h)).toBe(STRATEGY_FIRST);
+    // The same job told to close the campaign asks no model.
+    await clearJobs(h);
+    await job(h, { key: "campaign_plan:closing", cls: "campaign_plan", payload: { campaignId: unplanned, closed: true } });
+    expect(await first(h)).toBeNull();
+
+    // A planned campaign's later check asks no model, and nor does one a person declined before it was planned.
+    await clearJobs(h);
+    const planned = await campaign("planned", { proposal: { concept: "x" } });
+    await job(h, { key: "campaign_plan:planned", cls: "campaign_plan", payload: { campaignId: planned, check: 1 } });
+    expect(await first(h)).toBeNull();
+    const declined = await campaign("declined", { state: "declined" });
+    await job(h, { key: "campaign_plan:declined", cls: "campaign_plan", payload: { campaignId: declined } });
+    expect(await first(h)).toBeNull();
+  }, 60_000);
+
+  it("work that waited for a tested model is taken up at the next pulse once a model has passed, not at its own later time", async () => {
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({}) });
+    await job(h, { key: "produce:waits", cls: "produce", state: "deferred", inSeconds: 1200, wake: "capability" });
+    await job(h, { key: "strategy:waits", cls: "strategy", state: "deferred", inSeconds: 1200, wake: "evidence" });
+    await job(h, { key: "discover:later", cls: "discover", inSeconds: 1200 });
+    expect(statuses(await runGate(envFor(h), ["analyse"]))).toEqual([{ capability: "analyse", status: "passed" }]);
+    const due = await h.su(`select key, due_at <= $1 as due from ov.jobs where key in ('produce:waits', 'strategy:waits', 'discover:later') order by key`, [h.clock.now()]);
+    expect(due).toEqual([{ key: "discover:later", due: false }, { key: "produce:waits", due: true }, { key: "strategy:waits", due: false }]);
+  }, 60_000);
+
+  it("as a scheduled job the model check waits for a strategy run that is due, then tests at its next check", async () => {
+    let finish = false;
+    let strategyRuns = 0;
+    // The strategy job stands in for the real one: until told to finish it stays due.
+    const strategyJob: Handler = async (ctx) => {
+      strategyRuns++;
+      return finish ? { kind: "done" } : { kind: "defer", dueAt: ctx.now, wake: "capability", reason: "test: still to run" };
+    };
+    const calls: string[] = [];
+    h = await harness({ adapters: [], handlers: { model_gate: modelGateHandler, strategy: strategyJob }, certify: false, model: createModelDouble({ onCall: (c) => calls.push(c.roleId) }) });
+    await h.su(`delete from ov.schedules where id <> 'model_gate'`);
+    await certifyFor(h, "extract", "strategy");
+    await job(h, { key: "strategy:scheduled", cls: "strategy" });
+    await h.tick();
+    expect(strategyRuns).toBeGreaterThan(0);
+    // The model check ran and asked nothing: every test waits, and no follow-on check was queued.
+    const ran = await h.su(`select result from ov.jobs where class = 'model_gate' and state = 'succeeded'`);
+    expect(ran.length).toBe(1);
+    expect((ran[0]!.result.capabilities as Array<{ status: string; detail?: string }>).filter((x) => x.status === "waiting").every((x) => x.detail === STRATEGY_FIRST)).toBe(true);
+    expect((ran[0]!.result.capabilities as Array<{ status: string }>).some((x) => x.status === "waiting")).toBe(true);
+    expect(calls.length).toBe(0);
+    expect((await h.su(`select count(*)::int as n from ov.gate_attempts`))[0]!.n).toBe(0);
+    expect((await h.su(`select count(*)::int as n from ov.jobs where key like 'model_gate:continue:%'`))[0]!.n).toBe(0);
+
+    // The strategy run finishes; at its next scheduled check the model check tests everything that waited.
+    finish = true;
+    const cadence = Number((await h.su(`select value from ov.operating_choices where key = 'schedule.cadence_seconds' and scope = 'schedule:model_gate'`))[0]!.value);
+    for (let i = 0; i < 400; i++) {
+      await h.tick();
+      const left = await h.su(`select count(*)::int as n from ov.gate_attempts where status = 'passed'`);
+      if (left[0]!.n >= GATE_ORDER.length - 2) break;
+      const pending = await h.su(`select count(*)::int as n from ov.jobs where class = 'model_gate' and state in ('queued', 'running', 'deferred') and due_at <= $1`, [h.clock.now()]);
+      if (pending[0]!.n === 0) h.clock.advance(cadence);
+    }
+    const attempts = await h.su(`select capability, status from ov.gate_attempts order by capability`);
+    expect(attempts.every((a) => a.status === "passed")).toBe(true);
+    expect(attempts.map((a) => a.capability)).toEqual(expect.arrayContaining(["analyse", "classify", "editorial", "review", "write"]));
+  }, 180_000);
 });

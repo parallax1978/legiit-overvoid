@@ -25,6 +25,16 @@ export class LeaseLost extends Error {
   }
 }
 
+/**
+ * Work that waited for a tested model is taken up at the next pulse once a model has passed its test, not when its
+ * own timer runs out (up to four pulses later). A job that still has no model for its work asks nothing of any model
+ * and waits again (D-083).
+ */
+export async function wakeModelWaits(c: pg.PoolClient, now: Date): Promise<number> {
+  const r = await c.query(`update ov.jobs set due_at = $1 where state = 'deferred' and wake_condition = 'capability' and due_at > $1`, [now]);
+  return r.rowCount ?? 0;
+}
+
 export async function enqueue(c: pg.PoolClient, j: { key: string; class: string; payload?: Record<string, unknown>; dueAt: Date; fairnessKey?: string; evidenceClass?: string }): Promise<boolean> {
   const r = await c.query(
     `insert into ov.jobs (key, class, payload, due_at, fairness_key, evidence_class) values ($1, $2, $3, $4, $5, $6) on conflict (key) do nothing`,
@@ -40,7 +50,7 @@ export function stopMark(a: { kind?: string | null; spend_effect?: string | null
 
 // A pause holds work, never a stop: a job marked as stopping spend on a managed campaign (the dispatch of a pause or
 // reduction, the monitor run a revocation queues) runs while its scope is paused (D-036).
-const PAUSED = `(not coalesce((j.payload->>'stop')::boolean, false) and exists (select 1 from ov.pause_controls p where p.paused and (
+export const PAUSED = `(not coalesce((j.payload->>'stop')::boolean, false) and exists (select 1 from ov.pause_controls p where p.paused and (
   (p.scope_kind = 'org') or
   (p.scope_kind = 'channel' and p.scope_id = j.payload->>'channel') or
   (p.scope_kind = 'account' and p.scope_id = j.payload->>'accountId') or

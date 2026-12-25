@@ -33,11 +33,12 @@ import type { Deps } from "../engine/deps";
 import { envClass } from "../engine/deps";
 import type { Handler } from "../engine/runner";
 import { all, one, type DbRole } from "../db/pool";
-import { enqueue } from "../engine/jobs";
+import { enqueue, wakeModelWaits } from "../engine/jobs";
 import { openException, resolveException, resolveModelWaits } from "../engine/exceptions";
 import { loadChoices, numOrNull } from "../engine/choices";
 import { queuePending } from "../engine/pipeline/signals";
 import { requestEvidenceRecheck } from "../engine/evidence-rule";
+import { strategyWorkFirst } from "../engine/pipeline/strategy-first";
 import { canonicalJson } from "../core/canonical";
 import type { ScoringModel } from "../core/scoring";
 import type { PriorityRecord } from "../core/priority";
@@ -76,6 +77,12 @@ export interface GateEnv {
    * already in live use needs (D-077). Null when either is unknown; the gate then asks as before.
    */
   credit?: () => Promise<{ balanceUsd: number; reserveUsd: number; readAt?: number } | null>;
+  /**
+   * Work that tested models can do now and that goes before a test of this kind of work: what it is, in a few words,
+   * or null (D-083). While there is such work the gate neither begins nor continues that test; it looks again at its
+   * next check. Left out (a script run, most tests), nothing goes first.
+   */
+  workFirst?: (capability: string) => Promise<string | null>;
   /**
    * How many questions of one run are asked at once. Left out, the recorded operating choice
    * (gate.concurrent_questions) decides.
@@ -764,6 +771,8 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
       await env.tx("ov_app", async (c) => {
         for (const kind of ["model_gate_failed", "model_gate_unavailable", "model_gate_no_candidates", "model_gate_needs_credit"]) await resolveException(c, kind, scope(cap), now);
         await resolveModelWaits(c, cap, now);
+        // Work that waited for a tested model is taken up at the next pulse, not when its own timer runs out.
+        await wakeModelWaits(c, now);
         // Signals saved while nothing could read them are worked off now, once each (D-053), and pages that waited
         // for a reader to be read again under the current evidence rule are read now (D-076).
         if (cap === "extract") {
@@ -886,6 +895,13 @@ export async function runGate(env: GateEnv, only?: readonly string[]): Promise<{
         more = true;
         continue;
       }
+      // Work a tested model can do now has first call on the provider's credit: a test is resumable and has no
+      // deadline, and the answers it already has are kept (D-083).
+      const first = env.workFirst ? await env.workFirst(cap) : null;
+      if (first) {
+        found.set(cap, { capability: cap, status: "waiting", detail: first });
+        continue;
+      }
       let attempt: AttemptRow | null;
       if (s.running) attempt = await claim(env, s.running.id);
       else {
@@ -981,10 +997,12 @@ export const modelGateHandler: Handler = async (ctx) => {
   const started = performance.now();
   // Half the lease per slice leaves the other half for the last case to finish and the follow-on job to be queued.
   const budgetMs = (lease * 1000) / 2;
+  const tx = gateTx(ctx.tx);
   const env: GateEnv = {
-    deps, tx: gateTx(ctx.tx), jobId: ctx.job.id, workerId: ctx.job.id, claimSeconds: lease,
+    deps, tx, jobId: ctx.job.id, workerId: ctx.job.id, claimSeconds: lease,
     outOfTime: () => performance.now() - started > budgetMs, usage: ctx.usage,
     credit: creditReader(deps, ctx.tx),
+    workFirst: () => strategyWorkFirst(deps, tx, deps.clock.now()),
   };
   const { results, more } = await runGate(env);
   if (more) {

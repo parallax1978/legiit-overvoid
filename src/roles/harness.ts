@@ -45,6 +45,8 @@ export class RoleRefused extends Error {
     message: string,
     /** With code "error": the provider refused the request itself as invalid for this model (ModelRequestRejected). */
     readonly requestRejected = false,
+    /** With code "no_qualified_model": the role and the level of work that no tested model can take. */
+    readonly need: { roleId: string; tier: Tier } | null = null,
   ) {
     super(message);
   }
@@ -248,7 +250,7 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
     const chosen: CandidateView | undefined = sel.ranked[0];
     if (!chosen) {
       if (last) throw last;
-      throw new RoleRefused("no_qualified_model", `no configured model is certified for ${assessment.tier} ${spec.capability} work as ${roleId}${assessment.reasons.length ? ` (${assessment.reasons.join("; ")})` : ""}: ${sel.excluded.map((x) => `${x.modelId}: ${x.why}`).join("; ") || "no model is configured for this capability"}`);
+      throw noQualifiedModel(spec, roleId, assessment.tier, assessment.reasons, sel.excluded);
     }
     const selection = {
       reason: selectionReason(sel, chosen),
@@ -288,6 +290,30 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
     throw r.failure;
   }
   throw last ?? new RoleRefused("error", "no model answered");
+}
+
+/** No configured model holds a certificate for a role's work at a tier: the refusal, with why each one is out. */
+function noQualifiedModel(spec: Pick<RoleSpec, "capability">, roleId: string, tier: Tier, reasons: readonly string[], excluded: ReadonlyArray<{ modelId: string; why: string }>): RoleRefused {
+  return new RoleRefused("no_qualified_model", `no configured model is certified for ${tier} ${spec.capability} work as ${roleId}${reasons.length ? ` (${reasons.join("; ")})` : ""}: ${excluded.map((x) => `${x.modelId}: ${x.why}`).join("; ") || "no model is configured for this capability"}`, false, { roleId, tier });
+}
+
+/**
+ * Whether a role could take work of a level now: the refusal `runRole` would raise before asking any model, or null
+ * when a tested model can take it. It reads the same selection and asks nothing of a provider. Work that passes
+ * through several roles asks this of each before its first call, so that work which could not be finished pays for
+ * none of its earlier steps, at this attempt or at any retry (D-083). Which level a task needs is decided from its
+ * input when it is asked (difficulty.ts): the caller asks about ordinary work, and about the harder level once a task
+ * of its own was refused at it (the refusal names the role and the level).
+ */
+export async function refusalBeforeCall(deps: Deps, roleId: RoleId, tier: Tier = "routine"): Promise<RoleRefused | null> {
+  const spec = ROLE_SPECS[roleId] as unknown as RoleSpec;
+  if (!deps.model) return new RoleRefused("no_model", "no model provider is configured");
+  if (deps.model.kind === "test_double" && deps.env.name === "production") return new RoleRefused("test_double_in_production", "the test double never runs in production");
+  const prep = await prepare(deps, roleId, spec.capability);
+  const instructions = prep.ver?.instructions ?? spec.instructions;
+  const hashes = { instructionsHash: instructionsHash(instructions), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion) };
+  const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier, minSample: prep.minSample }));
+  return sel.ranked.length ? null : noQualifiedModel(spec, roleId, tier, [], sel.excluded);
 }
 
 interface CallInput {

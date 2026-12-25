@@ -1,0 +1,53 @@
+/**
+ * Strategy work goes before further model tests (D-083).
+ *
+ * The marketing strategy and the plan of each campaign decide what every other piece of work is. Each asks its model
+ * once, and an attempt that produced nothing is not repeated for days. The private model check is long, can be
+ * stopped at any question with its answers kept, and draws on the same prepaid credit at the provider. So while a
+ * strategy run or the planning of a campaign is about to ask its model, or is asking it, the model check neither
+ * begins nor continues a test. It looks again at its next scheduled check.
+ *
+ * Three things keep this from holding a test for nothing:
+ * - nothing is held while the strategy work cannot run: the marketing lead, the campaign planner or the reader of
+ *   their evidence has no tested model. Those first tests are therefore never held;
+ * - a job the scheduler would not take now is not waited for: one in a paused scope, one of an isolated job class, and
+ *   one that set its own later time to try again;
+ * - a strategy run that waits for earlier findings to be read again is waited for only while that reading is under
+ *   way (its job is running or due), not between its hourly tries at pages that did not load.
+ */
+import type pg from "pg";
+import type { Deps } from "../deps";
+import { one, type DbRole } from "../../db/pool";
+import { PAUSED } from "../jobs";
+import { refusalBeforeCall } from "../../roles/harness";
+
+/** What the model check reports for a test it holds. */
+export const STRATEGY_FIRST = "waits for the marketing strategy and the planning of its campaigns, which go first";
+
+/** The roles strategy work asks: the reader of its evidence, the marketing lead and the campaign planner. */
+const STRATEGY_ROLES = ["extractor", "cmo", "planner"] as const;
+
+/** A strategy run, or the planning of a campaign that has no plan yet, that is running or about to run. */
+const WAITING = `
+  select 1 from ov.jobs j
+   where (j.class = 'strategy'
+          or (j.class = 'campaign_plan' and coalesce(j.payload->>'closed', 'false') <> 'true'
+              and exists (select 1 from ov.campaigns k where k.id::text = j.payload->>'campaignId' and k.state = 'proposed' and k.proposal = 'null'::jsonb)))
+     and (j.state = 'running'
+          or (j.state in ('queued', 'deferred') and not (${PAUSED})
+              and (j.due_at <= $1
+                   or (j.wake_condition = 'evidence' and exists (
+                         select 1 from ov.jobs e where e.class = 'evidence_recheck'
+                            and (e.state = 'running' or (e.state in ('queued', 'deferred') and e.due_at <= $1)))))))
+   limit 1`;
+
+export async function strategyWorkWaiting(c: pg.PoolClient, now: Date): Promise<boolean> {
+  return !!(await one(c, WAITING, [now]));
+}
+
+/** Why a model test waits for strategy work, or null when it need not. */
+export async function strategyWorkFirst(deps: Deps, tx: <T>(role: DbRole, fn: (c: pg.PoolClient) => Promise<T>) => Promise<T>, now: Date): Promise<string | null> {
+  if (!(await tx("ov_app", (c) => strategyWorkWaiting(c, now)))) return null;
+  for (const role of STRATEGY_ROLES) if (await refusalBeforeCall(deps, role)) return null;
+  return STRATEGY_FIRST;
+}

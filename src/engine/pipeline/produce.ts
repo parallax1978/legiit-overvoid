@@ -18,14 +18,14 @@ import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, num, numOrNull } from "../choices";
-import { runRole, RoleRefused, type RoleRun } from "../../roles/harness";
+import { refusalBeforeCall, runRole, RoleRefused, type RoleRun, type Tier } from "../../roles/harness";
 import { evaluateSellerRule, validateNoRecruitmentSteps, type CtaType } from "../../core/policy/seller-rule";
 import { familyById } from "../../families/registry";
 import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/types";
 import { contentHashOf, createAction } from "../outbox";
 import { openException } from "../exceptions";
 import type { ActionKind, ChannelId, Product } from "../../core/types";
-import { untrusted, adCreativeDefects, briefDefects, cleanBrief, foreignUrls, recordUrls, ROLE_SPECS, type CreativeBriefT, type RoleOutput } from "../../roles/specs";
+import { untrusted, adCreativeDefects, briefDefects, cleanBrief, foreignUrls, recordUrls, ROLE_SPECS, type CreativeBriefT, type RoleId, type RoleOutput } from "../../roles/specs";
 import { editorialDecision, editorRepairs, fillerDefects, type EditorialDecision } from "../../core/editorial";
 import { briefContextFor, taughtInput } from "./brief-context";
 import { chooseVariant, DIMENSIONS } from "./variants";
@@ -36,7 +36,7 @@ import { complianceFooter, type Requirement, type SenderIdentity } from "../../c
 import { SETUP_PATH } from "../../core/setup-settings";
 import { neutralReminder, quotedPitchLines } from "../../core/policy/approvals";
 import { itemInMessageDefects } from "../requested-items";
-import { attachMedia, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
+import { attachMedia, mediaPlanFor, mediaPreflight, mediaRequestFields, type ImageStepResult } from "../../media/pipeline";
 import { americanSpellings, BRITISH_LOCALES, britishForm } from "../../core/spelling";
 import { claimDefects, creativeFields, eventSummary, factStatement, materialFact, offerDefects, offerExpired } from "../../families/claims";
 import { disclosureLine } from "../../families/kit";
@@ -257,6 +257,18 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
   // Media the form needs: setup checks, and for video the isolated media_render job, before any model call.
   const mediaWait = await mediaPreflight(ctx, { ...wo, variant: chosenVariant });
   if (mediaWait) return mediaWait;
+  // A piece is started only when every kind of model work it passes through has a tested model. One that would stop
+  // at its writer or its editor pays for no brief first, at this attempt or at any retry: it waits whole, and starts
+  // by itself once the model check has passed a model for that work (D-083).
+  // A task the difficulty rules send to the harder level is known only once its input exists, after earlier steps
+  // were paid for. A piece refused there records the role and the level, and asks about that level too from then on:
+  // it pays for those earlier steps once, not at every retry.
+  const ahead = rolesAhead(wo, mediaPlanFor({ ...wo, variant: chosenVariant })?.kind === "image");
+  const harder = refusedLevelOf(wo);
+  for (const roleId of ahead) {
+    const refusal = (await refusalBeforeCall(deps, roleId)) ?? (harder?.roleId === roleId ? await refusalBeforeCall(deps, roleId, harder.tier) : null);
+    if (refusal) return waitForModel(ctx, wo, refusal, now, env);
+  }
   const draft: WorkOrderDraft = { channel: wo.channel, accountId: wo.account_id, operation: wo.operation, form: wo.form, actionKind: wo.action_kind, audience: wo.audience, destinationUrl: wo.destination_url, mentionTarget: wo.mention_target, measurement: wo.measurement, role: wo.role, recipients: wo.meta?.recipients ?? [], conversationId: wo.meta?.conversationId ?? null, liveTarget: wo.meta?.liveTarget ?? null, variant: wo.variant, meta: wo.meta };
 
   try {
@@ -307,7 +319,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     // Every other model run whose output is in the version (a requested item, a localisation), for its record.
     const otherRuns: Array<{ role: string; run: RoleRun<any> }> = [];
     // A follow-up to a first pitch that proposed Chris (its sequence recorded the approved pitch) is built in code.
-    const ruleCFollowUp = wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch.trim().length > 0;
+    const ruleCFollowUp = isRuleCFollowUp(wo);
 
     if (wo.role === "responder") {
       // A reply or requested item: drafted from the typed classification (never the raw reply), held at dispatch.
@@ -489,7 +501,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // A person's own wording for a private draft (rework.ts) is the copy as they wrote it. No model rewrites it and
       // no editor judges it: the person is the editor. Every check in code, the factual and policy review and the
       // seller-rule classifier read it like any draft, and what they find blocks it; nothing is repaired for them.
-      person = wo.preview && typeof wo.meta?.personEdit?.text === "string" && wo.meta.personEdit.text.trim() ? { title: typeof wo.meta.personEdit.title === "string" && wo.meta.personEdit.title.trim() ? String(wo.meta.personEdit.title).trim() : null, text: String(wo.meta.personEdit.text), by: wo.meta.personEdit.by ?? null, at: wo.meta.personEdit.at ?? null } : null;
+      person = hasOwnWording(wo) ? { title: typeof wo.meta.personEdit.title === "string" && wo.meta.personEdit.title.trim() ? String(wo.meta.personEdit.title).trim() : null, text: String(wo.meta.personEdit.text), by: wo.meta.personEdit.by ?? null, at: wo.meta.personEdit.at ?? null } : null;
       const repairLimit = person ? 0 : maxRepairs;
       if (person) {
         const own = { title: person.title, text: person.text, altText: null, factIds: [] as string[] };
@@ -850,7 +862,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
  */
 async function waitForModel(ctx: JobCtx, wo: { id: string }, e: RoleRefused, now: Date, env: ReturnType<typeof envClass>): Promise<Awaited<ReturnType<Handler>>> {
   await ctx.tx("ov_app", async (c) => {
-    await c.query(`update ov.work_orders set state = 'queued', updated_at = $2 where id = $1`, [wo.id, now]);
+    // The role and the level that had no tested model are kept with the piece: its next attempt asks about them first.
+    await c.query(`update ov.work_orders set state = 'queued', meta = case when $3::jsonb is null then meta else meta || jsonb_build_object('modelWait', $3::jsonb) end, updated_at = $2 where id = $1`, [wo.id, now, e.need ? JSON.stringify(e.need) : null]);
     await openException(c, {
       kind: "capability", scope: `capability:${e.code}`, summary: `Production waits: ${e.message}`, tried: [wo.id],
       ifNoAnswer: "This work waits for a qualified model; discovery, measurement and work other models can take continue.",
@@ -862,6 +875,37 @@ async function waitForModel(ctx: JobCtx, wo: { id: string }, e: RoleRefused, now
 }
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up"]);
+
+/** The fields of a work order that decide which roles write and check it. */
+interface PieceShape {
+  role?: string | null;
+  action_kind?: string | null;
+  preview?: boolean | null;
+  meta?: { pitch?: unknown; personEdit?: { text?: unknown } | null; requestedItem?: unknown; locale?: unknown } | null;
+}
+/** The role and the level of work an earlier attempt of this piece found no tested model for, if it recorded one. */
+function refusedLevelOf(wo: { meta?: { modelWait?: unknown } | null }): { roleId: RoleId; tier: Tier } | null {
+  const w = wo.meta?.modelWait as { roleId?: unknown; tier?: unknown } | undefined;
+  return w && typeof w.roleId === "string" && w.roleId in ROLE_SPECS && (w.tier === "routine" || w.tier === "demanding") ? { roleId: w.roleId as RoleId, tier: w.tier } : null;
+}
+/** A follow-up to a first pitch that proposed Chris: its sequence recorded the approved pitch, and code builds it. */
+const isRuleCFollowUp = (wo: PieceShape): boolean => wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch.trim().length > 0;
+/** A private draft that carries a person's own wording (rework.ts): the copy as they wrote it. */
+const hasOwnWording = (wo: PieceShape): boolean => !!wo.preview && typeof wo.meta?.personEdit?.text === "string" && wo.meta.personEdit.text.trim().length > 0;
+
+/**
+ * The model roles a piece passes through, in the order it reaches them, from the same conditions its steps use. A
+ * reply has no brief and no editor. A follow-up built in code has no writer. A person's own wording has no writer
+ * and no editor: the person is both. Every piece is read by the factual and policy review and by the seller-rule
+ * classifier, whoever wrote it.
+ */
+export function rolesAhead(wo: PieceShape, image: boolean): RoleId[] {
+  if (wo.role === "responder") return [...(wo.meta?.requestedItem ? (["copywriter"] as const) : []), "responder", "reviewer", "seller_rule_classifier"];
+  if (isRuleCFollowUp(wo)) return ["reviewer", "seller_rule_classifier"];
+  const own = hasOwnWording(wo);
+  const localised = !own && typeof wo.meta?.locale === "string" && BRITISH_LOCALES.test(wo.meta.locale);
+  return ["strategist", ...(own ? [] : (["copywriter"] as const)), "reviewer", ...(own ? [] : (["editor"] as const)), ...(localised ? (["localiser"] as const) : []), ...(image ? (["designer"] as const) : []), "seller_rule_classifier"];
+}
 
 /**
  * A repair that made no progress at routine tier is tried on a model certified for demanding work of the same role:
