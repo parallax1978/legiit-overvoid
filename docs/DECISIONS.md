@@ -1542,7 +1542,7 @@ Run on a private copy of the 137 page findings held at 05:55 UTC, the re-evaluat
 **Decision.**
 
 1. **One read-only adapter on the official Reporting API** (`src/providers/matomo/adapter.ts`, operation `matomo.visits.read`). The host is fixed in code to https://analytics.legiit.com, so a stored token can never be sent anywhere else. Nothing is installed, created or changed in Matomo. The sources read and what was not verified against the real installation are in `docs/ADAPTER-NOTES.md`.
-2. **Connected on the dashboard, through the existing vault** (Accounts → Matomo): the owner enters the site ID and a view-only token, checks it, chooses "Use this account" and allows the one read operation. Connecting and allowing stay two decisions (D-061). The token is never returned to the browser.
+2. **Connected on the dashboard, through the existing vault** (Accounts → Matomo): the owner enters the site ID and a view-only token, checks it, chooses "Use this account" and allows the one read operation. Connecting and allowing stay two decisions (D-069). The token is never returned to the browser.
 3. **Primary source without double counting** (migration `0054_matomo.sql`). A new version of `measurement.visit_source_precedence` puts Matomo first. A visit is one ledger row and a day is counted from one source, so GA4 and Clicky stay connected and fill the days Matomo does not cover.
 4. **Two figures that are never added together** (`src/web/dashboard/traffic.ts`, Results). *All Legiit traffic* is what Matomo reports for the site. *Visits Overvoid caused* are only visits that arrived on a link Overvoid itself placed (its own marker in the landing address), per campaign and per piece. Goals, ecommerce and revenue are shown where Matomo has them, and existing sales are never credited to Overvoid. What cannot be measured reads "unknown" with the reason, never zero.
 5. **Missing tracking becomes developer instructions** (`src/measurement/matomo-gaps.ts`): the marker stripped by an excluded-parameter setting, segments not processed, ecommerce off, no goals, new-or-returning not processed. Each says what to change and how Overvoid will confirm it.
@@ -1551,7 +1551,7 @@ Run on a private copy of the 137 page findings held at 05:55 UTC, the re-evaluat
 
 **Status.** Proven on the emulator and in browser tests only. The first real request is the owner's own "Check" on the Matomo screen; until then Results says Matomo is not connected.
 
-**Evidence.** `tests/db/matomo.test.ts`, `tests/db/visits.test.ts`, `tests/db/visit-sources.test.ts`, `tests/browser/matomo.spec.ts`; contract tests of the adapter against recorded Reporting API shapes.
+**Evidence.** `tests/unit/providers/matomo.test.ts`, `tests/db/matomo.test.ts`, `tests/db/visits.test.ts`, `tests/db/visit-sources.test.ts`, `tests/browser/matomo.spec.ts`.
 
 **Trigger to revisit.** The first real check (segment support, whether the marker survives the site's tracking, which goals exist); a day on which Matomo and another source disagree by more than their definitions explain.
 
@@ -1576,9 +1576,9 @@ Run on a private copy of the 137 page findings held at 05:55 UTC, the re-evaluat
 
 **Decision** (the engine side is D-075; this is what a person sees).
 
-1. **On every private draft** (`src/app/_ui/teach-answer.tsx`): "I like this as written", "Rewrite it" with what to change, "Try another angle", "Use my edit" with the edited text, and "Turn it down" with what is wrong. Each answer is recorded with who gave it, queues one `rework` job, and shows the story of the piece afterwards: what was asked, what was written next, by which model. A private draft stays unsendable whatever is answered (D-058); the button says "I like this as written" and not "Approve" so that nobody reads it as permission to publish.
+1. **On every private draft** (`src/app/_ui/teach-answer.tsx`): "I like this as written", "Ask for a rewrite" with what to change, "Try another angle", "Edit the text" with the person's own wording, and "Reject" with what is wrong. Each answer is recorded with who gave it, queues one `rework` job, and the page then tells the story of the piece: what was asked and what was written next. A private draft stays unsendable whatever is answered (D-055, migration 0049); the button says "I like this as written" and not "Approve" so that nobody reads it as permission to publish.
 2. **Examples and preferences** (Learning → "What you taught Overvoid"): a piece saved as an example of good or unacceptable work, and plain statements of preference, are stored as editorial instructions (`ov.shared_instructions`, scope `editorial`) and given to the writer and the editor. Each can be switched off and is never deleted.
-3. **Kept apart from results.** Editorial preferences are shown under their own heading and never enter the commercial learning records: a lesson still needs verified outcomes (D-046, D-050). The screens say which is which.
+3. **Kept apart from results.** Editorial preferences are shown under their own heading and never enter the commercial learning records: a lesson still needs verified outcomes (D-047, D-050). The screens say which is which.
 4. **Never a way round the rules.** A preference or an edit that words recruitment of sellers is refused when it is entered, and the seller rule's gates run on every rewritten piece as on any other.
 
 **Evidence.** `tests/db/teach.test.ts`, `tests/db/rework.test.ts`, `tests/browser/teach.spec.ts`.
