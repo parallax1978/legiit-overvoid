@@ -70,6 +70,8 @@ export interface BlockerGroup {
   integration: string | null;
   integrationTitle: string | null;
   operation: string | null;
+  /** Whose account it concerns: Legiit's, or the owner's own (only the owner can change those). */
+  identity: "legiit" | "chris_personal";
   title: string;
   /** The seven parts, in the owner's order. */
   wants: string;
@@ -403,7 +405,7 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
     const primary = pieces.filter((p) => p.priority === "primary").length;
     const valueBasis = `${n(count, "piece")} waiting${primary ? `, ${primary.toLocaleString("en-US")} for the Marketplace or Command Center` : ""}. Each counts by the score Overvoid recorded for it and by your product priorities${unscored ? `; ${n(unscored, "piece")} not scored yet ${unscored === 1 ? "counts" : "count"} at the average score` : ""}.`;
     const meanwhileDrafts = drafted ? ` ${n(drafted, "private draft")} ${drafted === 1 ? "is" : "are"} already written and can never be sent.` : "";
-    const base = { key: b.key, kind: b.kind, integration: b.view?.spec.id ?? null, integrationTitle: b.view?.spec.title ?? null, operation: b.operation, what, count, drafted, pieces, value, valueBasis, alternatives: [...b.alternatives].filter((t) => t !== b.view?.spec.title) };
+    const base = { key: b.key, kind: b.kind, integration: b.view?.spec.id ?? null, integrationTitle: b.view?.spec.title ?? null, operation: b.operation, identity: b.identity, what, count, drafted, pieces, value, valueBasis, alternatives: [...b.alternatives].filter((t) => t !== b.view?.spec.title) };
     const after = afterwards(kinds, reviews);
     const v = b.view;
     const here = v ? `/accounts/${v.spec.id}` : "/accounts";

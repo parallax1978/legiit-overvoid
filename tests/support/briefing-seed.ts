@@ -74,9 +74,29 @@ export async function seedBlogImprovement(su: pg.Pool, a: { slug: string; title:
   });
 }
 
-/** An open developer ticket, as family 04 files one for a page defect. */
-export async function seedTicket(su: pg.Pool, t: { kind: string; url: string; family?: string; detail?: Record<string, unknown> }): Promise<void> {
-  await su.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key) values ($1, $2, $3, $4, $5) on conflict (dedupe_key) do nothing`, [t.family ?? "04-seo", t.url, t.kind, t.detail ?? {}, `${t.kind}:${t.url}`]);
+const RENDER_ISSUES = ["soft_404", "login_gated", "app_shell_empty", "relative_og_url", "missing_canonical", "category_lists_everything", "empty_inventory"];
+
+/**
+ * An open ticket with the key the pipeline gives it (kind, page and the finding it came from): a page defect found by
+ * opening the page comes from a "site_issue" finding, a search ticket from the search finding of the same name.
+ */
+export async function seedTicket(su: pg.Pool, t: { kind: string; url: string; family?: string; detail?: Record<string, unknown>; at?: Date }): Promise<void> {
+  const finding = RENDER_ISSUES.includes(t.kind) ? `site_issue:${t.kind}` : t.kind.replace(/^seo_/, "");
+  await su.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key, created_at) values ($1, $2, $3, $4, $5, coalesce($6, ov.now())) on conflict (dedupe_key) do nothing`, [t.family ?? "04-seo", t.url, t.kind, t.detail ?? {}, `${t.kind}:${t.url}:${finding}`, t.at ?? null]);
+}
+
+/** What Overvoid recorded when it opened a Legiit page as a visitor does: the problems it saw there, if any. */
+export async function seedPageReading(su: pg.Pool, r: { url: string; issues: string[]; at: Date }): Promise<void> {
+  await su.query(`insert into ov.sources (id, family, kind, config, active, next_run_at) values ('seed:render', '04-seo', 'legiit.render', '{}', false, 'infinity') on conflict (id) do nothing`);
+  const item = { externalId: `${r.url}#${r.at.toISOString()}`, observedAt: r.at.toISOString(), url: r.url, text: "Page", kind: "page", meta: { requestedUrl: r.url, issues: r.issues, evidence: r.issues.map((i) => `${i}: seen on the page`).join("; ") } };
+  await su.query(`insert into ov.signals (source_id, external_id, observed_at, payload, hash, evidence_class) values ('seed:render', $1, $2, $3, $4, 'simulated') on conflict do nothing`, [item.externalId, r.at, item, `h-${item.externalId}`]);
+}
+
+/** A reading of a blog article from the public feed: its title and how many links to Legiit it carries. */
+export async function seedArticleReading(su: pg.Pool, r: { url: string; title: string; internalLinks: number; at: Date }): Promise<void> {
+  await su.query(`insert into ov.sources (id, family, kind, config, active, next_run_at) values ('seed:blog', '04-seo', 'blog.inventory', '{}', false, 'infinity') on conflict (id) do nothing`);
+  const item = { externalId: `${r.url}#${r.at.toISOString()}`, observedAt: r.at.toISOString(), url: r.url, text: r.title, kind: "post", meta: { internalLinks: r.internalLinks, stateHash: null } };
+  await su.query(`insert into ov.signals (source_id, external_id, observed_at, payload, hash, evidence_class) values ('seed:blog', $1, $2, $3, $4, 'simulated') on conflict do nothing`, [item.externalId, r.at, item, `h-${item.externalId}`]);
 }
 
 /** A campaign as the planner leaves it (a proposal until a person decides), under a minimal strategy. Returns its id. */
