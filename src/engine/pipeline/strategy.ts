@@ -10,9 +10,14 @@
  * These are the most expensive model calls Overvoid makes, so each job run asks at most once, and an answer that was
  * refused, failed or never came is not asked for again in a loop: the job ends with the reason, the problem is
  * recorded, and the next attempt waits for the owner, for a material change, or for the review period.
+ *
+ * A call the provider did not take at all (an outage, a rate limit, an account it refuses, as when credit has run out)
+ * is different: nobody answered and nothing was asked of a model. That is a wait. The job tries again by itself, no
+ * problem is recorded against the evidence, and the call that was not taken does not count as having asked.
  */
 import type pg from "pg";
 import { all, one } from "../../db/pool";
+import { redact } from "../../core/redact";
 import { evidenceClassOfEnv, type EvidenceClass } from "../../core/types";
 import { RoleRefused, runRole } from "../../roles/harness";
 import { isNoModel } from "../clearance";
@@ -25,6 +30,7 @@ import type { Handler, JobCtx } from "../runner";
 import { applyStrategy, repairProposal, repairStrategy, storeStrategy } from "./strategy-apply";
 import { campaignRow, closeUnplanned, enqueueCheck, plannerForms, plannerInput, retireCampaignPieces, seedContext, settleCampaign, storeCampaignPlan } from "./strategy-campaign";
 import { gatherCampaign, gatherStrategy, type StrategyRecords } from "./strategy-inputs";
+import { stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER } from "./strategy-wake";
 import type { StrategyInputs } from "./strategy-types";
 
 export type StrategyTrigger = "first" | "owner" | "direction" | "channels" | "new_evidence" | "weekly";
@@ -35,8 +41,13 @@ const done = (result: Record<string, unknown>): JobOutcome => ({ kind: "done", r
 /** The earlier run of this job ran out of its time (the runner's mark on a job whose lease expired). */
 const cutOff = (ctx: JobCtx) => (ctx.job as unknown as { last_error?: string | null }).last_error === "lease expired";
 const createdAt = (ctx: JobCtx) => new Date((ctx.job as unknown as { created_at?: Date | string }).created_at ?? ctx.now).getTime();
-/** A run of this role is already on record for this job: the model was asked, whatever happened afterwards. */
-const askedBefore = async (c: pg.PoolClient, ctx: JobCtx, role: "cmo" | "planner") => !!(await one(c, `select 1 from ov.role_runs where job_id = $1 and role_id = $2 limit 1`, [ctx.job.id, role]));
+/**
+ * A run of this role is already on record for this job in which a model may have answered or been charged: an answer,
+ * an answer in the wrong form, a timeout, a rejected request. A call the provider did not take (an outage, a rate
+ * limit, a refused account) is not one: nobody answered.
+ */
+const askedBefore = async (c: pg.PoolClient, ctx: JobCtx, role: "cmo" | "planner") =>
+  !!(await one(c, `select 1 from ov.role_runs where job_id = $1 and role_id = $2 and status not in ('unavailable', 'rate_limited') limit 1`, [ctx.job.id, role]));
 const ONCE = "This job already asked the model once, or ran out of time while it may have been answering, so the model was not asked again.";
 
 /** The channels whose state differs from the one the current strategy was written under. */
@@ -55,7 +66,7 @@ export function strategyDue(r: StrategyRecords, x: { asked: boolean; reviewDays:
   if (x.asked) return "owner";
   if (!sameList(r.inputs.directions, cur.inputs.directions ?? []) || !sameList(r.inputs.taught, cur.inputs.taught ?? [])) return "direction";
   if (changedChannels(r).length || r.inputs.channels.length !== (cur.inputs.channels ?? []).length) return "channels";
-  if (r.newEvidence >= x.materialNewEvidence) return "new_evidence";
+  if (r.newEvidence >= x.materialNewEvidence && r.hash !== cur.inputHash) return "new_evidence";
   if (x.now.getTime() - cur.createdAt.getTime() >= x.reviewDays * DAY && r.hash !== cur.inputHash) return "weekly";
   return null;
 }
@@ -118,6 +129,41 @@ async function waitsAfterProblem(c: pg.PoolClient, r: StrategyRecords, x: { revi
   return "the last attempt stored nothing; the next one waits for enough new buyer statements, a new direction, the review period or a request for a fresh strategy";
 }
 
+// ---- Waiting for a model, or for the provider ------------------------------------------------------------------------
+
+/** The one record both waits share: the dashboard explains this scope, and the model check closes it when a model passes. */
+const WAIT_SCOPE = "capability:strategy";
+
+type WaitRecord = Parameters<typeof openException>[1];
+/** One open record for the wait. Its words follow what is waited for now, and a change of reason sends no second alert. */
+async function waitRecord(c: pg.PoolClient, e: WaitRecord): Promise<void> {
+  const r = await openException(c, e);
+  if (!r.isNew) await c.query(`update ov.exceptions set summary = $2, if_no_answer = $3, smallest_fix = $4 where id = $1 and (summary, if_no_answer, smallest_fix) is distinct from ($2, $3, $4)`, [r.id, e.summary, e.ifNoAnswer, e.smallestFix]);
+}
+
+/**
+ * A run that ends without waiting for a model or for the provider closes the wait's record: the call succeeded, or the
+ * work is no longer wanted. The record stays while another strategy or campaign-plan job still waits that way, so it
+ * is not closed by one job and opened again, with a second alert, by the next.
+ *
+ * The run's own work is done and stored by then. Closing the record never costs it: if that fails the reason is
+ * logged, and the next run of either job closes the record.
+ */
+const closingWait = (run: (ctx: JobCtx) => Promise<JobOutcome>): Handler => async (ctx) => {
+  const out = await run(ctx);
+  if (out.kind === "defer" && (out.wake === WAKE_MODEL || out.wake === WAKE_PROVIDER)) return out;
+  try {
+    await ctx.tx("ov_app", async (c) => {
+      const other = await one(c, `select 1 from ov.jobs where class in ('strategy', 'campaign_plan') and id <> $1 and state in ('deferred', 'running') and wake_condition in ($2, $3) limit 1`, [ctx.job.id, WAKE_MODEL, WAKE_PROVIDER]);
+      if (!other) await resolveException(c, "capability", WAIT_SCOPE, ctx.now);
+    });
+  } catch (e) {
+    if (e instanceof LeaseLost) throw e;
+    ctx.deps.log("strategy_wait_not_closed", { job: ctx.job.id, error: redact(String((e as Error)?.message ?? e)).slice(0, 300) });
+  }
+  return out;
+};
+
 /**
  * No configured model may take this work at its level: the job waits and wakes by itself (never on a weaker model),
  * as production does. Nothing was asked of any model. Everything else continues.
@@ -125,22 +171,78 @@ async function waitsAfterProblem(c: pg.PoolClient, r: StrategyRecords, x: { revi
 async function waitForModel(ctx: JobCtx, e: RoleRefused, what: "strategy" | "campaign plan"): Promise<JobOutcome> {
   const env = envClass(ctx.deps);
   const wait = await ctx.tx("ov_app", async (c) => {
-    await openException(c, {
-      kind: "capability", scope: "capability:strategy", summary: `The marketing ${what} waits: ${e.message}`.slice(0, 1000), tried: [ctx.job.id],
+    await waitRecord(c, {
+      kind: "capability", scope: WAIT_SCOPE, summary: `The marketing ${what} waits: ${e.message}`.slice(0, 1000), tried: [ctx.job.id],
       ifNoAnswer: "The strategy and its campaigns wait for a qualified model; discovery, measurement and work other models can take continue.",
       smallestFix: e.code === "no_qualified_model" ? "Add a stronger model under Accounts → AI providers and models, so the private check can approve it for this level of work." : "Configure a model provider; the private model check runs automatically.",
     });
     return num(await loadChoices(c), "scheduler.pulse_interval_seconds", [], ctx.now, env);
   });
-  return { kind: "defer", dueAt: new Date(ctx.now.getTime() + wait * 4 * 1000), wake: "capability", reason: e.message };
+  return { kind: "defer", dueAt: new Date(ctx.now.getTime() + wait * 4 * 1000), wake: WAKE_MODEL, reason: e.message };
 }
 
-/** What a scheduled run says while earlier findings are being read again. */
+/**
+ * Why no answer came, as far as the refusal says. The harness names the reason in its message (src/roles/harness.ts:
+ * "<model>: <reason>: <the provider's words>"). `words` is what the provider itself said, with anything that looks like
+ * a credential removed: it is shown on the wait's record as the provider's words, never as Overvoid's own statement.
+ *
+ * `wake` is what ends the wait. A refused account or a provider that cannot be reached stops every model behind it, so
+ * only the provider answering does (WAKE_PROVIDER). A fault of the models that were tried (a rate limit, a fault of
+ * their own, a model no longer offered) also ends when another model passes the check, as a missing model does
+ * (WAKE_MODEL).
+ */
+function unanswered(e: RoleRefused): { why: string; fix: string; words: string; wake: string } {
+  const m = /^[^\n]*?: (rate_limit|server|network|model_not_served|provider_refused): ([\s\S]*)$/.exec(e.message);
+  const words = redact(String(m?.[2] ?? "")).replace(/\s+/g, " ").trim().slice(0, 240);
+  const passes = "Nothing to do: this usually passes by itself.";
+  switch (m?.[1]) {
+    case "provider_refused":
+      return {
+        words, wake: WAKE_PROVIDER,
+        why: "It refused the request for this account. That happens when the account has no credit left, or when its key or its access to the model is not accepted.",
+        fix: "If the account has no credit left, adding credit is the owner's decision, made at the provider and never by Overvoid. If its key is no longer accepted, check the provider under Accounts → AI providers and models. The work then goes on by itself.",
+      };
+    case "network":
+      return { words, wake: WAKE_PROVIDER, why: "It could not be reached.", fix: passes };
+    case "rate_limit":
+      return { words, wake: WAKE_MODEL, why: "Its rate limit was reached.", fix: passes };
+    case "server":
+      return { words, wake: WAKE_MODEL, why: "It reported a fault of its own.", fix: passes };
+    case "model_not_served":
+      return { words, wake: WAKE_MODEL, why: "It does not offer the model chosen for this work at the moment.", fix: "If this lasts, check under Accounts → AI providers and models that the provider still offers the models chosen for this work." };
+    default:
+      return { words, wake: WAKE_MODEL, why: "", fix: passes };
+  }
+}
+
+/**
+ * The provider did not take the call (RoleRefused "unavailable": an outage, a rate limit, a refused account) and no
+ * model may have answered for this job. No answer came, so nothing is recorded against the evidence or the campaign:
+ * the job waits and asks again by itself, as often as the wait for a model does. The reason it records is a clause, as
+ * every reason of these jobs is: the screens put "It is waiting:" in front of it.
+ */
+async function waitForProvider(ctx: JobCtx, e: RoleRefused, what: "strategy" | "campaign plan"): Promise<JobOutcome> {
+  const env = envClass(ctx.deps);
+  const u = unanswered(e);
+  const subject = what === "strategy" ? "The marketing strategy" : "A campaign plan";
+  const wait = await ctx.tx("ov_app", async (c) => {
+    await waitRecord(c, {
+      kind: "capability", scope: WAIT_SCOPE, tried: [ctx.job.id],
+      summary: [`${subject} waits because the model provider did not answer, and it tries again by itself.`, u.why, u.words ? `The provider's own words: "${u.words}".` : ""].filter(Boolean).join(" ").slice(0, 1000),
+      ifNoAnswer: "No answer came, so nothing is stored and nothing is lost. Overvoid asks again by itself until the provider answers. Work that needs no model continues.",
+      smallestFix: u.fix,
+    });
+    return num(await loadChoices(c), "scheduler.pulse_interval_seconds", [], ctx.now, env);
+  });
+  return { kind: "defer", dueAt: new Date(ctx.now.getTime() + wait * 4 * 1000), wake: u.wake, reason: ["the model provider did not answer.", u.why, "Overvoid tries again by itself"].filter(Boolean).join(" ") };
+}
+
+/** What a scheduled run says while earlier findings have not been tried yet by the re-reading. */
 const REREADING = (n: number): string =>
-  `${n} earlier ${n === 1 ? "finding is" : "findings are"} being read again under the current evidence rule; the strategy is written when that reading is complete`;
+  `${n} earlier ${n === 1 ? "finding is" : "findings are"} still to be read again under the current evidence rule; the strategy is written once that has been tried for ${n === 1 ? "it" : "each of them"}, and a page that cannot be loaded is not waited for`;
 
 /** Job class `strategy` (schedule `strategy`; payload `{trigger: "owner"}` when a person asked). One model call at most. */
-export const strategyHandler: Handler = async (ctx) => {
+export const strategyHandler: Handler = closingWait(async (ctx) => {
   const now = ctx.now;
   const env = envClass(ctx.deps);
   const evidenceClass = evidenceClassOfEnv(ctx.deps.env.name);
@@ -150,22 +252,38 @@ export const strategyHandler: Handler = async (ctx) => {
     const reviewDays = num(choices, "strategy.review_days", [], now, env);
     // Campaigns still being prepared are looked at on every run, so one whose checks stopped is not left behind.
     await followCampaigns(c, now, { asked, reviewDays });
-    // One scheduled run waits at a time, whatever it waits for (a model, or the reading below).
-    const waiting = asked ? null : await one(c, `select 1 from ov.jobs where class = 'strategy' and id <> $1 and state = 'deferred' limit 1`, [ctx.job.id]);
-    if (waiting) return { kind: "skip" as const, why: "another strategy run is already waiting" };
+    // One scheduled run at a time: two at once could pay for the same strategy twice. Jobs that fall due together are
+    // run together, so this run gives way to another that waits (for a model, for the provider, or for the reading
+    // below), to the owner's request being run now, and to an older scheduled run being run now. The oldest of
+    // several scheduled runs goes on, so they never all give way to each other.
+    const other = asked
+      ? null
+      : await one<{ state: string }>(
+          c,
+          `select o.state from ov.jobs o join ov.jobs me on me.id = $1
+            where o.class = 'strategy' and o.id <> me.id
+              and (o.state = 'deferred' or (o.state = 'running' and o.lease_until > $2 and (o.payload->>'trigger' = 'owner' or (o.created_at, o.id) < (me.created_at, me.id))))
+            order by (o.state = 'deferred') desc limit 1`,
+          [ctx.job.id, now],
+        );
+    if (other) return { kind: "skip" as const, why: other.state === "deferred" ? "another strategy run is already waiting" : "another strategy run is under way" };
     // Findings kept from public pages under an earlier evidence rule are being read again, and some will be withdrawn.
-    // A scheduled run waits for that reading and wakes by itself: asking now would mean asking about evidence that is
-    // about to change, and asking again once it has. Finishing instead would leave the strategy to the next scheduled
-    // run, hours after the reading ends. The owner's own request still runs, on what stands (the rest is left out).
+    // A scheduled run waits for the ones that reading has not tried yet, and wakes by itself (the re-reading makes it
+    // due when none is left untried: strategy-wake.ts). Asking now would mean asking about evidence that is about to
+    // change, and asking again once it has; finishing instead would leave the strategy to the next scheduled run,
+    // hours later. A finding whose page could not be loaded is not waited for: it does not stand until it is read, so
+    // it is left out like any finding that does not stand, and it counts as new evidence if it is read later. The
+    // owner's own request still runs, on what stands.
+    const untried = asked ? 0 : await stillToRead(c);
+    if (untried > 0) return { kind: "wait" as const, why: REREADING(untried), seconds: num(choices, "scheduler.pulse_interval_seconds", [], now, env) * 4 };
     const rereading = await outdatedCount(c);
-    if (!asked && rereading > 0) return { kind: "wait" as const, why: REREADING(rereading), seconds: num(choices, "scheduler.pulse_interval_seconds", [], now, env) * 4 };
     const records = await gatherStrategy(c, now, numOrNull(choices, "search.compare_period_days", [], now, env));
     const limits = { reviewDays, materialNewEvidence: num(choices, "strategy.material_new_evidence", [], now, env), now };
     return { kind: "go" as const, records, limits, rereading, waits: asked ? null : await waitsAfterProblem(c, records, limits), again: cutOff(ctx) || (await askedBefore(c, ctx, "cmo")) };
   });
   if (pre.kind === "skip") return done({ skipped: pre.why });
   // Nothing was asked of any model, nothing is stored and no problem is recorded: this is a wait, not a fault.
-  if (pre.kind === "wait") return { kind: "defer", dueAt: new Date(now.getTime() + pre.seconds * 1000), wake: "evidence", reason: pre.why };
+  if (pre.kind === "wait") return { kind: "defer", dueAt: new Date(now.getTime() + pre.seconds * 1000), wake: WAKE_EVIDENCE, reason: pre.why };
   const r = pre.records;
   // Never a strategy from nothing: it may only describe a product by verified facts and build on what buyers said.
   if (!r.productsWithFacts.length) return done({ skipped: "no product has a verified fact yet, so there is nothing true to say about one" });
@@ -185,10 +303,7 @@ export const strategyHandler: Handler = async (ctx) => {
   if (pre.waits) return done({ skipped: pre.waits, trigger });
 
   const nothing = async (reason: string, tried: string[], more: Record<string, unknown> = {}): Promise<JobOutcome> => {
-    await ctx.tx("ov_app", async (c) => {
-      await resolveException(c, "capability", "capability:strategy", now);
-      await recordProblem(c, r.hash, `No new marketing strategy was stored. ${reason}`, tried, now);
-    });
+    await ctx.tx("ov_app", (c) => recordProblem(c, r.hash, `No new marketing strategy was stored. ${reason}`, tried, now));
     return done({ stored: false, trigger, reason, ...more });
   };
   // One job asks once. A run that was cut off, or that failed after the model answered, does not ask a second time.
@@ -199,7 +314,9 @@ export const strategyHandler: Handler = async (ctx) => {
     run = await runRole(ctx.deps, "cmo", r.input, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, taskKey: `strategy:${r.hash.slice(0, 16)}:${ctx.job.id}` });
   } catch (e) {
     if (isNoModel(e)) return waitForModel(ctx, e, "strategy");
-    // Asked and not answered usefully (wrong form, too late, provider fault): recorded, never retried by this job.
+    // The provider did not take the call and no model may have answered for this job: a wait, not an attempt.
+    if (e instanceof RoleRefused && e.code === "unavailable" && !(await ctx.tx("ov_app", (c) => askedBefore(c, ctx, "cmo")))) return waitForProvider(ctx, e, "strategy");
+    // Asked and not answered usefully (wrong form, too late, a rejected request): recorded, never retried by this job.
     if (e instanceof RoleRefused) return nothing(failureInWords(e, "a strategy"), [ctx.job.id], { detail: e.message.slice(0, 500), code: e.code });
     throw e;
   }
@@ -212,7 +329,6 @@ export const strategyHandler: Handler = async (ctx) => {
       const s = await storeStrategy(c, { body, inputs, hash: r.hash, reason: reasonFor(trigger, r), roleRunId: run.runId, evidenceClass, previousVersion: r.current?.version ?? null }, now);
       if (!s) return null;
       await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $1 where kind = 'strategy' and state = 'open'`, [now]);
-      await resolveException(c, "capability", "capability:strategy", now);
       return { ...s, ...(await applyStrategy(c, { ...s, body }, { channels: r.inputs.channels, evidenceClass }, now)) };
     });
     if (!stored) return done({ skipped: "a newer strategy was stored while this one was being written", trigger });
@@ -222,7 +338,7 @@ export const strategyHandler: Handler = async (ctx) => {
     if (e instanceof LeaseLost) throw e;
     return nothing("The answer could not be stored.", [run.runId], { detail: String((e as Error)?.message ?? e).slice(0, 500) });
   }
-};
+});
 
 /**
  * Ask for a fresh strategy (the "Refresh strategy" button and Ask Overvoid). One request waits at a time. The job
@@ -259,7 +375,7 @@ async function followCampaigns(c: pg.PoolClient, now: Date, x: { asked: boolean;
  * planned, looks at whether its pieces are all settled. `{campaignId, closed: true}` (a person declined it) retires
  * its unsent pieces and stops.
  */
-export const campaignPlanHandler: Handler = async (ctx) => {
+export const campaignPlanHandler: Handler = closingWait(async (ctx) => {
   const now = ctx.now;
   const env = envClass(ctx.deps);
   const id = typeof ctx.job.payload?.campaignId === "string" ? ctx.job.payload.campaignId : null;
@@ -300,7 +416,6 @@ export const campaignPlanHandler: Handler = async (ctx) => {
     await ctx.tx("ov_app", async (c) => {
       await closeUnplanned(c, k.id, `Not planned. ${reason}`, now);
       await resolveException(c, "campaign", scope, now);
-      await resolveException(c, "capability", "capability:strategy", now);
     });
     return done({ campaign: k.key, planned: false, reason, ...more });
   };
@@ -308,14 +423,13 @@ export const campaignPlanHandler: Handler = async (ctx) => {
   // planned, the problem is recorded, and this job does not ask again. The next attempt is the strategy job's to make
   // (followCampaigns): when the owner asks for a fresh strategy, or after the review period.
   const failed = async (reason: string, more: Record<string, unknown> = {}): Promise<JobOutcome> => {
-    await ctx.tx("ov_app", async (c) => {
-      await resolveException(c, "capability", "capability:strategy", now);
-      await openException(c, {
+    await ctx.tx("ov_app", (c) =>
+      openException(c, {
         kind: "campaign", scope, summary: `The campaign "${k.title}" is not planned yet. ${reason}`.slice(0, 1000), tried: [ctx.job.id],
         ifNoAnswer: `The campaign stays unplanned and is tried again after ${pre.reviewDays} days, or sooner when a fresh strategy is asked for. All other work continues.`,
         smallestFix: "Ask for a fresh strategy on the Strategy screen to plan it again now.",
-      });
-    });
+      }),
+    );
     return done({ campaign: k.key, planned: false, retryLater: true, reason, ...more });
   };
   const cannot = !pre.seed?.theme || !pre.seed.audience ? "The theme this campaign came from is not in its strategy." : !pre.records ? "Its product is not one Overvoid markets to buyers." : !pre.records.evidence.length ? "No statement from a prospective buyer stands behind it any more." : !pre.records.product.facts.length ? "Its product has no verified fact, so nothing true could be said about it." : null;
@@ -330,6 +444,8 @@ export const campaignPlanHandler: Handler = async (ctx) => {
     run = await runRole(ctx.deps, "planner", input, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, taskKey: `campaign:${k.id}` });
   } catch (e) {
     if (isNoModel(e)) return waitForModel(ctx, e, "campaign plan");
+    // The provider did not take the call and no model may have answered for this job: a wait, not an attempt.
+    if (e instanceof RoleRefused && e.code === "unavailable" && !(await ctx.tx("ov_app", (c) => askedBefore(c, ctx, "planner")))) return waitForProvider(ctx, e, "campaign plan");
     if (e instanceof RoleRefused) return failed(failureInWords(e, "a campaign proposal"), { detail: e.message.slice(0, 500), code: e.code });
     throw e;
   }
@@ -339,10 +455,7 @@ export const campaignPlanHandler: Handler = async (ctx) => {
     const proposal = fixed.proposal;
     const out = await ctx.tx("ov_app", async (c) => {
       const o = await storeCampaignPlan(c, k, { proposal, records, forms, blocked: fixed.blocked, repairs: fixed.repairs, roleRunId: run.runId, checkAfterSeconds: pre.pulse * 4 }, now);
-      if (o.stored) {
-        await resolveException(c, "campaign", scope, now);
-        await resolveException(c, "capability", "capability:strategy", now);
-      }
+      if (o.stored) await resolveException(c, "campaign", scope, now);
       return o;
     });
     if (!out.stored) return done({ campaign: k.key, skipped: "the campaign was decided or planned while this plan was being written" });
@@ -352,4 +465,4 @@ export const campaignPlanHandler: Handler = async (ctx) => {
     if (e instanceof LeaseLost) throw e;
     return failed("The proposal could not be stored.", { detail: String((e as Error)?.message ?? e).slice(0, 500) });
   }
-};
+});

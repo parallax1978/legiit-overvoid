@@ -4,13 +4,18 @@
  * The deterministic model double stands in for the model throughout.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { createModelDouble, RESPONDERS } from "@overvoid/emulators";
+import { createModelDouble, MODEL_DOUBLE_ID, RESPONDERS } from "@overvoid/emulators";
+import { serving } from "../support/forum-pages";
 import { fixtureAccount, harness, type Harness } from "../support/harness";
 import { buyerSays, FACTS, runNow, runQueued, seedBuyers, seedKnowledge } from "../support/strategy-world";
 import { coreHandlers } from "../../src/engine/handlers";
 import { syncSources } from "../../src/engine/pipeline/sources-sync";
 import { requestStrategy } from "../../src/engine/pipeline/strategy";
+import { stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER, wakeStrategyAfterRereading } from "../../src/engine/pipeline/strategy-wake";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
+import { webAdapter } from "../../src/providers/web";
+import { issueCertificates } from "../../src/roles/harness";
+import { ModelUnavailable } from "../../src/roles/model";
 import { LANES, OPEN_COMMUNITIES } from "../../src/families/search-plan";
 
 let h: Harness | undefined;
@@ -29,6 +34,12 @@ async function boot(opts: { cmo?: Answer; model?: null; certify?: boolean } = {}
 }
 const strategies = () => h!.su<Record<string, any>>(`select * from ov.strategies order by version`);
 const calls = (model: { calls: number } | null) => model?.calls ?? 0;
+/** How a job that was put off stands: what it waits for and when it looks again. */
+const putOff = async (id: string) => (await h!.su<{ wake_condition: string; due_at: Date }>(`select wake_condition, due_at from ov.jobs where id = $1`, [id]))[0]!;
+/** Move the clock to the moment a job that was put off looks again. */
+const untilDue = async (id: string) => h!.clock.advance(Math.max(0, ((await putOff(id)).due_at.getTime() - h!.clock.now().getTime()) / 1000));
+/** What the job records while the provider refuses the account (as when its credit has run out). */
+const REFUSED = "the model provider did not answer. It refused the request for this account. That happens when the account has no credit left, or when its key or its access to the model is not accepted. Overvoid tries again by itself";
 
 /** Verified facts, healthy pages, four marketplace buyers and two for Command Center. */
 async function world() {
@@ -188,7 +199,7 @@ describe("the marketing strategy", () => {
 
     // The scheduled run waits, in plain words, and wakes by itself. It asks nobody, stores nothing, records no problem.
     const waiting = await runNow(h!, "strategy");
-    expect(waiting).toMatchObject({ state: "deferred", result: null, defer_reason: "2 earlier findings are being read again under the current evidence rule; the strategy is written when that reading is complete" });
+    expect(waiting).toMatchObject({ state: "deferred", result: null, defer_reason: "2 earlier findings are still to be read again under the current evidence rule; the strategy is written once that has been tried for each of them, and a page that cannot be loaded is not waited for" });
     // It looks again a few pulses later, long before the next scheduled run.
     const wake = (await h!.su<{ wake_condition: string; due_at: Date }>(`select wake_condition, due_at from ov.jobs where id = $1`, [waiting.id]))[0]!;
     expect(wake.wake_condition).toBe("evidence");
@@ -208,7 +219,7 @@ describe("the marketing strategy", () => {
     // The reading withdraws the hiring post and keeps the other. One still waits: so does the job.
     await h!.su(`update ov.findings set evidence_strength = 0, meta = meta || $2 where id = $1`, [hiring, { withdrawn: { reason: "a job advertisement is not a request to buy", rule: EVIDENCE_RULE } }]);
     h!.clock.advance(4 * 300);
-    expect((await runQueued(h!, "strategy")).map((r) => [r.state, r.defer_reason])).toEqual([["deferred", "1 earlier finding is being read again under the current evidence rule; the strategy is written when that reading is complete"]]);
+    expect((await runQueued(h!, "strategy")).map((r) => [r.state, r.defer_reason])).toEqual([["deferred", "1 earlier finding is still to be read again under the current evidence rule; the strategy is written once that has been tried for it, and a page that cannot be loaded is not waited for"]]);
     expect(calls(model)).toBe(0);
     await h!.su(`update ov.findings set meta = meta || $2 where id = $1`, [stands, { evidenceRule: EVIDENCE_RULE, signal: "question", who: "a shop owner", wants: "one place that says what to work on" }]);
 
@@ -242,7 +253,7 @@ describe("the marketing strategy", () => {
     expect(seen[0].evidence.some((e: any) => /client portal/.test(e.quote))).toBe(false);
     // The scheduled run after it waits for the reading and asks nobody, whatever else changed.
     h!.clock.advance(8 * 86400);
-    expect(await runNow(h!, "strategy")).toMatchObject({ state: "deferred", defer_reason: expect.stringMatching(/^1 earlier finding is being read again/) });
+    expect(await runNow(h!, "strategy")).toMatchObject({ state: "deferred", defer_reason: expect.stringMatching(/^1 earlier finding is still to be read again/) });
     expect(calls(model)).toBe(1);
   });
 
@@ -254,6 +265,91 @@ describe("the marketing strategy", () => {
     expect(ran.result).toEqual({ skipped: "every buyer statement on record is being read again under the current evidence rule (1 earlier finding), so nothing stands yet to build a strategy on", rereading: 1 });
     expect(calls(model)).toBe(0);
     expect(await strategies()).toHaveLength(0);
+  });
+
+  it("waits only for findings the re-reading has not tried yet: one whose page could not be loaded is left out, and counts as new evidence if it is read later", async () => {
+    const { model, seen } = await boot();
+    const ids = await world();
+    // Two findings kept under an earlier rule. The re-reading tried one page and could not load it; the other is untried.
+    const failed = await buyerSays(h!, "command_center", "Is there a tool that tells me what to fix on my site first?", { signal: null, meta: { evidenceRule: EVIDENCE_RULE - 1, evidenceRecheck: { tries: 1, last: "HTTP 503", at: h!.clock.now().toISOString() } } });
+    const untried = await buyerSays(h!, "marketplace", "We need a copywriter for our product pages.", { signal: null, meta: { evidenceRule: EVIDENCE_RULE - 1 } });
+    expect(await h!.deps.db.tx("ov_app", (c) => stillToRead(c))).toBe(1);
+    const waiting = await runNow(h!, "strategy");
+    expect(waiting).toMatchObject({ state: "deferred", result: null, defer_reason: "1 earlier finding is still to be read again under the current evidence rule; the strategy is written once that has been tried for it, and a page that cannot be loaded is not waited for" });
+    expect((await putOff(waiting.id)).wake_condition).toBe(WAKE_EVIDENCE);
+    expect(calls(model)).toBe(0);
+
+    // The re-reading reads the untried one, and it stands. Only the finding whose page failed is left: it is not waited for.
+    await h!.su(`update ov.findings set meta = meta || $2 where id = $1`, [untried, { evidenceRule: EVIDENCE_RULE, signal: "buying_request", rereadAt: h!.clock.now().toISOString() }]);
+    expect(await h!.deps.db.tx("ov_app", (c) => stillToRead(c))).toBe(0);
+    await untilDue(waiting.id);
+    const woken = await runQueued(h!, "strategy");
+    expect(woken.map((r) => [r.id, r.state])).toEqual([[waiting.id, "succeeded"]]);
+    expect(woken[0]!.result).toMatchObject({ version: 1, trigger: "first" });
+    expect(calls(model)).toBe(1);
+    // The finding whose page failed is not in what the strategy was written from, like any finding that does not stand.
+    const first = (await strategies())[0]!.inputs.evidence.map((e: any) => e.findingId);
+    expect(first.sort()).toEqual([...ids.marketplace, ...ids.command_center, untried].sort());
+    expect(first).not.toContain(failed);
+    expect(seen[0].evidence.some((e: any) => /what to fix on my site first/.test(e.quote))).toBe(false);
+    // While it stays unread, later scheduled runs neither wait for it nor ask again.
+    h!.clock.advance(6 * 3600);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    expect(calls(model)).toBe(1);
+
+    // Nine new statements are not yet material. The page then loads at a later try and its finding is kept: the tenth.
+    for (let i = 0; i < 9; i++) await buyerSays(h!, "marketplace", `We want to hire an illustrator for book ${"abcdefghi"[i]}.`);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    await h!.su(`update ov.findings set meta = (meta - 'evidenceRecheck') || $2 where id = $1`, [failed, { evidenceRule: EVIDENCE_RULE, signal: "question", rereadAt: h!.clock.now().toISOString() }]);
+    const second = await runNow(h!, "strategy");
+    expect(second.result).toMatchObject({ version: 2, trigger: "new_evidence" });
+    expect((await strategies())[1]!.inputs.evidence.map((e: any) => e.findingId)).toContain(failed);
+    expect(calls(model)).toBe(2);
+  });
+
+  it("statements the current strategy was already given are not new evidence when they are read again", async () => {
+    const { model } = await boot();
+    await world();
+    for (let i = 0; i < 4; i++) await buyerSays(h!, "marketplace", `Who can design a menu for cafe ${"abcd"[i]}?`);
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 1 });
+    // A later reading keeps all ten as they were: nothing the strategy rests on changed, so nobody is asked.
+    h!.clock.advance(3 * 3600);
+    await h!.su(`update ov.findings set meta = meta || $1`, [{ rereadAt: h!.clock.now().toISOString() }]);
+    h!.clock.advance(3 * 3600);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    expect(calls(model)).toBe(1);
+  });
+
+  it("the re-reading makes a waiting strategy run due as soon as nothing is left untried", async () => {
+    // The public page reader is the real one; this web serves no page, so every page it is asked for fails to load.
+    const model = createModelDouble();
+    h = await harness({ adapters: [webAdapter], handlers: coreHandlers, model, certify: true, fetch: serving({}).fetch as never });
+    const ids = await world();
+    const gone = await buyerSays(h!, "marketplace", "Looking for a designer for our packaging.", { signal: null, meta: { evidenceRule: EVIDENCE_RULE - 1 } });
+    const waiting = await runNow(h!, "strategy");
+    expect(waiting.state).toBe("deferred");
+    const before = await putOff(waiting.id);
+    expect(before.wake_condition).toBe(WAKE_EVIDENCE);
+    expect(before.due_at.getTime()).toBeGreaterThan(h!.clock.now().getTime());
+    // While a finding is untried, nothing is made due.
+    expect(await h!.deps.db.tx("ov_app", (c) => wakeStrategyAfterRereading(c, h!.clock.now()))).toBe(0);
+    expect((await putOff(waiting.id)).due_at).toEqual(before.due_at);
+    expect(await runQueued(h!, "strategy")).toEqual([]);
+
+    // The re-reading runs: the page cannot be loaded, which is a try. Nothing is left untried, so the run is due now.
+    const reread = await runNow(h!, "evidence_recheck", { rule: EVIDENCE_RULE });
+    expect(reread.state).toBe("succeeded");
+    expect(reread.result).toMatchObject({ pages: 1, unread: 1, left: 1 });
+    expect((await h!.su<{ tries: string }>(`select meta->'evidenceRecheck'->>'tries' as tries from ov.findings where id = $1`, [gone]))[0]!.tries).toBe("1");
+    expect((await putOff(waiting.id)).due_at).toEqual(h!.clock.now());
+    // No clock moved: the same job runs at once, and writes the strategy from what stands.
+    const woken = await runQueued(h!, "strategy");
+    expect(woken.map((r) => [r.id, r.state])).toEqual([[waiting.id, "succeeded"]]);
+    expect(woken[0]!.result).toMatchObject({ version: 1, trigger: "first" });
+    expect(model.calls).toBe(1);
+    const shown = (await strategies())[0]!.inputs.evidence.map((e: any) => e.findingId);
+    expect(shown.sort()).toEqual([...ids.marketplace, ...ids.command_center].sort());
+    expect(shown).not.toContain(gone);
   });
 
   it("an unchanged run calls no model; a new direction, enough new evidence, the weekly review and the owner each cause a new version", async () => {
@@ -423,6 +519,144 @@ describe("the marketing strategy", () => {
     expect(open).toEqual([expect.objectContaining({ kind: "capability", scope: "capability:strategy" })]);
     expect(open[0]!.summary).toMatch(/^The marketing strategy waits: /);
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "another strategy run is already waiting" });
+  });
+
+  it("when the provider does not take the call the run waits and tries again by itself: nothing is stored, no problem is recorded against the evidence, and the unanswered call does not count as having asked", async () => {
+    let refusing = true;
+    const model = createModelDouble({ fail: (call) => (refusing && call.roleId === "cmo" ? new ModelUnavailable("provider_refused", "402 Insufficient funds: add credits to continue (request key=fake-key-000111222)") : undefined) });
+    h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+    await world();
+    // A wait, not an attempt: the job is put off with the reason in plain words and looks again by itself.
+    const waiting = await runNow(h!, "strategy");
+    expect(waiting).toMatchObject({ state: "deferred", result: null, defer_reason: REFUSED });
+    const put = await putOff(waiting.id);
+    expect(put.wake_condition).toBe(WAKE_PROVIDER);
+    expect(put.due_at.getTime()).toBeGreaterThan(h!.clock.now().getTime());
+    expect(model.calls).toBe(1);
+    expect(await strategies()).toHaveLength(0);
+    expect(await h!.su(`select status from ov.role_runs where job_id = $1`, [waiting.id])).toEqual([{ status: "unavailable" }]);
+    // One record says that the work waits and why. Nothing says an attempt on this evidence stored nothing.
+    const open = await h!.su<Record<string, any>>(`select id, kind, scope, summary, if_no_answer, smallest_fix from ov.exceptions where state = 'open'`);
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ kind: "capability", scope: "capability:strategy" });
+    expect(open[0]!.summary).toMatch(/^The marketing strategy waits because the model provider did not answer, and it tries again by itself\. It refused the request for this account\./);
+    expect(open[0]!.summary).toContain(`The provider's own words: "402 Insufficient funds: add credits to continue`);
+    expect(open[0]!.summary).toContain("[redacted]");
+    expect(open[0]!.summary).not.toContain("fake-key-000111222");
+    expect(open[0]!.if_no_answer).toMatch(/nothing is stored and nothing is lost\. Overvoid asks again by itself until the provider answers/);
+    expect(open[0]!.smallest_fix).toMatch(/adding credit is the owner's decision, made at the provider and never by Overvoid/);
+
+    // The next scheduled run does not pile up behind it, and leaves the record as it is.
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "another strategy run is already waiting" });
+    // Still refused at its next look: it waits again. One record, the same one, so one alert.
+    await untilDue(waiting.id);
+    expect((await runQueued(h!, "strategy")).map((r) => [r.id, r.state, r.defer_reason])).toEqual([[waiting.id, "deferred", REFUSED]]);
+    expect(model.calls).toBe(2);
+    expect(await h!.su(`select id, state from ov.exceptions`)).toEqual([{ id: open[0]!.id, state: "open" }]);
+
+    // The provider answers. The same job asks, and the strategy is stored: the calls nobody answered did not count as asking.
+    refusing = false;
+    await untilDue(waiting.id);
+    const woken = await runQueued(h!, "strategy");
+    expect(woken.map((r) => [r.id, r.state])).toEqual([[waiting.id, "succeeded"]]);
+    expect(woken[0]!.result).toMatchObject({ version: 1, trigger: "first" });
+    expect(model.calls).toBe(3);
+    expect(await strategies()).toHaveLength(1);
+    // The wait's record is closed with the call that succeeded, and no other record was ever written.
+    expect(await h!.su(`select kind, state from ov.exceptions`)).toEqual([{ kind: "capability", state: "resolved" }]);
+  });
+
+  it.each([
+    ["rate_limit", "429 too many requests", "rate_limited", WAKE_MODEL, "Its rate limit was reached."],
+    ["server", "503 upstream", "unavailable", WAKE_MODEL, "It reported a fault of its own."],
+    ["network", "ECONNREFUSED", "unavailable", WAKE_PROVIDER, "It could not be reached."],
+  ] as const)("a provider fault of the kind %s is a wait as well, and says what the provider did", async (reason, said, status, wake, why) => {
+    let down = true;
+    const model = createModelDouble({ fail: (call) => (down && call.roleId === "cmo" ? new ModelUnavailable(reason, said) : undefined) });
+    h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+    await world();
+    const waiting = await runNow(h!, "strategy");
+    expect(waiting).toMatchObject({ state: "deferred", result: null, defer_reason: `the model provider did not answer. ${why} Overvoid tries again by itself` });
+    // What ends the wait: the provider itself where no model behind it would answer, a tested model otherwise.
+    expect((await putOff(waiting.id)).wake_condition).toBe(wake);
+    expect(await h!.su(`select status from ov.role_runs where job_id = $1`, [waiting.id])).toEqual([{ status }]);
+    expect(await h!.su(`select kind from ov.exceptions where state = 'open'`)).toEqual([{ kind: "capability" }]);
+    expect(await strategies()).toHaveLength(0);
+    down = false;
+    await untilDue(waiting.id);
+    expect((await runQueued(h!, "strategy")).map((r) => [r.id, r.state, r.result?.version])).toEqual([[waiting.id, "succeeded", 1]]);
+    expect(model.calls).toBe(2);
+    expect(await h!.su(`select 1 from ov.exceptions where state = 'open'`)).toHaveLength(0);
+  });
+
+  it("a call that timed out may have been answered: it is an attempt, recorded, and the job does not ask again", async () => {
+    const model = createModelDouble({ fail: (call) => (call.roleId === "cmo" ? new ModelUnavailable("timeout", "no answer in time") : undefined) });
+    h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+    await world();
+    const ran = await runNow(h!, "strategy");
+    expect(ran.state).toBe("succeeded");
+    expect(ran.result).toMatchObject({ stored: false, reason: "The model did not answer in time.", code: "timeout" });
+    expect(model.calls).toBe(1);
+    expect(await h!.su(`select kind, summary from ov.exceptions where state = 'open'`)).toEqual([{ kind: "strategy", summary: "No new marketing strategy was stored. The model did not answer in time." }]);
+    h!.clock.advance(6 * 3600);
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ skipped: expect.stringMatching(/on this same evidence stored nothing/) });
+    expect(model.calls).toBe(1);
+  });
+
+  it("when a model may have answered before the provider refused the next one, the job has asked: it ends and is not put off to ask again", async () => {
+    const SECOND = "test-double/second-1";
+    let n = 0;
+    // The first model asked runs out of time (it may have been answering); the provider then refuses the account.
+    const model = createModelDouble({ fail: (call) => (call.roleId !== "cmo" ? undefined : ++n === 1 ? new ModelUnavailable("timeout", "no answer in time") : new ModelUnavailable("provider_refused", "402 Insufficient funds")) });
+    h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+    await h.deps.db.tx("ov_gate", async (c) => {
+      await c.query(`insert into ov.settings (key, value) values ('model.candidates', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify({ default: [MODEL_DOUBLE_ID], strategy: [MODEL_DOUBLE_ID, SECOND] })]);
+      await issueCertificates(c, { capability: "strategy", modelId: SECOND, report: { fixture: "strategy test" }, at: h!.clock.now() });
+    });
+    await world();
+    const ran = await runNow(h!, "strategy");
+    expect((await h!.su<{ status: string }>(`select status from ov.role_runs where job_id = $1`, [ran.id])).map((r) => r.status).sort()).toEqual(["timeout", "unavailable"]);
+    expect(ran.state).toBe("succeeded");
+    expect(ran.result).toMatchObject({ stored: false, reason: "The model provider was not available.", code: "unavailable" });
+    expect(model.calls).toBe(2);
+    expect(await h!.su(`select kind from ov.exceptions where state = 'open'`)).toEqual([{ kind: "strategy" }]);
+    expect(await strategies()).toHaveLength(0);
+  });
+
+  it("strategy runs that fall due together do not each ask the model: one goes on and the others give way", async () => {
+    const { model } = await boot();
+    await world();
+    const { runJob } = await import("../../src/engine/runner");
+    /** A job as the pulse leaves it when it claims several at once: running, not yet started. */
+    const claimed = async (key: string, payload: Record<string, unknown>, createdSecondsAgo: number) => {
+      const now = h!.clock.now();
+      return (await h!.su<{ id: string }>(`insert into ov.jobs (key, class, payload, state, due_at, lease_no, lease_until, attempts, fairness_key, created_at, updated_at) values ($1, 'strategy', $2, 'running', $3, 1, $4, 1, 'strategy', $5, $3) returning id`, [key, JSON.stringify(payload), now, new Date(now.getTime() + 600_000), new Date(now.getTime() - createdSecondsAgo * 1000)]))[0]!.id;
+    };
+    const result = async (id: string) => (await h!.su<{ result: Record<string, any> }>(`select result from ov.jobs where id = $1`, [id]))[0]!.result;
+
+    // Two scheduled runs claimed in the same pulse. Whichever starts first, the older one writes and the newer gives way.
+    const older = await claimed("test:together:older", {}, 120);
+    const newer = await claimed("test:together:newer", {}, 0);
+    await runJob(h!.deps, coreHandlers, newer, 1);
+    expect(await result(newer)).toEqual({ skipped: "another strategy run is under way" });
+    expect(calls(model)).toBe(0);
+    await runJob(h!.deps, coreHandlers, older, 1);
+    expect(await result(older)).toMatchObject({ version: 1, trigger: "first" });
+    expect(calls(model)).toBe(1);
+
+    // A scheduled run and the owner's request claimed together: the scheduled one gives way, although it is older.
+    h!.clock.advance(3600);
+    const scheduled = await claimed("test:together:scheduled", {}, 120);
+    const owner = await claimed("test:together:owner", { trigger: "owner" }, 0);
+    await runJob(h!.deps, coreHandlers, scheduled, 1);
+    expect(await result(scheduled)).toEqual({ skipped: "another strategy run is under way" });
+    await runJob(h!.deps, coreHandlers, owner, 1);
+    expect(await result(owner)).toMatchObject({ version: 2, trigger: "owner" });
+    expect(calls(model)).toBe(2);
+    // A run whose time ran out is no longer under way: it does not hold the next scheduled run back.
+    const dead = await claimed("test:together:dead", {}, 300);
+    await h!.su(`update ov.jobs set lease_until = $2 where id = $1`, [dead, new Date(h!.clock.now().getTime() - 1000)]);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
   });
 
   it("an answer worded to recruit freelancers stores nothing and is recorded as a problem; the same evidence is not sent again", async () => {

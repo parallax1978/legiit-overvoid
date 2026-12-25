@@ -200,7 +200,11 @@ export interface Evidence {
   url: string;
   /** The day the words were written when the source dates them, otherwise the day they were read. */
   observed: string;
-  createdAt: Date;
+  /**
+   * When it came on record as a statement that stands: when it was stored, or, for one that had to be read again under
+   * a later evidence rule and was left out until then, when that reading kept it.
+   */
+  arrivedAt: Date;
   strength: number;
 }
 
@@ -228,7 +232,7 @@ export async function qualifiedEvidence(c: pg.PoolClient, eligible: readonly str
   const rows = await all<Record<string, any>>(
     c,
     `select f.id, f.summary, f.quote, f.url, f.observed_at, f.created_at, f.products, f.evidence_strength,
-            f.meta->>'publishedAt' as said, f.meta->>'signal' as signal, f.meta->>'who' as who, f.meta->>'wants' as wants
+            f.meta->>'publishedAt' as said, f.meta->>'signal' as signal, f.meta->>'who' as who, f.meta->>'wants' as wants, f.meta->>'rereadAt' as reread
        from ov.findings f
        join ov.sources s on s.id = f.source_id
       where f.meta->>'buyerIntent' = 'buyer' and ${standsSql("f")}
@@ -248,9 +252,11 @@ export async function qualifiedEvidence(c: pg.PoolClient, eligible: readonly str
     const named = productsFrom({ products: r.products ?? [], quote: String(r.quote ?? ""), summary: String(r.summary ?? "") }) as string[];
     const saidAt = r.said ? Date.parse(String(r.said)) : NaN;
     const at = Number.isFinite(saidAt) ? saidAt : new Date(r.observed_at).getTime();
+    const stored = new Date(r.created_at).getTime();
+    const reread = r.reread ? Date.parse(String(r.reread)) : NaN;
     out.push({
       findingId: String(r.id), product: eligible.find((p) => named.includes(p)) ?? "unknown", signal: orNull(r.signal, 60), speaker: orNull(r.who, 200), wants: orNull(r.wants, 300), quote, url: String(r.url ?? ""),
-      observed: new Date(at).toISOString().slice(0, 10), createdAt: new Date(r.created_at), strength: Number(r.evidence_strength ?? 0), at,
+      observed: new Date(at).toISOString().slice(0, 10), arrivedAt: new Date(Number.isFinite(reread) ? Math.max(stored, reread) : stored), strength: Number(r.evidence_strength ?? 0), at,
     });
   }
   return out.sort((a, b) => b.at - a.at || a.findingId.localeCompare(b.findingId)).map(({ at: _at, ...e }) => e);
@@ -490,6 +496,7 @@ export async function gatherStrategy(c: pg.PoolClient, now: Date, periodDays: nu
     previous: current ? { version: current.version, summary: clean(current.body.summary, 1200), themes: (current.body.themes ?? []).slice(0, LIMITS.themes).map((t) => ({ id: t.id, title: t.title, product: t.product, status: t.status })) } : null,
     campaigns: campaigns.map((k) => ({ key: k.key, title: k.title, product: k.product, state: k.state })),
   };
+  const had = new Set((current?.inputs.evidence ?? []).map((e) => e.findingId));
   const hash = sha(
     canonicalJson({
       priorities: input.priorities, products: productInputs, evidence: evidence.map((e) => e.findingId).sort(), search: input.search.map(({ id: _id, ...r }) => r), results: input.results,
@@ -500,8 +507,9 @@ export async function gatherStrategy(c: pg.PoolClient, now: Date, periodDays: nu
     input, hash, current,
     inputs: { evidence: evidenceRefs, facts: factRefs, search: searchRefs, channels, directions, evidenceAvailable, taught: taught.guidance },
     qualified: evidence.length,
-    newEvidence: current ? evidence.filter((e) => e.createdAt.getTime() > current.createdAt.getTime()).length : evidence.length,
-    arrived: evidence.map((e) => e.createdAt.getTime()),
+    // New since the current strategy: it came to stand after that was written, and that strategy was not given it.
+    newEvidence: current ? evidence.filter((e) => e.arrivedAt.getTime() > current.createdAt.getTime() && !had.has(e.findingId)).length : evidence.length,
+    arrived: evidence.map((e) => e.arrivedAt.getTime()),
     productsWithFacts: [...new Set(facts.map((f) => f.product))].filter((p) => products.some((x) => x.id === p)),
   };
 }

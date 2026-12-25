@@ -203,6 +203,19 @@ const CAMPAIGN_STATE: Record<string, string> = {
 const RUN_STATE: Record<string, string> = { queued: "waiting to run", running: "running now", succeeded: "finished", failed: "failed and will be tried again", dead: "failed", cancelled: "cancelled" };
 
 /**
+ * Why a strategy run or a campaign's planning was put off, as the job recorded it. The one reason that names roles and
+ * model ids (no configured model may take the work, src/roles/harness.ts) is said in plain words, as the Strategy
+ * screen says it. Every other reason is a plain clause already: the model provider did not answer, or earlier findings
+ * are still to be read again.
+ */
+function waitingFor(reason: unknown): string {
+  const r = String(reason ?? "").trim();
+  if (/no configured model is certified/.test(r)) return "no model has passed its private test for strategy work yet. It starts by itself when one has";
+  if (/no model provider is configured/.test(r)) return "no AI provider is connected";
+  return r || "it recorded no reason";
+}
+
+/**
  * The marketing strategy in force and its campaigns, from the stored records: what it says, why it was written, the
  * buyer statements and verified facts behind what it cites, what it asks of people, and where each campaign stands.
  * Read only: a campaign is approved or declined on the dashboard, never here. Nothing is summarised by a model on the
@@ -212,8 +225,13 @@ export async function strategy(db: Db, s: WebSession) {
   return tx(db, s, async (c) => {
     const current = await currentStrategy(c);
     const campaigns = await campaignList(c);
-    const lastRun = (await all(c, `select state, result, defer_reason, updated_at from ov.jobs where class = 'strategy' order by updated_at desc limit 1`))[0];
+    // A run that waits is how things stand now, also when a later scheduled run ended because of it.
+    const lastRun = (await all(c, `select state, result, defer_reason, updated_at from ov.jobs where class = 'strategy' order by (state = 'deferred') desc, updated_at desc limit 1`))[0];
     const result = (lastRun?.result ?? {}) as Record<string, unknown>;
+    // Why a campaign that has no plan yet is waiting for one, as its planning job recorded it.
+    const planWaits = new Map(
+      (await all<{ id: string; reason: string | null }>(c, `select payload->>'campaignId' as id, defer_reason as reason from ov.jobs where class = 'campaign_plan' and state = 'deferred' and payload->>'check' is null and payload->>'closed' is null order by updated_at`)).map((j) => [String(j.id), String(j.reason ?? "")]),
+    );
     const said = (ids: readonly string[], from: ReadonlyArray<{ id: string; quote: string; url: string; observed: string; speaker: string | null }>) =>
       ids.flatMap((id) => from.filter((e) => e.id === id)).map((e) => ({ quote: e.quote, url: e.url, said: e.observed, speaker: e.speaker }));
     const facts = (ids: readonly string[], from: ReadonlyArray<{ id: string; statement: string; source: string | null }>) =>
@@ -247,9 +265,9 @@ export async function strategy(db: Db, s: WebSession) {
             },
           }
         : null,
-      note: current ? null : "No marketing strategy has been written yet. One is written only from verified product facts and what prospective buyers said; see lastRun for what the latest attempt found.",
+      note: current ? null : "No marketing strategy has been written yet. One is written only from verified product facts and what prospective buyers said; see lastRun for what the latest attempt found, or what it waits for.",
       lastRun: lastRun
-        ? { at: iso(lastRun.updated_at), outcome: lastRun.state === "deferred" ? `waiting: ${String(lastRun.defer_reason ?? "")}` : String(result.skipped ?? result.reason ?? (result.version ? `wrote version ${String(result.version)}` : (RUN_STATE[String(lastRun.state)] ?? lastRun.state))) }
+        ? { at: iso(lastRun.updated_at), outcome: lastRun.state === "deferred" ? `waiting: ${waitingFor(lastRun.defer_reason)}` : String(result.skipped ?? result.reason ?? (result.version ? `wrote version ${String(result.version)}` : (RUN_STATE[String(lastRun.state)] ?? lastRun.state))) }
         : null,
       campaigns: campaigns.map((k) => ({
         key: k.key,
@@ -257,6 +275,7 @@ export async function strategy(db: Db, s: WebSession) {
         product: k.product,
         state: CAMPAIGN_STATE[k.state] ?? k.state,
         whyNow: k.seed?.whyNow ?? null,
+        planWaitsFor: !k.proposal && planWaits.has(k.id) ? waitingFor(planWaits.get(k.id)) : null,
         fromStrategyVersion: k.strategyVersion,
         decidedBy: k.decidedBy,
         decidedAt: k.decidedAt,

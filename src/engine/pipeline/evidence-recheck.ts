@@ -25,6 +25,7 @@ import { familyById, sourceKindById } from "../../families/registry";
 import { foundPageRelevance } from "../../families/sources";
 import type { FamilyContext, FindingDraft, FindingRow, OpportunityDraft, SourceKindDef } from "../../families/types";
 import type { DiscoveryItem } from "../../providers/types";
+import { wakeStrategyAfterRereading } from "./strategy-wake";
 import { OUTDATED_FINDING, PAGE_OPERATION, outdatedCount, pageKinds } from "../evidence-rule";
 import { OPEN_OPPORTUNITY_SQL, retireOpportunity, retireUnsentWork, type Open } from "../content-clearance";
 import { loadChoices, numOrNull } from "../choices";
@@ -91,6 +92,8 @@ export const evidenceRecheckHandler: Handler = async (ctx) => {
     // What one run could not finish continues right away; a page that could not be read is tried again at the next hour.
     if (n > tally.unread && tally.pages) await enqueue(c, { key: `evidence_recheck:${EVIDENCE_RULE}:${now.toISOString()}`, class: "evidence_recheck", payload: { rule: EVIDENCE_RULE, continued: true }, dueAt: now, fairnessKey: "evidence_recheck" });
     if (tally.opportunities) await enqueue(c, { key: `select:${Math.floor(now.getTime() / 60_000)}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" });
+    // A strategy run that waited for this reading starts at the next pulse once nothing is left untried.
+    await wakeStrategyAfterRereading(c, now);
     return n;
   });
   return { kind: "done", result: { rule: EVIDENCE_RULE, ...tally, left } };

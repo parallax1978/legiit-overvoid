@@ -10,7 +10,9 @@ import { runNow, runQueued, seedBuyers, seedKnowledge } from "../support/strateg
 import { coreHandlers } from "../../src/engine/handlers";
 import { campaignRow, plannerForms, plannerInput, seedContext, storeCampaignPlan } from "../../src/engine/pipeline/strategy-campaign";
 import { gatherCampaign } from "../../src/engine/pipeline/strategy-inputs";
+import { WAKE_PROVIDER } from "../../src/engine/pipeline/strategy-wake";
 import { CAMPAIGN_FORMS, isCampaignPiece } from "../../src/families/campaign-forms";
+import { ModelUnavailable } from "../../src/roles/model";
 import { ROLE_SPECS, type CampaignProposal } from "../../src/roles/specs";
 import * as cmo from "../../src/cmo/service";
 
@@ -23,12 +25,21 @@ afterEach(async () => {
 type Answer = (input: any) => any;
 const RECRUITS = "Become a seller on Legiit and start freelancing today";
 
-/** A harness with the double, a first strategy written, and its two campaigns waiting to be planned. */
-async function boot(opts: { planner?: Answer; fail?: () => boolean } = {}) {
+/** What a job records while the provider refuses the account (as when its credit has run out). */
+const REFUSED = "the model provider did not answer. It refused the request for this account. That happens when the account has no credit left, or when its key or its access to the model is not accepted. Overvoid tries again by itself";
+
+/**
+ * A harness with the double, a first strategy written, and its two campaigns waiting to be planned. `fail` makes the
+ * planner's calls fail: with the fault it returns, or with a broken connection when it returns true.
+ */
+async function boot(opts: { planner?: Answer; fail?: () => boolean | Error } = {}) {
   const seen: any[] = [];
   const model = createModelDouble({
     overrides: { planner: (i: any) => (seen.push(i), (opts.planner ?? RESPONDERS.planner!)(i)) },
-    fail: (call) => (opts.fail?.() && call.roleId === "planner" ? new Error("upstream connection reset") : undefined),
+    fail: (call) => {
+      const fault = call.roleId === "planner" ? opts.fail?.() : undefined;
+      return fault instanceof Error ? fault : fault ? new Error("upstream connection reset") : undefined;
+    },
   });
   h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
   await seedKnowledge(h);
@@ -48,6 +59,14 @@ async function draftFor(o: Record<string, any>, state: "queued" | "preview" | "r
       [o.id, o.channel, o.angle, h!.clock.now(), state, gate, o.meta.form, meta, state !== "measuring"],
     )
   )[0]!.id;
+}
+
+/** A signed-in person with no special role, as the chat sees them (the same person when asked for again). */
+async function viewer() {
+  const known = (await h!.su<{ id: string }>(`select id from ov.users where email = 'viewer@example.test'`))[0]?.id;
+  const id = known ?? (await h!.su<{ id: string }>(`insert into ov.users (email, display_name, is_owner) values ('viewer@example.test', 'viewer', false) returning id`))[0]!.id;
+  if (!known) await h!.su(`insert into ov.user_roles (user_id, role) values ($1, 'viewer')`, [id]);
+  return cmo.chatSession(h!.deps.db, { authenticator: cmo.CHAT_AUTHENTICATOR, principalId: id, attributes: { email: "viewer@example.test" } });
 }
 
 describe("campaigns", () => {
@@ -261,6 +280,61 @@ describe("campaigns", () => {
     expect(await h!.su(`select 1 from ov.exceptions where state = 'open'`)).toHaveLength(0);
   });
 
+  it("when the provider does not take the call a campaign's planning waits and tries again by itself: no problem is recorded for the campaign, and it is planned once the provider answers", async () => {
+    let refusing = true;
+    const { model } = await boot({ fail: () => (refusing ? new ModelUnavailable("provider_refused", "402 Insufficient funds") : false) });
+    const before = model.calls;
+    const waiting = await runQueued(h!, "campaign_plan");
+    // A wait, not a failed plan: both jobs are put off with the reason and look again by themselves.
+    expect(waiting.map((r) => [r.state, r.result, r.defer_reason])).toEqual([["deferred", null, REFUSED], ["deferred", null, REFUSED]]);
+    expect(model.calls - before).toBe(2);
+    const put = await h!.su<{ id: string; wake_condition: string; due_at: Date }>(`select id, wake_condition, due_at from ov.jobs where id = any($1)`, [waiting.map((r) => r.id)]);
+    expect(put.map((j) => j.wake_condition)).toEqual([WAKE_PROVIDER, WAKE_PROVIDER]);
+    expect(put.every((j) => j.due_at.getTime() > h!.clock.now().getTime())).toBe(true);
+    // Nothing is stored and the campaigns stay to be planned. One record says the work waits; none says a plan failed.
+    expect((await campaign("marketplace-buyers"))).toMatchObject({ state: "proposed", proposal: null });
+    expect((await campaign("command_center-buyers"))).toMatchObject({ state: "proposed", proposal: null });
+    const open = await h!.su<Record<string, any>>(`select id, kind, scope, summary from ov.exceptions where state = 'open'`);
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ kind: "capability", scope: "capability:strategy" });
+    expect(open[0]!.summary).toMatch(/^A campaign plan waits because the model provider did not answer, and it tries again by itself\. It refused the request for this account\./);
+    // Ask Overvoid says why each plan waits.
+    const told = (await cmo.strategy(h!.deps.db, await viewer())) as any;
+    expect(told.campaigns.map((k: any) => [k.key, k.plan, k.planWaitsFor]).sort()).toEqual([["command_center-buyers", null, REFUSED], ["marketplace-buyers", null, REFUSED]]);
+
+    // The strategy job's own runs leave them alone: each campaign has its planning job waiting.
+    const due = Math.max(...put.map((j) => j.due_at.getTime()));
+    h!.clock.advance((due - h!.clock.now().getTime()) / 1000);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    // Still refused at their next look: they wait again, on the same record.
+    const again = await runQueued(h!, "campaign_plan");
+    expect(again.map((r) => [r.id, r.state]).sort()).toEqual(waiting.map((r) => [r.id, "deferred"]).sort());
+    expect(model.calls - before).toBe(4);
+    expect(await h!.su(`select id, state from ov.exceptions`)).toEqual([{ id: open[0]!.id, state: "open" }]);
+
+    // The provider answers: the same jobs plan both campaigns. The calls nobody answered did not count as asking.
+    refusing = false;
+    h!.clock.advance(3600);
+    const planned = await runQueued(h!, "campaign_plan");
+    expect(planned.map((r) => [r.id, r.state, r.result!.planned]).sort()).toEqual(waiting.map((r) => [r.id, "succeeded", true]).sort());
+    expect(model.calls - before).toBe(6);
+    expect((await campaign("marketplace-buyers")).proposal).not.toBeNull();
+    expect((await campaign("command_center-buyers")).proposal).not.toBeNull();
+    // The wait's record is closed with the calls that succeeded, and no problem was ever recorded for a campaign.
+    expect(await h!.su(`select kind, state from ov.exceptions`)).toEqual([{ kind: "capability", state: "resolved" }]);
+    const after = (await cmo.strategy(h!.deps.db, await viewer())) as any;
+    expect(after.campaigns.map((k: any) => k.planWaitsFor)).toEqual([null, null]);
+  });
+
+  it("a planner call that timed out may have been answered: the plan is not asked for again by the same job", async () => {
+    const { model } = await boot({ fail: () => new ModelUnavailable("timeout", "no answer in time") });
+    const before = model.calls;
+    const ran = await runQueued(h!, "campaign_plan");
+    expect(ran.map((r) => [r.state, r.result!.planned, r.result!.retryLater, r.result!.reason])).toEqual([["succeeded", false, true, "The model did not answer in time."], ["succeeded", false, true, "The model did not answer in time."]]);
+    expect(model.calls - before).toBe(2);
+    expect((await h!.su<{ kind: string }>(`select kind from ov.exceptions where state = 'open'`)).map((e) => e.kind)).toEqual(["campaign", "campaign"]);
+  });
+
   it("waits, without failing, while no model is certified for planning", async () => {
     await boot();
     (h!.deps as { model: unknown }).model = null;
@@ -272,13 +346,6 @@ describe("campaigns", () => {
 });
 
 describe("Ask Overvoid about the strategy", () => {
-  /** A signed-in person with no special role, as the chat sees them. */
-  async function viewer() {
-    const id = (await h!.su<{ id: string }>(`insert into ov.users (email, display_name, is_owner) values ('viewer@example.test', 'viewer', false) returning id`))[0]!.id;
-    await h!.su(`insert into ov.user_roles (user_id, role) values ($1, 'viewer')`, [id]);
-    return cmo.chatSession(h!.deps.db, { authenticator: cmo.CHAT_AUTHENTICATOR, principalId: id, attributes: { email: "viewer@example.test" } });
-  }
-
   it("answers from the stored strategy and campaigns: what it says, what it rests on and where each campaign stands", async () => {
     await boot();
     await runQueued(h!, "campaign_plan");
@@ -305,6 +372,22 @@ describe("Ask Overvoid about the strategy", () => {
     expect(out.decideOn).toMatch(/cannot approve or decline/);
     // The chat's read changes nothing.
     expect((await campaign("command_center-buyers")).state).toBe("proposed");
+  });
+
+  it("says that the strategy waits because the model provider did not answer, also after a later run ended because of it", async () => {
+    const model = createModelDouble({ fail: (call) => (call.roleId === "cmo" ? new ModelUnavailable("provider_refused", "402 Insufficient funds") : undefined) });
+    h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+    await seedKnowledge(h);
+    await seedBuyers(h);
+    expect((await runNow(h, "strategy")).state).toBe("deferred");
+    const waiting = (await cmo.strategy(h.deps.db, await viewer())) as any;
+    expect(waiting.strategy).toBeNull();
+    expect(waiting.note).toMatch(/see lastRun for what the latest attempt found, or what it waits for/);
+    expect(waiting.lastRun.outcome).toBe(`waiting: ${REFUSED}`);
+    // The next scheduled run ends because one is already waiting. What a person is told is still the wait.
+    h.clock.advance(60);
+    expect((await runNow(h, "strategy")).result).toEqual({ skipped: "another strategy run is already waiting" });
+    expect(((await cmo.strategy(h.deps.db, await viewer())) as any).lastRun.outcome).toBe(`waiting: ${REFUSED}`);
   });
 
   it("says there is no strategy yet, with what the latest run found, instead of inventing one", async () => {
