@@ -33,7 +33,10 @@ const misjudgingModel = {
   overrides: {
     extractor: (input: any) => {
       const o = RESPONDERS.extractor!(input) as { relevant: boolean; findings: Array<Record<string, unknown>> };
-      return { ...o, findings: o.findings.map((f) => ({ ...f, buyerIntent: f.buyerIntent === "not_buyer" && ASKS_TO_SELL.test(String(f.quote)) ? "buyer" : f.buyerIntent })) };
+      // It is wrong about the person in both things it says of them: what they intend and what they are doing. Code
+      // decides from the second whether a writer can be a buyer at all (src/families/qualify.ts), so a model that
+      // only called the intent "buyer" would be put right there and would never reach the seller rule.
+      return { ...o, findings: o.findings.map((f) => (f.buyerIntent === "not_buyer" && ASKS_TO_SELL.test(String(f.quote)) ? { ...f, buyerIntent: "buyer", signal: "buying_request" } : f)) };
     },
     seller_rule_classifier: () => ({ recruits: false, reasons: [] }),
     reviewer: (input: any) => {
