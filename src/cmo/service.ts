@@ -199,6 +199,9 @@ const CAMPAIGN_STATE: Record<string, string> = {
   closed: "closed",
 };
 
+/** How the latest strategy run stands, when its record gives no reason of its own. */
+const RUN_STATE: Record<string, string> = { queued: "waiting to run", running: "running now", succeeded: "finished", failed: "failed and will be tried again", dead: "failed", cancelled: "cancelled" };
+
 /**
  * The marketing strategy in force and its campaigns, from the stored records: what it says, why it was written, the
  * buyer statements and verified facts behind what it cites, what it asks of people, and where each campaign stands.
@@ -246,7 +249,7 @@ export async function strategy(db: Db, s: WebSession) {
         : null,
       note: current ? null : "No marketing strategy has been written yet. One is written only from verified product facts and what prospective buyers said; see lastRun for what the latest attempt found.",
       lastRun: lastRun
-        ? { at: iso(lastRun.updated_at), outcome: lastRun.state === "deferred" ? `waiting: ${String(lastRun.defer_reason ?? "")}` : String(result.skipped ?? result.reason ?? (result.version ? `wrote version ${String(result.version)}` : lastRun.state)) }
+        ? { at: iso(lastRun.updated_at), outcome: lastRun.state === "deferred" ? `waiting: ${String(lastRun.defer_reason ?? "")}` : String(result.skipped ?? result.reason ?? (result.version ? `wrote version ${String(result.version)}` : (RUN_STATE[String(lastRun.state)] ?? lastRun.state))) }
         : null,
       campaigns: campaigns.map((k) => ({
         key: k.key,
