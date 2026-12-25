@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { RESPONDERS } from "@overvoid/emulators";
 import { CAMPAIGN_FORMS } from "../../families/campaign-forms";
 import { ROLE_SPECS, type CampaignProposal, type RoleInput, type StrategyBody } from "../../roles/specs";
-import { asksForUnwantedChannel, campaignKey, repairProposal, repairStrategy, withoutFigures } from "./strategy-apply";
+import { asksForUnwantedChannel, campaignKey, idWording, repairProposal, repairStrategy, withoutFigures } from "./strategy-apply";
 
 const evidence = [
   { id: "e1", product: "marketplace", signal: "buying_request", speaker: "a bakery owner", wants: "a logo at a fixed price", quote: "Who can design a logo for my bakery?", url: "https://community.example/t/1", observed: "2027-01-02" },
@@ -134,5 +134,67 @@ describe("the campaign planner's answer", () => {
     expect(asksForUnwantedChannel("Connect Threads")).toBe(true);
     expect(asksForUnwantedChannel("Reply in the forum threads where owners ask")).toBe(false);
     expect(asksForUnwantedChannel("Connect LinkedIn")).toBe(false);
+  });
+});
+
+describe("ids written into the wording", () => {
+  // Twelve statements, so that some ids have two digits: the check for figures reads "e12" as the number 12.
+  const many = Array.from({ length: 12 }, (_, i) => ({ ...evidence[1]!, id: `e${i + 1}`, quote: `I have no idea what marketing to do next, wrote owner ${"abcdefghijkl"[i]}.` }));
+  const cmoMany: RoleInput<"cmo"> = { ...cmoIn, evidence: many };
+  const plannerMany: RoleInput<"planner"> = { ...plannerIn, evidence: many };
+  const NOTE = "Took evidence and fact ids out of the wording; each item keeps them in its own list.";
+
+  it("a bracket that holds nothing but ids the role was given is taken out; anything else is left as written", () => {
+    const w = idWording(["e3", "e12", "f2", "s1"]);
+    expect(w.strip("Owners ask what to fix first (e3, e12).")).toBe("Owners ask what to fix first.");
+    expect(w.strip("Owners [e3] ask (see f2; s1) what to fix first.")).toBe("Owners ask what to fix first.");
+    expect(w.strip("Owners ask (evidence: E3 and e12) what to fix first.")).toBe("Owners ask what to fix first.");
+    for (const kept of ["Owners ask what to fix first (e3, e99).", "Owners ask what to fix first (12 of them, e3).", "Owners ask what to fix first (on weekdays).", "e3 and e12 both ask."]) expect(w.strip(kept)).toBe(kept);
+    // Read for figures, an id's digits are not a figure. Every other number still is.
+    expect(w.mask("e12 and E3 both ask; 12 owners, e99 and note12 are read as written.")).toBe("e and E both ask; 12 owners, e99 and note12 are read as written.");
+    // Only an id counts: a bare number or a word is never an id, whatever was passed in.
+    expect(idWording(["12", "seo", "2027"]).mask("12 owners asked about seo in 2027.")).toBe("12 owners asked about seo in 2027.");
+  });
+
+  it("a strategy that cites its evidence inside a sentence keeps the sentence", () => {
+    const a = RESPONDERS.cmo!(cmoMany) as StrategyBody;
+    a.summary = "Go after owners who ask what to do next (e11, e12). E12 says it most plainly.";
+    a.themes[0]!.insight = "Owners ask in public and nobody answers them (see e10).";
+    const fixed = repairStrategy(a, cmoMany);
+    expect(fixed.refused).toBeNull();
+    expect(fixed.body!.summary).toBe("Go after owners who ask what to do next. E12 says it most plainly.");
+    expect(fixed.body!.themes[0]!.insight).toBe("Owners ask in public and nobody answers them.");
+    expect(fixed.repairs).toEqual([NOTE]);
+    // The lists of ids are untouched.
+    expect(fixed.body!.themes[0]!.evidenceIds).toEqual(a.themes[0]!.evidenceIds);
+  });
+
+  it("a figure it was not given still goes, beside an id or not, and so does a sentence citing an id it was not given", () => {
+    const a = RESPONDERS.cmo!(cmoMany) as StrategyBody;
+    a.summary = "Go after owners who ask what to do next. We counted 45 of them (e12). Another 30 asked elsewhere, as e11 shows. One more is on record (e99).";
+    const fixed = repairStrategy(a, cmoMany);
+    expect(fixed.body!.summary).toBe("Go after owners who ask what to do next.");
+    expect(fixed.repairs).toEqual([NOTE, "Removed a sentence from the summary that stated a figure it was not given."]);
+  });
+
+  it("a campaign proposal that cites its evidence in its research, as its contract asks, is not refused for it", () => {
+    const p = RESPONDERS.planner!(plannerMany) as CampaignProposal;
+    p.research.summary = "Owners who work alone ask what to work on next (e10, e11). Nobody in those threads answers them (e12).";
+    p.opportunity = "Be the answer to that question [e12].";
+    // As the contract's check reads it, every sentence of the research states a figure: 10, 11 and 12.
+    expect(ROLE_SPECS.planner.validate!(p, plannerMany).map((d) => d.code)).toEqual(["ungrounded_number", "ungrounded_number", "ungrounded_number", "ungrounded_number"]);
+    const fixed = repairProposal(p, plannerMany);
+    expect(fixed.refused).toBeNull();
+    expect(fixed.proposal!.research.summary).toBe("Owners who work alone ask what to work on next. Nobody in those threads answers them.");
+    expect(fixed.proposal!.opportunity).toBe("Be the answer to that question.");
+    expect(fixed.proposal!.research.evidenceIds).toEqual(p.research.evidenceIds);
+    expect(fixed.repairs).toEqual([NOTE]);
+    expect(ROLE_SPECS.planner.validate!(fixed.proposal!, plannerMany)).toEqual([]);
+  });
+
+  it("a proposal whose research rests on a real figure it was not given is still refused", () => {
+    const p = RESPONDERS.planner!(plannerMany) as CampaignProposal;
+    p.research.summary = "Some 4,500 owners ask this every month (e12).";
+    expect(repairProposal(p, plannerMany)).toMatchObject({ proposal: null, recruitment: false, refused: "The proposal's research summary rested on figures that are in nothing the planner was given." });
   });
 });

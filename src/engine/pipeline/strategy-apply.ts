@@ -40,12 +40,60 @@ export function ungrounded(defects: readonly Defect[]): Set<string> {
   return out;
 }
 
-/** The text without the sentences that state one of those figures. Nothing is written in their place. */
-export function withoutFigures(text: string, figures: ReadonlySet<string>): string {
+/**
+ * The text without the sentences that state one of those figures. Nothing is written in their place. `read` gives a
+ * sentence as the check for figures reads it (see idWording): by default, as written.
+ */
+export function withoutFigures(text: string, figures: ReadonlySet<string>, read: (s: string) => string = (s) => s): string {
   if (!text || !figures.size) return text;
-  const stated = (s: string) => (s.replace(URLS, " ").match(NUMBERS) ?? []).some((n) => figures.has(figure(n)));
+  const stated = (s: string) => (read(s).replace(URLS, " ").match(NUMBERS) ?? []).some((n) => figures.has(figure(n)));
   return text.split(/(?<=[.!?])\s+/).filter((s) => !stated(s)).join(" ").trim();
 }
+
+// ---- Ids written into the wording --------------------------------------------------------------------------------
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Words that introduce ids inside a bracket: "(see e3)", "(evidence: e3, e12)". */
+const ID_LABELS = "(?:(?:see|per|from|evidence|facts?|ids?|sources?|search(?:es)?|quotes?|findings?|statements?)\\b[\\s:]*)*";
+
+/**
+ * A role is given short ids (e12, f3, s7) and cites them in lists of their own. Many answers also write them into a
+ * sentence ("... what to fix first (e3, e12)."), and the planner's contract asks for it. An id is not a figure, but
+ * the contracts' check for figures reads the digits of "e12" as the number 12, and a sentence that states a figure the
+ * role was not given is removed: a proposal could lose its research, and be refused, for citing its evidence.
+ *
+ * So, for the ids the role was given (never for an id it made up itself, and never for any other token):
+ * - `strip` takes a bracket that holds nothing but such ids out of the wording. The ids stay in the item's own list,
+ *   where the app resolves them to the quote or the fact; in a sentence they mean nothing to a reader.
+ * - `mask` gives a text as the check for figures should read it, with the digits of such an id elsewhere in a
+ *   sentence left out. What is stored keeps the id as written. Every other number is checked as before.
+ */
+export function idWording(ids: Iterable<string>): { strip: (t: string) => string; mask: (t: string) => string } {
+  const known = [...new Set([...ids].filter((id) => /^[A-Za-z][A-Za-z0-9_-]*$/.test(id) && /\d/.test(id)))].sort((a, b) => b.length - a.length);
+  if (!known.length) return { strip: (t) => t, mask: (t) => t };
+  const anId = `(?:${known.map(escapeRe).join("|")})`;
+  const token = new RegExp(`(?<![A-Za-z0-9_-])${anId}(?![A-Za-z0-9_-])`, "gi");
+  const bracket = new RegExp(`\\s*[(\\[]\\s*${ID_LABELS}${anId}(?:\\s*(?:,|;|/|&|and|to|-|\u2013)\\s*${anId})*\\s*[)\\]]`, "gi");
+  return {
+    strip: (t) => {
+      const out = t.replace(bracket, "");
+      return out === t ? t : out.replace(/\s+([.,;:!?])/g, "$1").replace(/\s{2,}/g, " ").trim();
+    },
+    mask: (t) => t.replace(token, (m) => m.replace(/\d/g, "")),
+  };
+}
+
+/** Where an answer holds ids and keys themselves, not wording about them. */
+const ID_FIELDS: ReadonlySet<string> = new Set(["id", "key", "audienceId", "themeId", "evidenceIds", "factIds"]);
+
+/** Every piece of wording in an answer passed through `f`. The fields that hold ids and keys are left as they are. */
+function mapWording<T>(v: T, f: (t: string) => string): T {
+  if (typeof v === "string") return f(v) as unknown as T;
+  if (Array.isArray(v)) return v.map((x) => mapWording(x, f)) as unknown as T;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, ID_FIELDS.has(k) ? x : mapWording(x, f)])) as T;
+  return v;
+}
+const ID_NOTE = "Took evidence and fact ids out of the wording; each item keeps them in its own list.";
 
 /** A campaign key as the campaigns table accepts it (lower-case letters, digits, hyphens and underscores). */
 export function campaignKey(key: string, title: string): string {
@@ -76,26 +124,29 @@ export function repairStrategy(answer: StrategyBody, input: RoleInput<"cmo">): S
   const validate = ROLE_SPECS.cmo.validate;
   const repairs: string[] = [];
   const note = (t: string) => void (repairs.includes(t) || repairs.push(t));
-  let b = clone(answer);
-  b.campaigns = b.campaigns.map((k) => ({ ...k, key: campaignKey(k.key, k.title) }));
   const products = new Set(input.products.map((p) => p.id));
   const known = new Set([...input.evidence.map((e) => e.id), ...input.search.map((s) => s.id)]);
+  const ids = idWording([...known, ...input.products.flatMap((p) => p.facts.map((f) => f.id))]);
+  const check = (x: StrategyBody) => validate(mapWording(x, ids.mask), input);
+  let b = mapWording(clone(answer), ids.strip);
+  if (JSON.stringify(b) !== JSON.stringify(answer)) note(ID_NOTE);
+  b.campaigns = b.campaigns.map((k) => ({ ...k, key: campaignKey(k.key, k.title) }));
   let defects: Defect[] = [];
   for (let pass = 0; pass < PASSES; pass++) {
-    defects = validate(b, input);
+    defects = check(b);
     if (!defects.length) break;
     const recruits = defects.filter((d) => d.code === "recruitment");
     if (recruits.length) return { body: null, repairs, recruitment: true, refused: `The answer was worded to recruit freelancers or sellers (${recruits.map((d) => d.detail).join("; ").slice(0, 300)}).` };
 
     const figures = ungrounded(defects);
     const said = (t: string, where: string) => {
-      const kept = withoutFigures(t, figures);
+      const kept = withoutFigures(t, figures, ids.mask);
       if (kept !== t) note(`Removed a sentence from ${where} that stated a figure it was not given.`);
       return kept;
     };
-    const keepIds = (ids: string[], where: string) => {
-      const kept = ids.filter((id) => known.has(id));
-      if (kept.length < ids.length) note(`Removed evidence it was not given (${ids.filter((id) => !known.has(id)).join(", ")}) from ${where}.`);
+    const keepIds = (list: string[], where: string) => {
+      const kept = list.filter((id) => known.has(id));
+      if (kept.length < list.length) note(`Removed evidence it was not given (${list.filter((id) => !known.has(id)).join(", ")}) from ${where}.`);
       return kept;
     };
     const ofProduct = <T extends { product: string }>(list: T[], what: (x: T) => string) =>
@@ -157,7 +208,7 @@ export function repairStrategy(answer: StrategyBody, input: RoleInput<"cmo">): S
     b = { ...b, summary, changed: said(b.changed, "what changed"), positioning, audiences, themes, research: ofProduct(b.research, (r) => `the research question "${r.query}"`), needs, campaigns };
     if (!b.summary) return { body: null, repairs, recruitment: false, refused: "The summary rested on figures that are in nothing it was given, so nothing true was left to store." };
   }
-  if (defects.length && (defects = validate(b, input)).length) return { body: null, repairs, recruitment: defects.some((d) => d.code === "recruitment"), refused: `The answer could not be made to rest on what it was given (${[...new Set(defects.map((d) => d.code))].join(", ")}).` };
+  if (defects.length && (defects = check(b)).length) return { body: null, repairs, recruitment: defects.some((d) => d.code === "recruitment"), refused: `The answer could not be made to rest on what it was given (${[...new Set(defects.map((d) => d.code))].join(", ")}).` };
   if (answer.themes.length && !b.themes.length) return { body: null, repairs, recruitment: false, refused: "Every theme in the answer rested on evidence it was not given, so no strategy was left to store." };
   return { body: b, repairs, refused: null, recruitment: false };
 }
@@ -197,14 +248,17 @@ export function repairProposal(answer: CampaignProposal, input: RoleInput<"plann
   const note = (t: string) => void (repairs.includes(t) || repairs.push(t));
   const refuse = (refused: string, recruitment = false): ProposalRepair => ({ proposal: null, repairs, blocked, refused, recruitment });
   const block = (a: { key: string; form: string; channel: string }, reason: string) => void (blocked.some((x) => x.assetKey === a.key && x.reason === reason) || blocked.push({ assetKey: a.key, form: a.form, channel: a.channel, reason }));
-  let p = clone(answer);
+  const known = new Set([...input.evidence.map((e) => e.id), ...input.search.map((s) => s.id)]);
+  const ids = idWording([...known, ...input.product.facts.map((f) => f.id)]);
+  const check = (x: CampaignProposal) => validate(mapWording(x, ids.mask), input);
+  let p = mapWording(clone(answer), ids.strip);
+  if (JSON.stringify(p) !== JSON.stringify(answer)) note(ID_NOTE);
   const before = p.people.length;
   p.people = p.people.filter((x) => !asksForUnwantedChannel(`${x.task} ${x.why}`));
   if (p.people.length < before) note("Removed a task that asked for a channel the owner has not asked for.");
-  const known = new Set([...input.evidence.map((e) => e.id), ...input.search.map((s) => s.id)]);
   let defects: Defect[] = [];
   for (let pass = 0; pass < PASSES; pass++) {
-    defects = validate(p, input);
+    defects = check(p);
     if (!defects.length) break;
     const recruits = defects.filter((d) => d.code === "recruitment").map((d) => ({ field: d.detail.split(":")[0]!, detail: d.detail }));
     const whole = recruits.filter((r) => !r.field.startsWith("asset ") && !r.field.startsWith("task "));
@@ -214,13 +268,13 @@ export function repairProposal(answer: CampaignProposal, input: RoleInput<"plann
 
     const figures = ungrounded(defects);
     const said = (t: string, where: string) => {
-      const kept = withoutFigures(t, figures);
+      const kept = withoutFigures(t, figures, ids.mask);
       if (kept !== t) note(`Removed a sentence from ${where} that stated a figure it was not given.`);
       return kept;
     };
-    const keepIds = (ids: string[], where: string) => {
-      const kept = ids.filter((id) => known.has(id));
-      if (kept.length < ids.length) note(`Removed evidence it was not given (${ids.filter((id) => !known.has(id)).join(", ")}) from ${where}.`);
+    const keepIds = (list: string[], where: string) => {
+      const kept = list.filter((id) => known.has(id));
+      if (kept.length < list.length) note(`Removed evidence it was not given (${list.filter((id) => !known.has(id)).join(", ")}) from ${where}.`);
       return kept;
     };
     const keys = new Set<string>();
@@ -278,7 +332,7 @@ export function repairProposal(answer: CampaignProposal, input: RoleInput<"plann
     if (!p.channels.length) return refuse("The proposal named no channel Overvoid knows.");
     if (!p.measurement.length) return refuse("The proposal's measurement rested on figures that are in nothing the planner was given.");
   }
-  if (defects.length && (defects = validate(p, input)).length) return refuse(`The proposal could not be made to rest on what the planner was given (${[...new Set(defects.map((d) => d.code))].join(", ")}).`, defects.some((d) => d.code === "recruitment"));
+  if (defects.length && (defects = check(p)).length) return refuse(`The proposal could not be made to rest on what the planner was given (${[...new Set(defects.map((d) => d.code))].join(", ")}).`, defects.some((d) => d.code === "recruitment"));
   return { proposal: p, repairs, blocked, refused: null, recruitment: false };
 }
 
