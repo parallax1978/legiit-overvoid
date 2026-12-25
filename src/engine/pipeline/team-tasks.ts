@@ -40,6 +40,8 @@ const EXAMPLES = 8;
 type Verification = { at?: string; ok?: boolean; detail?: string; pending?: boolean; withdrawn?: boolean };
 type Existing = { id: string; key: string; state: TaskState; source: { kind?: string; ref?: string }; verify: Record<string, any>; verification: Verification | null; completed_at: Date | null };
 type Check = { ok: boolean; detail: string; pending?: boolean };
+/** A task to write. `renew`: the need is new compared with a task of the same key that a person already finished. */
+type Wanted = TeamTaskInput & { renew?: boolean };
 
 const count = (n: number, one_: string, many = `${one_}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one_ : many}`;
 const num = (n: number) => Math.round(n).toLocaleString("en-US");
@@ -312,16 +314,28 @@ function seen(kind: string, quote: string): string {
   return clip(quote.replace(/\s+/g, " ").trim(), 200);
 }
 
-async function ticketTasks(c: pg.PoolClient, evidenceClass: EvidenceClass): Promise<TeamTaskInput[]> {
-  const rows = await all<{ kind: string; url: string; detail: Record<string, any> | null; rendered: boolean }>(
+async function ticketTasks(c: pg.PoolClient, existing: Existing[], evidenceClass: EvidenceClass): Promise<Wanted[]> {
+  const rows = await all<{ kind: string; url: string; detail: Record<string, any> | null; rendered: boolean; created_at: Date }>(
     c,
-    `select kind, url, detail, dedupe_key = kind || ':' || url || ':site_issue:' || kind as rendered from ov.tickets where state = 'open' and not (kind = any($1::text[])) order by kind, created_at, url`,
+    `select kind, url, detail, created_at, dedupe_key = kind || ':' || url || ':site_issue:' || kind as rendered from ov.tickets where state = 'open' and not (kind = any($1::text[])) order by kind, created_at, url`,
     [[...NO_TASK]],
   );
   const kinds = new Map<string, typeof rows>();
   for (const r of rows) kinds.set(r.kind, [...(kinds.get(r.kind) ?? []), r]);
-  const out: TeamTaskInput[] = [];
-  for (const [kind, xs] of kinds) {
+  // A task only a person can judge ends when they mark it done: nothing closes its tickets. Problems of the same kind
+  // found after that are a new task for those pages only, so what was handled is not handed out a second time.
+  const finished = new Map<string, Date>();
+  for (const t of existing) {
+    if (t.source.kind !== "ticket_group" || t.state !== "done" || !t.completed_at || (t.verify?.kind ?? "none") !== "none") continue;
+    const kind = String(t.source.ref);
+    const at = new Date(t.completed_at);
+    if (!finished.has(kind) || finished.get(kind)! < at) finished.set(kind, at);
+  }
+  const out: Wanted[] = [];
+  for (const [kind, every] of kinds) {
+    const since = finished.get(kind) ?? null;
+    const xs = since ? every.filter((x) => new Date(x.created_at) > since) : every;
+    if (!xs.length) continue;
     const n = xs.length;
     const searchers = (x: (typeof xs)[number]) => Number(/(\d+) impressions|impressions (\d+)/.exec(String(x.detail?.quote ?? ""))?.slice(1).find(Boolean) ?? 0);
     const sorted = kind.startsWith("seo_") ? [...xs].sort((a, b) => searchers(b) - searchers(a)) : xs;
@@ -336,7 +350,7 @@ async function ticketTasks(c: pg.PoolClient, evidenceClass: EvidenceClass): Prom
       unlocks: "Overvoid can rely on these pages.",
     };
     const rendered = xs.every((x) => x.rendered);
-    const from = rendered ? "Overvoid found each one by opening the page as a visitor does." : kind.startsWith("seo_") ? "From Legiit's own search data." : "From Overvoid's own readings.";
+    const from = `${rendered ? "Overvoid found each one by opening the page as a visitor does." : kind.startsWith("seo_") ? "From Legiit's own search data." : "From Overvoid's own readings."}${since ? ` All found after the earlier task of this kind was marked done on ${since.toISOString().slice(0, 10)}.` : ""}`;
     out.push({
       key: `ticket:${kind}`,
       title: clip(t.title(n), 200),
@@ -361,6 +375,7 @@ async function ticketTasks(c: pg.PoolClient, evidenceClass: EvidenceClass): Prom
       source: { kind: "ticket_group", ref: kind },
       verify: rendered ? { kind: "tickets", ticketKind: kind } : { kind: "none" },
       evidenceClass,
+      ...(since ? { renew: true } : {}),
     });
   }
   return out;
@@ -603,7 +618,7 @@ export async function syncTeamTasks(c: pg.PoolClient, now: Date, o: { env: Recor
   const views = integrationViews(await integrationFacts(c, o.env, []));
   const b = await blockers(c, now, views);
   const existing = await all<Existing>(c, `select id, key, state, source, verify, verification, completed_at from ov.team_tasks where source->>'kind' = any($1::text[]) order by created_at, id`, [MINE]);
-  const wanted = [...blockerTasks(b, o.evidenceClass), ...(await ticketTasks(c, o.evidenceClass)), ...(await editorialBriefs(c, b, existing, o.evidenceClass))];
+  const wanted: Wanted[] = [...blockerTasks(b, o.evidenceClass), ...(await ticketTasks(c, existing, o.evidenceClass)), ...(await editorialBriefs(c, b, existing, o.evidenceClass))];
 
   // The newest task for each need. One that Overvoid closed itself (checked, or withdrawn) is finished business: the
   // same need coming back is a new task. One a person finished or dismissed keeps its key, so it is never asked twice.
@@ -611,10 +626,11 @@ export async function syncTeamTasks(c: pg.PoolClient, now: Date, o: { env: Recor
   for (const t of existing) if (!newest.has(baseKey(t.key)) || generation(t.key) > generation(newest.get(baseKey(t.key))!.key)) newest.set(baseKey(t.key), t);
   let created = 0;
   const kept = new Set<string>();
-  for (const t of wanted) {
+  for (const { renew, ...t } of wanted) {
     const had = newest.get(t.key);
     const closedByOvervoid = !!had && (had.state === "verified" || (had.state === "dismissed" && had.verification?.withdrawn === true));
-    const key = had ? (closedByOvervoid ? `${t.key}#${generation(had.key) + 1}` : had.key) : t.key;
+    const next = closedByOvervoid || (!!had && !!renew && had.state === "done");
+    const key = had ? (next ? `${t.key}#${generation(had.key) + 1}` : had.key) : t.key;
     kept.add(key);
     if ((await upsertTeamTask(c, { ...t, key }, now)).created) created++;
   }
@@ -636,7 +652,9 @@ export async function syncTeamTasks(c: pg.PoolClient, now: Date, o: { env: Recor
   for (const t of done) {
     const found = await check(c, views, t.verify, t.completed_at ? new Date(t.completed_at) : null);
     if (!found) continue;
-    if (!found.ok && t.verification && t.verification.ok === false && t.verification.detail === found.detail) continue; // nothing new to record
+    // The same answer is recorded once for each time the task was marked done, not once an hour.
+    const recorded = t.verification?.ok === false && t.verification.detail === found.detail && !!t.verification.at && (!t.completed_at || new Date(t.verification.at) >= new Date(t.completed_at));
+    if (!found.ok && recorded) continue;
     await recordVerification(c, t.id, found, now);
     if (found.ok) verified++;
   }

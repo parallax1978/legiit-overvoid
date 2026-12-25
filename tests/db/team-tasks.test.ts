@@ -264,6 +264,45 @@ describe("a need that goes away, and one that comes back", () => {
   });
 });
 
+describe("a task only a person can judge", () => {
+  it("ends when it is marked done; pages found afterwards are a new task for those pages only", async () => {
+    await t.su.query(`delete from ov.team_tasks where key like 'ticket:seo_low_ctr%'`);
+    await sync(later(30));
+    const first = await task("ticket:seo_low_ctr");
+    expect(first).toMatchObject({ state: "open", value: 4, verify: { kind: "none" } });
+    await t.su.query(`update ov.team_tasks set state = 'done', completed_at = $1 where key = 'ticket:seo_low_ctr'`, [later(31)]);
+    // Nothing new: nothing is written, and the finished task is left alone however often the job runs.
+    expect((await sync(later(32))).created).toBe(0);
+    expect((await sync(later(33))).created).toBe(0);
+    expect((await tasks(`key like 'ticket:seo_low_ctr%'`)).map((x) => [x.key, x.state, x.verification])).toEqual([["ticket:seo_low_ctr", "done", null]]);
+    // Two more pages cross the line later. They get their own task; the four already handled are not in it.
+    for (const i of [20, 21]) await seedTicket(t.su, { kind: "seo_low_ctr", url: `https://legiit.com/categories/ctr-${i}`, detail: { quote: `CTR 0.2% vs 2.5% expected; ${100 + i} impressions` }, at: later(34) });
+    expect((await sync(later(35))).created).toBe(1);
+    const second = await task("ticket:seo_low_ctr#2");
+    expect(second).toMatchObject({ state: "open", value: 2, title: "Rewrite the search titles of 2 pages people see in Google but do not open" });
+    expect(second.value_basis).toBe("2 pages affected. From Legiit's own search data. All found after the earlier task of this kind was marked done on 2027-01-05.");
+    expect(second.body.evidence.map((e: { text: string }) => e.text).join("\n")).not.toMatch(/ctr-[0-9]\b/);
+    // The new one stays one task while it is open.
+    expect((await sync(later(36))).created).toBe(0);
+    expect(await tasks(`key like 'ticket:seo_low_ctr%'`)).toHaveLength(2);
+  });
+
+  it("records the same answer once for each time a task is marked done", async () => {
+    await t.su.query(`update ov.team_tasks set state = 'done', completed_at = $1 where key = 'blocker:integration:blog#2'`, [later(37)]);
+    await sync(later(38));
+    const first = (await task("blocker:integration:blog#2")).verification;
+    expect(first).toMatchObject({ ok: false, at: later(38).toISOString() });
+    expect(first.detail).toMatch(/^Not yet\. Legiit blog: /);
+    await sync(later(39));
+    expect((await task("blocker:integration:blog#2")).verification.at).toBe(later(38).toISOString());
+    // Reopened and marked done again: the next check is recorded with its own time, though it finds the same.
+    await t.su.query(`update ov.team_tasks set state = 'open', completed_at = null where key = 'blocker:integration:blog#2'`);
+    await t.su.query(`update ov.team_tasks set state = 'done', completed_at = $1 where key = 'blocker:integration:blog#2'`, [later(40)]);
+    await sync(later(41));
+    expect((await task("blocker:integration:blog#2")).verification).toMatchObject({ ok: false, detail: first.detail, at: later(41).toISOString() });
+  });
+});
+
 describe("as the engine runs it", () => {
   it("the hourly job writes the tasks under the engine's own role, and contacts nobody", async () => {
     const w = await familyWorld();
