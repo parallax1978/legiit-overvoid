@@ -14,7 +14,7 @@ import { sourceTotals } from "../../measurement/visit-sources";
 const DAY = 86_400_000;
 
 async function visitsBlock(c: pg.PoolClient, start: Date, end: Date): Promise<Record<string, unknown>> {
-  const source = await one(c, `select 1 from ov.capability_status where (operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') and status in ('implemented_unverified', 'tested_in_sandbox', 'verified_live') limit 1`);
+  const source = await one(c, `select 1 from ov.capability_status where (operation like 'matomo.%' or operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') and status in ('implemented_unverified', 'tested_in_sandbox', 'verified_live') limit 1`);
   if (!source) return { status: "unknown", reason: "no analytics source connected; visit metrics read unknown and only visit-dependent decisions wait" };
   // Each real visit once: where two sources report the same site and days, only the counted source's visits.
   const rows = await all(c, `select destination_group as g, visitor_status as v, count(*) filter (where filter_reason is null)::int as n, count(*) filter (where filter_reason is null and qualified)::int as q, count(*) filter (where filter_reason is not null)::int as filtered from ov.visits where occurred_at > $1 and occurred_at <= $2 and counted group by 1, 2`, [start, end]);

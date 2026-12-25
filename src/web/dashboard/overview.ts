@@ -25,8 +25,12 @@ export interface ShellState {
   runningAds: number;
 }
 
+/** A visit source's name in words: the read operation the visits came from, or the first-party tag. */
+export const VISIT_SOURCE_NAMES: Record<string, string> = { "matomo.visits.read": "Matomo", tag: "Legiit's tracking tag", "ga4.sessions.read": "Google Analytics", "clicky.visitors.read": "Clicky" };
+export const visitSourceName = (source: string): string => VISIT_SOURCE_NAMES[source] ?? source;
+
 export async function trackingOn(c: pg.PoolClient): Promise<boolean> {
-  return !!(await one(c, `select 1 from ov.capability_status where (operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') and status in ('implemented_unverified', 'tested_in_sandbox', 'verified_live') limit 1`));
+  return !!(await one(c, `select 1 from ov.capability_status where (operation like 'matomo.%' or operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') and status in ('implemented_unverified', 'tested_in_sandbox', 'verified_live') limit 1`));
 }
 
 /** The frame's facts: the same ones on every screen, each from the live records. */
@@ -61,8 +65,25 @@ export async function shellState(c: pg.PoolClient, _s: WebSession, now: Date, vi
   return { discovery, publishing, paused: st.orgPaused, lastPulseAt: st.pulse.last?.at ?? null, decisions, attention: decisions + values + open + setup, runningAds: ads };
 }
 
+/** A count that is null with its reason when it cannot be measured, and names where it was measured. */
+export interface VisitFigure {
+  value: number | null;
+  qualified: number | null;
+  why: string | null;
+  /** The analytics sources the counted visits came from, in words; null when nothing was counted. */
+  source: string | null;
+}
+
 export interface Figures {
+  /**
+   * Every counted visit to Legiit's sites, whoever brought it. Kept under this name for existing callers: it is site
+   * traffic, not a result of Overvoid's work. Use `siteTraffic` and `overvoidVisits`, which say which is which.
+   */
   visits: { value: number | null; qualified: number | null; why: string | null };
+  /** All measured traffic to Legiit's sites: existing business activity, most of it nothing to do with Overvoid. */
+  siteTraffic: VisitFigure;
+  /** Only the visits through a link Overvoid placed (the landing address carried its marker), credited to a delivered piece. */
+  overvoidVisits: VisitFigure;
   /** Every opportunity recorded in the period, the ones that are a buyer asking now, and the updates to Legiit's own pages. */
   opportunities: number;
   buyers: number;
@@ -80,7 +101,17 @@ export interface Figures {
 export async function figures(c: pg.PoolClient, now: Date, p: Period): Promise<Figures> {
   const start = startOf(p, now);
   const on = await trackingOn(c);
-  const v = on ? await one<{ n: number; q: number }>(c, `select count(*)::int as n, count(*) filter (where qualified)::int as q from ov.visits where counted and filter_reason is null and occurred_at > $1 and occurred_at <= $2`, [start, now]) : null;
+  const v = on
+    ? await one<{ n: number; q: number; ours: number; ours_q: number }>(
+        c,
+        `select count(*)::int as n, count(*) filter (where qualified)::int as q, count(*) filter (where action_id is not null)::int as ours, count(*) filter (where action_id is not null and qualified)::int as ours_q
+           from ov.visits where counted and filter_reason is null and occurred_at > $1 and occurred_at <= $2`,
+        [start, now],
+      )
+    : null;
+  const from = v?.n ? (await all<{ source: string }>(c, `select distinct e.source from ov.visits v join ov.events_raw e on e.event_id = v.event_id where v.counted and v.filter_reason is null and v.occurred_at > $1 and v.occurred_at <= $2 order by 1`, [start, now])).map((x) => visitSourceName(x.source)) : [];
+  const source = from.length ? from.join(", ") : null;
+  const off = { value: null, qualified: null, why: "Tracking off", source: null };
   const r = await one<{ reads: number; findings: number }>(c, `select count(*) filter (where outcome in ('read', 'unchanged'))::int as reads, coalesce(sum(findings), 0)::int as findings from ov.source_reads where at > $1 and at <= $2`, [start, now]);
   const o = await one<{ n: number; buyers: number; pages: number }>(
     c,
@@ -102,6 +133,8 @@ export async function figures(c: pg.PoolClient, now: Date, p: Period): Promise<F
   };
   return {
     visits: v ? { value: v.n, qualified: v.q, why: null } : { value: null, qualified: null, why: "Tracking off" },
+    siteTraffic: v ? { value: v.n, qualified: v.q, why: null, source } : off,
+    overvoidVisits: v ? { value: v.ours, qualified: v.ours_q, why: null, source } : off,
     opportunities: o!.n, buyers: o!.buyers, pages: o!.pages, findings: r!.findings, reads: r!.reads, verified: d!.n, drafts: w!.n,
     charged: sum("provider_report"), estimate: sum("estimate") ?? (await usageEstimate(c, start)),
     adSpend: costs.filter((x) => x.ad && x.amount !== null).map((x) => ({ currency: x.currency, minor: Number(x.amount) })),

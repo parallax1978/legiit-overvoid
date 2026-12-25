@@ -225,7 +225,7 @@ export const PRODUCT_CHANNEL: Record<string, string> = {
   facebook: "facebook", instagram: "instagram", metaads: "meta_ads", threads: "threads", x: "x", xads: "x_ads",
   linkedin: "linkedin", linkedinads: "linkedin_ads", tiktok: "tiktok", pinterest: "pinterest", pinterestads: "pinterest_ads",
   microsoftads: "microsoft_ads",
-  bing: "analytics", clicky: "analytics", discourse: "forum", getresponse: "email", activecampaign: "email", bluesky: "bluesky",
+  bing: "analytics", clicky: "analytics", matomo: "analytics", discourse: "forum", getresponse: "email", activecampaign: "email", bluesky: "bluesky",
   blog: "legiit_blog", catalog: "legiit_destinations", ai_answers: "ai_search", site: "overvoid_site", placements: "push",
 };
 
@@ -236,6 +236,7 @@ export const PRODUCT_CHANNEL: Record<string, string> = {
 export const API_KEY_PROVIDERS: Record<string, { title: string; secret: string; externalId: string; meta?: Record<string, string> }> = {
   bing: { title: "Bing Webmaster Tools", secret: "API key (sent as the apikey parameter)", externalId: "site URL" },
   clicky: { title: "Clicky", secret: "site key (sitekey)", externalId: "site_id" },
+  matomo: { title: "Matomo", secret: "auth token (sent only in the body of a POST request)", externalId: "site ID (idSite)" },
   discourse: { title: "Discourse forum", secret: "API key (Api-Key header)", externalId: "username sent as Api-Username" },
   getresponse: { title: "GetResponse", secret: "API key (X-Auth-Token: api-key …)", externalId: "account label", meta: { x_domain: "GetResponse MAX domain (X-Domain header), if the account is on MAX" } },
   activecampaign: { title: "ActiveCampaign", secret: "API token (Api-Token header)", externalId: "account label" },

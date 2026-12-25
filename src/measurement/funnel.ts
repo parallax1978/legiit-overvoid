@@ -117,7 +117,7 @@ export async function paidCostPerQualifiedVisit(c: pg.PoolClient, since: Date, u
   );
   const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
   // Without an analytics source the sessions are not measured: unknown, never a zero that would make spend look wasted.
-  const measuredVisits = !!(await one(c, `select 1 from ov.capability_status where status = any($1) and (operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') limit 1`, [USABLE_CAPABILITY]));
+  const measuredVisits = !!(await one(c, `select 1 from ov.capability_status where status = any($1) and (operation like 'matomo.%' or operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') limit 1`, [USABLE_CAPABILITY]));
   const out: PaidCampaignCost[] = [];
   for (const m of camps) {
     const rows = (await all(c, `select event_id, filter_reason, measurable, qualified, destination_group from ov.visits where action_id = $1 and occurred_at <= $2 and counted`, [m.launch_action_id, until])) as VisitRowLite[];

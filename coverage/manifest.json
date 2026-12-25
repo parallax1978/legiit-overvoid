@@ -127,7 +127,8 @@
       "what": "Sessions by landing page from the analytics source, split by destination and by new, returning or unknown.",
       "operations": [
         "clicky.visitors.read",
-        "ga4.sessions.read"
+        "ga4.sessions.read",
+        "matomo.visits.read"
       ]
     },
     {
@@ -2452,13 +2453,15 @@
         "bing",
         "clicky",
         "ga4",
-        "gsc"
+        "gsc",
+        "matomo"
       ],
       "operations": [
         "bing.querystats.read",
         "clicky.visitors.read",
         "ga4.sessions.read",
-        "gsc.searchanalytics.query"
+        "gsc.searchanalytics.query",
+        "matomo.visits.read"
       ],
       "coveredBy": [],
       "limitation": null
@@ -4889,6 +4892,51 @@
       ]
     },
     {
+      "id": "matomo.visits.read",
+      "provider": "matomo",
+      "kind": "read",
+      "readKind": "visits",
+      "title": "Site visits by day, visits through Overvoid's links by landing address, goals and orders (visit ledger)",
+      "endpoint": {
+        "method": "POST",
+        "url": "https://analytics.legiit.com/index.php",
+        "docs": "https://developer.matomo.org/api-reference/api"
+      },
+      "spendEffect": "none",
+      "actionKinds": [],
+      "receipt": {
+        "verification": "none",
+        "what": "none: a read"
+      },
+      "restriction": {
+        "automated": "allowed",
+        "summary": "Reading a site's own aggregated reports through Matomo's official Reporting API is allowed for a user with at least view access to that site.",
+        "alternative": null,
+        "sources": [
+          {
+            "url": "https://developer.matomo.org/api-reference/api",
+            "readAt": "2026-12-25"
+          },
+          {
+            "url": "https://developer.matomo.org/api-reference/reporting-api-segmentation",
+            "readAt": "2026-12-25"
+          }
+        ]
+      },
+      "status": {
+        "coded": true,
+        "provenOnFixtures": true,
+        "acceptedBySandbox": false,
+        "verifiedLive": false
+      },
+      "code": "src/providers/matomo",
+      "tests": [
+        "tests/unit/measurement/goal-days.test.ts",
+        "tests/unit/measurement/visit-sources.test.ts",
+        "tests/unit/providers/matomo.test.ts"
+      ]
+    },
+    {
       "id": "metaads.budgets.reduce",
       "provider": "metaads",
       "kind": "write",
@@ -7163,10 +7211,10 @@
     "networksWithOwnOperations": 28,
     "operations": {
       "write": 37,
-      "read": 55
+      "read": 56
     },
-    "coded": 92,
-    "provenOnFixtures": 92,
+    "coded": 93,
+    "provenOnFixtures": 93,
     "acceptedBySandbox": 0,
     "verifiedLive": 0
   }

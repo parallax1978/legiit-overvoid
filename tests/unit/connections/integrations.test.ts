@@ -101,6 +101,32 @@ describe("values are checked before they are stored", () => {
     }
   });
 
+  it("accepts only Legiit's own Matomo as the Matomo address, so its token can never be sent elsewhere", () => {
+    for (const bad of [
+      "https://matomo.example.com",
+      "https://analytics.legiit.com.evil.net",
+      "https://evil.net/analytics.legiit.com",
+      "https://legiit.com",
+      "https://other.legiit.com",
+      "https://analytics.legiitleads.com",
+      "http://analytics.legiit.com",
+      "https://user:pw@analytics.legiit.com",
+      "https://analytics.legiit.com:8443",
+      "https://analytics.legiit.com/?redirect=https://evil.net",
+      "https://10.0.0.1",
+      "analytics.legiit.com",
+    ]) {
+      const said = refused("OV_HOST_MATOMO", bad);
+      // A plain sentence, never a stack or a code.
+      expect(said, bad).toMatch(/^The Matomo address /);
+    }
+    expect(refused("OV_HOST_MATOMO", "https://matomo.example.com")).toBe("The Matomo address must be https://analytics.legiit.com, the Matomo Legiit already runs. Overvoid sends the token nowhere else, so another address cannot be saved.");
+    for (const good of ["https://analytics.legiit.com", " https://analytics.legiit.com/ ", "https://ANALYTICS.legiit.com/index.php"]) expect(normalizeSettings({ OV_HOST_MATOMO: good })).toEqual({ OV_HOST_MATOMO: "https://analytics.legiit.com" });
+    // The address the app uses while nothing is saved is the same one, and it is not a secret.
+    expect(MANAGED_SETTINGS.get("OV_HOST_MATOMO")).toMatchObject({ secret: false, initial: "https://analytics.legiit.com" });
+    expect(integrationFor({ provider: "matomo" })!.settings).toEqual([{ name: "OV_HOST_MATOMO", required: false }]);
+  });
+
   it("accepts a whole webhook, a website or a model name, and nothing less", () => {
     expect(refused("OV_ALERT_URL", "https://hooks.slack.com/")).toMatch(/incomplete/);
     refused("OV_ALERT_URL", "http://hooks.slack.com/services/T/B/x");

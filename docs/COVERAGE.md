@@ -11,7 +11,7 @@ Generated from `coverage/manifest.json` by `pnpm coverage:manifest`; do not edit
 
 ## Summary
 
-22 families; 35 networks and surfaces (28 with their own provider operations); 37 write and 55 read operations. Coded: 92. Proven on fixtures: 92. Accepted by a sandbox: 0. Verified live: 0.
+22 families; 35 networks and surfaces (28 with their own provider operations); 37 write and 56 read operations. Coded: 93. Proven on fixtures: 93. Accepted by a sandbox: 0. Verified live: 0.
 
 | Network | Operations | Needs before live use | Limitation or alternative |
 |---|---|---|---|
@@ -49,7 +49,7 @@ Generated from `coverage/manifest.json` by `pnpm coverage:manifest`; do not edit
 | push | 4 | Legiit engineering | — |
 | events | none of its own (uses youtube.live.upcoming, getresponse.newsletters.send, gmail.messages.send) | as the operations it uses | No events platform adapter: family 20 acts on verified event records and scheduled live streams, and sends invitations, reminders and replays through the email, social and YouTube connections. Hosting or speaking is a person's decision; a speaking pitch follows rule C. |
 | affiliates | none of its own (uses legiit.catalog.read, gmail.messages.send) | as the operations it uses | Programme terms and existing-seller status come from the Legiit catalog feed (docs/contracts/catalog-feed.md, awaiting Legiit's developers); kits go to verified existing sellers through the outreach sending account (family 18). Nothing recruits sellers. |
-| analytics | 4 | credentials and grant | — |
+| analytics | 5 | credentials and grant | — |
 
 ## By network and operation
 
@@ -326,6 +326,7 @@ No operations of its own; it runs through `legiit.catalog.read`, `gmail.messages
 | `clicky.visitors.read` Visitor sessions with landing page and engagement (visit ledger) | read (visits) | allowed: Reading the site's own visitor sessions through the official Clicky API with the site's sitekey is allowed. (rules read 2026-12-19) | proven on fixtures | credentials and grant: a connection for the account, then the owner's grant on the dashboard | none: none: a read | — | `tests/db/grant-operations.test.ts`<br>`tests/unit/measurement/visit-sources.test.ts`<br>`tests/unit/providers/clicky.test.ts` |
 | `ga4.sessions.read` Sessions by landing URL, new or returning, and engagement (visit ledger) | read (visits) | allowed: Reading the connected property's own reports through the official Data API is allowed for a user with access to the property. (rules read 2026-12-19) | proven on fixtures | credentials and grant: a connection for the account, then the owner's grant on the dashboard | none: none: a read | 01, 10, 14, 22 | `tests/db/attribution-window.test.ts`<br>`tests/db/measurement.test.ts`<br>`tests/db/pipeline.test.ts`<br>`tests/db/visit-sources.test.ts`<br>`tests/db/visits.test.ts`<br>`tests/families/01-virtual-cmo.test.ts`<br>`tests/families/10-video-podcasts.test.ts`<br>`tests/families/14-email.test.ts`<br>`tests/families/22-operations-qa.test.ts`<br>`tests/owner-decisions/priorities-evidence.test.ts`<br>`tests/scenarios/s4-recovery.test.ts`<br>`tests/scenarios/s7-learning.test.ts`<br>`tests/scenarios/s9-accounts-measurement-approvals.test.ts`<br>`tests/unit/measurement/visit-sources.test.ts`<br>`tests/unit/providers/ga4.test.ts` |
 | `gsc.searchanalytics.query` Search Analytics: pages, queries and countries (recent vs previous period) | read (discovery) | allowed: Reading the connected property's own Search Analytics data through the official API is allowed for a user with access to the property. (rules read 2026-12-19) | proven on fixtures | credentials and grant: a connection for the account, then the owner's grant on the dashboard | none: none: a read | 04 | `tests/unit/providers/gsc.test.ts` |
+| `matomo.visits.read` Site visits by day, visits through Overvoid's links by landing address, goals and orders (visit ledger) | read (visits) | allowed: Reading a site's own aggregated reports through Matomo's official Reporting API is allowed for a user with at least view access to that site. (rules read 2026-12-25) | proven on fixtures | credentials and grant: a connection for the account, then the owner's grant on the dashboard | none: none: a read | — | `tests/unit/measurement/goal-days.test.ts`<br>`tests/unit/measurement/visit-sources.test.ts`<br>`tests/unit/providers/matomo.test.ts` |
 
 ## Families and their acceptance cases
 

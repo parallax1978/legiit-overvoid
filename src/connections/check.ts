@@ -67,7 +67,8 @@ export async function checkApiKey(x: CheckContext, input: { provider: string; ex
   const ctx = providerCtx(x, (id) => (id === account ? input.secret : id === `${account}:x-domain` ? (input.meta?.x_domain ?? null) : null));
   try {
     const r = await adapter.probe(ctx, { operation, accountId: account, externalAccountId: input.externalId });
-    if (r.ok) return passed(`${title} accepted the key.`);
+    // Matomo's check reports what it found (version, site, time zone, ecommerce, goals): the owner's first real reading.
+    if (r.ok) return passed(input.provider === "matomo" ? `${title} accepted the token. ${r.detail}` : `${title} accepted the key.`);
     return explain(title, r.detail);
   } catch (e) {
     if ((e as { hostKey?: unknown }).hostKey) return unconfirmed(`${title}'s address is not set yet, so the key is saved but not confirmed. Add the address first.`);

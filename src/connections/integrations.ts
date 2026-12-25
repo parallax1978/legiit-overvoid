@@ -327,6 +327,54 @@ export const INTEGRATIONS: Integration[] = [
     alsoSee: [{ label: "Sender name and address", href: "/settings/brand" }],
   },
   {
+    id: "matomo", title: "Matomo", group: "analytics", adapters: ["matomo"], keyProvider: "matomo", suggested: true,
+    enables: "Count visits to Legiit from the Matomo you already run, see which of Overvoid's work brought them, and read the goals and orders Matomo records.",
+    keyLabels: { secret: "Auth token", account: "Site ID", accountHelp: "The number after idSite= in the address bar when Legiit's dashboard is open in Matomo.", accountPlaceholder: "1", secretHelp: "Matomo shows a token once. It is stored encrypted and only ever sent to analytics.legiit.com." },
+    settings: [{ name: "OV_HOST_MATOMO", required: false }],
+    steps: [
+      {
+        id: "matomo_user", title: "Pick a Matomo user who can only view Legiit",
+        body: [
+          "This uses the Matomo Legiit already has at analytics.legiit.com. Nothing new is installed: no second analytics account, no new website in Matomo and no new tracking code on Legiit.",
+          "In Matomo, create or pick a user whose only permission is **View** on the Legiit website. A Matomo administrator manages users.",
+          "A token can do whatever its user can do, so do not use a super user or an administrator for this.",
+        ],
+        links: [{ label: "Open Legiit's Matomo", url: "https://analytics.legiit.com" }],
+      },
+      {
+        id: "matomo_token", title: "Create the token",
+        body: [
+          "Sign in to Matomo as that user. Open **Administration** (the gear), then **Personal**, **Security**, and under **Auth tokens** press **Create new token**.",
+          "Name it Overvoid and leave **Only allow secure requests** ticked. Matomo shows the token once: copy it.",
+        ],
+      },
+      {
+        id: "matomo_site", title: "Find the site ID",
+        body: [
+          "Open Legiit's dashboard in Matomo and look at the address bar: the site ID is the number after **idSite=**.",
+          "It is also listed under **Administration**, **Websites**, **Manage**.",
+        ],
+      },
+      { id: "enter_settings", title: "Check the Matomo address", body: ["It is already set to https://analytics.legiit.com, Legiit's own Matomo. You can leave it as it is. No other address is accepted, so the token cannot be sent anywhere else."], form: "settings" },
+      {
+        id: "enter_key", title: "Connect securely",
+        body: [
+          "Overvoid checks the token at once: it reads Matomo's version, the site, its time zone and currency, whether ecommerce is on and which goals exist. It reads reports only and changes nothing in Matomo.",
+          "This connection was built from Matomo's documentation and tested against a stand-in for Matomo, not against your installation. The check you run here is the first time it talks to your real Matomo, so read what it reports.",
+        ],
+        form: "key",
+      },
+    ],
+    charges: "No charge. It is your own Matomo.",
+    restrictions: [
+      "Read only: Overvoid reads Matomo's reports and never changes Matomo or the website's tracking.",
+      "Only totals are read. Overvoid never asks Matomo for individual visitors, IP addresses or visitor IDs.",
+      "A visit is credited to Overvoid only when its landing address carries Overvoid's own link marker.",
+      "Connecting starts nothing by itself: you then choose the site and what Overvoid may read.",
+    ],
+    alsoSee: [{ label: "What the numbers mean", href: "/results" }],
+  },
+  {
     id: "ga4", title: "Google Analytics", group: "analytics", adapters: ["ga4"], signIn: "google", products: ["ga4"], suggested: true,
     enables: "Count visits to Legiit, tell new visitors from returning ones, and see which work brought them.",
     steps: googleSteps("ga4"),
