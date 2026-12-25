@@ -181,8 +181,8 @@ describe("ids written into the wording", () => {
     const p = RESPONDERS.planner!(plannerMany) as CampaignProposal;
     p.research.summary = "Owners who work alone ask what to work on next (e10, e11). Nobody in those threads answers them (e12).";
     p.opportunity = "Be the answer to that question [e12].";
-    // A check for figures that reads the digits of an id as a number (10, 11 and 12 here) would find a figure in every
-    // sentence of the research. Whatever the contract's check makes of an id, the proposal is kept and its wording is clean.
+    // As the contract's check reads it, every sentence of the research states a figure: 10, 11 and 12.
+    expect(ROLE_SPECS.planner.validate!(p, plannerMany).map((d) => d.code)).toEqual(["ungrounded_number", "ungrounded_number", "ungrounded_number", "ungrounded_number"]);
     const fixed = repairProposal(p, plannerMany);
     expect(fixed.refused).toBeNull();
     expect(fixed.proposal!.research.summary).toBe("Owners who work alone ask what to work on next. Nobody in those threads answers them.");
