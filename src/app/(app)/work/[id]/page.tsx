@@ -1,32 +1,41 @@
 import { notFound } from "next/navigation";
-import { context, frame, integrationsNow, read } from "../../../_lib/data";
+import { can, context, frame, integrationsNow, read } from "../../../_lib/data";
 import { ACTION_KIND, ACTION_STATE, channel, host, piece, products, reasonFor, WORK_STATE, words } from "../../../_lib/words";
 import { opportunityDetail, trackingOn } from "../../../../web/dashboard/overview";
 import { publishingAccounts } from "../../../../web/dashboard/integrations";
 import { workOrder } from "../../../../web/dashboard/read";
+import { pieceStory } from "../../../../web/dashboard/teach";
+import { OpenTarget } from "../../../_ui/client";
 import { PostPreview } from "../../../_ui/content";
 import { EvidenceBlock } from "../../../_ui/evidence";
 import { DESTINATION_LABEL, EVIDENCE_LABEL, plain } from "../../../_ui/format";
 import { Icon } from "../../../_ui/icons";
 import { At, Badge, Card, count, Fold, More, PageHead } from "../../../_ui/kit";
+import { Answer, Examples } from "../../../_ui/teach-answer";
+import { ChecksCard, EditorCard, VersionsCard, WhyWritten } from "../../../_ui/teach-story";
 
 export const metadata = { title: "Work" };
 
 const isoOf = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
 
-/** Inspect one piece of work: what it says, why it was chosen, where it went or why it has not gone, and what it brought. */
+/**
+ * Inspect one piece of work: what it says, why it was chosen, where it went or why it has not gone, what it brought,
+ * and why it was written the way it was: its brief, the editor's verdict, the checks and every version. A private
+ * draft can be answered here; nothing on this page can send it.
+ */
 export default async function Work({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const { now, zone } = await context();
+  const { s, now, zone } = await context();
   const f = await frame();
   const { views } = await integrationsNow();
   const d = await read(async (c) => {
     const w = await workOrder(c, id);
-    return w && { w, o: w.opportunity ? await opportunityDetail(c, String(w.opportunity.id)) : null, tracked: await trackingOn(c) };
+    return w && { w, o: w.opportunity ? await opportunityDetail(c, String(w.opportunity.id)) : null, tracked: await trackingOn(c), story: await pieceStory(c, id, now) };
   });
   if (!d) notFound();
-  const { w, o } = d;
+  const { w, o, story } = d;
+  const mayTeach = can(s, "instruction_editor");
   const wo = w.workOrder;
   const isPreview = wo.preview === true;
   const versions = w.assets.toReversed();
@@ -41,6 +50,7 @@ export default async function Work({ params }: { params: Promise<{ id: string }>
   const why = o?.evidence.length ? `Someone described a need Legiit can meet: ${o.title.replace(/\.$/, "")}.` : (w.opportunity?.angle ?? wo.angle);
   return (
     <div className="page page-narrow">
+      <OpenTarget />
       <PageHead back={isPreview ? { href: "/content", label: "Content" } : { href: "/activity", label: "Activity" }} title={isPreview ? "Inspect draft" : "Inspect work"}>
         {piece(wo.channel)} · {products(w.opportunity?.products ?? [])}
       </PageHead>
@@ -67,6 +77,8 @@ export default async function Work({ params }: { params: Promise<{ id: string }>
           </a>
         )}
       </Card>
+
+      {isPreview && story && <Answer story={story} me={s.userId} mayAnswer={can(s, "reviewer")} mayTeach={mayTeach} now={now} zone={zone} />}
 
       <Card title={isPreview ? "Why this draft?" : "Why this was chosen"} id="why">
         <p>{why}</p>
@@ -172,45 +184,38 @@ export default async function Work({ params }: { params: Promise<{ id: string }>
         </Card>
       )}
 
-      <Card title="How it was checked" id="checks">
-        {versions.length === 0 && <p className="muted">Nothing to check yet.</p>}
-        <ul className="stack-sm">
-          {versions.map((v) => (
-            <li key={v.id}>
-              <span className="row">
-                <Icon name={v.quality_passed ? "done" : "alert"} size={18} />
-                <span>
-                  <strong>Version {v.version}</strong> {v.quality_passed ? "passed every check" : "did not pass its checks"}, <At iso={isoOf(v.created_at)} now={now} zone={zone} />
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <Fold summary="Technical details">
-          <dl className="facts">
-            <div>
-              <dt>Work</dt>
-              <dd>
-                {wo.family} · {wo.kind} · {state.label}
-              </dd>
-            </div>
-            <div>
-              <dt>Next decision</dt>
-              <dd>
-                <At iso={isoOf(wo.next_decision_at)} now={now} zone={zone} exactly />
-              </dd>
-            </div>
-            <div>
-              <dt>Score</dt>
-              <dd>{w.opportunity?.score_value ? Number(w.opportunity.score_value).toFixed(2) : "not scored"}</dd>
-            </div>
-          </dl>
-          <p className="small">Angle: {wo.angle}</p>
-          <p className="small">Audience: {plain(wo.audience)}</p>
-          <p className="small">Measurement: {plain(wo.measurement)}</p>
-          <p className="small">Evidence record: {plain(wo.evidence)}</p>
-        </Fold>
-      </Card>
+      {story && <WhyWritten story={story} me={s.userId} />}
+      {story && <EditorCard story={story} me={s.userId} />}
+      {story && (
+        <ChecksCard story={story}>
+          <Fold summary="Technical details">
+            <dl className="facts">
+              <div>
+                <dt>Work</dt>
+                <dd>
+                  {wo.family} · {wo.kind} · {state.label}
+                </dd>
+              </div>
+              <div>
+                <dt>Next decision</dt>
+                <dd>
+                  <At iso={isoOf(wo.next_decision_at)} now={now} zone={zone} exactly />
+                </dd>
+              </div>
+              <div>
+                <dt>Score</dt>
+                <dd>{w.opportunity?.score_value ? Number(w.opportunity.score_value).toFixed(2) : "not scored"}</dd>
+              </div>
+            </dl>
+            <p className="small">Angle: {wo.angle}</p>
+            <p className="small">Audience: {plain(wo.audience)}</p>
+            <p className="small">Measurement: {plain(wo.measurement)}</p>
+            <p className="small">Evidence record: {plain(wo.evidence)}</p>
+          </Fold>
+        </ChecksCard>
+      )}
+      {story && <VersionsCard story={story} me={s.userId} now={now} zone={zone} />}
+      {!isPreview && story && <Examples story={story} me={s.userId} mayTeach={mayTeach} now={now} zone={zone} />}
     </div>
   );
 }
