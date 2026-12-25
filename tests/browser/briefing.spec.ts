@@ -5,7 +5,7 @@
  * test data, every address and name is made up.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { accessible, fits, signIn } from "./person";
+import { accessible, fits, openMenu, signIn } from "./person";
 import { seedDiscovery } from "./seed";
 import { startApp, type App } from "./support";
 import { seedAccount, seedBlogImprovement, seedCampaign, seedOpportunity, seedPageReading, seedTicket } from "../support/briefing-seed";
@@ -167,7 +167,10 @@ test("a blocker opens to its seven parts, with the button that resolves it", asy
 test("a task is copied for Slack, handed to a person and marked done; then Overvoid checks it", async ({ page }, info) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await signIn(page, app, "owner");
-  await page.goto(`${app.url}/team`);
+  // Team tasks is one press away in the menu.
+  await openMenu(page);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Team tasks\b/ }).click();
+  await expect(page).toHaveURL(/\/team$/);
   await expect(page.getByRole("heading", { level: 1, name: "Team tasks" })).toBeVisible();
   // The developer hand-over stands above everything else.
   await expect(page.locator(".first-task")).toContainText("Hand this to Legiit's developers first");
