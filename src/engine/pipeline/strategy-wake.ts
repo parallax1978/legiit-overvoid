@@ -6,6 +6,7 @@
  */
 import type pg from "pg";
 import { one } from "../../db/pool";
+import type { Deps } from "../deps";
 import { EVIDENCE_RULE } from "../../families/evidence";
 import { OUTDATED_FINDING, pageKinds } from "../evidence-rule";
 import { LANES } from "../../families/search-plan";
@@ -98,4 +99,58 @@ export async function researchBeingRead(c: pg.PoolClient, now: Date): Promise<nu
 export async function wakeStrategyAfterResearch(c: pg.PoolClient, now: Date): Promise<number> {
   const r = await c.query(`update ov.jobs set due_at = $1 where class = 'strategy' and state = 'deferred' and wake_condition = $2 and due_at > $1`, [now, WAKE_RESEARCH]);
   return r.rowCount ?? 0;
+}
+
+/** How long a strategy run waits for the provider to say its balance before going on without knowing it. */
+const BALANCE_READ_MS = 10_000;
+
+/** The model provider's prepaid credit now, in dollars. Null when it cannot be read in time: unknown is not empty. */
+export async function creditBalanceUsd(deps: Deps): Promise<number | null> {
+  const model = deps.model;
+  if (!model?.credits) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), BALANCE_READ_MS);
+    });
+    const b = await Promise.race([model.credits(), late]);
+    return b && b.currency.toUpperCase() === "USD" ? b.amountMinor / 100 : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The reader's recent work: its live readings of the last day say what a reading costs now. */
+const READING_COST_HOURS = 24;
+
+/**
+ * What reading `pages` more found pages before the strategy would cost, and what the strategy's own calls cost, both
+ * from recorded runs and nothing else.
+ *
+ * A reading is counted at the average recorded cost of a live reading in the last day, on the dearest reader in use.
+ * A long page goes to the reader tested for demanding work, most found pages are long, and that reader costs many
+ * times the routine one (production, 2026-12-25: $0.0146 a page against $0.0008), so the dearer average is the one
+ * that says what a backlog costs. The strategy's own work is the marketing lead's call and one campaign plan, each at
+ * its dearest recorded average, test answers included (before the first strategy only the test has asked them).
+ * Null when one of the three has no recorded cost: nothing is assumed, and the run waits as it would have.
+ */
+export async function costOfReadingFirst(c: pg.PoolClient, pages: number, now: Date): Promise<{ readingUsd: number; ownUsd: number } | null> {
+  const dearestAverage = async (role: string, live: boolean): Promise<number | null> => {
+    const r = await one<{ usd: number | null }>(
+      c,
+      `select max(a)::float8 as usd from (
+         select avg(cost_usd) as a from ov.role_runs
+          where role_id = $1 and status = 'ok' and cost_usd is not null and ($2::timestamptz is null or (purpose = 'live' and created_at > $2))
+          group by coalesce(served_model_id, model_id)) x`,
+      [role, live ? new Date(now.getTime() - READING_COST_HOURS * 3_600_000) : null],
+    );
+    return r?.usd ?? null;
+  };
+  const page = await dearestAverage("extractor", true);
+  const lead = await dearestAverage("cmo", false);
+  const plan = await dearestAverage("planner", false);
+  if (page === null || lead === null || plan === null) return null;
+  return { readingUsd: pages * page, ownUsd: lead + plan };
 }

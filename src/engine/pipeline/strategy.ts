@@ -31,7 +31,7 @@ import type { Handler, JobCtx } from "../runner";
 import { applyStrategy, repairProposal, repairStrategy, storeStrategy } from "./strategy-apply";
 import { campaignRow, closeUnplanned, enqueueCheck, plannerForms, plannerInput, retireCampaignPieces, seedContext, settleCampaign, storeCampaignPlan } from "./strategy-campaign";
 import { gatherCampaign, gatherStrategy, type StrategyRecords } from "./strategy-inputs";
-import { PROVIDER_SILENT, researchBeingRead, stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER, WAKE_RESEARCH } from "./strategy-wake";
+import { costOfReadingFirst, creditBalanceUsd, PROVIDER_SILENT, researchBeingRead, stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER, WAKE_RESEARCH } from "./strategy-wake";
 import type { StrategyInputs } from "./strategy-types";
 
 export type StrategyTrigger = "first" | "owner" | "direction" | "channels" | "new_evidence" | "weekly";
@@ -39,6 +39,8 @@ export type StrategyTrigger = "first" | "owner" | "direction" | "channels" | "ne
 const DAY = 86_400_000;
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join("\u0000") === [...b].sort().join("\u0000");
 const done = (result: Record<string, unknown>): JobOutcome => ({ kind: "done", result });
+/** Dollars to the cent, for a job's own record. */
+const money = (usd: number): number => Math.round(usd * 100) / 100;
 /** The earlier run of this job ran out of its time (the runner's mark on a job whose lease expired). */
 const cutOff = (ctx: JobCtx) => (ctx.job as unknown as { last_error?: string | null }).last_error === "lease expired";
 const createdAt = (ctx: JobCtx) => new Date((ctx.job as unknown as { created_at?: Date | string }).created_at ?? ctx.now).getTime();
@@ -261,6 +263,9 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
   const env = envClass(ctx.deps);
   const evidenceClass = evidenceClassOfEnv(ctx.deps.env.name);
   const asked = ctx.job.payload?.trigger === "owner";
+  // The provider's prepaid credit, for the one decision below that depends on it (whether found research is read
+  // first). The owner's own request never waits, so it does not ask.
+  const balanceUsd = asked ? null : await creditBalanceUsd(ctx.deps);
   const pre = await ctx.tx("ov_app", async (c) => {
     const choices = await loadChoices(c);
     const reviewDays = num(choices, "strategy.review_days", [], now, env);
@@ -303,11 +308,21 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
     // what has been read. The reader wakes it when the last page is read (strategy-wake.ts). The owner's own request
     // runs at once.
     const reading = asked || interval === null || waitedOut ? 0 : await researchBeingRead(c, now);
-    if (reading > 0) return { kind: "wait" as const, why: READING(reading), seconds: look, wake: WAKE_RESEARCH };
+    // Reading first saves a second strategy only if the credit pays for both. The reading and the strategy draw on
+    // the same prepaid credit, and a reader tested for long pages costs many times the routine one. When what is
+    // left would not cover the reading still to do and this run's own calls, the run goes on now, from what has been
+    // read: reading on first could leave nothing to write the strategy with. What is read afterwards counts as new
+    // evidence, as always. With a balance or a cost that is not on record the run waits as before.
+    const cost = reading > 0 && balanceUsd !== null ? await costOfReadingFirst(c, reading, now) : null;
+    const ahead = cost && balanceUsd !== null && balanceUsd < cost.readingUsd + cost.ownUsd ? { pages: reading, readingUsd: money(cost.readingUsd), ownUsd: money(cost.ownUsd), balanceUsd: money(balanceUsd) } : null;
+    if (reading > 0 && !ahead) return { kind: "wait" as const, why: READING(reading), seconds: look, wake: WAKE_RESEARCH };
     const rereading = await outdatedCount(c);
     const records = await gatherStrategy(c, now, numOrNull(choices, "search.compare_period_days", [], now, env));
+    // Going ahead of the reading is for writing a strategy. With no buyer statement standing there is none to write,
+    // and the reading is what could bring one: the run waits for it after all.
+    if (ahead && !records.qualified) return { kind: "wait" as const, why: READING(reading), seconds: look, wake: WAKE_RESEARCH };
     const limits = { reviewDays, materialNewEvidence: num(choices, "strategy.material_new_evidence", [], now, env), now };
-    return { kind: "go" as const, records, limits, rereading, waits: asked ? null : await waitsAfterProblem(c, records, limits), again: cutOff(ctx) || (await askedBefore(c, ctx, "cmo")) };
+    return { kind: "go" as const, records, limits, rereading, ahead, waits: asked ? null : await waitsAfterProblem(c, records, limits), again: cutOff(ctx) || (await askedBefore(c, ctx, "cmo")) };
   });
   if (pre.kind === "skip") return done({ skipped: pre.why });
   // Nothing was asked of any model, nothing is stored and no problem is recorded: this is a wait, not a fault.
@@ -361,7 +376,7 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
       return { ...s, ...(await applyStrategy(c, { ...s, body }, { channels: r.inputs.channels, evidenceClass }, now)) };
     });
     if (!stored) return done({ skipped: "a newer strategy was stored while this one was being written", trigger });
-    return done({ version: stored.version, trigger, themes: body.themes.length, research: body.research.length, tasks: stored.tasks, needsNotAsked: stored.needsNotAsked, campaigns: stored.campaigns, repairs: fixed.repairs });
+    return done({ version: stored.version, trigger, themes: body.themes.length, research: body.research.length, tasks: stored.tasks, needsNotAsked: stored.needsNotAsked, campaigns: stored.campaigns, repairs: fixed.repairs, ...(pre.ahead ? { aheadOfReading: pre.ahead } : {}) });
   } catch (e) {
     // The answer is paid for. A fault while storing it is recorded and never answered by asking the model again.
     if (e instanceof LeaseLost) throw e;

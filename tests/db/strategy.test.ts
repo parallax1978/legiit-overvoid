@@ -418,6 +418,60 @@ describe("the marketing strategy", () => {
     expect(calls(model)).toBe(1);
   });
 
+  it("when the credit left would not pay for the reading and the strategy both, the strategy is written first, from what has been read", async () => {
+    // The provider's prepaid credit, as the model check reads it.
+    let balanceMinor = 5000;
+    const seen: any[] = [];
+    const model = Object.assign(createModelDouble({ overrides: { cmo: (i: any) => (seen.push(i), RESPONDERS.cmo!(i)) } }), { credits: async () => ({ amountMinor: balanceMinor, currency: "USD", detail: "test" }) });
+    h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+    await seedKnowledge(h);
+    await seedBuyers(h);
+    await researchFound(200);
+    /** A recorded run of a role with what it cost. */
+    const ran = (role: string, capability: string, usd: number, purpose: "live" | "gate", modelId = "test/model") =>
+      h!.su(`insert into ov.role_runs (role_id, role_version, capability, purpose, cert_hash, certified, model_id, prompt_hash, status, duration_ms, cost_usd, evidence_class, created_at) values ($1, 1, $2, $3, 'test', true, $6, 'test', 'ok', 1000, $4, 'sandbox', $5)`, [role, capability, purpose, usd, h!.clock.now(), modelId]);
+
+    // $3.40 of credit, and no cost on record for a reading, the lead's call or a plan: nothing is assumed, and the
+    // run waits as it would have.
+    balanceMinor = 340;
+    const waiting = await runNow(h!, "strategy");
+    expect(waiting).toMatchObject({ state: "deferred", defer_reason: READING(200) });
+    // The costs are on record now. A routine reading is cheap; the reader tested for long pages costs many times
+    // that, and it is the dearer average that says what the backlog costs: 200 pages at $0.015 is $3.00, the
+    // strategy's own calls $0.50. $50.00 pays for both: the reading goes first.
+    await ran("extractor", "extract", 0.0008, "live", "routine/reader");
+    await ran("extractor", "extract", 0.015, "live", "demanding/reader");
+    await ran("cmo", "strategy", 0.32, "gate");
+    await ran("planner", "strategy", 0.18, "gate");
+    balanceMinor = 5000;
+    await untilDue(waiting.id);
+    expect((await runQueued(h!, "strategy")).map((r) => [r.state, r.defer_reason])).toEqual([["deferred", READING(200)]]);
+    // A balance that cannot be read is unknown, not empty: the run still waits.
+    balanceMinor = 340;
+    const readable = model.credits;
+    model.credits = async () => {
+      throw new Error("credits endpoint down");
+    };
+    await untilDue(waiting.id);
+    expect((await runQueued(h!, "strategy")).map((r) => r.state)).toEqual(["deferred"]);
+    model.credits = readable;
+    // $3.40 does not pay for both ($3.50). With no buyer statement standing there is no strategy to write, and the
+    // reading is what could bring one: the run still waits for it.
+    await h!.su(`update ov.findings set meta = meta || '{"withdrawn": {"reason": "test"}}'::jsonb`);
+    await untilDue(waiting.id);
+    expect((await runQueued(h!, "strategy")).map((r) => [r.state, r.defer_reason])).toEqual([["deferred", READING(200)]]);
+    expect(model.calls).toBe(0);
+    await h!.su(`update ov.findings set meta = meta - 'withdrawn'`);
+    // With statements standing, reading on first could leave nothing to write the strategy with: it is written now,
+    // from what has been read, and its record says why it did not wait.
+    await untilDue(waiting.id);
+    const written = await runQueued(h!, "strategy");
+    expect(written.map((r) => [r.id, r.state])).toEqual([[waiting.id, "succeeded"]]);
+    expect(written[0]!.result).toMatchObject({ version: 1, trigger: "first", aheadOfReading: { pages: 200, readingUsd: 3, ownUsd: 0.5, balanceUsd: 3.4 } });
+    expect(model.calls).toBe(1);
+    expect(seen).toHaveLength(1);
+  });
+
   it("pages nobody is reading are not waited for, the owner's own request runs at once, and the wait ends by itself after one strategy interval", async () => {
     const { model } = await boot();
     await world();
