@@ -13,7 +13,8 @@
  *
  * A call the provider did not take at all (an outage, a rate limit, an account it refuses, as when credit has run out)
  * is different: nobody answered and nothing was asked of a model. That is a wait. The job tries again by itself, no
- * problem is recorded against the evidence, and the call that was not taken does not count as having asked.
+ * problem is recorded against the evidence, and the call that was not taken does not count as having asked. A call the
+ * provider took and then cut off is not such a wait: a model may have worked on it, so it counts as having asked.
  */
 import type pg from "pg";
 import { all, one } from "../../db/pool";
@@ -42,12 +43,20 @@ const done = (result: Record<string, unknown>): JobOutcome => ({ kind: "done", r
 const cutOff = (ctx: JobCtx) => (ctx.job as unknown as { last_error?: string | null }).last_error === "lease expired";
 const createdAt = (ctx: JobCtx) => new Date((ctx.job as unknown as { created_at?: Date | string }).created_at ?? ctx.now).getTime();
 /**
+ * How long a call that got no answer may have lasted and still count as never taken. A refusal, a rate limit, a model
+ * the provider does not offer and a host that cannot be reached all come back at once, or within the HTTP client's
+ * connect timeout of ten seconds. A call that failed later than three times that had been taken: a model may have been
+ * working on it, and a provider may charge for that work although no answer came.
+ */
+const NOT_TAKEN_WITHIN_MS = 30_000;
+/**
  * A run of this role is already on record for this job in which a model may have answered or been charged: an answer,
- * an answer in the wrong form, a timeout, a rejected request. A call the provider did not take (an outage, a rate
- * limit, a refused account) is not one: nobody answered.
+ * an answer in the wrong form, a timeout, a rejected request, and a call that was cut off after it had been taken. A
+ * call the provider did not take (an outage, a rate limit, a refused account) is not one: nobody answered. Waiting
+ * and asking again is free only for those, so only those are asked again by the job itself.
  */
 const askedBefore = async (c: pg.PoolClient, ctx: JobCtx, role: "cmo" | "planner") =>
-  !!(await one(c, `select 1 from ov.role_runs where job_id = $1 and role_id = $2 and status not in ('unavailable', 'rate_limited') limit 1`, [ctx.job.id, role]));
+  !!(await one(c, `select 1 from ov.role_runs where job_id = $1 and role_id = $2 and (status not in ('unavailable', 'rate_limited') or (status = 'unavailable' and duration_ms >= $3)) limit 1`, [ctx.job.id, role, NOT_TAKEN_WITHIN_MS]));
 const ONCE = "This job already asked the model once, or ran out of time while it may have been answering, so the model was not asked again.";
 
 /** The channels whose state differs from the one the current strategy was written under. */
@@ -95,7 +104,8 @@ function reasonFor(trigger: StrategyTrigger, r: StrategyRecords): string {
 function failureInWords(e: RoleRefused, what: string): string {
   if (e.code === "schema_invalid") return `The model's answer did not have the form ${what} needs.`;
   if (e.code === "timeout") return "The model did not answer in time.";
-  if (e.code === "unavailable") return "The model provider was not available.";
+  // Reached only where waiting would not be free: a model may have worked on this job's request (askedBefore).
+  if (e.code === "unavailable") return "The model provider gave no answer after a model may have worked on the request.";
   return "The model call failed.";
 }
 
@@ -314,9 +324,10 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
     run = await runRole(ctx.deps, "cmo", r.input, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, taskKey: `strategy:${r.hash.slice(0, 16)}:${ctx.job.id}` });
   } catch (e) {
     if (isNoModel(e)) return waitForModel(ctx, e, "strategy");
-    // The provider did not take the call and no model may have answered for this job: a wait, not an attempt.
+    // The provider did not take the call and no model may have worked for this job: a wait, not an attempt.
     if (e instanceof RoleRefused && e.code === "unavailable" && !(await ctx.tx("ov_app", (c) => askedBefore(c, ctx, "cmo")))) return waitForProvider(ctx, e, "strategy");
-    // Asked and not answered usefully (wrong form, too late, a rejected request): recorded, never retried by this job.
+    // Asked and not answered usefully (wrong form, too late, a rejected request, cut off after it was taken): recorded,
+    // never retried by this job.
     if (e instanceof RoleRefused) return nothing(failureInWords(e, "a strategy"), [ctx.job.id], { detail: e.message.slice(0, 500), code: e.code });
     throw e;
   }
@@ -444,7 +455,7 @@ export const campaignPlanHandler: Handler = closingWait(async (ctx) => {
     run = await runRole(ctx.deps, "planner", input, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, taskKey: `campaign:${k.id}` });
   } catch (e) {
     if (isNoModel(e)) return waitForModel(ctx, e, "campaign plan");
-    // The provider did not take the call and no model may have answered for this job: a wait, not an attempt.
+    // The provider did not take the call and no model may have worked for this job: a wait, not an attempt.
     if (e instanceof RoleRefused && e.code === "unavailable" && !(await ctx.tx("ov_app", (c) => askedBefore(c, ctx, "planner")))) return waitForProvider(ctx, e, "campaign plan");
     if (e instanceof RoleRefused) return failed(failureInWords(e, "a campaign proposal"), { detail: e.message.slice(0, 500), code: e.code });
     throw e;

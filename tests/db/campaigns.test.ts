@@ -3,7 +3,7 @@
  * pieces of work that enter the ordinary intake carrying their campaign, their own key and their form. The
  * deterministic model double stands in for the model throughout.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createModelDouble, RESPONDERS } from "@overvoid/emulators";
 import { harness, type Harness } from "../support/harness";
 import { runNow, runQueued, seedBuyers, seedKnowledge } from "../support/strategy-world";
@@ -324,6 +324,26 @@ describe("campaigns", () => {
     expect(await h!.su(`select kind, state from ov.exceptions`)).toEqual([{ kind: "capability", state: "resolved" }]);
     const after = (await cmo.strategy(h!.deps.db, await viewer())) as any;
     expect(after.campaigns.map((k: any) => k.planWaitsFor)).toEqual([null, null]);
+  });
+
+  it("a planner call the provider took and then cut off may have been paid for: the campaign's plan is recorded as failed, not asked for again by itself", async () => {
+    const real = Date.now.bind(Date);
+    let passed = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + passed);
+    try {
+      // Each planner call runs for most of a minute before the provider answers with a fault of its own.
+      const { model } = await boot({ fail: () => ((passed += 45_000), new ModelUnavailable("server", "504 the upstream took too long")) });
+      const before = model.calls;
+      const ran = await runQueued(h!, "campaign_plan");
+      const said = "The model provider gave no answer after a model may have worked on the request.";
+      expect(ran.map((r) => [r.state, r.result!.planned, r.result!.retryLater, r.result!.reason])).toEqual([["succeeded", false, true, said], ["succeeded", false, true, said]]);
+      expect(model.calls - before).toBe(2);
+      expect((await h!.su<{ kind: string }>(`select kind from ov.exceptions where state = 'open'`)).map((e) => e.kind)).toEqual(["campaign", "campaign"]);
+      // Nothing waits to ask again.
+      expect(await h!.su(`select 1 from ov.jobs where class = 'campaign_plan' and state in ('queued', 'deferred')`)).toHaveLength(0);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("a planner call that timed out may have been answered: the plan is not asked for again by the same job", async () => {
