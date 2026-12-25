@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import type { ActionKind, ChannelId, Product } from "../core/types";
-import type { AudienceIntent, Objective } from "../core/policy/seller-rule";
+import { findRecruitmentWording, type AudienceIntent, type Objective } from "../core/policy/seller-rule";
 import { exclusionHits, parseExclusions } from "../core/policy/exclusions";
 import { statedDeadline } from "../core/stated-deadline";
 import { matchService, productDoes, tradesInAccess } from "./service-match";
@@ -67,14 +67,75 @@ export function servicePageFor(ctx: Pick<FamilyContext, "servicePages" | "servic
 }
 
 /**
+ * The demand Command Center answers, in the words people use for the problem. What the product is comes from Legiit's
+ * own pages as the brief for this work quotes them (https://cc.legiit.com/): a place where a business owner gets a
+ * plan and is told what to do next, with tools to do it and freelancers to carry it out. It is not an agency's client
+ * portal or CRM. These patterns only recognise whose demand a statement is; nothing here is ever stated as a fact
+ * about the product (facts come from the verified ledger alone).
+ */
+const COMMAND_CENTER_DEMAND: readonly RegExp[] = [
+  // Does not know what to work on next.
+  /\b(?:what|which)(?: \w+){0,3} (?:should|do|can|to) (?:i |we )?(?:do|work on|focus on|prioriti[sz]e|fix|tackle|improve|outsource|delegate)(?: \w+){0,5} (?:next|first)\b/,
+  /\b(?:no idea|no clue|not sure|unsure|don't know|do not know|can't decide|cannot decide|can't figure out|cannot figure out|can't tell|cannot tell)(?: \w+){0,2} (?:what|where|which)(?: \w+){0,4} (?:to|i should|we should) (?:do|start|begin|focus|work on|prioriti[sz]e|fix|tackle)\b/,
+  /\bwhat (?:my|our) (?:\w+ ){1,3}needs?(?: \w+){0,4} (?:first|next)\b/,
+  /\bwhere (?:do|should|to) (?:i |we )?(?:even )?(?:start|begin)\b/,
+  /\b(?:tell|tells|told|telling|show|shows) (?:me|us) (?:exactly )?(?:what to (?:do|work on|fix|focus on)|the next steps?|what (?:i|we) should (?:do|work on|fix|focus on))\b/,
+  // Does all of it alone.
+  /\b(?:do|doing|handle|handling|run|running|manage|managing) (?:everything|it all|all (?:of )?(?:the|my|our) marketing|(?:the|my|our) (?:marketing|business|shop|store|company) (?:all )?(?:alone|myself|by myself|on my own|solo|single[- ]handed(?:ly)?))\b/,
+  /\b(?:wear|wearing) (?:all the|every|too many|so many) hats?\b/,
+  /\b(?:one[- ]person|one[- ]man|one[- ]woman|solo) (?:business|shop|store|team|company|founder|owner|operation)\b/,
+  /\b(?:no|without a|can't afford a|cannot afford a|don't have a|do not have a) marketing (?:team|department|person|manager|director)\b/,
+  // Wants a plan without an agency.
+  /\b(?:marketing|growth|business) (?:plan|strategy|roadmap|advice|direction)\b[^.?!]{0,80}\b(?:without|instead of|rather than|can't afford|cannot afford|not ready for|cheaper than)\b[^.?!]{0,40}\b(?:agency|agencies|consultants?|cmo|retainer)\b/,
+  /\b(?:without|instead of|rather than|can't afford|cannot afford|not ready for|cheaper than|alternative to)\b[^.?!]{0,40}\b(?:agency|agencies|consultants?|cmo|retainer)\b[^.?!]{0,80}\b(?:marketing|growth|business) (?:plan|strategy|roadmap|advice|direction)\b/,
+  // Too many separate tools, or one place wanted for it all.
+  /\b(?:juggl\w+|too many|tired of|sick of|overwhelmed by|switching between|paying for (?:\w+ ){0,2}(?:different|separate))\b[^.?!]{0,40}\b(?:ai |marketing |seo )?(?:tools|apps|subscriptions|logins|dashboards)\b/,
+  /\b(?:one|single) (?:place|tool|platform|app|dashboard|system)\b[^.?!]{0,80}\b(?:plan|marketing|what to (?:do|work on)|next steps?|strategy|run (?:my|our) business|work on)\b/,
+  /\b(?:business operating system|ai (?:business |marketing )?(?:advisors?|coach|strategist|co-?pilot)|ai focus groups?)\b/,
+];
+/** The speaker is an owner talking about their own business or its marketing, not about something else. */
+const OWNERS_BUSINESS = /\b(?:marketing|business|shop|store|website|site|customers?|sales|traffic|seo|growth|grow|brand|startup|company)\b/;
+/**
+ * Somebody looking for work, or for buyers of their own freelance services. Never read as demand for Command Center,
+ * whatever else the words say: Overvoid recruits no freelancers or sellers (OD-09).
+ */
+const SEEKS_WORK = new RegExp(
+  [
+    String.raw`\b(?:find|finding|get|getting|land|landing|win|winning|looking for|searching for|hunting for|need|want)(?: \w+){0,3} (?:freelance|freelancing|remote|contract|side) (?:work|jobs?|gigs?|clients?|projects?|income)\b`,
+    String.raw`\bfreelancers? (?:who (?:is|are) )?(?:looking|searching|hunting) for\b`,
+    String.raw`\b(?:looking|searching|hunting) for (?:\w+ ){0,2}(?:work|a job|jobs|gigs?)\b(?! (?:management|orders?|tracking))`,
+    String.raw`\b(?:become|becoming|be|start(?:ing)?(?: out)? as|work(?:ing)? as|get(?:ting)? started as) an? (?:\w+ )?(?:freelancer|seller|virtual assistant)\b`,
+    String.raw`\bstart(?:ed|ing)? (?:freelancing|selling (?:my|your) (?:services|skills))\b`,
+    String.raw`\b(?:sell|selling|offer|offering|list|listing) my (?:services?|skills|gigs?)\b`,
+    String.raw`\b(?:i am|i'm|im|as) an? (?:new |aspiring |beginner |full[- ]time |part[- ]time )?(?:freelance\w*|seller)\b`,
+    String.raw`\bfreelanc\w*(?: \w+){0,2} here\b`,
+    String.raw`\bfreelancing\b`,
+    String.raw`\bmy (?:freelance|own freelance) (?:business|career|work|clients?|services?)\b`,
+    String.raw`\b(?:get|getting|find|finding|land|landing|win|winning|more|first|new) (?:\w+ ){0,2}gigs?\b`,
+    String.raw`\b(?:find|finding|get|getting|land|landing|looking for|searching for) (?:\w+ ){0,2}work as an?\b`,
+    String.raw`\b(?:earn|earning|make|making) (?:money|a living|an income|income)(?: \w+){0,2} (?:as an? |online|from home)`,
+    String.raw`\b(?:sell|selling|seller) on (?:legiit|fiverr|upwork|a marketplace|marketplaces)\b`,
+    String.raw`\b(?:join|joining|sign up|signing up|register|registering)(?: \w+){0,3} as an? (?:seller|freelancer)\b`,
+    String.raw`\bmy (?:\w+ )?(?:profile|gigs?) on (?:legiit|fiverr|upwork)\b`,
+    String.raw`\b(?:hire me|available for (?:hire|work)|side hustle)\b`,
+  ].join("|"),
+);
+
+/** Whether words (lower case) voice the demand Command Center answers, or name it. Never true for somebody seeking work. */
+function asksForCommandCenter(t: string): boolean {
+  if (SEEKS_WORK.test(t) || findRecruitmentWording({ text: t }).length) return false;
+  return /\bcommand center\b/.test(t) || (OWNERS_BUSINESS.test(t) && COMMAND_CENTER_DEMAND.some((re) => re.test(t)));
+}
+
+/**
  * Product from evidence: the finding's own product tags first; otherwise words in the quote. Unknown stays unknown
  * (an empty list), and the engine treats an item with no product as eligible with no priority boost.
  */
 export function productsFrom(f: Pick<FindingRow, "products" | "quote" | "summary">): Product[] {
   if (f.products?.length) return f.products.filter((p) => p !== "unknown") as Product[];
-  const t = `${f.summary} ${f.quote}`.toLowerCase();
+  const t = `${f.summary} ${f.quote}`.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
   const out: Product[] = [];
-  if (/\b(client portal|agency (crm|software|dashboard)|white[- ]label (report|dashboard)|command center|manage (my |our )?clients)\b/.test(t)) out.push("command_center");
+  if (asksForCommandCenter(t)) out.push("command_center");
   if (/\b(seo leads|lead list|prospect list|find (seo )?clients for (my|our) agency|local business leads)\b/.test(t)) out.push("legiit_leads");
   if (/\b(hire|outsourc|freelancer for|buy (a |an )?(service|gig)|find (a |an )?(writer|designer|developer|seo|editor)|backlinks?|guest post|logo|website design|content writer)\b/.test(t)) out.push("marketplace");
   return out;

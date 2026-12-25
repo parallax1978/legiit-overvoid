@@ -2712,6 +2712,7 @@
       "code": "src/providers/blog",
       "tests": [
         "tests/db/blog-backlog.test.ts",
+        "tests/db/channel-states.test.ts",
         "tests/db/existing-content.test.ts",
         "tests/families/04-seo.test.ts",
         "tests/families/05-ai-search.test.ts",
@@ -3131,6 +3132,7 @@
       },
       "code": "src/providers/discourse",
       "tests": [
+        "tests/db/channel-states.test.ts",
         "tests/unit/providers/discourse.test.ts"
       ]
     },
@@ -3283,6 +3285,8 @@
       },
       "code": "src/providers/discourse",
       "tests": [
+        "tests/db/channel-states.test.ts",
+        "tests/db/strategy.test.ts",
         "tests/families/12-community.test.ts",
         "tests/unit/providers/discourse.test.ts",
         "tests/unit/providers/link-delivery.test.ts"
@@ -4790,6 +4794,7 @@
       },
       "code": "src/providers/linkedin",
       "tests": [
+        "tests/db/channel-states.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/linkedin.test.ts"
       ]
@@ -6436,6 +6441,7 @@
       "tests": [
         "tests/db/attribution-window.test.ts",
         "tests/db/catch-up.test.ts",
+        "tests/db/channel-states.test.ts",
         "tests/db/clearance.test.ts",
         "tests/db/daily-limits.test.ts",
         "tests/db/dashboard.test.ts",

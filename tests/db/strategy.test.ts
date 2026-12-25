@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createModelDouble, RESPONDERS } from "@overvoid/emulators";
 import { fixtureAccount, harness, type Harness } from "../support/harness";
-import { buyerSays, runNow, seedBuyers, seedKnowledge } from "../support/strategy-world";
+import { buyerSays, runNow, runQueued, seedBuyers, seedKnowledge } from "../support/strategy-world";
 import { coreHandlers } from "../../src/engine/handlers";
 import { syncSources } from "../../src/engine/pipeline/sources-sync";
 import { requestStrategy } from "../../src/engine/pipeline/strategy";
@@ -125,27 +125,40 @@ describe("the marketing strategy", () => {
     await h!.su(`insert into ov.sources (id, family, kind, config, active) values ('02-research-listening:x.search', '02-research-listening', 'x.search', '{}', false) on conflict (id) do nothing`);
     await h!.su(`update ov.findings set source_id = '02-research-listening:x.search' where id = $1`, [fromApi]);
 
-    // The scheduled run waits, in plain words, and asks nobody. Nothing is stored and no problem is recorded.
+    // The scheduled run waits, in plain words, and wakes by itself. It asks nobody, stores nothing, records no problem.
     const waiting = await runNow(h!, "strategy");
-    expect(waiting.state).toBe("succeeded");
-    expect(waiting.result).toEqual({ skipped: "2 earlier findings are being read again under the current evidence rule; the strategy is written when that reading is complete", rereading: 2 });
+    expect(waiting).toMatchObject({ state: "deferred", result: null, defer_reason: "2 earlier findings are being read again under the current evidence rule; the strategy is written when that reading is complete" });
+    // It looks again a few pulses later, long before the next scheduled run.
+    const wake = (await h!.su<{ wake_condition: string; due_at: Date }>(`select wake_condition, due_at from ov.jobs where id = $1`, [waiting.id]))[0]!;
+    expect(wake.wake_condition).toBe("evidence");
+    const waitSeconds = (wake.due_at.getTime() - h!.clock.now().getTime()) / 1000;
+    expect(waitSeconds).toBeGreaterThan(0);
+    expect(waitSeconds).toBeLessThanOrEqual(3600);
     expect(calls(model)).toBe(0);
     expect(await strategies()).toHaveLength(0);
     expect(await h!.su(`select 1 from ov.exceptions`)).toHaveLength(0);
+    // The next scheduled run does not pile up behind it.
     h!.clock.advance(6 * 3600);
-    expect((await runNow(h!, "strategy")).result).toMatchObject({ rereading: 2 });
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "another strategy run is already waiting" });
+    // Woken, the same job finds the reading unfinished and waits again.
+    expect((await runQueued(h!, "strategy")).map((r) => [r.id, r.state])).toEqual([[waiting.id, "deferred"]]);
     expect(calls(model)).toBe(0);
 
-    // The reading withdraws the hiring post and keeps the other. One still waits: the run still waits.
+    // The reading withdraws the hiring post and keeps the other. One still waits: so does the job.
     await h!.su(`update ov.findings set evidence_strength = 0, meta = meta || $2 where id = $1`, [hiring, { withdrawn: { reason: "a job advertisement is not a request to buy", rule: EVIDENCE_RULE } }]);
-    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "1 earlier finding is being read again under the current evidence rule; the strategy is written when that reading is complete", rereading: 1 });
+    h!.clock.advance(4 * 300);
+    expect((await runQueued(h!, "strategy")).map((r) => [r.state, r.defer_reason])).toEqual([["deferred", "1 earlier finding is being read again under the current evidence rule; the strategy is written when that reading is complete"]]);
     expect(calls(model)).toBe(0);
     await h!.su(`update ov.findings set meta = meta || $2 where id = $1`, [stands, { evidenceRule: EVIDENCE_RULE, signal: "question", who: "a shop owner", wants: "one place that says what to work on" }]);
 
-    // None waits any more: the next scheduled run writes the strategy, from what stands.
-    const ran = await runNow(h!, "strategy");
-    expect(ran.result).toMatchObject({ version: 1, trigger: "first" });
+    // None waits any more: the same job, woken, carries on and writes the strategy from what stands.
+    expect(await runQueued(h!, "strategy")).toEqual([]);
+    h!.clock.advance(4 * 300);
+    const woken = await runQueued(h!, "strategy");
+    expect(woken.map((r) => [r.id, r.state])).toEqual([[waiting.id, "succeeded"]]);
+    expect(woken[0]!.result).toMatchObject({ version: 1, trigger: "first" });
     expect(calls(model)).toBe(1);
+    expect(await h!.su(`select 1 from ov.exceptions`)).toHaveLength(0);
     const stored = (await strategies())[0]!;
     const shown = stored.inputs.evidence.map((e: any) => e.findingId);
     expect(shown).toHaveLength(9);
@@ -165,9 +178,9 @@ describe("the marketing strategy", () => {
     expect(shown.sort()).toEqual([...ids.marketplace, ...ids.command_center].sort());
     expect(shown).not.toContain(waitingOne);
     expect(seen[0].evidence.some((e: any) => /client portal/.test(e.quote))).toBe(false);
-    // The scheduled run after it keeps waiting and asks nobody, whatever else changed.
+    // The scheduled run after it waits for the reading and asks nobody, whatever else changed.
     h!.clock.advance(8 * 86400);
-    expect((await runNow(h!, "strategy")).result).toMatchObject({ rereading: 1 });
+    expect(await runNow(h!, "strategy")).toMatchObject({ state: "deferred", defer_reason: expect.stringMatching(/^1 earlier finding is being read again/) });
     expect(calls(model)).toBe(1);
   });
 
@@ -347,7 +360,7 @@ describe("the marketing strategy", () => {
     const open = await h!.su<Record<string, any>>(`select kind, scope, summary from ov.exceptions where state = 'open'`);
     expect(open).toEqual([expect.objectContaining({ kind: "capability", scope: "capability:strategy" })]);
     expect(open[0]!.summary).toMatch(/^The marketing strategy waits: /);
-    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "another strategy run is already waiting for a model" });
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "another strategy run is already waiting" });
   });
 
   it("an answer worded to recruit freelancers stores nothing and is recorded as a problem; the same evidence is not sent again", async () => {

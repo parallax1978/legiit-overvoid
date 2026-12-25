@@ -135,11 +135,11 @@ async function waitForModel(ctx: JobCtx, e: RoleRefused, what: "strategy" | "cam
   return { kind: "defer", dueAt: new Date(ctx.now.getTime() + wait * 4 * 1000), wake: "capability", reason: e.message };
 }
 
-/** Job class `strategy` (schedule `strategy`; payload `{trigger: "owner"}` when a person asked). One model call at most. */
 /** What a scheduled run says while earlier findings are being read again. */
 const REREADING = (n: number): string =>
   `${n} earlier ${n === 1 ? "finding is" : "findings are"} being read again under the current evidence rule; the strategy is written when that reading is complete`;
 
+/** Job class `strategy` (schedule `strategy`; payload `{trigger: "owner"}` when a person asked). One model call at most. */
 export const strategyHandler: Handler = async (ctx) => {
   const now = ctx.now;
   const env = envClass(ctx.deps);
@@ -150,18 +150,22 @@ export const strategyHandler: Handler = async (ctx) => {
     const reviewDays = num(choices, "strategy.review_days", [], now, env);
     // Campaigns still being prepared are looked at on every run, so one whose checks stopped is not left behind.
     await followCampaigns(c, now, { asked, reviewDays });
-    // Findings kept from public pages under an earlier evidence rule are being read again, and some will be withdrawn.
-    // A scheduled run waits for that reading: asking now would mean asking about evidence that is about to change, and
-    // asking again once it has. The owner's own request still runs, on what stands (the rest is left out of its input).
-    const rereading = await outdatedCount(c);
-    if (!asked && rereading > 0) return { skip: REREADING(rereading), more: { rereading } };
+    // One scheduled run waits at a time, whatever it waits for (a model, or the reading below).
     const waiting = asked ? null : await one(c, `select 1 from ov.jobs where class = 'strategy' and id <> $1 and state = 'deferred' limit 1`, [ctx.job.id]);
-    if (waiting) return { skip: "another strategy run is already waiting for a model", more: {} };
+    if (waiting) return { kind: "skip" as const, why: "another strategy run is already waiting" };
+    // Findings kept from public pages under an earlier evidence rule are being read again, and some will be withdrawn.
+    // A scheduled run waits for that reading and wakes by itself: asking now would mean asking about evidence that is
+    // about to change, and asking again once it has. Finishing instead would leave the strategy to the next scheduled
+    // run, hours after the reading ends. The owner's own request still runs, on what stands (the rest is left out).
+    const rereading = await outdatedCount(c);
+    if (!asked && rereading > 0) return { kind: "wait" as const, why: REREADING(rereading), seconds: num(choices, "scheduler.pulse_interval_seconds", [], now, env) * 4 };
     const records = await gatherStrategy(c, now, numOrNull(choices, "search.compare_period_days", [], now, env));
     const limits = { reviewDays, materialNewEvidence: num(choices, "strategy.material_new_evidence", [], now, env), now };
-    return { records, limits, rereading, waits: asked ? null : await waitsAfterProblem(c, records, limits), again: cutOff(ctx) || (await askedBefore(c, ctx, "cmo")) };
+    return { kind: "go" as const, records, limits, rereading, waits: asked ? null : await waitsAfterProblem(c, records, limits), again: cutOff(ctx) || (await askedBefore(c, ctx, "cmo")) };
   });
-  if ("skip" in pre) return done({ skipped: pre.skip, ...pre.more });
+  if (pre.kind === "skip") return done({ skipped: pre.why });
+  // Nothing was asked of any model, nothing is stored and no problem is recorded: this is a wait, not a fault.
+  if (pre.kind === "wait") return { kind: "defer", dueAt: new Date(now.getTime() + pre.seconds * 1000), wake: "evidence", reason: pre.why };
   const r = pre.records;
   // Never a strategy from nothing: it may only describe a product by verified facts and build on what buyers said.
   if (!r.productsWithFacts.length) return done({ skipped: "no product has a verified fact yet, so there is nothing true to say about one" });

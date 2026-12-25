@@ -12,6 +12,7 @@ import { campaignRow, plannerForms, plannerInput, seedContext, storeCampaignPlan
 import { gatherCampaign } from "../../src/engine/pipeline/strategy-inputs";
 import { CAMPAIGN_FORMS, isCampaignPiece } from "../../src/families/campaign-forms";
 import { ROLE_SPECS, type CampaignProposal } from "../../src/roles/specs";
+import * as cmo from "../../src/cmo/service";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -267,5 +268,53 @@ describe("campaigns", () => {
     expect(ran.map((r) => r.state)).toEqual(["deferred", "deferred"]);
     expect((await campaign("marketplace-buyers")).proposal).toBeNull();
     expect((await h!.su(`select kind, scope from ov.exceptions where state = 'open'`))[0]).toMatchObject({ kind: "capability", scope: "capability:strategy" });
+  });
+});
+
+describe("Ask Overvoid about the strategy", () => {
+  /** A signed-in person with no special role, as the chat sees them. */
+  async function viewer() {
+    const id = (await h!.su<{ id: string }>(`insert into ov.users (email, display_name, is_owner) values ('viewer@example.test', 'viewer', false) returning id`))[0]!.id;
+    await h!.su(`insert into ov.user_roles (user_id, role) values ($1, 'viewer')`, [id]);
+    return cmo.chatSession(h!.deps.db, { authenticator: cmo.CHAT_AUTHENTICATOR, principalId: id, attributes: { email: "viewer@example.test" } });
+  }
+
+  it("answers from the stored strategy and campaigns: what it says, what it rests on and where each campaign stands", async () => {
+    await boot();
+    await runQueued(h!, "campaign_plan");
+    const out = (await cmo.strategy(h!.deps.db, await viewer())) as any;
+    expect(out.note).toBeNull();
+    expect(out.strategy).toMatchObject({ version: 1, whyItWasWritten: "First strategy: none existed yet.", summary: expect.stringMatching(/^Go after the buyers who asked for help in public/) });
+    expect(out.lastRun.outcome).toBe("wrote version 1");
+    // A theme is shown with the buyers' own words and where they were said, never with the model's short ids.
+    const theme = out.strategy.themes.find((t: any) => t.product === "command_center");
+    expect(theme).toMatchObject({ title: "to be told the next step", status: "pursue", audience: "a business owner doing everything alone" });
+    expect(theme.buyerStatements.map((e: any) => e.quote).sort()).toEqual(["I run the business alone and have no idea what marketing to do next.", "I want a plan for my marketing without paying an agency a retainer."]);
+    expect(theme.buyerStatements[0].url).toMatch(/^https:\/\/community\.example\//);
+    expect(JSON.stringify(out.strategy.themes)).not.toMatch(/"evidenceIds"|"e\d+"/);
+    // Positioning names the verified fact it rests on.
+    expect(out.strategy.positioning.find((p: any) => p.product === "command_center").restsOnVerifiedFacts).toEqual([{ statement: "Command Center reads a business's website and recommends what to do next.", source: "https://cc.legiit.com/" }]);
+    expect(out.strategy.writtenFrom).toMatchObject({ buyerStatementsRead: 6, buyerStatementsOnRecordByProduct: { marketplace: 4, command_center: 2 }, verifiedFacts: 5 });
+    expect(out.strategy.neededFromPeople.length).toBeGreaterThan(0);
+    // Campaigns: the plan as stored, and the state in words.
+    const k = out.campaigns.find((x: any) => x.key === "command_center-buyers");
+    expect(k).toMatchObject({ product: "command_center", fromStrategyVersion: 1, whyNow: "People are asking for this now", state: expect.stringMatching(/^being prepared/) });
+    expect(k.plan.pieces.map((a: any) => [a.form, a.channel])).toEqual([["article", "legiit_blog"], ["post", "linkedin"], ["newsletter", "email"]]);
+    expect(k.plan.research.buyerStatements.length).toBeGreaterThan(0);
+    expect(k.plan.piecesNotWritten).toEqual([]);
+    expect(out.decideOn).toMatch(/cannot approve or decline/);
+    // The chat's read changes nothing.
+    expect((await campaign("command_center-buyers")).state).toBe("proposed");
+  });
+
+  it("says there is no strategy yet, with what the latest run found, instead of inventing one", async () => {
+    h = await harness({ adapters: [], handlers: coreHandlers, model: createModelDouble({}), certify: true });
+    const before = (await cmo.strategy(h.deps.db, await viewer())) as any;
+    expect(before).toMatchObject({ strategy: null, lastRun: null, campaigns: [] });
+    expect(before.note).toMatch(/^No marketing strategy has been written yet/);
+    await runNow(h, "strategy");
+    const after = (await cmo.strategy(h.deps.db, { ...(await cmo.chatSession(h.deps.db, { authenticator: cmo.CHAT_AUTHENTICATOR, principalId: (await h.su<{ id: string }>(`select id from ov.users where email = 'viewer@example.test'`))[0]!.id, attributes: { email: "viewer@example.test" } })) })) as any;
+    expect(after.strategy).toBeNull();
+    expect(after.lastRun.outcome).toBe("no product has a verified fact yet, so there is nothing true to say about one");
   });
 });
