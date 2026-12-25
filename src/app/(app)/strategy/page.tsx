@@ -2,9 +2,11 @@ import Link from "next/link";
 import { context, read } from "../../_lib/data";
 import { product } from "../../_lib/words";
 import { modelReport } from "../../../web/dashboard/ai";
+import { citedItems, citedText, wordingOf, type CitedRefs } from "../../../web/dashboard/cited";
 import { modelName } from "../../../web/dashboard/model-lines";
 import { campaignList, currentStrategy, strategyHistory, type CampaignView, type StrategyView } from "../../../web/dashboard/strategy";
 import { refreshStrategyAction } from "../../strategy-actions";
+import { Cited, CitedList } from "../../_ui/cited";
 import { Form, Submit } from "../../_ui/client";
 import { Icon } from "../../_ui/icons";
 import { At, Badge, Card, count, Fold, More, PageHead } from "../../_ui/kit";
@@ -131,10 +133,16 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
   const available = Object.entries(s.inputs.evidenceAvailable ?? {});
   const readFor = (p: string) => evidence.filter((e) => e.product === p).length;
   const why = s.reason.trim() ? sentence(s.reason) : (TRIGGER[s.inputs.trigger] ?? null);
+  // The model cites what it read by short ids. A reader is shown words, each leading to the item in "What it cites".
+  const refs: CitedRefs = { evidence, search, facts };
+  const cited = citedItems(wordingOf(b), refs);
+  const T = (t: string | null | undefined) => <Cited text={t} refs={refs} />;
+  /** The same wording without links, for a heading or the text of a link. */
+  const W = (t: string | null | undefined) => citedText(t, refs);
   return (
     <>
       <nav className="chips" aria-label="On this page">
-        {[["summary", "In short"], ["changed", s.version > 1 ? "What changed" : "What it rests on"], ["positioning", "Positioning"], ["audiences", "Who it is for"], ["themes", "Themes"], ["research", "Research next"], ["needs", "What it needs"], ["campaigns", "Campaigns"], ["written", "How it was written"]].map(([id, label]) => (
+        {[["summary", "In short"], ["changed", s.version > 1 ? "What changed" : "What it rests on"], ["positioning", "Positioning"], ["audiences", "Who it is for"], ["themes", "Themes"], ["research", "Research next"], ["needs", "What it needs"], ["campaigns", "Campaigns"], ...(cited.length ? [["cited", "What it cites"]] : []), ["written", "How it was written"]].map(([id, label]) => (
           <a key={id} href={`#${id}`}>
             {label}
           </a>
@@ -144,13 +152,13 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
       <Card id="summary" title="In short">
         {paragraphs(b.summary).map((p, n) => (
           <p key={n} className="lede">
-            {p}
+            {T(p)}
           </p>
         ))}
       </Card>
 
       <Card id="changed" title={s.version > 1 ? "What changed since the last version, and why" : "What this first strategy rests on"}>
-        {paragraphs(b.changed).length ? paragraphs(b.changed).map((p, n) => <p key={n}>{p}</p>) : <p className="muted">This version does not say.</p>}
+        {paragraphs(b.changed).length ? paragraphs(b.changed).map((p, n) => <p key={n}>{T(p)}</p>) : <p className="muted">This version does not say.</p>}
         {why && <p className="small muted">Why it was written now: {why}</p>}
       </Card>
 
@@ -159,7 +167,7 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
         {(b.positioning ?? []).map((p, n) => (
           <div key={`${p.product}${n}`} className="doc-item stack-sm">
             <h3>{product(p.product)}</h3>
-            <p>{p.statement}</p>
+            <p>{T(p.statement)}</p>
             <Facts ids={p.factIds ?? []} facts={facts} />
           </div>
         ))}
@@ -170,17 +178,17 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
         {(b.audiences ?? []).map((a) => (
           <div key={a.id} id={`audience-${a.id}`} className="doc-item stack-sm">
             <div className="row row-between row-top">
-              <h3 className="grow">{sentence(a.who).slice(0, -1)}</h3>
+              <h3 className="grow">{W(sentence(a.who).slice(0, -1))}</h3>
               <Badge>{product(a.product)}</Badge>
             </div>
             <dl className="glance">
               <div>
                 <dt>Their problem</dt>
-                <dd>{a.problem}</dd>
+                <dd>{T(a.problem)}</dd>
               </div>
               <div>
                 <dt>What they want</dt>
-                <dd>{a.motivation || <span className="muted">Not stated in this version.</span>}</dd>
+                <dd>{a.motivation ? T(a.motivation) : <span className="muted">Not stated in this version.</span>}</dd>
               </div>
               <div>
                 <dt>What makes them hesitate</dt>
@@ -188,7 +196,7 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
                   {(a.objections ?? []).length ? (
                     <ul className="bullets">
                       {a.objections.map((o, n) => (
-                        <li key={n}>{o}</li>
+                        <li key={n}>{T(o)}</li>
                       ))}
                     </ul>
                   ) : (
@@ -211,19 +219,19 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
           return (
             <div key={t.id} id={`theme-${t.id}`} className="doc-item stack-sm">
               <div className="row row-between row-top">
-                <h3 className="grow">{t.title}</h3>
+                <h3 className="grow">{W(t.title)}</h3>
                 <Badge tone={st.tone}>{st.label}</Badge>
               </div>
-              <p>{t.insight}</p>
+              <p>{T(t.insight)}</p>
               <p>
-                <strong>{WHY[t.status] ?? "Why"}:</strong> {t.why}
+                <strong>{WHY[t.status] ?? "Why"}:</strong> {T(t.why)}
               </p>
               <p className="small">
                 {product(t.product)}
                 {who && (
                   <>
                     {" "}
-                    · audience: <a href={`#audience-${who.id}`}>{sentence(who.who).slice(0, -1)}</a>
+                    · audience: <a href={`#audience-${who.id}`}>{W(sentence(who.who).slice(0, -1))}</a>
                   </>
                 )}
               </p>
@@ -242,8 +250,8 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
             <p className="muted">Questions this strategy could not answer from what it read. The listening sources run each search.</p>
             {b.research.map((r, n) => (
               <div key={n} className="doc-item stack-sm">
-                <h3>{r.question}</h3>
-                <p>{r.why}</p>
+                <h3>{W(r.question)}</h3>
+                <p>{T(r.why)}</p>
                 <p className="small muted">
                   <Icon name="search" size={14} /> Searching for “{r.query}” · {product(r.product)}
                 </p>
@@ -261,8 +269,8 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
             <p className="muted">Things only a person can do. Each is also a task on the Team tasks screen.</p>
             {b.needs.map((n, i) => (
               <div key={i} className="doc-item stack-sm">
-                <h3>{sentence(n.what).slice(0, -1)}</h3>
-                <p>{n.why}</p>
+                <h3>{W(sentence(n.what).slice(0, -1))}</h3>
+                <p>{T(n.why)}</p>
                 <dl className="glance">
                   <div>
                     <dt>Who</dt>
@@ -270,7 +278,7 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
                   </div>
                   <div>
                     <dt>What that would unlock</dt>
-                    <dd>{n.unlocks}</dd>
+                    <dd>{T(n.unlocks)}</dd>
                   </div>
                 </dl>
               </div>
@@ -292,10 +300,10 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
               {unstarted.map((k) => (
                 <li key={k.key} className="stack-sm">
                   <div className="row row-between row-top">
-                    <h3 className="grow">{k.title}</h3>
+                    <h3 className="grow">{W(k.title)}</h3>
                     <Badge>Not started</Badge>
                   </div>
-                  <p>{sentence(k.whyNow)}</p>
+                  <p>{T(sentence(k.whyNow))}</p>
                   <p className="small muted">{product(k.product)} · this version proposes it, and no plan is on record yet</p>
                 </li>
               ))}
@@ -303,6 +311,16 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
           </>
         )}
       </Card>
+
+      {cited.length > 0 && (
+        <Card id="cited" title="What it cites">
+          <p className="muted">
+            Each statement, search figure and fact this strategy names, under the number it uses. A statement is what a prospective customer wrote, as Overvoid read it. A search figure comes from Legiit&apos;s own search
+            data. A fact was checked against a Legiit page.
+          </p>
+          <CitedList items={cited} />
+        </Card>
+      )}
 
       <Card id="written" title="How this was written">
         <WrittenBy model={s.model} at={s.createdAt} now={now} zone={zone}>

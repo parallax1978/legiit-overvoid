@@ -11,6 +11,7 @@ import { FAMILIES } from "../../families/all";
 import { integrationRanking, productName, type BlockerGroup, type Blockers, type IntegrationUnlock } from "./blockers";
 import { publishingAccounts, type IntegrationView } from "./integrations";
 import { PERIODS, startOf, trackingOn, type Period } from "./overview";
+import { citedText, type CitedRefs } from "./cited";
 import { currentStrategy } from "./strategy";
 import { isToDo, taskForBlocker, taskHref, type TeamTask } from "./team";
 import { modelWaits, testingLine } from "./work-blockers";
@@ -354,7 +355,10 @@ export async function briefing(
 
   // 4. The strategy, in its own words.
   const themes = strat ? [...strat.body.themes].sort((x, y) => Number(y.status === "pursue") - Number(x.status === "pursue")).filter((t) => t.status !== "drop") : [];
-  const strategy = strat ? { version: strat.version, writtenAt: strat.createdAt, summary: sentences(strat.body.summary, 3), themes: themes.slice(0, 3).map((t) => ({ title: t.title, product: upper(productName(t.product)), why: sentences(t.why || t.insight, 1) })), more: Math.max(0, themes.length - 3) } : null;
+  // It cites what it read by short ids ("e7"): a reader is given the words for them ("statement 7"), as on the Strategy screen.
+  const cites: CitedRefs = { evidence: strat?.inputs.evidence ?? [], search: strat?.inputs.search ?? [], facts: strat?.inputs.facts ?? [] };
+  const said = (t: string, max: number) => sentences(citedText(t, cites), max);
+  const strategy = strat ? { version: strat.version, writtenAt: strat.createdAt, summary: said(strat.body.summary, 3), themes: themes.slice(0, 3).map((t) => ({ title: t.title, product: upper(productName(t.product)), why: said(t.why || t.insight, 1) })), more: Math.max(0, themes.length - 3) } : null;
 
   // 5. Recommendations: what releases prepared work, then campaigns that wait for a decision, then the first job for each group of staff.
   const ranking = integrationRanking(b).filter((u) => u.kind === "developer" || u.kind === "permission" || u.kind === "connection");

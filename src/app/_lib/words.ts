@@ -4,13 +4,7 @@ import { CHANNEL_NAMES } from "../../web/dashboard/read";
 export const PRODUCT: Record<string, string> = { marketplace: "Marketplace", command_center: "Command Center", legiit_leads: "Legiit Leads", courses: "Courses", seller_plus: "Seller Plus", seller_ads: "Seller advertising", seller_advertising: "Seller advertising", other: "Other Legiit products" };
 export const words = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 /** Words quoted from a page, without the page code that can follow them. Empty when the quote is only code. */
-export function plainQuote(q: string | null | undefined): string {
-  const t = (q ?? "").replace(/\s+/g, " ").trim();
-  const code = t.search(/<\/?[a-z!]|"?\b\w+"\s*:\s*(?:["\d[{]|true|false|null)|[[{]\s*["[{]/i);
-  if (code < 0) return t;
-  const said = t.slice(0, code).replace(/[\s"'({[,;:|0-9]+$/, "");
-  return said.length >= 20 ? `${said}${/[.!?]$/.test(said) ? "" : "…"}` : "";
-}
+export { plainQuote } from "../../web/dashboard/cited";
 export const product = (p: string) => PRODUCT[p] ?? words(p);
 export const products = (ps: readonly string[]) => (ps.length ? ps.map(product).join(", ") : "No single product");
 const MORE: Record<string, string> = { email: "Email", outreach: "Outreach email", forum: "Legiit forum", discourse: "Legiit forum", reddit: "Reddit", discord: "Discord", site: "Marketing page", marketing_site: "Marketing page", google_ads: "Google Ads", meta_ads: "Meta Ads", legiit_blog: "Legiit blog", blog: "Legiit blog", push: "Push message", onsite: "On-site message" };

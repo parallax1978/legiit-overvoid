@@ -3,6 +3,7 @@
  * to matter (its research questions are searched, its needs become assignments, its campaign seeds become campaigns).
  * The deterministic model double stands in for the model throughout.
  */
+import type pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createModelDouble, MODEL_DOUBLE_ID, RESPONDERS } from "@overvoid/emulators";
 import { serving } from "../support/forum-pages";
@@ -11,6 +12,9 @@ import { buyerSays, FACTS, runNow, runQueued, seedBuyers, seedKnowledge } from "
 import { coreHandlers } from "../../src/engine/handlers";
 import { syncSources } from "../../src/engine/pipeline/sources-sync";
 import { requestStrategy } from "../../src/engine/pipeline/strategy";
+import { citedText } from "../../src/web/dashboard/cited";
+import { currentStrategy } from "../../src/web/dashboard/strategy";
+import { slackText, teamTasks } from "../../src/web/dashboard/team";
 import { stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER, WAKE_RESEARCH, wakeStrategyAfterRereading, wakeStrategyAfterResearch } from "../../src/engine/pipeline/strategy-wake";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
 import { webAdapter } from "../../src/providers/web";
@@ -33,6 +37,15 @@ async function boot(opts: { cmo?: Answer; model?: null; certify?: boolean } = {}
   return { h, model, seen };
 }
 const strategies = () => h!.su<Record<string, any>>(`select * from ov.strategies order by version`);
+/** One read of the records, as a dashboard screen makes it. */
+async function onScreen<T>(f: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  const c = await h!.t.su.connect();
+  try {
+    return await f(c);
+  } finally {
+    c.release();
+  }
+}
 const calls = (model: { calls: number } | null) => model?.calls ?? 0;
 /** How a job that was put off stands: what it waits for and when it looks again. */
 const putOff = async (id: string) => (await h!.su<{ wake_condition: string; due_at: Date }>(`select wake_condition, due_at from ov.jobs where id = $1`, [id]))[0]!;
@@ -641,6 +654,49 @@ describe("the marketing strategy", () => {
     expect((await runNow(h!, "strategy", { trigger: "owner" })).result).toMatchObject({ version: 2, tasks: 0 });
     const again = await h!.su<Record<string, any>>(`select title, state from ov.team_tasks where key like 'strategy:need:%' order by title`);
     expect(again).toEqual([{ title: "Make Landing pages on a Legiit address available", state: "open" }, { title: "Make Legiit blog available", state: "done" }]);
+  });
+
+  it("an assignment written from a need is shown in a reader's words, with what it cites as its evidence; the stored record keeps the ids", async () => {
+    // The marketing lead cites what it was given by short ids, also inside a sentence (as the first production strategy did).
+    let given: any;
+    const cmo: Answer = (i) => {
+      given = i;
+      const out = RESPONDERS.cmo!(i) as any;
+      const [a, b] = i.evidence;
+      return {
+        ...out,
+        summary: `${out.summary} ${a.id} and ${b.id} say so in their own words.`,
+        needs: [{ what: "Review how the page is described in search", why: `${a.id} asks for exactly this, and ${b.id} repeats it.`, who: "marketer", unlocks: `More buyers like ${a.id} reach the page.` }],
+      };
+    };
+    await boot({ cmo });
+    await world();
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 1, tasks: 1 });
+    const [a, b] = given.evidence;
+    expect([a.id, b.id]).toEqual(["e1", "e2"]);
+
+    // Stored as written: the next role is given the same ids.
+    const [row] = await h!.su<Record<string, any>>(`select title, body from ov.team_tasks where key like 'strategy:need:%'`);
+    expect(row!.body.importance).toBe("e1 asks for exactly this, and e2 repeats it.");
+    expect(row!.body.unlocks).toBe("More buyers like e1 reach the page.");
+
+    // Shown in words, with each cited statement as evidence: what was said, by whom, where and when.
+    const [task] = (await onScreen((c) => teamTasks(c))).filter((t) => t.key.startsWith("strategy:need:"));
+    expect(task!.body.importance).toBe("Statement 1 asks for exactly this, and statement 2 repeats it.");
+    expect(task!.body.unlocks).toBe("More buyers like statement 1 reach the page.");
+    expect(task!.body.evidence.map((e) => e.text.slice(0, 13))).toEqual(["Statement 1: ", "Statement 2: "]);
+    expect(task!.body.evidence[0]).toMatchObject({ url: a.url });
+    expect(task!.body.evidence[0]!.text).toContain(a.quote.slice(0, 40));
+    const slack = slackText(task!, "https://overvoid.example.test");
+    expect(slack).toContain("Statement 1 asks for exactly this");
+    expect(slack).toContain(`- Statement 1: `);
+    expect(slack).toContain(a.url);
+    expect(slack).not.toMatch(/\be[12]\b/);
+
+    // The Overview's summary says it the same way, and Ask Overvoid is given the same words.
+    const strategy = await onScreen((c) => currentStrategy(c));
+    expect(strategy!.body.summary).toMatch(/e1 and e2 say so in their own words\.$/);
+    expect(citedText(strategy!.body.summary, strategy!.inputs)).toMatch(/Statements 1 and 2 say so in their own words\.$/);
   });
 
   it("its campaign seeds become campaigns to plan, once each", async () => {

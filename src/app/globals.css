@@ -231,6 +231,9 @@ fieldset.group { border: 1px solid var(--line); border-radius: 10px; padding: 12
 .numbered { list-style: decimal; } h3.sub { border-top: 1px solid var(--line); padding-top: 16px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; } .chips a { border: 1px solid var(--line); background: var(--surface); color: var(--body); border-radius: 999px; padding: 7px 13px; min-height: 36px; font-size: 0.9rem; font-weight: 500; text-decoration: none; } .chips a:hover { border-color: var(--brand); color: var(--link); }
 section[id] { scroll-margin-top: 84px; }
+a.cite { color: inherit; text-decoration: underline dotted var(--brand); text-decoration-thickness: 1.5px; } a.cite:hover { color: var(--link); text-decoration-style: solid; }
+.cited { margin-top: 16px; } .cited ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; } .cited li { font-size: 0.93rem; overflow-wrap: anywhere; scroll-margin-top: 96px; }
+.cited li:target { background: var(--brand-soft); box-shadow: 0 0 0 8px var(--brand-soft); border-radius: 4px; } .cited li a.open { white-space: nowrap; } .cited li a.open > .icon { display: inline-block; vertical-align: -2px; margin-left: 4px; }
 @media (max-width: 720px) {
   .page-head select { padding-left: 10px; min-height: 42px; } .page-head > .grow { flex: 1 1 100%; } .page-head:not(:has(> .grow)) { flex-wrap: nowrap; align-items: center; gap: 10px; } .page-head:not(:has(> .grow)) h1 { font-size: 1.4rem; }
   a.item-row:has(> .badge) { display: grid; grid-template-columns: 40px minmax(0, 1fr) 18px; column-gap: 13px; row-gap: 6px; } a.item-row > .badge { grid-column: 2; justify-self: start; } a.item-row > .badge + .icon { grid-column: 3; grid-row: 1; }

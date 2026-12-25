@@ -7,6 +7,7 @@ import type pg from "pg";
 import { all } from "../../db/pool";
 import { DEPARTMENTS, type Department, type TaskState, type TeamTaskBody } from "../../engine/team-tasks";
 import { blockerTaskKey } from "./blockers";
+import { citedItems, citedText, type CitedRefs } from "./cited";
 
 export interface TaskCheck {
   at: string | null;
@@ -75,6 +76,49 @@ export const byValue = (a: TeamTask, b: TeamTask) =>
   Number(holdsWork(b)) - Number(holdsWork(a)) || Number(b.value !== null) - Number(a.value !== null) || (b.value ?? 0) - (a.value ?? 0) || a.createdAt.localeCompare(b.createdAt) || a.key.localeCompare(b.key);
 export const ORDER_BASIS = "In each group, a task that holds back work Overvoid has already prepared comes first. The rest follow by the figure each one states under “How it is ranked”.";
 
+/**
+ * An assignment written from a strategy's need or a campaign's plan carries that document's sentences, which cite what
+ * the document was given by short ids ("s5 shows 'buy backlinks' at position 2"). To the person doing the task the id
+ * means nothing, and the item itself is the evidence they need. So the wording is given in a reader's words ("search
+ * figure 5"), and each cited item is added to what Overvoid saw, with what it says and its address, from what was
+ * stored beside that strategy or campaign. The stored task is not changed.
+ */
+function inWords(body: TeamTaskBody, title: string, refs: CitedRefs | undefined): { body: TeamTaskBody; title: string } {
+  if (!refs) return { body, title };
+  const w = (t: string) => citedText(t, refs);
+  const cited = citedItems([title, body.problem, body.importance, ...body.instructions, body.expected, ...body.criteria, body.unlocks], refs).map((x) => ({ text: `${x.label}: ${x.line}`, url: x.url }));
+  const had = new Set(body.evidence.map((e) => e.text));
+  return {
+    title: w(title),
+    body: {
+      ...body,
+      problem: w(body.problem),
+      importance: w(body.importance),
+      instructions: body.instructions.map(w),
+      expected: w(body.expected),
+      criteria: body.criteria.map(w),
+      unlocks: w(body.unlocks),
+      evidence: [...body.evidence.map((e) => ({ ...e, text: w(e.text) })), ...cited.filter((x) => !had.has(x.text))],
+    },
+  };
+}
+
+/** What the strategies and campaigns behind these tasks were given to cite, by the task's source. */
+async function taskRefs(c: pg.PoolClient, rows: ReadonlyArray<Record<string, any>>): Promise<(source: Record<string, unknown> | null) => CitedRefs | undefined> {
+  const id = (v: unknown) => (typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v) ? v : null);
+  const strategies = [...new Set(rows.map((r) => id(r.source?.strategyId)).filter((x): x is string => !!x))];
+  const campaigns = [...new Set(rows.map((r) => id(r.source?.campaignId)).filter((x): x is string => !!x))];
+  const refs = new Map<string, CitedRefs>();
+  const load = async (table: "strategies" | "campaigns", ids: string[]) => {
+    if (!ids.length) return;
+    for (const r of await all(c, `select id, inputs->'evidence' as evidence, inputs->'search' as search, inputs->'facts' as facts from ov.${table} where id = any($1::uuid[])`, [ids]))
+      refs.set(`${table}:${String(r.id)}`, { evidence: r.evidence ?? [], search: r.search ?? [], facts: r.facts ?? [] });
+  };
+  await load("strategies", strategies);
+  await load("campaigns", campaigns);
+  return (source) => (id(source?.strategyId) ? refs.get(`strategies:${String(source!.strategyId)}`) : id(source?.campaignId) ? refs.get(`campaigns:${String(source!.campaignId)}`) : undefined);
+}
+
 export async function teamTasks(c: pg.PoolClient): Promise<TeamTask[]> {
   const rows = await all<Record<string, any>>(
     c,
@@ -83,19 +127,21 @@ export async function teamTasks(c: pg.PoolClient): Promise<TeamTask[]> {
        from ov.team_tasks t left join ov.users u on u.id = t.assignee_user left join ov.users d on d.id = t.completed_by
       order by t.created_at, t.id`,
   );
+  const refsFor = await taskRefs(c, rows);
   return rows
     .map((r): TeamTask => {
       const v = (r.verification ?? null) as Record<string, unknown> | null;
+      const said = inWords(bodyOf(r.body), String(r.title), refsFor((r.source ?? null) as Record<string, unknown> | null));
       return {
         id: String(r.id),
         key: String(r.key),
-        title: String(r.title),
+        title: said.title,
         department: (DEPARTMENTS as readonly string[]).includes(r.department) ? (r.department as Department) : "other",
         state: r.state as TaskState,
         assignee: (r.assignee as string | null) || (r.assignee_name as string | null) || null,
         value: r.value === null || r.value === undefined ? null : Number(r.value),
         valueBasis: text(r.value_basis),
-        body: bodyOf(r.body),
+        body: said.body,
         sourceKind: text((r.source as Record<string, unknown> | null)?.kind),
         checkable: !!r.verify && text((r.verify as Record<string, unknown>).kind) !== "" && (r.verify as Record<string, unknown>).kind !== "none",
         check: v && typeof v.detail === "string" ? { at: typeof v.at === "string" ? v.at : null, ok: v.ok === true, detail: v.detail, pending: v.pending === true, withdrawn: v.withdrawn === true } : null,

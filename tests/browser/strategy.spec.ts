@@ -63,7 +63,7 @@ test.describe("a strategy and its campaigns", () => {
     await expect(page.locator("h1")).toHaveCount(1);
     const main = page.locator("main");
     // Every part, in the order a person reads it.
-    const parts = ["In short", "What changed since the last version, and why", "Positioning", "Who it is for", "Themes", "What it is researching next", "What it needs from people", "Campaigns", "How this was written", "Earlier versions"];
+    const parts = ["In short", "What changed since the last version, and why", "Positioning", "Who it is for", "Themes", "What it is researching next", "What it needs from people", "Campaigns", "What it cites", "How this was written", "Earlier versions"];
     await expect(main.locator(".card > .card-head h2")).toHaveText(parts);
     await expect(page.locator("#version")).toContainText("Version 2, written");
     await expect(page.locator("#version")).toContainText("by Second Choice 1");
@@ -110,7 +110,23 @@ test.describe("a strategy and its campaigns", () => {
     await expect(themes.first()).toContainText("The Friday reporting tax");
     await expect(themes.first()).toContainText("Why pursue it: Two people described the same Friday in their own words");
     await expect(themes.first()).toContainText("How Overvoid will respond: an article, social posts and an email.");
-    await expect(themes.nth(2)).toContainText("Why only watch it: Only one person raised it.");
+    // The strategy cites what it was given by short ids (e4, s1). A reader sees words, and each leads to the item itself.
+    await expect(themes.nth(2)).toContainText("Why only watch it: Only one person raised it, in statement 4, and search figure 1 measures a different search.");
+    await expect(themes.nth(2)).not.toContainText(/\b(e4|s1)\b/);
+    const cite = themes.nth(2).getByRole("link", { name: "statement 4" });
+    await expect(cite).toHaveAttribute("href", "#cited-e4");
+    await expect(themes.nth(2).getByRole("link", { name: "search figure 1" })).toHaveAttribute("href", "#cited-s1");
+    const cited = page.locator("#cited");
+    await expect(cited.locator("li")).toHaveCount(2);
+    const first = cited.locator("#cited-e4");
+    await expect(first).toContainText("Statement 4.");
+    await expect(first).toContainText("“We paid for a link package and got spam. How do you find a link builder who shows their work before you pay?”");
+    await expect(first).toContainText("marketing manager at a dental group");
+    await expect(first.getByRole("link", { name: "Read it there" })).toHaveAttribute("href", "https://community.example.test/link-building/871");
+    await expect(cited.locator("#cited-s1")).toContainText("Search figure 1. People search for “white label seo reports”: shown 1,840 times, clicked 37 times, average position 14.2");
+    await cite.click();
+    await expect(page).toHaveURL(/#cited-e4$/);
+    await expect(first).toBeInViewport();
     await expect(themes.nth(3)).toContainText("No response is planned.");
     await unfold(themes.nth(1), "The evidence (2)");
     await expect(themes.nth(1)).toContainText("“We paid for a link package and got spam. How do you find a link builder who shows their work before you pay?”");

@@ -4,8 +4,10 @@ import { can, context, read } from "../../../_lib/data";
 import { waitingFor } from "../../../_lib/opportunity-words";
 import { channel as channelName, piece, product, reasonFor, WORK_STATE, words } from "../../../_lib/words";
 import { APPROACH_NAMES } from "../../../../roles/voice";
+import { citedItems, citedWording, wordingOf, type CitedRefs } from "../../../../web/dashboard/cited";
 import { campaignDetail, type CampaignAsset } from "../../../../web/dashboard/strategy";
 import { decideCampaignAction } from "../../../strategy-actions";
+import { CitedList } from "../../../_ui/cited";
 import { Form, Submit } from "../../../_ui/client";
 import { At, Badge, Card, count, Fold, More, PageHead, type Tone } from "../../../_ui/kit";
 import { CAMPAIGN_STATE, CHANNEL_STATE, Evidence, Facts, PERSON, sentence, WrittenBy } from "../parts";
@@ -133,11 +135,16 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
   const d = await load(key);
   if (!d) notFound();
   const k = d.campaign;
-  const p = k.proposal && typeof k.proposal === "object" && k.proposal.research && k.proposal.opportunity ? k.proposal : null;
+  const stored = k.proposal && typeof k.proposal === "object" && k.proposal.research && k.proposal.opportunity ? k.proposal : null;
   const inputs = k.inputs ?? null;
   const evidence = inputs?.evidence ?? [];
   const facts = inputs?.facts ?? [];
   const search = inputs?.search ?? [];
+  // The planner cites what it was given by short ids ("e3"). The plan is shown in a reader's words ("statement 3"),
+  // and what it cites is listed under those words at the end. The stored plan is not changed.
+  const refs: CitedRefs = { evidence, search, facts };
+  const p = stored ? citedWording(stored, refs) : null;
+  const cited = stored ? citedItems(wordingOf(stored), refs) : [];
   const channels = new Map((inputs?.channels ?? []).map((c) => [c.channel, c]));
   const forms = inputs?.forms ?? [];
   const st = CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" };
@@ -401,6 +408,16 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
               <More href="/accounts?show=publishing">See publishing options</More>
             </p>
           </Card>
+
+          {cited.length > 0 && (
+            <Card id="cited" title="What it cites">
+              <p className="muted">
+                Each statement, search figure and fact this plan names, under the number it uses. A statement is what a prospective customer wrote, as Overvoid read it. A search figure comes from Legiit&apos;s own search
+                data. A fact was checked against a Legiit page.
+              </p>
+              <CitedList items={cited} />
+            </Card>
+          )}
 
           <Card id="planned" title="How this plan was written">
             <WrittenBy model={k.model} at={k.model?.at ?? k.updatedAt} now={now} zone={zone} verb="Planned" />

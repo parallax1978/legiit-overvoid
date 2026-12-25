@@ -19,6 +19,7 @@ import { all } from "../db/pool";
 import type { AuthIdentity, WebSession } from "../web/session";
 import { AuthRequired, resolveSession, webTx } from "../web/session";
 import * as read from "../web/dashboard/read";
+import { citedWording, type CitedRefs } from "../web/dashboard/cited";
 import { campaignList, currentStrategy } from "../web/dashboard/strategy";
 import { addDirection, InvalidInput, setPause } from "../web/dashboard/write";
 import { humanTouch } from "../engine/pipeline/reports";
@@ -236,9 +237,14 @@ export async function strategy(db: Db, s: WebSession) {
       ids.flatMap((id) => from.filter((e) => e.id === id)).map((e) => ({ quote: e.quote, url: e.url, said: e.observed, speaker: e.speaker }));
     const facts = (ids: readonly string[], from: ReadonlyArray<{ id: string; statement: string; source: string | null }>) =>
       ids.flatMap((id) => from.filter((f) => f.id === id)).map((f) => ({ statement: f.statement, source: f.source }));
-    const body = current?.body;
     const inputs = current?.inputs;
     const evidence = inputs?.evidence ?? [];
+    // The stored wording cites by short ids ("e7"). An answer uses the words the Strategy screen lists them under ("statement 7").
+    const cites: CitedRefs = { evidence, search: inputs?.search ?? [], facts: inputs?.facts ?? [] };
+    const body = current ? citedWording(current.body, cites) : undefined;
+    // A campaign's plan cites what the planner was given, stored beside the campaign.
+    const planInWords = (k: (typeof campaigns)[number]): (typeof campaigns)[number] =>
+      k.proposal ? { ...k, proposal: citedWording(k.proposal, { evidence: k.inputs?.evidence ?? [], search: k.inputs?.search ?? [], facts: k.inputs?.facts ?? [] }) } : k;
     return plain({
       strategy: current && body
         ? {
@@ -269,7 +275,7 @@ export async function strategy(db: Db, s: WebSession) {
       lastRun: lastRun
         ? { at: iso(lastRun.updated_at), outcome: lastRun.state === "deferred" ? `waiting: ${waitingFor(lastRun.defer_reason)}` : String(result.skipped ?? result.reason ?? (result.version ? `wrote version ${String(result.version)}` : (RUN_STATE[String(lastRun.state)] ?? lastRun.state))) }
         : null,
-      campaigns: campaigns.map((k) => ({
+      campaigns: campaigns.map(planInWords).map((k) => ({
         key: k.key,
         title: k.title,
         product: k.product,

@@ -6,6 +6,7 @@ import type pg from "pg";
 import { all, one } from "../../db/pool";
 import type { CampaignProposal, StrategyBody } from "../../roles/specs";
 import type { CampaignInputs, StrategyInputs } from "../../engine/pipeline/strategy-types";
+import { citedText, type CitedRefs } from "./cited";
 
 export interface ModelUse {
   /** The model that was asked, and the one that answered when the provider reported it. */
@@ -88,12 +89,34 @@ export async function currentStrategy(c: pg.PoolClient): Promise<StrategyView | 
 
 /** Earlier versions, newest first: what changed and when. */
 export async function strategyHistory(c: pg.PoolClient, limit = 12): Promise<Array<{ version: number; createdAt: string; reason: string; changed: string; summary: string }>> {
-  const rows = await all(c, `select version, created_at, reason, body->>'changed' as changed, body->>'summary' as summary from ov.strategies order by version desc limit $1`, [limit]);
-  return rows.map((r) => ({ version: Number(r.version), createdAt: iso(r.created_at), reason: String(r.reason ?? ""), changed: String(r.changed ?? ""), summary: String(r.summary ?? "") }));
+  const rows = await all(
+    c,
+    `select version, created_at, reason, body->>'changed' as changed, body->>'summary' as summary, inputs->'evidence' as evidence, inputs->'search' as search, inputs->'facts' as facts from ov.strategies order by version desc limit $1`,
+    [limit],
+  );
+  // Each version cites what that version was given: its sentences are put into a reader's words from its own record.
+  return rows.map((r) => {
+    const refs: CitedRefs = { evidence: r.evidence ?? [], search: r.search ?? [], facts: r.facts ?? [] };
+    return { version: Number(r.version), createdAt: iso(r.created_at), reason: String(r.reason ?? ""), changed: citedText(String(r.changed ?? ""), refs), summary: citedText(String(r.summary ?? ""), refs) };
+  });
 }
 
-const campaignOf = async (c: pg.PoolClient, r: Record<string, any>): Promise<CampaignView> => ({
-  id: String(r.id), key: String(r.key), product: String(r.product), title: String(r.title), state: r.state, seed: r.seed, proposal: (r.proposal ?? null) as CampaignProposal | null,
+/** What each of these strategies was given to cite, by the strategy's id: the statements, search figures and facts stored beside it. */
+export async function strategyRefs(c: pg.PoolClient, ids: ReadonlyArray<string | null | undefined>): Promise<Map<string, CitedRefs>> {
+  const wanted = [...new Set(ids.filter((x): x is string => typeof x === "string" && x !== ""))];
+  if (!wanted.length) return new Map();
+  const rows = await all(c, `select id, inputs->'evidence' as evidence, inputs->'search' as search, inputs->'facts' as facts from ov.strategies where id = any($1::uuid[])`, [wanted]);
+  return new Map(rows.map((r) => [String(r.id), { evidence: r.evidence ?? [], search: r.search ?? [], facts: r.facts ?? [] } as CitedRefs]));
+}
+
+/**
+ * A campaign as stored. Why the strategy proposed it is the strategy's own sentence and cites by the strategy's ids:
+ * it is given in a reader's words ("statement 7"), from what was stored beside that strategy.
+ */
+const campaignOf = async (c: pg.PoolClient, r: Record<string, any>, refs: Map<string, CitedRefs>): Promise<CampaignView> => ({
+  id: String(r.id), key: String(r.key), product: String(r.product), title: String(r.title), state: r.state,
+  seed: r.seed && typeof r.seed.whyNow === "string" ? { ...r.seed, whyNow: citedText(r.seed.whyNow, refs.get(String(r.strategy_id)) ?? {}) } : r.seed,
+  proposal: (r.proposal ?? null) as CampaignProposal | null,
   inputs: (r.inputs ?? null) as CampaignInputs | null, strategyVersion: r.strategy_version === null || r.strategy_version === undefined ? null : Number(r.strategy_version),
   decidedBy: r.decided_by_name ?? null, decidedAt: r.decided_at ? iso(r.decided_at) : null, decisionNote: r.decision_note ?? null, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), model: await modelUse(c, r.role_run_id),
 });
@@ -102,14 +125,15 @@ const CAMPAIGN_SQL = `select k.*, (select version from ov.strategies s where s.i
 /** Every campaign, the ones still open first, newest first. */
 export async function campaignList(c: pg.PoolClient): Promise<CampaignView[]> {
   const rows = await all(c, `${CAMPAIGN_SQL} order by (k.state in ('proposed', 'ready')) desc, k.created_at desc limit 50`);
-  return Promise.all(rows.map((r) => campaignOf(c, r)));
+  const refs = await strategyRefs(c, rows.map((r) => r.strategy_id as string | null));
+  return Promise.all(rows.map((r) => campaignOf(c, r, refs)));
 }
 
 /** One campaign with the pieces written for it, in the order its proposal lists them. */
 export async function campaignDetail(c: pg.PoolClient, key: string): Promise<{ campaign: CampaignView; assets: CampaignAsset[] } | null> {
   const r = await one(c, `${CAMPAIGN_SQL} where k.key = $1`, [key]);
   if (!r) return null;
-  const campaign = await campaignOf(c, r);
+  const campaign = await campaignOf(c, r, await strategyRefs(c, [r.strategy_id as string | null]));
   const rows = await all(
     c,
     `select o.id as opportunity_id, o.state as opportunity_state, o.meta->>'assetKey' as asset_key, o.decision->>'reason' as held,
