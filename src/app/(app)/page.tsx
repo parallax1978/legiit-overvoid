@@ -136,7 +136,15 @@ export default async function Overview({ searchParams }: { searchParams: Query }
   const shareable = chart.points.some((p) => p.value);
   const started = chart.points.find((p) => p.value !== null)?.at;
   const partial = started && new Date(started).getTime() - startOf(period, now).getTime() > 2 * 3_600_000 && d.tab !== "visits";
-  const { site, own } = brief.results;
+  // Site traffic and Overvoid's own visits. Where the figures reader tells the two apart itself (it reads whole days
+  // when the analytics source reports by day, and names the source), its figures are shown. Otherwise the briefing's
+  // own count is, which has the same definition over the exact period.
+  type Visits = { value: number | null; qualified: number | null; why: string | null; source?: string | null; note?: string | null };
+  const told = fig as typeof fig & { siteTraffic?: Visits; overvoidVisits?: Visits };
+  const site: Visits = told.siteTraffic ?? brief.results.site;
+  const own: Visits = told.overvoidVisits ?? brief.results.own;
+  const unmeasured = (x: Visits) => `Not measured. ${x.why ?? "No source reports it"}`;
+  const measured = (x: Visits) => [x.qualified === null ? null : `${n(x.qualified)} qualified`, x.source ?? null].filter(Boolean).join(" · ");
   const n = (x: number) => x.toLocaleString("en-US");
   return (
     <div className="page briefing">
@@ -337,7 +345,7 @@ export default async function Overview({ searchParams }: { searchParams: Query }
             tone="idle"
             label="Site visits, all sources"
             value={site.value === null ? "—" : n(site.value)}
-            sub={site.value === null ? `Not measured. ${site.why}` : `${n(site.qualified!)} qualified`}
+            sub={site.value === null ? unmeasured(site) : measured(site)}
           />
           <Metric
             href={own.value === null ? "/accounts?show=tracking" : `/results?period=${period}`}
@@ -345,13 +353,14 @@ export default async function Overview({ searchParams }: { searchParams: Query }
             tone="brand"
             label="Visits from Overvoid's links"
             value={own.value === null ? "—" : n(own.value)}
-            sub={own.value === null ? `Not measured. ${own.why}` : own.value ? `${n(own.qualified!)} qualified` : brief.results.delivered ? "None in this period" : "Nothing it wrote is published yet"}
+            sub={own.value === null ? unmeasured(own) : own.value ? measured(own) : brief.results.delivered ? "None in this period" : "Nothing it wrote is published yet"}
           />
           <Metric href={brief.results.delivered ? "/activity?view=delivered" : "/content"} icon="done" tone="good" label="Verified deliveries" value={n(brief.results.delivered)} sub="Published or sent, and confirmed" />
           <Metric href="/spending" icon="wallet" tone="warn" label="Operating costs" value={cost === null ? "Pending" : money(cost)} sub={cost !== null ? "Reported by providers" : fig.estimate === null ? "No provider report yet" : `AI estimate · ${money(fig.estimate)}`} />
         </div>
         <p className="muted small">
           Site visits count everyone who came to Legiit, whoever brought them. Only visits that arrived through a link Overvoid placed are its own.
+          {site.note ? ` ${site.note}` : ""}
           {brief.results.credited !== null && brief.results.credited > 0 ? ` ${count(brief.results.credited, "result")} ${brief.results.credited === 1 ? "is" : "are"} credited to its work in this period.` : ""}{" "}
           {fig.adSpend.length
             ? `Ad spend reported by the platforms: ${fig.adSpend.map((x) => money(x.minor, x.currency)).join(", ")}.`
