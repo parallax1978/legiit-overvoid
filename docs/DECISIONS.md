@@ -1373,3 +1373,116 @@ Run on a private copy of the 137 page findings held at 05:55 UTC, the re-evaluat
 **Known limits.** Setup steps were read from the providers' own documentation, except where a provider's pages could not be read automatically (Reddit). Provider consoles rename things; each step links to the official page. LinkedIn, TikTok, Pinterest and the ads platforms decide for themselves whether to approve an app.
 
 **Trigger to revisit.** A provider that needs a value no screen asks for, or a console that no longer matches its steps.
+
+## D-070 A writer is given the reader, and an editor can turn a piece down (2026-12-25)
+
+**Why.** Chris: "The marketing copy is frequently generic AI garbage." The pipeline was read end to end. The writer received an angle of one sentence and a list of facts. What the customer had said, who they were and what they wanted were dropped at the brief. The only review was the factual and policy check, which passed nine out of nine production drafts with a score of 1.
+
+**Decision.**
+
+1. **The brief carries the research.** The strategist now writes a creative brief with every piece (`CreativeBrief` in `src/roles/specs.ts`): who is reading, the problem they have, their own words copied from the evidence, their motivation and objections, how Legiit helps and what sets the offer apart (both from verified facts, by id), the next step, why this channel and form, one approach, one idea, a register and how hard the piece sells. The evidence handed to the strategist keeps the quote, the speaker, what they want and the kind of signal.
+2. **One voice, four influences, chosen per piece.** `src/roles/voice.ts` holds the brand voice and the working rules taken from Ogilvy (research, one promise, facts in place of adjectives), Bernbach (one idea, honesty, understatement), Wendy's (one consistent character, humour that defends a product truth) and Semrush (the insider's truth first). The strategist picks one approach for a piece (`proof`, `concept`, `personality`, `insider`, `teach`, `plain`); nothing combines all four. `docs/VOICE.md` is the readable version.
+3. **Wording nobody should publish is found in code.** Stock filler and requests for engagement are defects with the exact phrase (`src/core/editorial.ts`), so the writer is asked to fix that line and the result never depends on a model noticing it.
+4. **An editor reads the piece in its own context.** A new role and capability, `editorial`, scores six things (interesting, relevant, commercially intelligent, credible, distinctive, right for the reader and place), applies the swap test (would it work as well under a competitor's name) and says publish, revise or reject, with the problems and a fix for each.
+5. **Code decides from the editor's answer.** A "publish" stands only when every score is at least 0.6, the mean at least 0.7, and a piece that sells passes the swap test. A "reject" always stands and ends the piece with the editor's reason on its record. Everything else goes back to the writer with the problems. The bar is a starting assumption (`EDITOR_BAR`).
+6. **Safety is not the editor's.** The reviewer (facts, claims, policy) and the seller-rule classifier run as before, on Sol or Opus only, after the last rewrite. The editor sees a piece only after it has passed them, and its verdict cannot lift a block. The editor's certificate is a writer's certificate at dispatch (`src/engine/clearance.ts`): clearing a message stays with `classify` and `review`.
+
+**Evidence.** `tests/unit/core/editorial.test.ts` (the wording found in code, the bar, the swap test, a rejection that always stands), `tests/db/editor.test.ts` (the evidence and the whole brief reach the strategist and the writer; a piece sent back with named problems; weak work turned down entirely; a "publish" below the bar sent back by code; a piece the review failed never reaches the editor), and the gate's `editorial` cases. One real opportunity was taken through the new brief, writer and editor on Fable 5.2 on 2026-12-25 (D-071): the earlier production draft for it was a request for replies with a link to the whole marketplace; the new one argues a position in the reader's own terms and ends on the specific service.
+
+**Known limits.** The bar and the six scores are judgement written down, not measured against results: no piece has been published yet. The editor reads one piece at a time and does not compare it with earlier pieces.
+
+**Trigger to revisit.** Published results by approach and register (the learning records keep both), or an editor that passes pieces Chris turns down (D-075 records those).
+
+## D-071 Fable 5.2 for strategy, campaigns, copy and editorial judgement; quality before cost for those roles (2026-12-25)
+
+**Why.** Chris: "Make Fable 5.2 the preferred production model" for the virtual CMO, strategy, campaigns, creative direction, copy, editorial judgement and strategic answers in Ask Overvoid, "provided it passes the applicable safety, factual and functional requirements. A cheaper model passing minimum requirements must not automatically displace Fable from these responsibilities." Selection had been by lowest expected cost per usable answer for every role.
+
+**Decision.**
+
+1. **Which roles.** `prefer: "quality"` on the strategist, the marketing lead (`cmo`), the campaign planner, the copywriter, the reply writer and the editor. For these, the first qualified model in the owner's list for the capability is used. Every other role (reading, sorting, checking, formatting, analysis) keeps selection by cost among qualified models.
+2. **The lists.** `strategy`, `write` and `editorial` name `anthropic/claude-fable-5.2` first and `openai/gpt-6.2-sol` second. Sol is the fallback because it holds production certificates for writing at both tiers; Gemini Flash holds only the routine tier and Haiku none. `default`, `classify` and `review` are unchanged: only Sol and Opus classify recruitment or review facts and policy. Ask Overvoid runs on Fable (`OV_CMO_MODEL`).
+3. **Fable still has to pass.** A model handles live work for a capability only under a certificate from the private gate on these exact instructions. Changed instructions put every model for that capability back through it. Nothing was waived.
+4. **A fallback is for availability, never for a verdict.** The second model takes a task when the first holds no certificate for it or the provider does not answer (timeout, rate limit, server fault). A refusal, a failed check or a missing approval is never retried on another model. Each run records the basis of the choice, the preferred model, what the fallback stood in for and why; the AI screen shows it.
+5. **Reasoning by task, measured.** On 2026-12-25 one real production opportunity (a Shopify merchant asking how to speed up a store without losing features) was taken through the roles on Fable through the gateway:
+
+   | Call | Reasoning level | Output tokens | Charge |
+   |---|---|---|---|
+   | Brief (strategist) | low | 975 | $0.070 |
+   | Brief (strategist) | medium | 955 | $0.069 |
+   | LinkedIn post (copywriter) | none sent | 1,616 | $0.105 |
+   | LinkedIn post (copywriter) | low | 450 | $0.058 |
+   | LinkedIn post (copywriter) | medium | 498 | $0.060 |
+   | LinkedIn post (copywriter) | high | 2,197 | $0.128 |
+   | Editor's reading | medium | 1,019 | $0.078 |
+   | Editor's reading | high | 1,946 | $0.115 |
+
+   Low and medium cost the same, high about twice as much, and sending no level cost nearly as much as high. The editor passed the piece written at the lower level. So `src/roles/effort.ts` asks for medium on one piece of work, high on the strategy, a campaign plan and direct-offer sales copy, and the level above only on a strategy or campaign weighed over twelve or more pieces of evidence. The SDK's unbounded level is not used.
+6. **Instructions are cached.** About four fifths of the input of each call is the role's instructions, the same every time. With the gateway's `caching: "auto"` the second writer call cost $0.043 against $0.058 uncached, on a different brief. It is on for every live model call (`src/runtime/production.ts`).
+7. **No second credential.** Fable is reached through the existing AI Gateway identity. Cost recording, the low-balance warning and the rates file (`config/cost-rates.json`, Fable at $8 and $40 per million tokens, read 2026-12-25) work as before.
+
+**Evidence.** `tests/db/model-selection.test.ts` (quality-first choice, fallback only on availability, the reason recorded, reasoning levels), `tests/unit/roles/effort.test.ts`, `tests/unit/roles/model-selection.test.ts`. The table above is from recorded gateway charges.
+
+**Known limits.** The comparison is one opportunity, not a sample: it sets a starting rule, and the run records (level, tokens, charge, outcome) are the evidence to change it. The level above high has not been measured. Qualification costs money each time instructions change: about 117 Fable calls for the three capabilities.
+
+**Trigger to revisit.** A class of task that is sent back at its level more often than the next level would cost; a provider price change; Fable failing a gate case that the fallback passes.
+
+## D-072 Who is speaking, and what they want (2026-12-25)
+
+**Why.** Chris: "Stop treating vaguely relevant discussions as genuine buyer opportunities." Of nine production drafts, one came from an employment advertisement, one from a third party's partner programme and one from a remark about naming a service.
+
+**Decision.** The reader of a source now records, for every finding, who is speaking, what they want and one kind of signal: a buying request, a problem, a question, a job post, a vendor's promotion, partner recruitment, a partnership opening, a discussion, research, Legiit's own claim, or other (`SIGNALS` in `src/roles/specs.ts`). Only the first three are demand (`DEMAND_SIGNALS`, `src/families/qualify.ts`). A buyer opportunity needs a demand signal from a prospective customer, a need that is current, and a Legiit product or listed service that answers it. Everything else is kept as research for the strategy and never becomes a post by itself. The gate's extraction cases gained a real buyer beside a job advertisement, a provider's pitch and a partner programme.
+
+**Evidence.** `tests/unit/families/qualify.test.ts`, the `extract` gate cases, `tests/db/campaign-pieces.test.ts`.
+
+**Known limits.** The kind of signal is a model's reading of one page. It is checked by the gate's cases and by the code rule that an opportunity without a demand signal is not selected, not by a second model.
+
+**Trigger to revisit.** A draft or a campaign built on a finding whose signal was read wrongly.
+
+## D-073 An option to approve every original piece before it is published (2026-12-25)
+
+**Why.** Chris: "Give me a simple option to require individual human approval before ANY original content is published." Original content otherwise runs within standing permissions (owner decision 13).
+
+**Decision.** A third owner-only control, `review_o`, beside reviews A and B. While it is on, every original piece waits in the decisions list for a person, with the exact version, account and target, and is rechecked at dispatch and at retry like every other approval. Migration 0053 turns it on in production and leaves it off elsewhere, because Chris also wrote "Do not enable automatic publishing during this assignment." Only the owner can change it (Settings, Reviews and pauses). Turning it off releases nothing already waiting; turning it on covers every unsent original piece at once. Reviews A and B, rule C and purchase approvals are unchanged and independent of it.
+
+**Evidence.** `tests/owner-decisions/approve-before-publishing.test.ts`, `tests/db/dashboard.test.ts`.
+
+**Known limits.** No account has a publishing permission in production, so nothing has yet waited under this control there.
+
+**Trigger to revisit.** Chris's own decision.
+
+## D-074 A campaign's pieces are written in their own form; one person's thread is not a post (2026-12-25)
+
+**Why.** Chris: "Stop defaulting to X posts. The appropriate marketing response might be an article, campaign, email, demonstration, comparison page, partnership, outreach proposal, website improvement, human assignment, additional research or no action." Every production draft was an X post, whatever it answered.
+
+**Decision.**
+
+1. **Forms Overvoid can write itself** are listed once, each with the operation that carries it (`src/families/campaign-forms.ts`): an article on the blog, a landing page on the Overvoid site, an email to the list, a LinkedIn post, an X post, a forum topic. A campaign names one of these for each piece, or names work for a person (a team task) for anything else.
+2. **A campaign is a proposal until a person approves it.** Its pieces are written as private drafts in their own form, outside the daily limit on drafts, and can never be sent. Approval lets them be planned on an account that may publish, where every review and approval still applies. Declining or closing a campaign retires its pieces with the reason.
+3. **One person's request on somebody else's site** is kept as evidence. Overvoid cannot answer there without a reply permission, and a broadcast post about one stranger's thread is not a useful answer. The strategy reads it with the rest.
+4. **"Not ready" says what is missing.** A decision that waits records the operations the work would need and whether a verified destination is missing, so the dashboard can name the account, the permission and what it unlocks.
+5. **Private drafts are not written for Facebook or Threads.** Chris: "Do not touch Meta, Facebook, Instagram or Threads." A channel Legiit already has an account on comes first.
+
+**Evidence.** `tests/db/campaign-pieces.test.ts`, `tests/db/previews.test.ts`.
+
+**Known limits.** The single-thread rule applies where no account may publish (private drafts). With a granted social account the social families plan as before; approve-before-publishing (D-073) is on in production and the editor can reject a weak piece. A private draft is stored as kind `original` whatever its form, because the database allows a private draft no other kind; on an account an email is planned as a newsletter.
+
+**Trigger to revisit.** A form a campaign keeps asking for that Overvoid cannot write.
+
+## D-075 A person's verdict on a piece (2026-12-25)
+
+**Why.** Chris: "Allow me to approve proposed work, reject it, edit it, request rewrites, suggest alternative angles and explain what I dislike."
+
+**Decision.** One job class, `rework`, takes a person's verdict on a piece: approve, reject, rewrite, another angle, or the person's own wording (`src/engine/pipeline/rework.ts`). Every verdict is kept on the piece with who gave it and when.
+
+- **Rewrite and another angle** make a new version beside the earlier ones. The note goes to the strategist and the writer as what a person asked for; approvals and rejections are not fed to the writer.
+- **A person's own wording** is kept exactly. No model rewrites it and the editor does not judge it. It still passes every check in code, the reviewer and the seller-rule classifier, and is blocked like any other text that fails them.
+- **Reject** ends a private draft with the reason. A turned-down piece can be asked for again.
+- **Never reopened:** a piece the seller rule ended, and a piece whose evidence was read again and no longer stands.
+- **Only private drafts are rewritten or ended here.** Work waiting for one of the existing approvals keeps its own approve and decline decisions; the text somebody approved is never changed under them.
+- **Preference is not performance.** A verdict is recorded as a person's preference. The learning records built from published results are separate and are not changed by it.
+
+**Evidence.** `tests/db/rework.test.ts`.
+
+**Known limits.** Rewriting work that is already waiting for a decision is not built: in production every piece is a private draft, because no account may publish.
+
+**Trigger to revisit.** The first granted publishing account.
