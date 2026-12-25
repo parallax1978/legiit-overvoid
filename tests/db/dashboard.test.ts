@@ -97,7 +97,7 @@ describe("controls", () => {
     await expect(write.setReviewControl(t.db, S.reviewer!, "review_a", false)).rejects.toThrow(Forbidden);
     await write.setReviewControl(t.db, S.owner!, "review_a", false);
     const rows = (await t.su.query(`select control, enabled from ov.review_controls order by control`)).rows;
-    expect(rows).toEqual([{ control: "review_a", enabled: false }, { control: "review_b", enabled: true }]);
+    expect(rows).toEqual([{ control: "review_a", enabled: false }, { control: "review_b", enabled: true }, { control: "review_o", enabled: false }]);
     expect((await t.su.query(`select count(*)::int n from ov.review_control_history where control = 'review_a'`)).rows[0].n).toBe(1);
     await write.setReviewControl(t.db, S.owner!, "review_a", true);
   });
@@ -302,7 +302,7 @@ describe("every section reads on a fresh install, with unknown kept unknown", ()
       }),
       { "ov.actor_user_id": S.viewer!.userId, "ov.actor_via": "dashboard" },
     );
-    expect(out.status.reviewControls.map((r) => r.control)).toEqual(["review_a", "review_b"]);
+    expect(out.status.reviewControls.map((r) => r.control)).toEqual(["review_a", "review_b", "review_o"]);
     expect((out.results.day.visits as { status: string }).status).toBe("unknown");
     expect(out.touches.decisions.total).toBeGreaterThan(0);
     expect(out.touches.decisions.purchasesAndAds).toBe(1);
