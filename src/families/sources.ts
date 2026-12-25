@@ -1039,17 +1039,15 @@ export const EDITORIAL_GAPS: SourceKindDef = {
 };
 
 /**
- * What a buyer's finding asks for, as the topic of an original post: help with a service (the marketplace), knowing
- * what the business should work on next (Command Center) or a list of leads (Legiit Leads). The product decides, never
- * a word in the text: an owner who asks what to work on is not hiring for a service their text mentions. Null: no
- * single need is named. (Command Center's key keeps its first name, from when the product was taken for agency
- * software; it is an internal key and is never shown.)
+ * What a buyer's finding asks for, as the topic of an original post: help with a service (the marketplace), software
+ * to run an agency (Command Center) or a list of leads (Legiit Leads). The product decides, never a word in the text:
+ * a web design agency that wants agency software is not hiring for web design. Null: no single need is named.
  */
 export function needOf(r: Pick<FindingRow, "products" | "quote" | "summary" | "meta">): { key: string; angle: string; service: string | null } | null {
   const products = productsFrom(r);
   const service = String(r.meta?.service ?? "").trim().toLowerCase();
   if (products.includes("marketplace")) return service ? { key: `service:${service}`, angle: `What to settle before hiring someone for ${service}`, service } : null;
-  if (products.includes("command_center")) return { key: "agency_software", angle: "How to decide what your business should work on next", service: null };
+  if (products.includes("command_center")) return { key: "agency_software", angle: "What to check before choosing agency software", service: null };
   if (products.includes("legiit_leads")) return { key: "leads", angle: "What to check before buying a list of leads", service: null };
   return !products.length && service ? { key: `service:${service}`, angle: `What to settle before hiring someone for ${service}`, service } : null;
 }

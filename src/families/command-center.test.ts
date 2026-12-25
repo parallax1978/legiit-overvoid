@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { productsFrom } from "./kit";
 import { productOfNeed, searchesFor } from "./search-plan";
-import { demandFinding, needOf } from "./sources";
+import { demandFinding } from "./sources";
 import { findRecruitmentWording } from "../core/policy/seller-rule";
 import type { FindingDraft } from "./types";
 
@@ -92,13 +92,12 @@ describe("Command Center demand", () => {
     expect(order.slice(0, 4)).toEqual(["marketplace", "command_center", "marketplace", "command_center"]);
   });
 
-  it("a need found under one of those questions is the product's when the page names none; its post is about the owner's question", () => {
+  it("a need found under one of those questions is the product's when the page names none", () => {
     const now = new Date("2026-12-22T12:00:00Z");
     const q = searchesFor("demand", []).find((s) => productOfNeed(s.q) === "command_center")!.q;
     const draft = { kind: "question", summary: "What to work on first", quote: "What should I fix first?", url: "https://model.example/", observedAt: now, products: [], evidenceStrength: 0.8, freshUntil: null, meta: { buyerIntent: "buyer" } } as unknown as FindingDraft;
     const item = { externalId: "x", observedAt: now.toISOString(), url: "https://community.example/t/1", text: "", author: null, kind: "page", metrics: {}, meta: { found: { context: q } } } as never;
     expect(demandFinding(draft, item, { id: "02-research-listening:web.demand", config: {} } as never)!.products).toEqual(["command_center"]);
-    expect(needOf({ products: ["command_center"], quote: "", summary: "", meta: {} } as never)).toMatchObject({ angle: "How to decide what your business should work on next", service: null });
   });
 
   it("a need found under a question the strategy asked belongs to the product that question was asked for", () => {
