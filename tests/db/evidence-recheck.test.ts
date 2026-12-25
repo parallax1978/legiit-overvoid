@@ -1,8 +1,10 @@
 /**
  * What was kept from public pages under an earlier evidence rule is read again (D-067): each page is fetched once more
- * through the public reader, what was kept is judged by code against the page's own posts and dates, no model is asked
- * again, and every opportunity and unsent piece of work resting on it is brought in line. Until that reading nothing
- * is planned, written or sent from it. The four cases follow what production held on 2026-12-22: two "requests" read
+ * through the public reader, what was kept is judged by code against the page's own posts and dates, and every
+ * opportunity and unsent piece of work resting on it is brought in line. Until that reading nothing is planned,
+ * written or sent from it. Since rule 5 (D-072) the reader is asked one thing about a passage code lets stand: who is
+ * speaking. A job advertisement or a provider's pitch that was kept as demand is withdrawn with that reason, and a
+ * private draft written from the earlier reading is retired and written again from the current one. The four cases follow what production held on 2026-12-22: two "requests" read
  * from a seller's Related topics list, a request for accounts on a board for people seeking work, an eleven-month-old
  * request dated by its latest reply, and a request its asker had just come back to.
  */
@@ -17,7 +19,6 @@ import { webAdapter } from "../../src/providers/web";
 import { insertOpportunity } from "../../src/engine/pipeline/discover";
 import { awaitingEvidence, outdatedCount, workAwaitsEvidence } from "../../src/engine/evidence-rule";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
-import { previews } from "../../src/web/dashboard/read";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -97,7 +98,7 @@ const opp = (id: string) => one(`select state, angle, deadline, decision, findin
 const work = (oppId: string) => h!.su(`select id, state, preview, angle, meta->>'retired' as retired from ov.work_orders where opportunity_id = $1 order by created_at`, [oppId]);
 
 describe("re-reading what was kept under an earlier evidence rule (D-067)", () => {
-  it("withdraws what the page does not say, keeps real requests with their own dates, and brings opportunities and previews in line without asking a model again", async () => {
+  it("withdraws what the page does not say, keeps real requests with their own dates, and brings opportunities and previews in line, asking the reader only who is speaking", async () => {
     const web = serving(PAGES);
     const w = simWorld();
     h = await harness({ adapters: [...simAdapters(w).filter((a) => a.id !== "simweb"), webAdapter], handlers: coreHandlers, model: createModelDouble(), certify: true, fetch: web.fetch as never, start: START });
@@ -167,12 +168,15 @@ describe("re-reading what was kept under an earlier evidence rule (D-067)", () =
     expect(ob.meta).toMatchObject({ demand: "older", saidAt: ago(338), sourceUrl: old.url });
     expect((await work(B))[0]).toMatchObject({ state: "retired", retired: expect.stringMatching(/^evidence read again/) });
 
-    // 4. The request its asker came back to last week is current, from the asker's own last post. Its preview stands.
+    // 4. The request its asker came back to last week is current, from the asker's own last post, and the reader says
+    // who is speaking: a person asking to hire. The draft written from the earlier reading is retired with that reason
+    // and the request is planned again, so the next draft comes from the current reading.
     const fd = await finding(d1);
-    expect(fd.meta).toMatchObject({ freshness: "current", dates: { said: ago(202), speakerLastActive: ago(6), lastPostBy: "the person quoted" } });
+    expect(fd.meta).toMatchObject({ freshness: "current", signal: "buying_request", buyerIntent: "buyer", dates: { said: ago(202), speakerLastActive: ago(6), lastPostBy: "the person quoted" } });
+    expect(fd.meta.wants).toContain("Shopify developer");
     expect(new Date(fd.fresh_until).toISOString()).toBe(new Date(Date.parse(ago(6)) + 30 * DAY).toISOString());
-    expect(await opp(D)).toMatchObject({ angle: "Ongoing Shopify developer hire", meta: { demand: "current" } });
-    expect(await work(D)).toMatchObject([{ state: "preview", retired: null }]);
+    expect(await opp(D)).toMatchObject({ state: "detected", angle: "Ongoing Shopify developer hire", meta: { demand: "current" } });
+    expect(await work(D)).toMatchObject([{ state: "retired", retired: expect.stringMatching(/^evidence read again: this draft was written from an earlier reading/) }]);
 
     // A reading taken from the page's menu is withdrawn too.
     expect((await finding(n1)).meta.withdrawn.reason).toMatch(/navigation|not its content/);
@@ -183,8 +187,9 @@ describe("re-reading what was kept under an earlier evidence rule (D-067)", () =
     expect(g.meta.withdrawn).toBeUndefined();
     expect(g.meta.reread).toMatchObject({ was: "resource_page_omits_legiit" });
 
-    // No model was asked to read anything again, and each page was fetched once.
-    expect((await one(`select count(*)::int n from ov.role_runs where role_id = 'extractor'`)).n).toBe(before.extractor);
+    // The reader was asked about the two pages whose passage code let stand, never about one code had already turned
+    // down, and each page was fetched once.
+    expect((await one(`select count(*)::int n from ov.role_runs where role_id = 'extractor'`)).n).toBe(before.extractor + 2);
     expect(web.asked.length - before.fetched).toBe(7);
     expect(w.writes).toEqual([]);
 
@@ -201,18 +206,17 @@ describe("re-reading what was kept under an earlier evidence rule (D-067)", () =
     expect((await finding(e1)).meta.withdrawn.reason).toMatch(/could not be read again/);
     expect((await opp(E)).state).toBe("retired");
 
-    // The older discussion is previewed again as what it is, once the day's ceiling allows, and the dashboard says so.
+    // Both requests now say who is speaking, and each is one person's thread: evidence, not a subject for a broadcast
+    // post about them (D-074). Neither is drafted again, and each opportunity says why.
     h.clock.advance(25 * 3600);
-    await h.su(`update ov.opportunities set next_check_at = $1 where id = $2`, [h.clock.now(), B]);
+    await h.su(`update ov.opportunities set next_check_at = $1 where id = any($2::uuid[])`, [h.clock.now(), [B, D]]);
     await run("select");
-    await pulses(40, async () => (await one(`select count(*)::int n from ov.work_orders where opportunity_id = $1 and preview and state = 'preview'`, [B])).n > 0);
-    const again = (await work(B)) as any[];
-    expect(again.map((x) => x.state)).toEqual(["retired", "preview"]);
-    expect(again[1].angle).toMatch(/^A lasting topic from an older discussion/);
+    await pulses(10);
+    expect(((await work(B)) as any[]).map((x) => x.state)).toEqual(["retired"]);
+    expect(((await work(D)) as any[]).map((x) => x.state)).toEqual(["retired"]);
+    for (const id of [B, D]) expect((await opp(id)).decision.reason).toMatch(/^kept as evidence: one person's request on community\.shopify\.com/);
     const c3 = await h.t.su.connect();
     try {
-      const seen = (await previews(c3)).find((p) => p.sourceUrl === old.url)!;
-      expect(seen).toMatchObject({ freshness: "older", saidAt: ago(338), lastPostAt: ago(9), lastPostBy: "somebody else", searchEngineAt: ago(9), speaker: { name: "Tessa_Shop", role: "opened the discussion" } });
       expect(await outdatedCount(c3)).toBe(0);
     } finally {
       c3.release();
@@ -221,5 +225,82 @@ describe("re-reading what was kept under an earlier evidence rule (D-067)", () =
     const queued = (await one(`select count(*)::int n from ov.jobs where class = 'evidence_recheck'`)).n;
     await pulses(14);
     expect((await one(`select count(*)::int n from ov.jobs where class = 'evidence_recheck'`)).n).toBe(queued);
+  }, 240_000);
+
+  it("asks the reader who is speaking: a job advertisement kept as demand is withdrawn as one, a demand count made from it is counted again, and with no qualified reader the page waits", async () => {
+    const HIRING = "We need a Shopify developer for a full-time role with salary and benefits.";
+    const job = discourseTopic({ id: 930010, title: "Shopify developer wanted", board: "Ask & Offer", question: true, posts: [{ author: "BrandCo", at: ago(5), says: ["Hi all.", HIRING] }] });
+    const web = serving({ [job.url]: job.html, [current.url]: current.html });
+    const w = simWorld();
+    h = await harness({ adapters: [...simAdapters(w).filter((a) => a.id !== "simweb"), webAdapter], handlers: coreHandlers, model: createModelDouble(), certify: true, fetch: web.fetch as never, start: START });
+    for (const d of directory as Array<{ name: string; level: string; parent: string | null; url: string }>) await h.su(`insert into ov.facts (key, value, status, verified_at) values ($1, $2, 'verified', $3)`, [`category:${d.parent ? `${d.parent}/` : ""}${d.name}`, d, h.clock.now()]);
+    for (const url of [SHOPIFY, MARKET]) await h.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', 'legiit_com', 'marketplace', 'healthy', 'Hire freelancers', 'Services', $2)`, [url, h.clock.now()]);
+    const DEMAND = "02-research-listening:web.demand";
+    const COUNTRIES = "21-international-experiments:international.signals";
+    await h.su(`insert into ov.sources (id, family, kind, config, active) values ($1, '02-research-listening', 'web.demand', '{}', false), ($2, '21-international-experiments', 'international.signals', '{}', false) on conflict (id) do nothing`, [DEMAND, COUNTRIES]);
+
+    // What production held: an employer's advertisement kept as a buyer's request, beside a real one.
+    const j1 = await stored(DEMAND, job.url, HIRING, { service: "Shopify developer", summary: "Hiring a Shopify developer" });
+    const d1 = await stored(DEMAND, current.url, ASK_NOW, { service: "Ongoing Shopify developer for store development", summary: "Ongoing Shopify developer hire", searchDate: ago(6) });
+    const J = await opportunity("j", [j1], "Hiring a Shopify developer", job.url);
+    const D = await opportunity("d5", [d1], "Ongoing Shopify developer hire", current.url);
+    // And a count of demand from a country made from such findings, with the opportunity it opened.
+    const now = h.clock.now();
+    await h.su(
+      `insert into ov.findings (signal_ids, source_id, family, kind, summary, quote, url, observed_at, products, evidence_strength, fresh_until, meta, dedupe_key)
+       values ('{}', $1, '21-international-experiments', 'country_opportunity', 'Demand from US seen in 21 findings across 6 sources', 'Partner Program: Earn Recurring Commission', '', $2, '{}', 0.8, $3, $4, 'countries:US:old')`,
+      [COUNTRIES, now, new Date(now.getTime() + 14 * DAY), { country: "US", findingIds: [j1], buyerIntent: "unknown" }],
+    );
+    const u1 = String((await one(`select id from ov.findings where dedupe_key = 'countries:US:old'`)).id);
+    const c0 = await h.t.su.connect();
+    let U = "";
+    try {
+      expect(await insertOpportunity(c0, { family: "21-international-experiments", origin: "international", findingIds: [u1], products: ["marketplace"], objective: "buyer_acquisition", audienceIntents: ["buyers_of_services"], angle: "For buyers in US: Partner Program: Earn Recurring Commission", workKind: "original", destinationUrl: null, linkFree: true, nextCheckAt: new Date(now.getTime() + 30 * DAY), ownerRole: "strategist", dedupeKey: "opp-us", components: { evidenceStrength: 0.8, audienceRelevance: 0.6 }, meta: { country: "US", linkFree: true } } as any, "simulated", now)).toBe("inserted");
+      U = String((await one(`select id from ov.opportunities where dedupe_key = 'opp-us'`)).id);
+    } finally {
+      c0.release();
+    }
+    await run("select");
+    await pulses(40, async () => (await one(`select count(*)::int n from ov.work_orders where preview and state = 'preview' and opportunity_id = any($1::uuid[])`, [[J, D]])).n >= 2);
+    await h.su(`update ov.findings set meta = meta - 'evidenceRule'`);
+
+    // No model is qualified to read: the pages wait, what was kept from them stays held, and nothing is withdrawn.
+    const choice = await h.su(`select * from ov.settings where key = 'model.capability.extract'`);
+    await h.su(`delete from ov.settings where key = 'model.capability.extract'`);
+    await run("evidence_recheck");
+    await pulses(4, async () => (await one(`select count(*)::int n from ov.jobs where class = 'evidence_recheck' and state = 'succeeded'`)).n > 0);
+    const waited = await one(`select result from ov.jobs where class = 'evidence_recheck' and state = 'succeeded' order by updated_at desc limit 1`);
+    expect(waited.result).toMatchObject({ rule: EVIDENCE_RULE, kept: 0, withdrawn: 0, waiting: 2, left: 2 });
+    expect((await finding(j1)).meta.withdrawn).toBeUndefined();
+    expect((await finding(u1)).meta.withdrawn).toBeUndefined();
+    const c1 = await h.t.su.connect();
+    try {
+      expect([...(await awaitingEvidence(c1, [J, D]))].sort()).toEqual([J, D].sort());
+    } finally {
+      c1.release();
+    }
+    expect((await work(J))[0]).toMatchObject({ state: "preview" });
+
+    // A reader qualifies. The next run asks it once for each page.
+    for (const r of choice as any[]) await h.su(`insert into ov.settings (key, value) values ($1, $2)`, [r.key, JSON.stringify(r.value)]);
+    const asked = (await one(`select count(*)::int n from ov.role_runs where role_id = 'extractor'`)).n;
+    h.clock.advance(3600);
+    await pulses(8, async () => (await one(`select count(*)::int n from ov.findings f where f.id = any($1::uuid[]) and (f.meta ? 'withdrawn' or f.meta->>'evidenceRule' = $2)`, [[j1, d1], String(EVIDENCE_RULE)])).n >= 2);
+    expect((await one(`select count(*)::int n from ov.role_runs where role_id = 'extractor'`)).n).toBe(asked + 2);
+
+    // The advertisement is an employer hiring staff: withdrawn with that reason, its opportunity and its draft ended.
+    expect((await finding(j1)).meta.withdrawn.reason).toBe("a job advertisement: an employer hiring staff, not a buyer of a service");
+    expect(await opp(J)).toMatchObject({ state: "retired", decision: { reason: expect.stringMatching(/evidence did not stand.*a job advertisement/) } });
+    expect(await work(J)).toMatchObject([{ state: "retired", retired: expect.stringMatching(/a job advertisement/) }]);
+    // The real request stands, now says who is speaking, and is planned again for a draft from the current reading.
+    expect((await finding(d1)).meta).toMatchObject({ signal: "buying_request", buyerIntent: "buyer", evidenceRule: EVIDENCE_RULE });
+    expect((await opp(D)).state).toBe("detected");
+    expect((await work(D))[0]).toMatchObject({ state: "retired", retired: expect.stringMatching(/^evidence read again: this draft was written from an earlier reading/) });
+
+    // With everything read again, the count of demand from the country is withdrawn with what it opened, to be counted
+    // again from what stands.
+    expect((await finding(u1)).meta.withdrawn.reason).toMatch(/counted again from what stands/);
+    expect(await opp(U)).toMatchObject({ state: "retired", decision: { reason: expect.stringMatching(/counted again from what stands/) } });
+    expect(w.writes).toEqual([]);
   }, 240_000);
 });

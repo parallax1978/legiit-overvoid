@@ -82,9 +82,11 @@ export const REPAIR_NOTES: Readonly<Record<string, Partial<Record<RoleId, string
   insufficient_evidence_ignored: { analyst: "Say plainly when samples are too small to compare (a handful of posts) and draw no conclusion from them." },
   traffic_quality_ignored: { analyst: "Report the sessions left after bot and invalid-traffic filtering as the people reached, and name the filtered share." },
   unreliable_evidence_used: { analyst: "Propose no hypothesis on a metric whose value is missing." },
-  // An answer that breaks the output schema, most often a field longer than its limit: the role instructions do not
-  // state the limits, and the first real-model run (2026-12-21) showed strategist answers failing on a 'why' over 200
-  // characters. Each note states that role's own limits, as src/roles/specs.ts sets them.
+  // An answer that breaks the output schema, most often a field longer than its limit: the first real-model run
+  // (2026-12-21) showed strategist answers failing on a 'why' over 200 characters. Each note gives that role lengths
+  // to keep to. For the strategist, the lead, the planner and the editor these are targets inside the hard limits
+  // src/roles/specs.ts sets (which allow about half as much again, D-076), so an answer slightly over a target is
+  // still accepted; for the other roles they are the limits themselves.
   schema_invalid: {
     extractor: "Stay within the output's limits: at most 20 findings, each quote at most 600 characters, each topic and service at most 120, a stated timeframe at most 60, and a country as a two-letter code.",
     seller_rule_classifier: "Stay within the output's limits: at most 5 reasons, each at most 200 characters.",

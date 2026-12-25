@@ -288,10 +288,10 @@ describe("scenario 5: the private model gate", () => {
   }, 60_000);
 
   it("a candidate that broke a length limit the instructions never stated is retried once the catalogue has a note for it", async () => {
-    // The double writes a 'why' over the schema's 200 characters unless its instructions state the limit.
+    // The double writes a 'why' over the schema's limit (400 characters) unless its instructions name a length for it.
     const long = (i: any, call: ModelCall<unknown>) => {
       const o = RESPONDERS.strategist!(i) as any;
-      if (call.modelId === MODEL_DOUBLE_ID && !call.system.includes("at most 200 characters")) o.forms = o.forms.map((f: any) => ({ ...f, why: "x".repeat(260) }));
+      if (call.modelId === MODEL_DOUBLE_ID && !call.system.includes("at most 200 characters")) o.forms = o.forms.map((f: any) => ({ ...f, why: "x".repeat(460) }));
       return o;
     };
     h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({ overrides: { strategist: long } }) });

@@ -973,16 +973,18 @@ export const INTERNATIONAL_SIGNALS: SourceKindDef = {
     const rows = (await c.query(
       `with w as (select * from ov.findings f where observed_at > $1 and meta->>'country' is not null and meta->>'country' <> 'unknown' and kind <> 'country_opportunity' and ${standsSql("f")}),
             home as (select meta->>'country' as country from w group by 1 order by count(*) desc, 1 limit 1)
-       select id, meta->>'country' as country, coalesce(source_id, url) as src, summary, quote, meta->>'buyerIntent' as intent
+       select id, kind, meta->>'country' as country, coalesce(source_id, url) as src, summary, quote, meta->>'buyerIntent' as intent
          from w where (kind = 'country_signal' or meta->>'country' is distinct from (select country from home)) order by observed_at, id`,
       [new Date(now.getTime() - 14 * DAY)],
     )).rows;
-    // Demand means buyers: a finding about selling on Legiit (or one the extractor classed as not a buyer) is never
-    // demand from a country, however many there are, so a country whose only signal is seller interest opens nothing
-    // (OD-09, OD-11).
+    // Demand means buyers: a buyer's own need, or search demand measured for the country. A page that merely comes
+    // from the country (a partner programme, a resource list, a provider's site) is not demand from it, and neither
+    // is a finding about selling on Legiit, however many there are, so a country whose only signal is seller
+    // interest opens nothing (OD-09, OD-11).
     const byCountry = new Map<string, typeof rows>();
     for (const r of rows) {
-      if (r.intent === "not_buyer" || findRecruitmentWording({ summary: r.summary, quote: r.quote }).length) continue;
+      if (r.intent !== "buyer" && r.kind !== "country_signal") continue;
+      if (findRecruitmentWording({ summary: r.summary, quote: r.quote }).length) continue;
       byCountry.set(r.country, [...(byCountry.get(r.country) ?? []), r]);
     }
     const week = Math.floor(now.getTime() / (7 * DAY));
@@ -993,8 +995,10 @@ export const INTERNATIONAL_SIGNALS: SourceKindDef = {
       if (sources < 2) continue;
       // The audience is what the findings show: buyers only when every counted finding was classed as a buyer's.
       const buyerIntent = rs.every((r) => r.intent === "buyer") ? "buyer" : "unknown";
-      const quote = [...rs].sort((a, b) => String(b.summary).localeCompare(String(a.summary)))[0]!.summary;
-      out.push(f({ kind: "country_opportunity", summary: `Demand from ${country} seen in ${rs.length} findings across ${sources} sources`, quote: String(quote).slice(0, 300), url: "", observedAt: now, products: [], evidenceStrength: Math.min(0.9, 0.5 + sources * 0.1), freshHours: 24 * 14, meta: { country, findingIds: rs.map((r) => r.id), buyerIntent }, dedupeKey: `${src.id}:${country}:${week}` }));
+      // The passage shown for the country is a buyer's own need where there is one, never a measurement's label.
+      const buyers = rs.filter((r) => r.intent === "buyer");
+      const quote = [...(buyers.length ? buyers : rs)].sort((a, b) => String(b.summary).localeCompare(String(a.summary)))[0]!.summary;
+      out.push(f({ kind: "country_opportunity", summary: `Demand from ${country} seen in ${rs.length} findings across ${sources} sources`, quote: String(quote).slice(0, 300), url: "", observedAt: now, products: [], evidenceStrength: Math.min(0.9, 0.5 + sources * 0.1), freshHours: 24 * 14, meta: { country, findingIds: rs.map((r) => r.id), buyerIntent, evidenceRule: EVIDENCE_RULE }, dedupeKey: `${src.id}:${country}:${week}:r${EVIDENCE_RULE}` }));
     }
     return out;
   },

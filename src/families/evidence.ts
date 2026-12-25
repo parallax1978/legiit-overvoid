@@ -19,9 +19,12 @@ import type { DiscoveryItem } from "../providers/types";
  * The version of these rules a finding was read under. A finding read under an earlier one is read again
  * (evidence-recheck.ts). 2: the page's own content, the speaker, three dates. 3: threads where people present what
  * they have made. 4: what is asked for is matched to what Legiit does as a whole (service-match.ts), each product is
- * held to its own evidence, and a question put to the person asking is not a need.
+ * held to its own evidence, and a question put to the person asking is not a need. 5: who is speaking. Each reading
+ * of a discussion records what its writer is doing (asking to buy, describing a problem, asking a question,
+ * advertising a job, selling their own services, signing up partners, and so on), and only the first three can be a
+ * customer's demand (qualify.ts). A reading made before that is made again by the reader.
  */
-export const EVIDENCE_RULE = 4;
+export const EVIDENCE_RULE = 5;
 
 const DAY = 24 * 3600_000;
 

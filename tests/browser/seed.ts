@@ -4,6 +4,7 @@
  * name is made up, and nothing here reaches a provider.
  */
 import type { TestDb } from "../support/db";
+import { EVIDENCE_RULE } from "../../src/families/evidence";
 
 const HOUR = 3_600_000;
 
@@ -34,7 +35,7 @@ export async function seedDiscovery(t: TestDb): Promise<{ draft: string; opportu
     const f = (
       await q(`insert into ov.findings (family, signal_ids, kind, summary, quote, url, observed_at, evidence_strength, meta) values ('09-organic-social', '{}', $1, $2, $3, $4, $5, 0.9, $6) returning id`, [
         o.kind, o.need, o.quote, url, at(3),
-        { title: o.title, service: o.service, freshness: o.freshness, evidenceRule: 4, publishedAt: said, dates: { said, opened: said, lastPost: at(26).toISOString(), lastPostBy: "somebody else", speakerLastActive: at(o.saidDays * 24 - 20).toISOString(), searchEngine: said }, speaker: { name: "Sample buyer", role: "opened the discussion" }, discussion: { board: "Ask & Offer", posts: 6, title: o.title } },
+        { title: o.title, service: o.service, freshness: o.freshness, evidenceRule: EVIDENCE_RULE, publishedAt: said, dates: { said, opened: said, lastPost: at(26).toISOString(), lastPostBy: "somebody else", speakerLastActive: at(o.saidDays * 24 - 20).toISOString(), searchEngine: said }, speaker: { name: "Sample buyer", role: "opened the discussion" }, discussion: { board: "Ask & Offer", posts: 6, title: o.title } },
       ])
     ).rows[0].id;
     const gate = (await q(`insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome) values ('intake', 'opportunity', $1, 'h', 'seller-rule/5', true, 'pass') returning id`, [key])).rows[0].id;
@@ -42,7 +43,7 @@ export async function seedDiscovery(t: TestDb): Promise<{ draft: string; opportu
       await q(
         `insert into ov.opportunities (family, dedupe_key, origin, objective, owner_role, angle, products, channel, state, work_kind, score_value, finding_ids, decision, intake_gate_id, next_check_at, deadline, created_at, updated_at, meta)
          values ('02-research-listening', $1, 'listening', 'buyer_acquisition', 'strategist', $2, $3, null, $4, 'original', $5, $6, $7, $8, now() + interval '1 hour', now() + interval '12 days', $9, $9, $10) returning id`,
-        [key, o.angle, o.products, o.state ?? "scored", o.score, [f], { reason: o.reason ?? "not ready: no granted channel or verified destination", priorityClass: "primary" }, gate, at(3), { demand: o.freshness, saidAt: said, service: o.service, sourceUrl: url, findingKind: o.kind, servicePage: o.page, evidenceRule: 4, serviceEvidence: `Legiit's verified category "${o.service}"` }],
+        [key, o.angle, o.products, o.state ?? "scored", o.score, [f], { reason: o.reason ?? "not ready: no granted channel or verified destination", priorityClass: "primary" }, gate, at(3), { demand: o.freshness, saidAt: said, service: o.service, sourceUrl: url, findingKind: o.kind, servicePage: o.page, evidenceRule: EVIDENCE_RULE, serviceEvidence: `Legiit's verified category "${o.service}"` }],
       )
     ).rows[0].id as string;
   };

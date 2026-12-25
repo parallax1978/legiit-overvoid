@@ -95,5 +95,6 @@ export const EDITOR_GUIDE: readonly string[] = [
   "verdict: publish only when you would put it out unchanged. revise when the idea is sound and named fixes would make it publishable: give each problem a code, what is wrong and the fix. reject when the piece should not exist: the idea is wrong for this reader, the opportunity behind it is not a real one, or it cannot be made good without becoming a different piece.",
   "Do not reward compliance. A piece that breaks no rule and says nothing is a revise or a reject. Stock openings, filler, a directory-style description of Legiit, a closing question fishing for replies and a call to action bolted on where the brief says not to sell are problems every time.",
   "taught.guidance lists standing instructions from the owner and staff about how the marketing should read, and taught.examples shows pieces he praised or rejected: hold the piece to that standard. taught.feedback is what a person asked to change in the previous version of this piece: a piece that ignores it is not ready.",
+  "Be brief. best and swap.why are one sentence each; each problem's detail and fix are one sentence each; note is at most two. Every field has a hard length limit and an answer that runs over one is thrown away whole.",
 ];
 

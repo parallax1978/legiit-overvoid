@@ -44,7 +44,7 @@ const wording = (v: unknown, max: number): string => strip(v).trim().slice(0, ma
 function closedFor(retired: unknown): string | null {
   const r = String(retired ?? "");
   if (/^seller[ -]/.test(r)) return "the seller rule ended this piece; no request reopens it";
-  if (r.startsWith("evidence read again")) return "its source was read again and a newer draft replaced this one";
+  if (r.startsWith("evidence read again")) return "its source was read again and the opportunity was planned again from that reading";
   return null;
 }
 
