@@ -287,8 +287,13 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
     // change, and asking again once it has; finishing instead would leave the strategy to the next scheduled run,
     // hours later. A finding whose page could not be loaded is not waited for: it does not stand until it is read, so
     // it is left out like any finding that does not stand, and it counts as new evidence if it is read later. The
-    // owner's own request still runs, on what stands.
-    const untried = asked ? 0 : await stillToRead(c);
+    // owner's own request still runs, on what stands. Like the wait for found research below, this one lasts at most
+    // one strategy interval from when the run was created: a finding can be waiting for a reader that no tested model
+    // can be yet (a long page needs one tested for demanding reading), and the strategy is then written from what
+    // stands.
+    const interval = numOrNull(choices, "schedule.cadence_seconds", ["schedule:strategy"], now, env);
+    const waitedOut = interval !== null && now.getTime() - createdAt(ctx) >= interval * 1000;
+    const untried = asked || waitedOut ? 0 : await stillToRead(c);
     const look = num(choices, "scheduler.pulse_interval_seconds", [], now, env) * 4;
     if (untried > 0) return { kind: "wait" as const, why: REREADING(untried), seconds: look, wake: WAKE_EVIDENCE };
     // Research already found is read first. Pages the searches found for the reader of buyers' own words, which that
@@ -297,9 +302,7 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
     // A scheduled run waits for them for at most one strategy interval from when it was created, then goes on with
     // what has been read. The reader wakes it when the last page is read (strategy-wake.ts). The owner's own request
     // runs at once.
-    const interval = numOrNull(choices, "schedule.cadence_seconds", ["schedule:strategy"], now, env);
-    const waited = now.getTime() - createdAt(ctx);
-    const reading = asked || interval === null || waited >= interval * 1000 ? 0 : await researchBeingRead(c, now);
+    const reading = asked || interval === null || waitedOut ? 0 : await researchBeingRead(c, now);
     if (reading > 0) return { kind: "wait" as const, why: READING(reading), seconds: look, wake: WAKE_RESEARCH };
     const rereading = await outdatedCount(c);
     const records = await gatherStrategy(c, now, numOrNull(choices, "search.compare_period_days", [], now, env));

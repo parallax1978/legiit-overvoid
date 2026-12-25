@@ -211,8 +211,9 @@ describe("the marketing strategy", () => {
     expect(calls(model)).toBe(0);
     expect(await strategies()).toHaveLength(0);
     expect(await h!.su(`select 1 from ov.exceptions`)).toHaveLength(0);
-    // The next scheduled run does not pile up behind it.
-    h!.clock.advance(6 * 3600);
+    // Another scheduled run does not pile up behind it. (Inside one strategy interval: after that the waiting run
+    // goes on with what stands, which the test of that limit covers.)
+    h!.clock.advance(3 * 3600);
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "another strategy run is already waiting" });
     // Woken, the same job finds the reading unfinished and waits again.
     expect((await runQueued(h!, "strategy")).map((r) => [r.id, r.state])).toEqual([[waiting.id, "deferred"]]);
@@ -320,6 +321,31 @@ describe("the marketing strategy", () => {
     h!.clock.advance(3 * 3600);
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
     expect(calls(model)).toBe(1);
+  });
+
+  it("a finding still untried one strategy interval after the run was created is no longer waited for: the strategy is written from what stands", async () => {
+    const { model, seen } = await boot();
+    const ids = await world();
+    // Kept under an earlier rule and never read again: in production, a long page waiting for a reader tested for
+    // demanding work, which no tested model was yet.
+    const never = await buyerSays(h!, "marketplace", "We need a copywriter for our product pages.", { signal: null, meta: { evidenceRule: EVIDENCE_RULE - 1 } });
+    const waiting = await runNow(h!, "strategy");
+    expect(waiting).toMatchObject({ state: "deferred", result: null, defer_reason: expect.stringMatching(/^1 earlier finding is still to be read again/) });
+    expect((await putOff(waiting.id)).wake_condition).toBe(WAKE_EVIDENCE);
+    // It keeps waiting at each look, and calls no model.
+    await untilDue(waiting.id);
+    expect((await runQueued(h!, "strategy")).map((r) => r.state)).toEqual(["deferred"]);
+    expect(calls(model)).toBe(0);
+    // One strategy interval after it was created it goes on with what stands. The untried finding is not shown.
+    const interval = Number((await h!.su<{ v: string }>(`select value::text as v from ov.operating_choices where key = 'schedule.cadence_seconds' and scope = 'schedule:strategy'`))[0]!.v);
+    h!.clock.advance(interval);
+    const late = await runQueued(h!, "strategy");
+    expect(late.map((r) => [r.id, r.state])).toEqual([[waiting.id, "succeeded"]]);
+    expect(late[0]!.result).toMatchObject({ version: 1, trigger: "first" });
+    expect(calls(model)).toBe(1);
+    expect(JSON.stringify(seen[0])).not.toContain("copywriter for our product pages");
+    expect(ids).toBeTruthy();
+    expect(never).toBeTruthy();
   });
 
   it("the re-reading makes a waiting strategy run due as soon as nothing is left untried", async () => {

@@ -56,8 +56,6 @@ import { evidenceClassOfEnv } from "../core/types";
 
 /** The order capabilities are certified in: discovery's extraction and the seller-rule classifier come first. */
 export const GATE_ORDER = ["extract", "classify", "strategy", "write", "review", "editorial", "analyse"] as const;
-/** The capability of the reader of evidence (the extractor role): the one test a waiting strategy run does not hold. */
-const READER_CAPABILITY = "extract" satisfies (typeof GATE_ORDER)[number];
 
 export type GatePhase = "dev" | "gate" | "reverify";
 type Tx = <T>(role: DbRole, fn: (c: pg.PoolClient) => Promise<T>) => Promise<T>;
@@ -84,7 +82,7 @@ export interface GateEnv {
    * or null (D-083). While there is such work the gate neither begins nor continues that test; it looks again at its
    * next check. Left out (a script run, most tests), nothing goes first.
    */
-  workFirst?: (capability: string, readerTestOpen: boolean) => Promise<string | null>;
+  workFirst?: (capability: string) => Promise<string | null>;
   /**
    * How many questions of one run are asked at once. Left out, the recorded operating choice
    * (gate.concurrent_questions) decides.
@@ -899,10 +897,7 @@ export async function runGate(env: GateEnv, only?: readonly string[]): Promise<{
       }
       // Work a tested model can do now has first call on the provider's credit: a test is resumable and has no
       // deadline, and the answers it already has are kept (D-083).
-      // Whether the reader's own test still has a candidate to try: other tests wait for it while a strategy run
-      // waits for its evidence to be read (strategy-first.ts).
-      const reader = sits[READER_CAPABILITY];
-      const first = env.workFirst ? await env.workFirst(cap, !!reader && (!!reader.running || settled(reader) === null)) : null;
+      const first = env.workFirst ? await env.workFirst(cap) : null;
       if (first) {
         found.set(cap, { capability: cap, status: "waiting", detail: first });
         continue;
@@ -1007,7 +1002,7 @@ export const modelGateHandler: Handler = async (ctx) => {
     deps, tx, jobId: ctx.job.id, workerId: ctx.job.id, claimSeconds: lease,
     outOfTime: () => performance.now() - started > budgetMs, usage: ctx.usage,
     credit: creditReader(deps, ctx.tx),
-    workFirst: (capability, readerTestOpen) => strategyWorkFirst(deps, tx, deps.clock.now(), capability, readerTestOpen),
+    workFirst: (capability) => strategyWorkFirst(deps, tx, deps.clock.now(), capability),
   };
   const { results, more } = await runGate(env);
   if (more) {
