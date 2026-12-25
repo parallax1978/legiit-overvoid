@@ -179,6 +179,10 @@ export interface ProviderAdapter {
   /** The payer's prepaid credit balance, where the provider documents an endpoint for it; null when no credential is
    *  configured. Read once per cost collection to warn before the credits run out (plan section 4). */
   balance?(ctx: ProviderContext): Promise<CreditBalance | null>;
+  /** Declared where the provider counts a refused credential towards a lockout: a credential it refused is never
+   * sent again by a scheduled job, and the operation waits for a person (src/engine/refused-credential.ts). `fix` is
+   * what that person does, in plain words. */
+  refusedCredential?: { fix: string };
 }
 
 /** A prepaid credit balance as the provider reported it, in minor units. */

@@ -15,6 +15,7 @@
 import { spacingScope } from "./newsletter-spacing";
 import { NO_CADENCE, restoreScheduled, syncSources } from "./sources-sync";
 import { openException, resolveException } from "../exceptions";
+import { credentialAccepted, refusedCredentialWaits } from "../refused-credential";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
@@ -346,10 +347,14 @@ export const healthProbeHandler: Handler = async (ctx: JobCtx) => {
       if (u.rowCount) recovered.add(r.account_id);
       continue;
     }
+    // A credential this provider refused is not sent again by the scheduled probe. A replaced credential or a saved
+    // grant starts its own probe, and a check a person ran that passed lets this one through (refused-credential.ts).
+    if (reg.adapter.refusedCredential && !grantId && !connectionId && (await ctx.tx("ov_app", (c) => refusedCredentialWaits(c, { provider: reg.adapter.id, operation: r.op, accountId: r.account_id })))) continue;
     ctx.usage.providerCalls++;
     const p: { ok: boolean; detail: string; status?: "needs_connection" } = await reg.adapter.probe(deps.providerCtx, { operation: r.op, accountId: r.account_id, externalAccountId: r.external_id }).catch((e) => ({ ok: false, detail: (e as Error).message }));
     await ctx.tx("ov_app", async (c) => {
       if (p.ok) {
+        if (reg.adapter.refusedCredential) await credentialAccepted(c, r.account_id, now);
         const was = await one(c, `select status from ov.capability_status where operation = $1 and account_id = $2`, [r.op, r.account_id]);
         if (was && ["degraded", "needs_connection"].includes(was.status)) recovered.add(r.account_id);
         await c.query(`update ov.capability_status set status = case when status in ('degraded', 'needs_connection') then 'implemented_unverified' else status end, last_check_at = $3, fix = null where operation = $1 and account_id = $2`, [r.op, r.account_id, now]);

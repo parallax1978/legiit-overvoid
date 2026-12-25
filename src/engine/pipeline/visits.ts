@@ -11,7 +11,9 @@ import type { Handler } from "../runner";
 import { all, one } from "../../db/pool";
 import { classifyVisitor, classifyVisitSellerStatus, destinationGroup, type VisitorEvidence } from "../../core/measurement";
 import { isExcludedOutcome, type OutcomeEventType, type RegistrationType } from "../../core/policy/seller-rule";
-import type { DiscoveryItem } from "../../providers/types";
+import type { DiscoveryItem, ReadResult } from "../../providers/types";
+import type { FailureInfo } from "../../core/recovery";
+import { credentialRefused } from "../refused-credential";
 import { USABLE_CAPABILITY } from "./context";
 import { evidenceClassOfEnv } from "../../core/types";
 import { envClass } from "../deps";
@@ -117,6 +119,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
   let outcomes = 0;
   let goalDays = 0;
   let sources = 0;
+  let refused = 0;
   const env = envClass(deps);
   for (const r of reads) {
     const reg = deps.providers.op(r.operation);
@@ -145,7 +148,18 @@ export const visitsCollectHandler: Handler = async (ctx) => {
         [r.operation, r.account_id, new Date(now.getTime() - 2 * 86_400_000)],
       ),
     ));
-    const res = await reg.adapter.read(deps.providerCtx, { operation: r.operation, accountId: r.account_id, externalAccountId: r.external_id, cursor, params: { otherVisitSources } });
+    let res: ReadResult;
+    try {
+      res = await reg.adapter.read(deps.providerCtx, { operation: r.operation, accountId: r.account_id, externalAccountId: r.external_id, cursor, params: { otherVisitSources } });
+    } catch (e) {
+      // A provider that counts refused credentials towards a lockout is not asked again with the one it refused: the
+      // source waits for a person, and this job goes on to the other sources instead of failing and being retried.
+      const f = (e as { failure?: FailureInfo }).failure;
+      if (!reg.adapter.refusedCredential || f?.class !== "auth_expired") throw e;
+      await ctx.tx("ov_app", (c) => credentialRefused(c, { operation: r.operation, accountId: r.account_id, channel: reg.spec.channel, message: f.message, fix: reg.adapter.refusedCredential!.fix }, now));
+      refused++;
+      continue;
+    }
     const n = await ctx.tx("ov_reconciler", async (c) => {
       let v = 0;
       let o = 0;
@@ -207,7 +221,7 @@ export const visitsCollectHandler: Handler = async (ctx) => {
     goalDays += n.g;
     await ctx.tx("ov_app", (c) => c.query(`insert into ov.settings (key, value, updated_at) values ($1, $2, $3) on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`, [key, res.cursor, now]));
   }
-  return { kind: "done", result: { sources, visits: inserted, corrected, outcomes, goalDays } };
+  return { kind: "done", result: { sources, visits: inserted, corrected, outcomes, goalDays, ...(refused ? { refused } : {}) } };
 };
 
 /**

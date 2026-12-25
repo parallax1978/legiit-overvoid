@@ -829,3 +829,118 @@ describe("connecting Matomo through Overvoid's vault", () => {
     expect(s.period).toMatchObject({ byDay: false, label: "Last 7 days", note: null });
   });
 });
+
+describe("a token Matomo refused is never sent again by a scheduled job", () => {
+  /** Matomo connected through the vault, its account bound and the read granted and usable, as after setup. */
+  async function live() {
+    const w = await connected();
+    const saved = await applyApiKey(w.x, w.operator, "matomo", { provider: "matomo", identity: "legiit", externalId: "1", secret: TOKEN });
+    const bound = await bindCandidate(w.x, w.operator, { candidateId: saved.candidateId, identity: "legiit" });
+    credential = createCredentialResolver({ db: h!.deps.db, clock: h!.clock, store: w.store, fetch: w.router.fetch, client: () => null, envClass: "other", log: () => undefined });
+    const owner = (await h!.su(`insert into ov.users (email, display_name, is_owner) values ('owner@example.test', 'Owner', true) on conflict (email) do update set display_name = excluded.display_name returning id`))[0].id;
+    await h!.su(`insert into ov.grants (account_id, identity, operations, granted_by) values ($1, 'legiit', $2, $3)`, [bound.accountId, [MATOMO], owner]);
+    await h!.su(`insert into ov.capability_status (operation, account_id, status) values ($1, $2, 'tested_in_sandbox') on conflict (operation, account_id) do update set status = excluded.status`, [MATOMO, bound.accountId]);
+    ordinary(w.matomo, "2027-01-03", 2);
+    expect(await collect()).toMatchObject({ sources: 1, visits: 2 });
+    const asked = () => w.router.ledger.filter((e) => e.host === w.matomo.host).length;
+    const status = async () => (await h!.su(`select status, fix from ov.capability_status where operation = $1 and account_id = $2`, [MATOMO, bound.accountId]))[0];
+    const waiting = () => h!.su(`select kind, scope, summary, smallest_fix from ov.exceptions where state = 'open' and scope = $1`, [`account:${bound.accountId}`]);
+    return { ...w, account: bound.accountId as string, asked, status, waiting };
+  }
+
+  /** The six-hourly health probe, as the schedule starts it: no grant and no connection named. */
+  async function scheduledProbe(): Promise<any> {
+    const key = `health_probe:scheduled:${++serial}`;
+    await h!.su(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'health_probe', '{}', $2)`, [key, h!.clock.now()]);
+    await h!.tick();
+    const [j] = await h!.su(`select state, result, last_error from ov.jobs where key = $1`, [key]);
+    expect(j.state, j.last_error ?? "").toBe("succeeded");
+    return j.result;
+  }
+
+  it("one refusal pauses the source with one item for a person; later reads and scheduled checks send nothing; a check a person ran that passed brings it back", async () => {
+    const w = await live();
+    // Matomo stops accepting the token (deleted there, or expired).
+    w.matomo.tokens.delete(TOKEN);
+    h!.clock.advance(6 * 3600);
+    let before = w.asked();
+    // The read meets the refusal once. The job is not failed, so nothing retries it.
+    expect(await collect()).toMatchObject({ sources: 1, visits: 0, refused: 1 });
+    expect(w.asked() - before).toBe(1);
+    const paused = await w.status();
+    expect(paused.status).toBe("degraded");
+    expect(paused.fix).toMatch(/^auth_expired: Matomo did not accept the token/);
+    const items = await w.waiting();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: "connection" });
+    expect(items[0].summary).toMatch(/^analytics connection needs attention: Matomo did not accept the token/);
+    expect(items[0].smallest_fix).toMatch(/^Create a new token in Matomo and replace it on the Matomo card under Accounts\./);
+    expect(JSON.stringify([paused, items])).not.toContain(TOKEN);
+
+    // The next reads and the scheduled health probes do not send it again, however many times they run.
+    before = w.asked();
+    for (let i = 0; i < 3; i++) {
+      h!.clock.advance(6 * 3600);
+      expect(await collect()).toMatchObject({ sources: 0, visits: 0 });
+      await scheduledProbe();
+    }
+    expect(w.asked()).toBe(before);
+    expect((await w.status()).status).toBe("degraded");
+    expect(await w.waiting()).toHaveLength(1);
+
+    // A person presses Check now while the token is still refused: that one request is theirs, and nothing resumes.
+    h!.clock.advance(60);
+    expect(await recheck(w.x, w.operator, "matomo", { provider: "matomo" })).toMatchObject({ outcome: "refused" });
+    before = w.asked();
+    await scheduledProbe();
+    expect(w.asked()).toBe(before);
+
+    // Matomo accepts the token again. Nothing is sent until a person's own check has passed.
+    w.matomo.addToken(TOKEN, ["1"]);
+    h!.clock.advance(6 * 3600);
+    await scheduledProbe();
+    expect(w.asked()).toBe(before);
+    h!.clock.advance(60);
+    expect(await recheck(w.x, w.operator, "matomo", { provider: "matomo" })).toMatchObject({ outcome: "passed" });
+    before = w.asked();
+    h!.clock.advance(60);
+    expect(await scheduledProbe()).toMatchObject({ ok: 1, degraded: 0 });
+    expect(w.asked()).toBeGreaterThan(before);
+    expect(await w.status()).toMatchObject({ status: "implemented_unverified", fix: null });
+    expect(await w.waiting()).toEqual([]);
+    ordinary(w.matomo, "2027-01-03", 3);
+    expect(await collect()).toMatchObject({ sources: 1, visits: 3 });
+  });
+
+  it("a replaced token is checked at once and reading resumes", async () => {
+    const w = await live();
+    w.matomo.tokens.delete(TOKEN);
+    h!.clock.advance(6 * 3600);
+    expect(await collect()).toMatchObject({ refused: 1 });
+    expect((await w.status()).status).toBe("degraded");
+    // The owner creates a new token in Matomo and replaces the old one on the Matomo card.
+    const NEW_TOKEN = "made-up-matomo-token-two";
+    w.matomo.addToken(NEW_TOKEN, ["1"]);
+    h!.clock.advance(600);
+    await applyApiKey(w.x, w.operator, "matomo", { provider: "matomo", identity: "legiit", externalId: "1", secret: NEW_TOKEN });
+    // Saving it queued a check of what this connection serves; it runs at the next pulse.
+    await h!.tick();
+    expect(await w.status()).toMatchObject({ status: "implemented_unverified", fix: null });
+    expect(await w.waiting()).toEqual([]);
+    ordinary(w.matomo, "2027-01-03", 1);
+    expect(await collect()).toMatchObject({ sources: 1, visits: 1 });
+  });
+
+  it("another source is still read in the job that meets the refusal", async () => {
+    const { matomo, ga4, router } = await world({ ga4: true });
+    ordinary(matomo, "2027-01-03", 2);
+    ga4Row(ga4, "20270103", "https://legiit.com/", 5);
+    await collect();
+    matomo.tokens.delete(TOKEN);
+    h!.clock.advance(6 * 3600);
+    const before = router.ledger.filter((e) => e.host === ga4.host).length;
+    expect(await collect()).toMatchObject({ sources: 2, refused: 1 });
+    expect(router.ledger.filter((e) => e.host === ga4.host).length).toBeGreaterThan(before);
+    expect(await h!.su(`select operation, status from ov.capability_status where account_id in ('matomo-legiit', 'ga-legiit') order by operation`)).toEqual([{ operation: GA4, status: "tested_in_sandbox" }, { operation: MATOMO, status: "degraded" }]);
+  });
+});

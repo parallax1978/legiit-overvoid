@@ -475,6 +475,9 @@ export const matomoAdapter: ProviderAdapter = {
   id: "matomo",
   hostKeys: [HOST],
   operations: MATOMO_OPERATIONS,
+  // Matomo counts a rejected token towards its brute-force lockout, so a refused token is never sent again by a
+  // scheduled job: the read waits until a person replaces the token or their own check passes.
+  refusedCredential: { fix: "Create a new token in Matomo and replace it on the Matomo card under Accounts. If the token should still work, press Check now there: once that check passes, reading resumes at the next scheduled check." },
 
   async execute() {
     return { outcome: "failed", failure: { class: "policy_denial", message: "read-only" } };
