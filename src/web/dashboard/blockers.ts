@@ -7,6 +7,13 @@
  * is missing pretended in (a permission on a connected account, an account that is not connected yet, a read of the
  * live page, a healthy page). Whatever makes the plan work is exactly what the piece waits for.
  *
+ * Selection records the same answer on the opportunity when it holds one (decision.needs: the write operations that
+ * would have to be allowed, and whether a verified page is missing). Where that record exists it is what the piece is
+ * grouped by; a piece selection has not read since, or holds for another reason, is worked out here the same way.
+ *
+ * Two kinds of held work are not blockers and are counted apart: a piece kept as evidence on purpose (one person's
+ * request somewhere Overvoid cannot answer), and a piece of a campaign that waits for a person's decision.
+ *
  * Nothing is written and nothing is released here. When a dependency is resolved the pipeline re-reads every held
  * opportunity itself and checks its relevance, quality and permissions again before anything is made from it.
  */
@@ -95,6 +102,10 @@ export interface Blockers {
   queued: number;
   /** Pieces that wait for something Overvoid reads or checks itself. */
   reading: number;
+  /** Pieces kept as evidence on purpose: one person's request where Overvoid cannot answer. Nothing to resolve. */
+  kept: number;
+  /** Campaigns that wait for a person's decision, with the pieces written for each as private drafts. */
+  proposed: Array<{ id: string; key: string; title: string; pieces: number }>;
   /** Every open opportunity read. */
   open: number;
   basis: string;
@@ -106,6 +117,16 @@ type Candidate = { operation: string; channel: string; accountId: string; identi
 const WRITE_SPECS = ADAPTERS.flatMap((a) => a.operations.filter((o) => !o.isRead && WRITE_OPS[o.id]).map((o) => ({ id: o.id, provider: o.provider, channel: o.channel })));
 const PRETEND = "pretend:";
 const PRETEND_PAGE = "https://pretend.invalid/";
+
+/** What selection recorded the piece waits for, where it has. */
+function needsOf(o: Row): { operations: Array<{ channel: string; operation: string; kind: string }>; destination: boolean } | null {
+  const x = o.decision?.needs as { operations?: unknown; destination?: unknown } | undefined;
+  if (!x || !Array.isArray(x.operations)) return null;
+  const operations = (x.operations as Array<Record<string, unknown>>).filter((k) => !!k && typeof k.operation === "string" && typeof k.channel === "string").map((k) => ({ channel: String(k.channel), operation: String(k.operation), kind: typeof k.kind === "string" ? k.kind : String(o.work_kind) }));
+  return { operations, destination: x.destination === true };
+}
+/** A piece the campaign planner created (src/families/campaign-forms.ts): it names its campaign and its form. */
+const campaignOf = (o: Row): string | null => (o.meta?.campaignAsset === true && typeof o.meta.campaignId === "string" && typeof o.meta.form === "string" ? o.meta.campaignId : null);
 
 /** How close an integration is to carrying a piece: the smaller, the less a person has to do. */
 function nearness(v: IntegrationView, operation: string, identity: string): { rank: number; kind: BlockerKind } {
@@ -216,6 +237,8 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
   const accounts = await all<{ id: string; identity: "legiit" | "chris_personal"; channel: string; provider: string }>(c, `select id, identity, channel, provider from ov.accounts order by id`);
   const previews = new Set((rows.length ? await all<{ opportunity_id: string }>(c, `select distinct opportunity_id from ov.work_orders where state = 'preview' and opportunity_id = any($1::uuid[])`, [rows.map((r) => r.id)]) : []).map((r) => String(r.opportunity_id)));
   const pages = new Map((await all<{ url: string; status: string; failure: string | null; product: string | null }>(c, `select url, status, failure, product from ov.destinations`)).map((d) => [d.url, d] as const));
+  const campaignIds = [...new Set(rows.map(campaignOf).filter((x): x is string => !!x))];
+  const campaigns = new Map((campaignIds.length ? await all<{ id: string; key: string; title: string; state: string }>(c, `select id, key, title, state from ov.campaigns where id = any($1::uuid[])`, [campaignIds]) : []).map((r) => [String(r.id), r] as const));
   const liveUrls = rows.filter((o) => o.work_kind === "modify_published" && o.meta?.liveUrl).map((o) => String(o.meta.liveUrl));
   const real = await familyContext(c, now, liveUrls);
   const healthy = new Set(real.destinations.map((d) => d.url));
@@ -254,7 +277,20 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
   const found: Found[] = [];
   let queued = 0;
   let reading = 0;
+  let kept = 0;
+  const proposed = new Map<string, { id: string; key: string; title: string; pieces: number }>();
   for (const o of rows) {
+    // A campaign is a proposal until a person approves it: its pieces are written as private drafts and wait for that
+    // decision, whatever accounts exist. A declined or closed campaign's pieces are set aside on selection's next run.
+    const campaignId = campaignOf(o);
+    if (campaignId) {
+      const camp = campaigns.get(campaignId);
+      if (!camp || camp.state === "declined" || camp.state === "closed") continue;
+      if (camp.state !== "approved") {
+        proposed.set(camp.id, { id: String(camp.id), key: camp.key, title: camp.title, pieces: (proposed.get(camp.id)?.pieces ?? 0) + 1 });
+        continue;
+      }
+    }
     const plan = safePlan(o, real);
     const unverified = [o.destination_url, ...plan.map((d) => d.destinationUrl)].find((u) => !!u && !healthy.has(u)) ?? null;
     if (plan.length && !unverified) {
@@ -266,6 +302,23 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
     const pageUrl = unverified ?? (typeof o.meta?.exactDestination === "string" && awaiting.length ? o.meta.exactDestination : null);
     const pageProduct = awaiting[0] ?? (unverified ? (pages.get(unverified)?.product ?? o.products?.[0] ?? null) : null);
     if (plan.length) {
+      found.push({ o, cause: "page", candidates: [], pageUrl, pageProduct, also: null });
+      continue;
+    }
+    // Kept on purpose: one person's request somewhere Overvoid cannot answer is evidence, never a post about them.
+    if (typeof o.decision?.reason === "string" && o.decision.reason.startsWith("kept as evidence")) {
+      kept++;
+      continue;
+    }
+    // What selection recorded it waits for: the permissions that would let the family plan it, and the page.
+    const needs = needsOf(o);
+    if (needs?.operations.length) {
+      const identity: Candidate["identity"] = o.account_id ? identityOf(o.account_id) : o.meta?.identity === "chris_personal" ? "chris_personal" : "legiit";
+      const candidates = needs.operations.map((k) => ({ operation: k.operation, channel: k.channel, accountId: o.account_id ?? "", identity, kind: k.kind }));
+      found.push({ o, cause: "resolver", candidates, pageUrl, pageProduct, also: extra.length ? "The page it links to also has to pass its check." : null });
+      continue;
+    }
+    if (needs?.destination && extra.length) {
       found.push({ o, cause: "page", candidates: [], pageUrl, pageProduct, also: null });
       continue;
     }
@@ -500,6 +553,8 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
     blocked: groups.reduce((sum, g) => sum + g.count, 0),
     queued,
     reading,
+    kept,
+    proposed: [...proposed.values()].sort((a, b) => b.pieces - a.pieces || a.key.localeCompare(b.key)),
     open: rows.length,
     basis: "Ranked by what resolving each would let go ahead: the number of pieces waiting, each weighted by the score Overvoid recorded for it and by your product priorities.",
   };

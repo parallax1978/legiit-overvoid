@@ -8,7 +8,7 @@ import { TEST_HOST } from "../support/harness";
 import { resolveSession, webTx, type WebSession } from "../../src/web/session";
 import { integrationFacts, integrationViews } from "../../src/web/dashboard/integrations";
 import { blockers, integrationRanking, NEVER_RECOMMENDED } from "../../src/web/dashboard/blockers";
-import { NOT_READY, seedAccount, seedBlogImprovement, seedOpportunity } from "../support/briefing-seed";
+import { NOT_READY, seedAccount, seedBlogImprovement, seedCampaign, seedOpportunity } from "../support/briefing-seed";
 import { familyWorld } from "../families/kit";
 
 const NOW = new Date("2027-01-04T12:00:00Z");
@@ -136,6 +136,46 @@ describe("what a person is never asked to do", () => {
     expect(g.missing).toMatch(/you asked that Bluesky and Meta's networks not be connected/);
     // Parked work never outranks something a person can resolve.
     expect((await read()).b.groups.at(-1)!.kind).toBe("parked");
+  });
+});
+
+describe("what selection recorded", () => {
+  it("groups by the operations selection recorded the piece needs, in place of working them out again", async () => {
+    const w = await familyWorld();
+    await seedAccount(w.h.t.su, { id: "x-legiit", channel: "x", provider: "x", signIn: "x", name: "@legiit", operations: ["x.search.recent"] });
+    await seedAccount(w.h.t.su, { id: "forum-legiit", channel: "forum", provider: "discourse", name: "legiit_team", operations: ["discourse.latest.read"] });
+    const s = await w.session("owner");
+    const now = w.h.clock.now();
+    // Worked out here, this original piece could go to X. Selection recorded that only a forum topic carries it.
+    await seedOpportunity(w.h.t.su, { key: "topic-only", family: "09-organic-social", angle: "A question for existing customers", products: ["marketplace"], now, decision: { needs: { operations: [{ channel: "forum", operation: "discourse.topics.create", kind: "original" }], destination: false } } });
+    // A record with nothing in it says permission is not what the piece waits for; it is then worked out here.
+    await seedOpportunity(w.h.t.su, { key: "x-post", family: "09-organic-social", angle: "A post for X", products: ["marketplace"], now, decision: { needs: { operations: [], destination: false } } });
+    const b = await webTx(w.h.t.db, s, async (c) => blockers(c, now, integrationViews(await integrationFacts(c, {}, []))));
+    expect(b.groups.map((g) => [g.key, g.count]).sort()).toEqual([["integration:forum:discourse.topics.create", 1], ["integration:x:x.posts.create", 1]]);
+    expect(b.groups.find((g) => g.integration === "forum")).toMatchObject({ kind: "permission", title: "No account may start topics on the Legiit forum", what: "1 forum topic" });
+  });
+
+  it("counts apart what is held on purpose: a request kept as evidence and a campaign that waits for a decision", async () => {
+    const w = await familyWorld();
+    await seedAccount(w.h.t.su, { id: "x-legiit", channel: "x", provider: "x", signIn: "x", name: "@legiit", operations: ["x.search.recent"] });
+    const s = await w.session("owner");
+    const now = w.h.clock.now();
+    await seedOpportunity(w.h.t.su, { key: "one-thread", family: "09-organic-social", angle: "Someone asks where to find a logo designer", products: ["marketplace"], now, reason: "kept as evidence: one person's request on reddit.com, which Overvoid cannot answer there; a broadcast post about one person's thread is not made, and the strategy reads the request with the rest of the evidence" });
+    const proposal = await seedCampaign(w.h.t.su, { key: "seo-audits", title: "SEO audits for shop owners" });
+    const approved = await seedCampaign(w.h.t.su, { key: "command-center", title: "Command Center for agencies", state: "approved" });
+    const declined = await seedCampaign(w.h.t.su, { key: "old-idea", title: "An idea that was turned down", state: "declined" });
+    const piece = (campaignId: string, key: string) =>
+      seedOpportunity(w.h.t.su, { key, family: "09-organic-social", angle: `A campaign post (${key})`, products: ["marketplace"], now, reason: "written as a private draft: its campaign is a proposal until a person approves it", decision: { campaign: "proposed" }, meta: { campaignAsset: true, campaignId, campaignKey: key, form: "post" } });
+    await piece(proposal, "p1");
+    await piece(proposal, "p2");
+    await piece(approved, "a1");
+    await piece(declined, "d1");
+    const b = await webTx(w.h.t.db, s, async (c) => blockers(c, now, integrationViews(await integrationFacts(c, {}, []))));
+    expect(b.kept).toBe(1);
+    expect(b.proposed).toEqual([{ id: proposal, key: "seo-audits", title: "SEO audits for shop owners", pieces: 2 }]);
+    // Only the approved campaign's piece waits for something a person can resolve; nothing else is called blocked.
+    expect(b.groups.map((g) => [g.key, g.pieces.map((p) => p.title)])).toEqual([["integration:x:x.posts.create", ["A campaign post (a1)"]]]);
+    expect(b.blocked).toBe(1);
   });
 });
 

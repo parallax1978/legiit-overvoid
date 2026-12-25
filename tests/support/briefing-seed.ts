@@ -18,6 +18,8 @@ export interface SeedOpportunity {
   score?: number | null;
   state?: string;
   reason?: string | null;
+  /** More of what selection records with the reason, e.g. `needs` (what the piece waits for) or `campaign`. */
+  decision?: Record<string, unknown>;
   meta?: Record<string, unknown>;
   accountId?: string | null;
   destinationUrl?: string | null;
@@ -39,7 +41,7 @@ export async function seedOpportunity(su: pg.Pool, o: SeedOpportunity): Promise<
     await su.query(
       `insert into ov.opportunities (family, dedupe_key, origin, objective, owner_role, angle, products, state, work_kind, score_value, finding_ids, decision, intake_gate_id, next_check_at, created_at, updated_at, meta, account_id, destination_url, audience_intents)
        values ($1, $2, 'fixture', 'buyer_acquisition', 'strategist', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13, $14, $15, '{buyers_of_services}') returning id`,
-      [o.family, o.key, o.angle, o.products ?? [], state, o.workKind ?? "original", o.score === undefined ? 0.5 : o.score, [finding], reason ? { reason, priorityClass: "primary" } : null, gate, new Date(now.getTime() + 24 * HOUR), at, o.meta ?? {}, o.accountId ?? null, o.destinationUrl ?? null],
+      [o.family, o.key, o.angle, o.products ?? [], state, o.workKind ?? "original", o.score === undefined ? 0.5 : o.score, [finding], reason ? { reason, priorityClass: "primary", ...o.decision } : null, gate, new Date(now.getTime() + 24 * HOUR), at, o.meta ?? {}, o.accountId ?? null, o.destinationUrl ?? null],
     )
   ).rows[0].id as string;
 }
@@ -75,4 +77,14 @@ export async function seedBlogImprovement(su: pg.Pool, a: { slug: string; title:
 /** An open developer ticket, as family 04 files one for a page defect. */
 export async function seedTicket(su: pg.Pool, t: { kind: string; url: string; family?: string; detail?: Record<string, unknown> }): Promise<void> {
   await su.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key) values ($1, $2, $3, $4, $5) on conflict (dedupe_key) do nothing`, [t.family ?? "04-seo", t.url, t.kind, t.detail ?? {}, `${t.kind}:${t.url}`]);
+}
+
+/** A campaign as the planner leaves it (a proposal until a person decides), under a minimal strategy. Returns its id. */
+export async function seedCampaign(su: pg.Pool, k: { key: string; title: string; state?: "proposed" | "ready" | "approved" | "declined" | "closed"; product?: string }): Promise<string> {
+  const strategy =
+    (await su.query(`select id from ov.strategies order by version desc limit 1`)).rows[0]?.id ??
+    (await su.query(`insert into ov.strategies (version, body, input_hash, reason, evidence_class) values (1, $1, 'seed', 'first', 'simulated') returning id`, [{ summary: "Seeded strategy.", themes: [], needs: [], campaigns: [] }])).rows[0].id;
+  return (
+    await su.query(`insert into ov.campaigns (key, strategy_id, product, title, state, seed, proposal, evidence_class) values ($1, $2, $3, $4, $5, '{}', '{}', 'simulated') returning id`, [k.key, strategy, k.product ?? "marketplace", k.title, k.state ?? "proposed"])
+  ).rows[0].id as string;
 }
