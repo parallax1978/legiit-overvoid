@@ -247,6 +247,9 @@ section[id] { scroll-margin-top: 84px; }
 .swatch { width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line-strong); }
 .stages > li + li { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
 .divided.flush > li { padding-left: 0; padding-right: 0; }
+/* A table or a list of link rows inside a padded card keeps the card's own edge instead of adding a second one. */
+.divided.flush > li > .item-row { padding: 0; border-top: 0; } .table-wrap.inset th:first-child, .table-wrap.inset td:first-child { padding-left: 0; } .table-wrap.inset th:last-child, .table-wrap.inset td:last-child { padding-right: 0; }
+@media (max-width: 719px) { .table-wrap.inset table.cards tr { padding-left: 0; padding-right: 0; } }
 .work-card { display: flex; flex-direction: column; } .work-card > .card-pad { flex: 1; }
 .action-row { display: flex; gap: 14px; align-items: flex-start; padding: 15px 22px; } .action-row + .action-row { border-top: 1px solid var(--line); }
 .items > .item + .item { margin-top: 0; } .items.stack > .item + .item { margin-top: 20px; } .items:not(.divided) > .item { overflow-wrap: anywhere; }

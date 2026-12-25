@@ -126,7 +126,26 @@ export const visitsCollectHandler: Handler = async (ctx) => {
     const key = `visits.cursor.${r.account_id}.${r.operation}`;
     const cursor = (await ctx.tx("ov_app", (c) => one(c, `select value from ov.settings where key = $1`, [key])))?.value ?? {};
     ctx.usage.providerCalls++;
-    const res = await reg.adapter.read(deps.providerCtx, { operation: r.operation, accountId: r.account_id, externalAccountId: r.external_id, cursor, params: {} });
+    // Whether another source is covering a site this account reports, as of the last two days: a source that cannot
+    // yet attribute its own visits (Matomo before it has seen one of Overvoid's links) leaves its newest days to that
+    // source instead of outranking it. A source that stopped reporting, or reports another site, holds nothing back.
+    // Before this account's first visits its sites are not known, so any source's recent coverage counts.
+    const otherVisitSources = !!(await ctx.tx("ov_app", (c) =>
+      one(
+        c,
+        `select 1 from ov.visit_coverage k
+          where k.source <> $1 and k.status = 'covered' and k.to_at > $3
+            and (not exists (select 1 from ov.visit_source_sites mine where mine.source = $1 and mine.account_id = $2)
+                 or exists (select 1 from ov.visit_source_sites mine
+                             where mine.source = $1 and mine.account_id = $2
+                               and (k.site = mine.site
+                                    or (k.site is null and k.account_id is not null
+                                        and exists (select 1 from ov.visit_source_sites theirs where theirs.source = k.source and theirs.account_id = k.account_id and theirs.site = mine.site)))))
+          limit 1`,
+        [r.operation, r.account_id, new Date(now.getTime() - 2 * 86_400_000)],
+      ),
+    ));
+    const res = await reg.adapter.read(deps.providerCtx, { operation: r.operation, accountId: r.account_id, externalAccountId: r.external_id, cursor, params: { otherVisitSources } });
     const n = await ctx.tx("ov_reconciler", async (c) => {
       let v = 0;
       let o = 0;

@@ -8,6 +8,7 @@ import { all, one } from "../../db/pool";
 import type { WebSession } from "../session";
 import { publishingAccounts, type IntegrationView } from "./integrations";
 import { activationProof, exceptions, proposalsNeedingValues, runningAds, status } from "./read";
+import { IN_WINDOW, VISIT_ROWS, visitSourceName, visitWindow } from "./visit-window";
 
 export const PERIODS = { "24h": { label: "Last 24 hours", hours: 24, step: "hour" }, "7d": { label: "Last 7 days", hours: 168, step: "day" }, "30d": { label: "Last 30 days", hours: 720, step: "day" } } as const;
 export type Period = keyof typeof PERIODS;
@@ -25,9 +26,7 @@ export interface ShellState {
   runningAds: number;
 }
 
-/** A visit source's name in words: the read operation the visits came from, or the first-party tag. */
-export const VISIT_SOURCE_NAMES: Record<string, string> = { "matomo.visits.read": "Matomo", tag: "Legiit's tracking tag", "ga4.sessions.read": "Google Analytics", "clicky.visitors.read": "Clicky" };
-export const visitSourceName = (source: string): string => VISIT_SOURCE_NAMES[source] ?? source;
+export { VISIT_SOURCE_NAMES, visitSourceName } from "./visit-window";
 
 export async function trackingOn(c: pg.PoolClient): Promise<boolean> {
   return !!(await one(c, `select 1 from ov.capability_status where (operation like 'matomo.%' or operation like 'ga4.%' or operation like 'clicky.%' or operation like 'tag.%') and status in ('implemented_unverified', 'tested_in_sandbox', 'verified_live') limit 1`));
@@ -65,19 +64,26 @@ export async function shellState(c: pg.PoolClient, _s: WebSession, now: Date, vi
   return { discovery, publishing, paused: st.orgPaused, lastPulseAt: st.pulse.last?.at ?? null, decisions, attention: decisions + values + open + setup, runningAds: ads };
 }
 
-/** A count that is null with its reason when it cannot be measured, and names where it was measured. */
+/** A count that is null with its reason when it cannot be measured, and names where and over which time it was measured. */
 export interface VisitFigure {
   value: number | null;
   qualified: number | null;
   why: string | null;
   /** The analytics sources the counted visits came from, in words; null when nothing was counted. */
   source: string | null;
+  /**
+   * The time the figure covers, in words. It is the chosen period, except where the counted source reports whole days
+   * (Matomo, Google Analytics): then it is the calendar days the period stands for, and `note` says which and why.
+   */
+  period: string;
+  note: string | null;
 }
 
 export interface Figures {
   /**
-   * Every counted visit to Legiit's sites, whoever brought it. Kept under this name for existing callers: it is site
-   * traffic, not a result of Overvoid's work. Use `siteTraffic` and `overvoidVisits`, which say which is which.
+   * Every counted visit to Legiit's sites in the exact period, whoever brought it. Kept unchanged for existing
+   * callers: it is site traffic, not a result of Overvoid's work. `siteTraffic` and `overvoidVisits` say which is
+   * which, and read whole days where the counted source reports by day (see VisitFigure.period).
    */
   visits: { value: number | null; qualified: number | null; why: string | null };
   /** All measured traffic to Legiit's sites: existing business activity, most of it nothing to do with Overvoid. */
@@ -101,17 +107,21 @@ export interface Figures {
 export async function figures(c: pg.PoolClient, now: Date, p: Period): Promise<Figures> {
   const start = startOf(p, now);
   const on = await trackingOn(c);
-  const v = on
-    ? await one<{ n: number; q: number; ours: number; ours_q: number }>(
+  const v = on ? await one<{ n: number; q: number }>(c, `select count(*)::int as n, count(*) filter (where qualified)::int as q from ov.visits where counted and filter_reason is null and occurred_at > $1 and occurred_at <= $2`, [start, now]) : null;
+  // The two figures that say whose traffic it is, over whole days where the counted source reports by day.
+  const win = on ? await visitWindow(c, now, p, PERIODS[p]) : null;
+  const split = win
+    ? await one<{ n: number; q: number; ours: number; ours_q: number; sources: string[] | null }>(
         c,
-        `select count(*)::int as n, count(*) filter (where qualified)::int as q, count(*) filter (where action_id is not null)::int as ours, count(*) filter (where action_id is not null and qualified)::int as ours_q
-           from ov.visits where counted and filter_reason is null and occurred_at > $1 and occurred_at <= $2`,
-        [start, now],
+        `select count(*)::int as n, count(*) filter (where v.qualified)::int as q, count(*) filter (where v.action_id is not null)::int as ours, count(*) filter (where v.action_id is not null and v.qualified)::int as ours_q,
+                array_agg(distinct e.source) as sources
+           from ${VISIT_ROWS} where v.counted and ${IN_WINDOW}`,
+        win.params,
       )
     : null;
-  const from = v?.n ? (await all<{ source: string }>(c, `select distinct e.source from ov.visits v join ov.events_raw e on e.event_id = v.event_id where v.counted and v.filter_reason is null and v.occurred_at > $1 and v.occurred_at <= $2 order by 1`, [start, now])).map((x) => visitSourceName(x.source)) : [];
-  const source = from.length ? from.join(", ") : null;
-  const off = { value: null, qualified: null, why: "Tracking off", source: null };
+  const source = split?.sources?.length ? [...split.sources].sort().map(visitSourceName).join(", ") : null;
+  const off: VisitFigure = { value: null, qualified: null, why: "Tracking off", source: null, period: PERIODS[p].label, note: null };
+  const during = win ? { period: win.label, note: win.note } : { period: PERIODS[p].label, note: null };
   const r = await one<{ reads: number; findings: number }>(c, `select count(*) filter (where outcome in ('read', 'unchanged'))::int as reads, coalesce(sum(findings), 0)::int as findings from ov.source_reads where at > $1 and at <= $2`, [start, now]);
   const o = await one<{ n: number; buyers: number; pages: number }>(
     c,
@@ -133,8 +143,8 @@ export async function figures(c: pg.PoolClient, now: Date, p: Period): Promise<F
   };
   return {
     visits: v ? { value: v.n, qualified: v.q, why: null } : { value: null, qualified: null, why: "Tracking off" },
-    siteTraffic: v ? { value: v.n, qualified: v.q, why: null, source } : off,
-    overvoidVisits: v ? { value: v.ours, qualified: v.ours_q, why: null, source } : off,
+    siteTraffic: split ? { value: split.n, qualified: split.q, why: null, source, ...during } : off,
+    overvoidVisits: split ? { value: split.ours, qualified: split.ours_q, why: null, source, ...during } : off,
     opportunities: o!.n, buyers: o!.buyers, pages: o!.pages, findings: r!.findings, reads: r!.reads, verified: d!.n, drafts: w!.n,
     charged: sum("provider_report"), estimate: sum("estimate") ?? (await usageEstimate(c, start)),
     adSpend: costs.filter((x) => x.ad && x.amount !== null).map((x) => ({ currency: x.currency, minor: Number(x.amount) })),
