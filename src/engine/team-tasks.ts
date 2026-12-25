@@ -52,6 +52,9 @@ export interface TeamTaskInput {
   evidenceClass: EvidenceClass;
 }
 
+/** A task only a person can judge: the columns for the check and for the value's basis are never null. */
+const NO_CHECK = { kind: "none" };
+
 /**
  * Write a task once, and keep what it says current while it is open. A task a person finished, had verified or
  * dismissed is left as they left it: it is never reopened or rewritten here (a need that returns later gets a new key
@@ -64,7 +67,7 @@ export async function upsertTeamTask(c: pg.PoolClient, t: TeamTaskInput, now: Da
       await c.query(
         `update ov.team_tasks set title = $2, department = $3, value = $4, value_basis = $5, body = $6, source = $7, verify = $8, updated_at = $9
           where id = $1 and (title, department, value, value_basis, body, source, verify) is distinct from ($2, $3, $4::numeric, $5, $6::jsonb, $7::jsonb, $8::jsonb)`,
-        [existing.id, t.title, t.department, t.value, t.valueBasis, JSON.stringify(t.body), JSON.stringify(t.source), t.verify ? JSON.stringify(t.verify) : null, now],
+        [existing.id, t.title, t.department, t.value, t.valueBasis ?? "", JSON.stringify(t.body), JSON.stringify(t.source), JSON.stringify(t.verify ?? NO_CHECK), now],
       );
     }
     return { id: existing.id, created: false };
@@ -73,7 +76,7 @@ export async function upsertTeamTask(c: pg.PoolClient, t: TeamTaskInput, now: Da
     c,
     `insert into ov.team_tasks (key, title, department, value, value_basis, body, source, verify, evidence_class, created_at, updated_at)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10) on conflict (key) do nothing returning id`,
-    [t.key, t.title, t.department, t.value, t.valueBasis, JSON.stringify(t.body), JSON.stringify(t.source), t.verify ? JSON.stringify(t.verify) : null, t.evidenceClass, now],
+    [t.key, t.title, t.department, t.value, t.valueBasis ?? "", JSON.stringify(t.body), JSON.stringify(t.source), JSON.stringify(t.verify ?? NO_CHECK), t.evidenceClass, now],
   );
   if (row) return { id: row.id, created: true };
   return { id: (await one<{ id: string }>(c, `select id from ov.team_tasks where key = $1`, [t.key]))!.id, created: false };

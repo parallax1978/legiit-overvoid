@@ -27,7 +27,10 @@ afterEach(async () => {
 
 const MODEL_B = "test-double/deterministic-2";
 
-const envFor = (x: Harness, outOfTime: () => boolean = () => false): GateEnv => ({ deps: x.deps, tx: gateTx(x.deps.db.tx), jobId: null, workerId: "test-worker", claimSeconds: 600, outOfTime });
+/** One question at a time unless a test says otherwise, so each test can say exactly which question a slice stops at. */
+const envFor = (x: Harness, outOfTime: () => boolean = () => false, width: number | "recorded" = 1): GateEnv => ({
+  deps: x.deps, tx: gateTx(x.deps.db.tx), jobId: null, workerId: "test-worker", claimSeconds: 600, outOfTime, width: width === "recorded" ? undefined : width,
+});
 
 const brief = {
   brief: {
@@ -185,13 +188,14 @@ describe("scenario 5: the private model gate", () => {
     expect(live.output.text).not.toContain("52,000");
   }, 60_000);
 
-  it("compares every candidate: a held-out failure on demanding cases adds no note and leaves that model routine work; each task goes to a model qualified for it", async () => {
+  // One question at a time, and at the recorded number asked at once (gate.concurrent_questions): the same verdicts.
+  it.each([["one question at a time", 1], ["several questions at once", "recorded"]] as const)("compares every candidate: a held-out failure on demanding cases adds no note and leaves that model routine work; each task goes to a model qualified for it (%s)", async (_name, width) => {
     h = await harness({
       adapters: [], handlers: {}, certify: false,
       model: createModelDouble({ overrides: { reviewer: (i, call) => (call.modelId === MODEL_DOUBLE_ID && /Forbes/.test(i.asset.text) ? { pass: true, score: 0.9, defects: [] } : RESPONDERS.reviewer!(i)) } }),
     });
     await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
-    expect((await runGate(envFor(h), ["review"])).results).toEqual([{ capability: "review", status: "passed", detail: `${MODEL_DOUBLE_ID}: routine; ${MODEL_B}: demanding` }]);
+    expect((await runGate(envFor(h, () => false, width), ["review"])).results).toEqual([{ capability: "review", status: "passed", detail: `${MODEL_DOUBLE_ID}: routine; ${MODEL_B}: demanding` }]);
     // The owner's first choice runs both sets first; then the other runs both under the same instructions: the first
     // to pass does not end the comparison.
     expect((await h.su(`select model_id, phase, tier, status, notes, report->>'tier' as earned from ov.gate_runs where capability = 'review' order by seq`)).map((x) => [x.model_id, x.phase, x.tier, x.status, x.notes, x.earned])).toEqual([
@@ -398,6 +402,126 @@ describe("scenario 5: the private model gate", () => {
     const firstAt = Math.max(...at.filter((x) => x.model_id === MODEL_DOUBLE_ID).map((x) => new Date(x.at).getTime()));
     const restAt = Math.min(...at.filter((x) => x.model_id === MODEL_B).map((x) => new Date(x.at).getTime()));
     expect(firstAt).toBeLessThanOrEqual(restAt);
+  }, 90_000);
+
+  it("asks several questions of a run at once: the same certificates, every answer kept once, and never more in flight than the recorded number", async () => {
+    const calls: string[] = [];
+    const double = createModelDouble({ onCall: (c) => calls.push(`${c.roleId}:${c.modelId}`) });
+    let flying = 0;
+    let most = 0;
+    // The double answers at once; a short wait keeps questions in flight together, as a real model's answers are.
+    const model: typeof double = {
+      ...double,
+      async generate(call) {
+        most = Math.max(most, ++flying);
+        try {
+          await new Promise((r) => setTimeout(r, 20));
+          return await double.generate(call);
+        } finally {
+          flying--;
+        }
+      },
+    };
+    h = await harness({ adapters: [], handlers: {}, certify: false, model });
+    await candidates(h, [MODEL_DOUBLE_ID, MODEL_B]);
+    const recorded = Number((await h.su(`select value from ov.operating_choices where key = 'gate.concurrent_questions' order by version desc limit 1`))[0]!.value);
+    expect(recorded).toBeGreaterThan(1);
+    // No width given: the recorded operating choice decides.
+    expect((await runGate(envFor(h, () => false, "recorded"), ["analyse"])).results).toEqual([{ capability: "analyse", status: "passed", detail: `${MODEL_DOUBLE_ID}: demanding; ${MODEL_B}: demanding` }]);
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(recorded);
+    const perModel = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
+    expect(calls.filter((x) => x === `analyst:${MODEL_DOUBLE_ID}`)).toHaveLength(perModel);
+    expect(calls.filter((x) => x === `analyst:${MODEL_B}`)).toHaveLength(perModel);
+    expect(await h.su(`select count(*)::int as n, count(distinct (run_id, case_id, repeat))::int as different from ov.gate_results`)).toEqual([{ n: perModel * 2, different: perModel * 2 }]);
+    expect(await h.su(`select count(*)::int as n from ov.gate_runs where status <> 'passed'`)).toEqual([{ n: 0 }]);
+  }, 90_000);
+
+  it("a slice that runs out of time lets the questions in flight finish, keeps their answers and asks the rest in the next slice", async () => {
+    const calls: string[] = [];
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({ onCall: (c) => calls.push(c.roleId) }) });
+    const total = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
+    // Out of time from the start: each slice asks what three askers can take before the first answer is in.
+    const slice = () => envFor(h!, () => true, 3);
+    const first = await runGate(slice(), ["analyse"]);
+    expect(first.results).toEqual([{ capability: "analyse", status: "paused", detail: `${MODEL_DOUBLE_ID}: none` }]);
+    expect(first.more).toBe(true);
+    expect(calls.filter((r) => r === "analyst")).toHaveLength(3);
+    expect(await h.su(`select count(*)::int as n from ov.gate_results`)).toEqual([{ n: 3 }]);
+    let last = first;
+    for (let i = 0; i < total && last.results[0]!.status === "paused"; i++) last = await runGate(slice(), ["analyse"]);
+    expect(statuses(last)).toEqual([{ capability: "analyse", status: "passed" }]);
+    expect(calls.filter((r) => r === "analyst")).toHaveLength(total); // no question was asked twice
+    expect(await h.su(`select count(*)::int as n, count(distinct (run_id, case_id, repeat))::int as different from ov.gate_results`)).toEqual([{ n: total, different: total }]);
+  }, 90_000);
+
+  it("a provider that stops answering while several questions are in flight pauses the attempt once and keeps the answers that arrived", async () => {
+    let down = true;
+    let started = 0;
+    const double = createModelDouble({});
+    const model: typeof double = {
+      ...double,
+      async generate(call) {
+        // Three questions start together. The second is refused at once; the two in flight with it are answered.
+        const mine = ++started;
+        if (down && mine === 2) {
+          const e = new Error("the provider timed out");
+          e.name = "TimeoutError";
+          throw e;
+        }
+        await new Promise((r) => setTimeout(r, down ? 200 : 5));
+        return double.generate(call);
+      },
+    };
+    h = await harness({ adapters: [], handlers: {}, certify: false, model });
+    expect(statuses(await runGate(envFor(h, () => false, 3), ["analyse"]))).toEqual([{ capability: "analyse", status: "unavailable" }]);
+    expect(started).toBe(3); // nothing more was asked once the provider had failed to answer
+    expect(await h.su(`select count(*)::int as n from ov.gate_results`)).toEqual([{ n: 2 }]);
+    expect(await openExceptions(h, "model_gate_unavailable")).toHaveLength(1);
+    down = false;
+    const total = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
+    expect(statuses(await runGate(envFor(h, () => false, 3), ["analyse"]))).toEqual([{ capability: "analyse", status: "passed" }]);
+    // The two answers that arrived were not asked for again: the refused question and the rest were.
+    expect(started).toBe(3 + total - 2);
+    expect(await h.su(`select count(*)::int as n, count(distinct (run_id, case_id, repeat))::int as different from ov.gate_results`)).toEqual([{ n: total, different: total }]);
+    expect(await openExceptions(h, "model_gate_unavailable")).toEqual([]);
+    expect(await h.su(`select count(*)::int as n from ov.gate_attempts`)).toEqual([{ n: 1 }]);
+  }, 90_000);
+
+  it("counts the answers a balance reading does not show yet: with several questions in flight it stops while the reserve is still whole", async () => {
+    const calls: string[] = [];
+    const double = createModelDouble({ onCall: (c) => calls.push(c.roleId) });
+    // Every answer is charged ten cents.
+    const model: typeof double = {
+      ...double,
+      async generate(call) {
+        await new Promise((r) => setTimeout(r, 20));
+        const answer = await double.generate(call);
+        return { ...answer, usage: { ...answer.usage, costUsd: 0.1 } };
+      },
+    };
+    h = await harness({ adapters: [], handlers: {}, certify: false, model });
+    // One reading of $1.00, taken before the first question and not refreshed while the slice runs (the provider's
+    // figure is read at most once a minute). $0.40 of it is kept for running work.
+    const stale = performance.now();
+    let reading = { balanceUsd: 1, reserveUsd: 0.4, readAt: stale };
+    const env = (): GateEnv => ({ ...envFor(h!, () => false, 3), credit: async () => reading });
+    const first = await runGate(env(), ["analyse"]);
+    expect(statuses(first)).toEqual([{ capability: "analyse", status: "needs_credit" }]);
+    // Three were asked before any charge was known. Each later question is weighed against what the earlier ones
+    // will have cost: a fourth and a fifth fit, a sixth would leave less than one answer above the reserve.
+    expect(calls.filter((r) => r === "analyst")).toHaveLength(5);
+    expect(await h.su(`select count(*)::int as n from ov.gate_results`)).toEqual([{ n: 5 }]);
+    const open = await h.su(`select summary from ov.exceptions where kind = 'model_gate_needs_credit' and state = 'open'`);
+    expect(open).toHaveLength(1);
+    expect(open[0]!.summary).toMatch(/So far 5 of about \d+ answers are in, for \$0\.50/);
+
+    // Credit is added and read afresh: the attempt carries on, and no question is asked twice.
+    reading = { balanceUsd: 20, reserveUsd: 0.4, readAt: performance.now() };
+    const total = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
+    expect(statuses(await runGate(env(), ["analyse"]))).toEqual([{ capability: "analyse", status: "passed" }]);
+    expect(calls.filter((r) => r === "analyst")).toHaveLength(total);
+    expect(await openExceptions(h, "model_gate_needs_credit")).toEqual([]);
   }, 90_000);
 
   it("stops short of the credit that running work needs: one exception with what it has cost and what is left; it resumes after a top-up", async () => {

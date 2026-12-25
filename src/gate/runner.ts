@@ -74,7 +74,12 @@ export interface GateEnv {
    * What the model provider's prepaid credit allows, where it can be read: the balance, and the part of it the work
    * already in live use needs (D-077). Null when either is unknown; the gate then asks as before.
    */
-  credit?: () => Promise<{ balanceUsd: number; reserveUsd: number } | null>;
+  credit?: () => Promise<{ balanceUsd: number; reserveUsd: number; readAt?: number } | null>;
+  /**
+   * How many questions of one run are asked at once. Left out, the recorded operating choice
+   * (gate.concurrent_questions) decides.
+   */
+  width?: number;
 }
 
 export interface GateConfig {
@@ -273,10 +278,15 @@ export async function runCase(env: GateEnv, gc: GateCase, cfg: Pick<GateConfig, 
 // ---------------------------------------------------------------------------------------------- runs
 
 /**
- * Score the run's remaining (case, repeat) pairs. A held-out or reverify run stops at its first failed case; a
- * development run scores every case (its defects drive repair) but skips the remaining repeats of a case that failed.
+ * Score the run's remaining (case, repeat) pairs, several at once. A held-out or reverify run stops at its first
+ * failed case; a development run scores every case (its defects drive repair) but skips the remaining repeats of a
+ * case that failed.
+ *
+ * Within a tier every case is asked once before any is asked again, so a case that fails is not paid for three times
+ * and the slowest questions of a run are in flight together. Each answer is stored as it arrives: a run interrupted
+ * at any point resumes with the questions that have no answer.
  */
-async function executeRun(env: GateEnv, cap: string, run: RunRow, progressed: Progress): Promise<"complete" | "paused" | "credit"> {
+async function executeRun(env: GateEnv, cap: string, run: RunRow, progressed: Progress, width: number): Promise<"complete" | "paused" | "credit"> {
   const cases = casesForPhase(cap, run.phase, run.tier);
   const done = await env.tx("ov_app", (c) => all(c, `select case_id, repeat, passed from ov.gate_results where run_id = $1`, [run.id]));
   const have = new Set(done.map((r) => `${r.case_id}#${r.repeat}`));
@@ -286,29 +296,90 @@ async function executeRun(env: GateEnv, cap: string, run: RunRow, progressed: Pr
     scoring: (await one(c, `select model from ov.scoring_models order by version desc limit 1`))!.model as ScoringModel,
     priorities: (await one(c, `select record from ov.priorities order by version desc limit 1`))!.record as PriorityRecord,
   }));
-  for (const gc of cases) {
-    for (let repeat = 1; repeat <= run.repeats; repeat++) {
-      if (failedCases.has(gc.id)) break;
-      if (have.has(`${gc.id}#${repeat}`)) continue;
-      if (progressed.any && env.outOfTime()) return "paused";
-      const credit = env.credit ? await env.credit() : null;
-      if (credit && credit.balanceUsd <= credit.reserveUsd) return "credit";
-      const r = await runCase(env, gc, { modelId: run.model_id, instructions: run.instructions }, ctx);
+  // Routine cases first and whole, so a model that fails a demanding case can still be certified for routine work;
+  // within a tier, every case once before any is asked again.
+  const todo: Array<{ gc: GateCase; repeat: number }> = [];
+  for (const tier of new Set(cases.map(caseTier))) {
+    for (let repeat = 1; repeat <= run.repeats; repeat++) for (const gc of cases) if (caseTier(gc) === tier && !have.has(`${gc.id}#${repeat}`)) todo.push({ gc, repeat });
+  }
+
+  // What the balance read does not show yet: the questions asked since it was read. Each is counted at the dearest
+  // answer this model has given in this attempt, which is nothing until its first answer has been charged.
+  let dearest = await env.tx("ov_app", async (c) =>
+    Number(
+      (await one(
+        c,
+        `select coalesce(max(q.usd), 0)::float8 as usd
+           from (select (select sum(rr.cost_usd) from ov.role_runs rr where rr.id = any(g.role_run_ids)) as usd
+                   from ov.gate_results g join ov.gate_runs r on r.id = g.run_id
+                  where r.model_id = $2 and r.attempt_id = (select attempt_id from ov.gate_runs where id = $1)) q`,
+        [run.id, run.model_id],
+      ))!.usd,
+    ),
+  );
+  const asked: Array<{ done: number | null }> = [];
+  const short = async (): Promise<boolean> => {
+    const credit = env.credit ? await env.credit() : null;
+    if (!credit) return false;
+    const readAt = credit.readAt ?? performance.now();
+    const unseen = asked.filter((q) => q.done === null || q.done > readAt).length;
+    return credit.balanceUsd - credit.reserveUsd - unseen * dearest <= dearest;
+  };
+
+  let halt: "paused" | "credit" | null = null;
+  let over = false; // a held-out run ends at its first failed case
+  let failure: unknown = null;
+  let cursor = 0;
+  const asker = async (): Promise<void> => {
+    for (;;) {
+      if (halt || over || failure) return;
+      let q: (typeof todo)[number] | undefined;
+      while (cursor < todo.length && !q) {
+        const t = todo[cursor++]!;
+        if (!failedCases.has(t.gc.id)) q = t;
+      }
+      if (!q) return;
+      if (progressed.any && env.outOfTime()) {
+        halt ??= "paused";
+        return;
+      }
+      if (await short()) {
+        halt ??= "credit";
+        return;
+      }
+      if (halt || over || failure) return; // the run was stopped while the balance was being read
+      const mark: { done: number | null } = { done: null };
+      asked.push(mark);
+      let r: CaseResult;
+      try {
+        r = await runCase(env, q.gc, { modelId: run.model_id, instructions: run.instructions }, ctx);
+      } catch (e) {
+        mark.done = performance.now();
+        failure ??= e;
+        return;
+      }
+      mark.done = performance.now();
       progressed.any = true;
-      await env.tx("ov_gate", (c) =>
-        c.query(
+      const usd = await env.tx("ov_gate", async (c) => {
+        await c.query(
           `insert into ov.gate_results (run_id, case_id, repeat, passed, defects, unnecessary, input_tokens, output_tokens, duration_ms, role_run_ids, created_at)
            values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (run_id, case_id, repeat) do nothing`,
-          [run.id, gc.id, repeat, r.passed, JSON.stringify(r.defects), r.unnecessary, r.inputTokens, r.outputTokens, r.durationMs, r.roleRunIds, env.deps.clock.now()],
-        ),
-      );
+          [run.id, q.gc.id, q.repeat, r.passed, JSON.stringify(r.defects), r.unnecessary, r.inputTokens, r.outputTokens, r.durationMs, r.roleRunIds, env.deps.clock.now()],
+        );
+        return Number((await one(c, `select coalesce(sum(cost_usd), 0)::float8 as usd from ov.role_runs where id = any($1)`, [r.roleRunIds]))!.usd);
+      });
+      dearest = Math.max(dearest, usd);
       if (!r.passed) {
-        if (run.phase !== "dev") return "complete";
-        failedCases.add(gc.id);
+        failedCases.add(q.gc.id);
+        if (run.phase !== "dev") over = true;
       }
     }
-  }
-  return "complete";
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(Math.floor(width), todo.length)) }, asker));
+  // A provider that did not answer pauses the attempt; the answers that did arrive are kept.
+  if (failure) throw failure;
+  if (over) return "complete";
+  return halt ?? "complete";
 }
 
 async function runSummary(c: pg.PoolClient, run: Pick<RunRow, "id" | "phase" | "repeats" | "tier">, cap: string) {
@@ -496,6 +567,9 @@ async function commitFirst(c: pg.PoolClient, attempt: AttemptRow, now: Date): Pr
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
+/** What each kind of work is called on the dashboard (src/web/dashboard/ai.ts lists the same). */
+const WORK_NAME: Record<string, string> = { extract: "reading", classify: "the safety check", strategy: "strategy and campaigns", write: "writing", review: "the final review", editorial: "editorial judgement", analyse: "learning from results" };
+
 /**
  * The attempt stops short of the credit that work already in live use needs (D-077): one exception says what is being
  * qualified, how far it got, what it has cost and what is left, and resolves itself when the gate asks again. Nothing
@@ -506,10 +580,11 @@ async function needsCredit(env: GateEnv, attempt: AttemptRow, run: RunRow): Prom
   const credit = (await env.credit?.()) ?? null;
   const o = await env.tx("ov_app", (c) => outlook(c, attempt));
   const more = o.remainingUsd === null ? "" : ` Finishing it is estimated at about ${usd(o.remainingUsd)} more, from what its answers have cost so far.`;
+  const work = WORK_NAME[cap] ?? cap;
   await env.tx("ov_app", (c) =>
     openException(c, {
       kind: "model_gate_needs_credit", scope: scope(cap),
-      summary: `Qualifying ${attempt.candidates.join(", ")} for ${cap} is waiting for AI credit. ${credit ? `${usd(credit.balanceUsd)} is left with the model provider, and ${usd(credit.reserveUsd)} of it is kept for the work already running. ` : ""}So far ${o.done} of about ${o.expected} answers are in${o.spentUsd === null ? "" : `, for ${usd(o.spentUsd)}`}.${more} ${o.live ? `${cap} work continues with what is already certified.` : `${cap} work starts once the first model has passed.`}`,
+      summary: `Testing ${attempt.candidates.join(", ")} for ${work} is waiting for AI credit. ${credit ? `${usd(credit.balanceUsd)} is left with the model provider, and ${usd(credit.reserveUsd)} of it is kept for the work already running. ` : ""}So far ${o.done} of about ${o.expected} answers are in${o.spentUsd === null ? "" : `, for ${usd(o.spentUsd)}`}.${more} ${o.live ? `The first choice has passed and does this work; what waits is the comparison with the others.` : `Work that needs a model for ${work} waits until one has passed; a model already qualified for it keeps working.`}`,
       tried: [`${run.model_id}, ${run.phase} run: stopped before the next question`],
       ifNoAnswer: "The qualification resumes by itself, where it stopped, at the next check after credit is added. Work that is already qualified keeps running on what is left. Overvoid never buys credits or changes a plan.",
       smallestFix: "Add AI Gateway credits in the Vercel dashboard (AI Gateway, Credits).",
@@ -551,14 +626,14 @@ async function outlook(c: pg.PoolClient, attempt: AttemptRow): Promise<{ done: n
  * ran out of time with work left (or the first choice was certified and the rest wait their turn), "unavailable" when
  * the model did not answer, or "needs_credit" when the provider's credit is down to what running work needs.
  */
-async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progressed: Progress): Promise<CapabilityStatus> {
+async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progressed: Progress, width: number): Promise<CapabilityStatus> {
   const cap = attempt.capability;
   const { deps } = env;
   for (;;) {
     const run = await env.tx("ov_app", (c) => one<RunRow>(c, `select id, phase, model_id, instructions, notes, repeats, tier from ov.gate_runs where attempt_id = $1 and status = 'running' order by seq desc limit 1`, [attempt.id]));
     if (!run) throw new Error(`gate attempt ${attempt.id} has no running run`);
     try {
-      const ran = await executeRun(env, cap, run, progressed);
+      const ran = await executeRun(env, cap, run, progressed, width);
       if (ran === "paused") return "paused";
       if (ran === "credit") return needsCredit(env, attempt, run);
     } catch (e) {
@@ -786,6 +861,8 @@ export async function runGate(env: GateEnv, only?: readonly string[]): Promise<{
   if (!deps.model) return { results: [], more: false }; // no model provider configured: activation shows the stage as pending
   const repeats = await env.tx("ov_app", async (c) => numOrNull(await loadChoices(c), "gate.repeats", [], now, envClass(deps)));
   if (repeats === null) throw new Error("gate.repeats has no recorded operating choice");
+  const width = env.width ?? (await env.tx("ov_app", async (c) => numOrNull(await loadChoices(c), "gate.concurrent_questions", [], now, envClass(deps))));
+  if (width === null) throw new Error("gate.concurrent_questions has no recorded operating choice");
   const progressed: Progress = { any: false };
   const caps = GATE_ORDER.filter((cap) => !only || only.includes(cap));
   for (;;) {
@@ -825,7 +902,7 @@ export async function runGate(env: GateEnv, only?: readonly string[]): Promise<{
       }
       let status: CapabilityStatus;
       try {
-        status = await advance(env, attempt, repeats, progressed);
+        status = await advance(env, attempt, repeats, progressed, width);
       } finally {
         await env.tx("ov_gate", (c) => c.query(`update ov.gate_attempts set worker_id = null, worker_until = null where id = $1 and status = 'running' and worker_id = $2`, [attempt!.id, env.workerId]));
       }
@@ -869,10 +946,12 @@ const CREDIT_READ_MS = 60_000;
  */
 export function creditReader(deps: Deps, tx: Tx): GateEnv["credit"] {
   if (!deps.model?.credits) return undefined;
-  let last: { at: number; value: { balanceUsd: number; reserveUsd: number } | null } | null = null;
+  let last: { at: number; value: { balanceUsd: number; reserveUsd: number; readAt: number } | null } | null = null;
   return async () => {
     if (last && performance.now() - last.at < CREDIT_READ_MS) return last.value;
-    let value: { balanceUsd: number; reserveUsd: number } | null = null;
+    // From when the reading began: an answer charged while it was under way may not be in it.
+    const readAt = performance.now();
+    let value: { balanceUsd: number; reserveUsd: number; readAt: number } | null = null;
     try {
       const b = await deps.model!.credits!();
       const now = deps.clock.now();
@@ -881,7 +960,7 @@ export function creditReader(deps: Deps, tx: Tx): GateEnv["credit"] {
           const lead = numOrNull(await loadChoices(c), "alerts.low_balance_runway_hours", ["provider:model"], now, envClass(deps));
           if (lead === null) return null;
           const spent = await one(c, `select coalesce(sum(cost_usd), 0)::float8 as usd from ov.role_runs where purpose = 'live' and created_at > $1`, [new Date(now.getTime() - LIVE_DAYS * 86_400_000)]);
-          return { balanceUsd: b.amountMinor / 100, reserveUsd: (Number(spent?.usd ?? 0) / (LIVE_DAYS * 24)) * lead };
+          return { balanceUsd: b.amountMinor / 100, reserveUsd: (Number(spent?.usd ?? 0) / (LIVE_DAYS * 24)) * lead, readAt };
         });
       }
     } catch {

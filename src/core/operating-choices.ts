@@ -84,6 +84,8 @@ export const CHOICE_KEYS = [
   "facts.reverify_hours",
   // How many times the private model gate runs every case for one configuration; each repeat must pass.
   "gate.repeats",
+  // How many questions of one gate run are asked of the model at once.
+  "gate.concurrent_questions",
 ] as const;
 export type ChoiceKey = (typeof CHOICE_KEYS)[number];
 
