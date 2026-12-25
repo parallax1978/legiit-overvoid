@@ -12,6 +12,10 @@ import { publishingAccounts, type IntegrationView } from "./integrations";
 import { PERIODS, startOf, trackingOn, type Period } from "./overview";
 import { currentStrategy } from "./strategy";
 import { isToDo, taskForBlocker, taskHref, type TeamTask } from "./team";
+import { modelWaits, testingLine } from "./work-blockers";
+
+/** The kinds of model work a written piece passes through: while one has no tested model, no piece is finished. */
+const PIECE_WORK: ReadonlySet<string> = new Set(["strategy", "write", "classify", "review", "editorial"]);
 
 /**
  * Minutes without opening the Overview after which the next opening counts as a new visit. Thirty is the length of
@@ -252,12 +256,29 @@ export async function briefing(
   if (o.orgPaused) working.push({ key: "paused", label: "Paused", text: "Everything is paused. Nothing is worked on until you resume.", link: { href: "/settings/controls", label: "Open the controls" } });
   else if (!o.pulsed) working.push({ key: "idle", label: "Not started", text: "The scheduler has not run yet, so nothing has started.", link: { href: "/settings/diagnostics", label: "See diagnostics" } });
   else {
+    // While the models for a kind of work are tested, or their test waits for credit, that work is not being done:
+    // the lines below say that it waits, and for what.
+    const mw = await modelWaits(c);
+    const forWhat = (xs: typeof mw.waits) => (xs.some((x) => x.why === "credit") ? "AI credit: see “Blocked, and why”" : xs.some((x) => x.why === "testing") ? "the models being tested" : "a model that has passed its test");
+    const unread = mw.waits.filter((x) => x.capability === "extract");
     working.push({
       key: "reading", label: "Reading",
-      text: !w.sources ? "No source is set up to be read yet." : !w.reading ? `None of its ${count(w.sources, "source")} has answered yet.` : w.reading === w.sources ? (w.sources === 1 ? "Its one source." : `All ${w.sources} of its sources.`) : `${w.reading} of its ${w.sources} sources.`,
+      text:
+        (!w.sources ? "No source is set up to be read yet." : !w.reading ? `None of its ${count(w.sources, "source")} has answered yet.` : w.reading === w.sources ? (w.sources === 1 ? "Its one source." : `All ${w.sources} of its sources.`) : `${w.reading} of its ${w.sources} sources.`) +
+        (unread.length && w.sources ? ` What they return is kept, and read later: reading it waits for ${forWhat(unread)}.` : ""),
       link: { href: "/opportunities?view=sources", label: "See the sources" },
     });
-    if (w.making) working.push({ key: "writing", label: "Writing", text: `${count(w.making, "piece")}.`, link: { href: "/content?show=making", label: "See them" } });
+    const held = mw.waits.filter((x) => PIECE_WORK.has(x.capability));
+    const waitsFor = forWhat(held);
+    if (w.making) {
+      working.push({
+        key: "writing", label: "Writing",
+        text: held.length ? `${count(w.making, "piece")} in line. ${w.making === 1 ? "It waits" : "They wait"} for ${waitsFor}.` : `${count(w.making, "piece")}.`,
+        link: { href: "/content?show=making", label: "See them" },
+      });
+    }
+    const testing = testingLine(mw);
+    if (testing) working.push({ key: "testing", label: "Testing", text: testing, link: { href: "/accounts/ai", label: "See which model does what" } });
     if (w.planning) working.push({ key: "planning", label: "Planning", text: `${count(w.planning, "campaign")} the strategy proposed. ${w.planning === 1 ? "It comes" : "Each comes"} to you for a decision once its plan is written.`, link: { href: "/strategy", label: "Open the strategy" } });
     if (w.confirming) working.push({ key: "confirming", label: "Confirming", text: `${count(w.confirming, "piece")} it sent.`, link: { href: "/activity?view=checking", label: "See them" } });
     if (checking) working.push({ key: "checking", label: "Checking", text: `${count(checking, "task")} a person marked done.`, link: { href: "/team?show=finished", label: "See them" } });

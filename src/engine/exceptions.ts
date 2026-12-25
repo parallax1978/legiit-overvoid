@@ -18,3 +18,18 @@ export async function openException(c: pg.PoolClient, e: { kind: string; scope: 
 export async function resolveException(c: pg.PoolClient, kind: string, scope: string, at: Date): Promise<void> {
   await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $3 where kind = $1 and scope = $2 and state = 'open'`, [kind, scope, at]);
 }
+
+/**
+ * The scopes under which work records that it waits for a tested model: one per refusal that means "no model may take
+ * this" (RoleRefused in src/roles/harness.ts), written by production and by dispatch.
+ */
+export const MODEL_WAIT_SCOPES: readonly string[] = ["no_model", "no_model_choice", "not_certified", "no_qualified_model"].map((code) => `capability:${code}`);
+
+/**
+ * A model has just passed its test for a kind of work: the record that work waited for a tested model is closed.
+ * Work that still cannot go on (another kind of work has no model yet, or a harder task needs a stronger one) records
+ * it again at its next attempt, with what is missing then, so the record never outlives its cause.
+ */
+export async function resolveModelWaits(c: pg.PoolClient, capability: string, at: Date): Promise<void> {
+  await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'capability' and state = 'open' and scope = any($1)`, [[...MODEL_WAIT_SCOPES, `capability:${capability}`], at]);
+}

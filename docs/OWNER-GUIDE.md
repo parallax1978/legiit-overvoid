@@ -109,6 +109,8 @@ The Overview is a briefing. It is written from the current records each time you
 
 **When AI credit runs short.** Overvoid tests every model you choose on Legiit's own cases before that model does any work. If the credit at the model provider runs down during a test, the test stops with enough left for the work already running, and the first entry under **Blocked, and why** says which work waits, how much is left, how far each test got, about how much more would finish the tests as far as their cost has been measured, and that only you can add credit. A model that has not answered yet has no measured price, so the figure is then given as "at least". Add it at the provider (Vercel, AI Gateway, Credits). Overvoid never buys anything. It continues by itself within about 15 minutes, where it stopped.
 
+**While models are being tested.** After a release that changes how a kind of work is done, or after you choose another model, the models for that work are tested again and that work waits. **Working on now** then has a line **Testing** that names the work, says how many test answers are in, and ends with "Nothing is needed from you". The work starts again by itself once a model has passed. Under **Needs attention → Problems** you may see the technical record of the wait ("Production waits…"): it says the same thing, and it closes by itself when the model has passed.
+
 **Matomo.** Until Legiit's Matomo is connected, **What it needs from you** asks for it by name. It needs the site ID and a view-only token; the steps are under **Accounts → Matomo**.
 
 **Technical details**, at the bottom, holds the discovery figures and the chart. Diagnostics stay under **Settings → Diagnostics**.

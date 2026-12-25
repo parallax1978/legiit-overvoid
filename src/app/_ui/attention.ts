@@ -13,6 +13,7 @@ import type { WebSession } from "../../web/session";
 import { trackingOn } from "../../web/dashboard/overview";
 import { blockers, integrationRanking, type Blockers, type IntegrationUnlock, type BlockerGroup } from "../../web/dashboard/blockers";
 import { publishingAccounts, type IntegrationView } from "../../web/dashboard/integrations";
+import { MODEL_WAIT_FIX, modelWaitOf, modelWaits } from "../../web/dashboard/work-blockers";
 import type { IconName } from "./icons";
 
 export interface Need {
@@ -42,7 +43,13 @@ export function setupNeeds(ranking: IntegrationUnlock[]): Need[] {
 export async function attention(c: pg.PoolClient, s: WebSession, now: Date, views: IntegrationView[], known?: Blockers) {
   const decisions = await decisionsWaiting(c, s);
   const proposals = await proposalsNeedingValues(c);
-  const problems = await exceptions(c);
+  // A record that work waits for a tested model was written before the reason could be known. While the reason is
+  // known (credit ran short, the models are being tested, the test ended in its own problem), the record says that.
+  const waits = await modelWaits(c);
+  const problems = (await exceptions(c)).map((e) => {
+    const told = modelWaitOf(e, waits);
+    return told ? { ...e, smallestFix: MODEL_WAIT_FIX[told].text, link: MODEL_WAIT_FIX[told].link, told } : { ...e, told };
+  });
   const incidents = (await status(c, now)).openIncidents;
   const b = known ?? (await blockers(c, now, views));
   const setup: Need[] = setupNeeds(integrationRanking(b));

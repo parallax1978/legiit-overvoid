@@ -10,6 +10,7 @@
 import type pg from "pg";
 import { all } from "../../db/pool";
 import { readCreditStop, WORK_NAME, type CreditStop } from "../../gate/credit-words";
+import { workWithoutModel } from "./ai";
 import type { BlockerGroup } from "./blockers";
 
 export const CREDIT_KEY = "credit:ai";
@@ -58,6 +59,97 @@ function missingFrom(stops: Array<{ capability: string; facts: CreditStop | null
 }
 /** The order the kinds of work are named in: the order a piece passes through them. */
 const ORDER = ["extract", "classify", "strategy", "write", "review", "editorial", "analyse"];
+
+/** A kind of work with no tested model now, and why it waits. */
+export interface ModelWait {
+  capability: string;
+  work: string;
+  /**
+   * "credit": its test stopped for credit (the blocker below). "problem": its test ended in a problem that is listed
+   * with its own fix. "testing": it is being tested, or is next in line, and nobody needs to do anything.
+   */
+  why: "credit" | "testing" | "problem";
+}
+
+export interface ModelWaits {
+  /** The kinds of work that wait for a tested model and have a stated reason, in the order a piece passes through them. */
+  waits: ModelWait[];
+  /** Test answers in so far for the work that is being tested now. */
+  answers: number;
+  /** Kinds of work with no tested model and no stated reason: nothing is claimed about them. */
+  unexplained: number;
+}
+
+/**
+ * The kinds of work that wait for a tested model, each with why. A kind of work whose harder tasks alone wait (a model
+ * has passed for its routine tasks) is not one of them.
+ */
+export async function modelWaits(c: pg.PoolClient): Promise<ModelWaits> {
+  const without = (await workWithoutModel(c)).filter((w) => WORK_NAME[w.id]);
+  if (!without.length) return { waits: [], answers: 0, unexplained: 0 };
+  const open = await all<{ kind: string; scope: string }>(c, `select kind, scope from ov.exceptions where state = 'open' and kind = any($1)`, [["model_gate_needs_credit", "model_gate_failed", "model_gate_unavailable", "model_gate_no_candidates"]]);
+  const running = await all<{ capability: string; answers: number }>(
+    c,
+    `select a.capability, (select count(*) from ov.gate_results g join ov.gate_runs r on r.id = g.run_id where r.attempt_id = a.id)::int as answers from ov.gate_attempts a where a.status = 'running'`,
+  );
+  // A test is under way, or one is due: the model check runs on its own schedule and continues by itself.
+  const coming =
+    running.length > 0 ||
+    (await all(c, `select 1 from ov.schedules where id = 'model_gate' and active union all select 1 from ov.jobs where class = 'model_gate' and state in ('queued', 'running', 'deferred') limit 1`)).length > 0;
+  const waits: ModelWait[] = [];
+  for (const w of without.sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id))) {
+    const scope = `capability:${w.id}`;
+    const why = open.some((e) => e.kind === "model_gate_needs_credit" && e.scope === scope) ? "credit" : open.some((e) => e.scope === scope) ? "problem" : coming && w.models > 0 ? "testing" : null;
+    if (why) waits.push({ capability: w.id, work: WORK_NAME[w.id]!, why });
+  }
+  const tested = new Set(waits.filter((w) => w.why === "testing").map((w) => w.capability));
+  return { waits, answers: running.filter((r) => tested.has(r.capability)).reduce((a, r) => a + Number(r.answers), 0), unexplained: without.length - waits.length };
+}
+
+/** The same list of names the credit blocker uses: "strategy and campaigns" is said as "strategy" in a list of several. */
+const workNames = (xs: ModelWait[]) => list(xs.map((w) => (xs.length > 1 && w.capability === "strategy" ? "strategy" : w.work)));
+
+/**
+ * The line for "Working on now" while models are being tested: which work waits for it, and that nobody needs to do
+ * anything. Null when no kind of work is being tested.
+ */
+export function testingLine(w: ModelWaits): string | null {
+  const tested = w.waits.filter((x) => x.why === "testing");
+  if (!tested.length) return null;
+  const so = w.answers ? ` ${w.answers} test ${w.answers === 1 ? "answer is" : "answers are"} in so far.` : "";
+  return `The models you chose for ${workNames(tested)} are being tested on Legiit's own cases. A model does that work only after it has passed with the current instructions, so that work waits and starts again by itself.${so} Nothing is needed from you.`;
+}
+
+/**
+ * How a recorded "this work waits for a tested model" problem (kind "capability", written by production, dispatch,
+ * discovery and the strategy job) is told while the reason is known: "credit" when the credit blocker tells it,
+ * "testing" when the models are being tested, "problem" when the model check's own problem carries the fix. Null when
+ * the record is not about a missing model, or no reason is known for some kind of work: then it is shown as written.
+ */
+export function modelWaitOf(e: { kind: string; scope: string }, w: ModelWaits): ModelWait["why"] | null {
+  if (e.kind !== "capability" || !e.scope.startsWith("capability:")) return null;
+  if (!w.waits.length || w.unexplained > 0) return null;
+  const own = w.waits.find((x) => e.scope === `capability:${x.capability}`);
+  if (own) return own.why;
+  // A record that names no kind of work stands for whichever work waits: credit first, since that needs the owner.
+  return w.waits.some((x) => x.why === "credit") ? "credit" : w.waits.some((x) => x.why === "testing") ? "testing" : "problem";
+}
+
+/** What to do about such a record, in place of the fix the engine wrote before it could know why no model had passed. */
+export const MODEL_WAIT_FIX: Record<ModelWait["why"], { text: string; link: { href: string; label: string } }> = {
+  credit: {
+    text: "Nothing to change in Overvoid. The models chosen for this work could not finish their test because AI credit ran short. Adding credit at the provider is the fix; the work then goes on by itself.",
+    link: { href: `/team/blockers?open=${encodeURIComponent(CREDIT_KEY)}`, label: "Why, and what to do" },
+  },
+  testing: {
+    text: "Nothing to do. The models chosen for this work are being tested now, and the work goes on by itself once one has passed.",
+    link: { href: "/accounts/ai", label: "See which model does what" },
+  },
+  problem: {
+    text: "The test of the models chosen for this work ended in a problem that is listed here with its own fix. This work goes on by itself once a model has passed.",
+    link: { href: "/accounts/ai#choices", label: "Choose models" },
+  },
+};
 
 export async function workBlockers(c: pg.PoolClient): Promise<BlockerGroup[]> {
   const rows = await all<{ scope: string; summary: string }>(c, `select scope, summary from ov.exceptions where state = 'open' and kind = 'model_gate_needs_credit' order by created_at, scope`);

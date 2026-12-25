@@ -126,7 +126,9 @@ export default async function Overview({ searchParams }: { searchParams: Query }
     ...(needs.decisions.length ? [{ id: "decisions", icon: "inbox" as const, tone: "warn" as const, title: `${count(needs.decisions.length, "decision")} waiting`, text: needs.decisions[0]!.title, link: { href: "/attention", label: "Review now" } }] : []),
     ...(needs.proposals.length ? [{ id: "values", icon: "wallet" as const, tone: "warn" as const, title: `${count(needs.proposals.length, "ad proposal")} missing details`, text: "It cannot be approved before they are filled in.", link: { href: "/attention#values", label: "Fill in the details" } }] : []),
     ...brief.campaigns.map((k) => ({ id: `campaign-${k.key}`, icon: "megaphone" as const, tone: "warn" as const, title: `Decide the campaign “${k.title}”`, text: k.text, link: { href: k.href, label: "Read the proposal" } })),
-    ...needs.problems.filter((e) => !(TOLD_AS_BLOCKER.has(e.kind) && d.work.length)).map(problemNeed),
+    // A problem the credit blocker explains, or one that only says work waits for a model whose reason is told
+    // elsewhere on this screen (the blocker, or "Testing" under Working on now), is not asked of the reader twice.
+    ...needs.problems.filter((e) => !(TOLD_AS_BLOCKER.has(e.kind) && d.work.length) && !e.told).map(problemNeed),
     ...needs.setup.filter((n) => !notYours.has(n.id)),
   ];
 

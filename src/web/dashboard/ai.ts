@@ -259,6 +259,23 @@ export async function modelReport(c: pg.PoolClient, now: Date, chatModel: string
   };
 }
 
+/**
+ * The kinds of work of which some part has no qualified model now, so that part waits until a model passes its
+ * private test. A model qualified for routine tasks only counts as doing the work: what waits then is the harder task.
+ */
+export async function workWithoutModel(c: pg.PoolClient): Promise<Array<{ id: string; parts: string[]; models: number }>> {
+  const settings = new Map((await all<{ key: string; value: unknown }>(c, `select key, value from ov.settings where key = 'model.candidates' or key = 'model.aliases' or key like 'model.capability.%'`)).map((r) => [r.key, r.value]));
+  const out: Array<{ id: string; parts: string[]; models: number }> = [];
+  for (const t of AI_TASKS) {
+    const models = configuredFrom(settings, t.id);
+    const held = await certified(c, t.id, models);
+    const parts = rolesOf(t.id).filter((r) => !models.some((m) => ["demanding", "routine"].includes(String(held.get(m)?.[r.id])))).map((r) => workOf(r.id));
+    // `models` is how many models are chosen for this work: with none chosen there is nothing to test.
+    if (parts.length) out.push({ id: t.id, parts, models: models.length });
+  }
+  return out;
+}
+
 export type SpendUse = "work" | "chat" | "search" | "other" | "tests";
 export interface SpendLine extends ModelCost {
   /** What the calls were for: marketing work, the chat, web searches a model carried, other billed calls, or the private tests. */

@@ -12,6 +12,8 @@ import { seedAccount, seedBlogImprovement, seedCampaign, seedOpportunity, seedPa
 import { openException } from "../../src/engine/exceptions";
 import { syncTeamTasks } from "../../src/engine/pipeline/team-tasks";
 import { describeCreditStop } from "../../src/gate/credit-words";
+import { issueCertificates } from "../../src/roles/harness";
+import { MODEL_DOUBLE_ID } from "../../packages/emulators/src/model-double";
 
 test.describe.configure({ mode: "serial" });
 
@@ -232,6 +234,15 @@ test("AI credit that ran short is one blocker for the work that waits, asked of 
     for (const [capability, summary] of [["write", stop("write", false)], ["strategy", stop("strategy", true)]] as const) {
       await openException(c, { kind: "model_gate_needs_credit", scope: `capability:${capability}`, summary, tried: ["anthropic/claude-fable-5.2, dev run: stopped before the next question"], ifNoAnswer: "The qualification resumes by itself, where it stopped, at the next check after credit is added.", smallestFix: "Add AI Gateway credits in the Vercel dashboard (AI Gateway, Credits)." });
     }
+    // What production records when no model may write a piece yet, before it can know why: technical words and a fix
+    // that would mislead here, since the model is chosen and only its test waits.
+    await openException(c, { kind: "capability", scope: "capability:no_qualified_model", summary: "Production waits: no configured model is certified for routine write work as copywriter", tried: [], ifNoAnswer: "This work waits for a qualified model; discovery, measurement and work other models can take continue.", smallestFix: "Add a stronger model under Accounts → AI providers and models, so the private check can approve it for this level of work." });
+  });
+  // As after a release that changed the instructions for writing and editorial judgement: a model is chosen for every
+  // kind of work, and all but those two have passed. Editorial judgement is next in line to be tested.
+  await app.t.su.query(`insert into ov.settings (key, value) values ('model.candidates', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify([MODEL_DOUBLE_ID])]);
+  await app.t.db.tx("ov_gate", async (c) => {
+    for (const capability of ["extract", "classify", "strategy", "review", "analyse"]) await issueCertificates(c, { capability, modelId: MODEL_DOUBLE_ID, report: { fixture: "test" }, at: new Date() });
   });
   await signIn(page, app, "owner");
   const credit = page.locator("#blocked details.blocker", { hasText: "AI credit ran short: writing waits for it" });
@@ -251,7 +262,19 @@ test("AI credit that ran short is one blocker for the work that waits, asked of 
   const needs = page.locator("#needs");
   await expect(needs.getByRole("heading", { name: /^AI credit ran short/ })).toHaveCount(1);
   await expect(needs).not.toContainText("is waiting for AI credit");
+  // Nor a third time as the record production wrote when no model could take a piece.
+  await expect(needs).not.toContainText("Production waits");
+  // The work whose models are still being tested is said under Working on now, with nothing to do.
+  await expect(page.locator("#working")).toContainText("The models you chose for editorial judgement are being tested on Legiit's own cases.");
+  await expect(page.locator("#working")).toContainText("Nothing is needed from you.");
   await shot(page, "credit-overview", info.project.name);
+  // The technical record stays under Needs attention, with what is true now in place of the fix it was written with.
+  await page.goto(`${app.url}/attention?view=problems`);
+  const waited = page.locator("#exceptions li", { hasText: "Production waits" });
+  await expect(waited).toContainText("To fix it: Nothing to change in Overvoid. The models chosen for this work could not finish their test because AI credit ran short.");
+  await expect(waited).not.toContainText("Add a stronger model");
+  await expect(waited.getByRole("link", { name: "Why, and what to do" })).toHaveAttribute("href", /^\/team\/blockers\?open=/);
+  await page.goto(`${app.url}/`);
   await needs.getByRole("link", { name: "Why, and what to do" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "What is blocked, and why" })).toBeVisible();
   const open = page.locator("details.blocker[open]", { hasText: "AI credit ran short: writing waits for it" });

@@ -6,9 +6,11 @@ import { freshDb, type TestDb } from "../support/db";
 import { bootstrap } from "../../src/db/bootstrap";
 import { TEST_HOST } from "../support/harness";
 import { resolveSession, webTx, type WebSession } from "../../src/web/session";
-import { openException, resolveException } from "../../src/engine/exceptions";
+import { openException, resolveException, resolveModelWaits } from "../../src/engine/exceptions";
 import { describeCreditStop, type CreditStop } from "../../src/gate/credit-words";
-import { CREDIT_KEY, workBlockers } from "../../src/web/dashboard/work-blockers";
+import { issueCertificates } from "../../src/roles/harness";
+import { MODEL_DOUBLE_ID } from "../../packages/emulators/src/model-double";
+import { CREDIT_KEY, MODEL_WAIT_FIX, modelWaitOf, modelWaits, testingLine, workBlockers, type ModelWaits } from "../../src/web/dashboard/work-blockers";
 
 const NOW = new Date("2027-01-04T12:00:00Z");
 let t: TestDb;
@@ -119,5 +121,74 @@ describe("a model test that stopped for credit", () => {
     expect(g!.missing).toBe("Credit at the model provider (Vercel AI Gateway). Testing for writing stopped for a reason this screen does not know how to read.");
     expect(g!.title).toBe("AI credit ran short: writing waits for it");
     await resolve("write");
+  });
+});
+
+describe("work that waits for a tested model", () => {
+  const waits = () => webTx(t.db, owner, (c) => modelWaits(c));
+  const whys = (w: ModelWaits) => w.waits.map((x) => `${x.capability}:${x.why}`);
+  // As production records it when no model may take a piece, before the reason can be known.
+  const waiting = { kind: "capability", scope: "capability:no_qualified_model" };
+  const certify = (...capabilities: string[]) =>
+    t.db.tx("ov_gate", async (c) => {
+      for (const capability of capabilities) await issueCertificates(c, { capability, modelId: MODEL_DOUBLE_ID, report: { fixture: "test" }, at: NOW });
+    });
+
+  it("claims nothing while no model is chosen: there is nothing to test, and the record is shown as written", async () => {
+    const w = await waits();
+    expect(w).toEqual({ waits: [], answers: 0, unexplained: 7 });
+    expect(testingLine(w)).toBeNull();
+    expect(modelWaitOf(waiting, w)).toBeNull();
+  });
+
+  it("a model is chosen and has not passed yet: every kind of work is being tested, and nobody needs to do anything", async () => {
+    await t.su.query(`insert into ov.settings (key, value) values ('model.candidates', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify([MODEL_DOUBLE_ID])]);
+    const w = await waits();
+    expect(whys(w)).toEqual(["extract:testing", "classify:testing", "strategy:testing", "write:testing", "review:testing", "editorial:testing", "analyse:testing"]);
+    expect(w.unexplained).toBe(0);
+    expect(testingLine(w)).toBe(
+      "The models you chose for reading, the safety check, strategy, writing, the final review, editorial judgement and learning from results are being tested on Legiit's own cases. A model does that work only after it has passed with the current instructions, so that work waits and starts again by itself. Nothing is needed from you.",
+    );
+    expect(modelWaitOf(waiting, w)).toBe("testing");
+    expect(MODEL_WAIT_FIX.testing.text).toMatch(/^Nothing to do\. The models chosen for this work are being tested now/);
+  });
+
+  it("names only the work still without a tested model, and counts the test answers that are in", async () => {
+    await certify("extract", "classify", "strategy", "review", "analyse");
+    // A test of the writing models that is part-way: two answers are in.
+    const attempt = (await t.su.query(`insert into ov.gate_attempts (capability, trigger, candidates, status) values ('write', '{}', $1, 'running') returning id`, [[MODEL_DOUBLE_ID]])).rows[0].id;
+    const run = (await t.su.query(`insert into ov.gate_runs (attempt_id, capability, model_id, instructions, phase, repeats, status) values ($1, 'write', $2, '{}', 'dev', 3, 'running') returning id`, [attempt, MODEL_DOUBLE_ID])).rows[0].id;
+    await t.su.query(`insert into ov.gate_results (run_id, case_id, repeat, passed, duration_ms) values ($1, 'case-a', 1, true, 10), ($1, 'case-a', 2, true, 10)`, [run]);
+    const w = await waits();
+    expect(whys(w)).toEqual(["write:testing", "editorial:testing"]);
+    expect(w.answers).toBe(2);
+    expect(testingLine(w)).toMatch(/^The models you chose for writing and editorial judgement are being tested on Legiit's own cases\..* 2 test answers are in so far\. Nothing is needed from you\.$/);
+  });
+
+  it("a test that stopped for credit is told by the credit blocker; one that ended in its own problem by that problem", async () => {
+    await record("write", stop("write", false));
+    await t.db.tx("ov_app", (c) =>
+      openException(c, { kind: "model_gate_failed", scope: "capability:editorial", summary: "No model passed for editorial judgement.", tried: [], ifNoAnswer: "Editorial judgement stays out of live use.", smallestFix: "Add another model." }),
+    );
+    const w = await waits();
+    expect(whys(w)).toEqual(["write:credit", "editorial:problem"]);
+    expect(testingLine(w)).toBeNull();
+    // A record that names no kind of work stands for whichever waits: credit first, since that needs the owner.
+    expect(modelWaitOf(waiting, w)).toBe("credit");
+    expect(MODEL_WAIT_FIX.credit.link.href).toBe(`/team/blockers?open=${encodeURIComponent(CREDIT_KEY)}`);
+    // One that names its work is told by that work's own reason.
+    expect(modelWaitOf({ kind: "capability", scope: "capability:editorial" }, w)).toBe("problem");
+    // A reply that no account may answer is another matter, and so is every other kind of problem.
+    expect(modelWaitOf({ kind: "capability", scope: "reply:account-1" }, w)).toBeNull();
+    expect(modelWaitOf({ kind: "source_failing", scope: "capability:write" }, w)).toBeNull();
+  });
+
+  it("once a model has passed, the record that work waited is closed; a record about something else stays", async () => {
+    const note = (scope: string) =>
+      t.db.tx("ov_app", (c) => openException(c, { kind: "capability", scope, summary: "Production waits: no configured model is certified for routine write work as copywriter", tried: [], ifNoAnswer: "This work waits.", smallestFix: "Add a stronger model." }));
+    for (const scope of ["capability:no_qualified_model", "capability:not_certified", "capability:write", "capability:test_double_in_production", "reply:account-1"]) await note(scope);
+    await t.db.tx("ov_app", (c) => resolveModelWaits(c, "write", NOW));
+    const open = await t.su.query(`select scope from ov.exceptions where kind = 'capability' and state = 'open' order by scope`);
+    expect(open.rows.map((r) => r.scope)).toEqual(["capability:test_double_in_production", "reply:account-1"]);
   });
 });

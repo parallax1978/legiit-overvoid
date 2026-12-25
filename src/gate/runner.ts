@@ -34,7 +34,7 @@ import { envClass } from "../engine/deps";
 import type { Handler } from "../engine/runner";
 import { all, one, type DbRole } from "../db/pool";
 import { enqueue } from "../engine/jobs";
-import { openException, resolveException } from "../engine/exceptions";
+import { openException, resolveException, resolveModelWaits } from "../engine/exceptions";
 import { loadChoices, numOrNull } from "../engine/choices";
 import { queuePending } from "../engine/pipeline/signals";
 import { requestEvidenceRecheck } from "../engine/evidence-rule";
@@ -763,6 +763,7 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
       const tag = `${outcome === "first" ? "first" : "qualified"}:${attempt.id}`;
       await env.tx("ov_app", async (c) => {
         for (const kind of ["model_gate_failed", "model_gate_unavailable", "model_gate_no_candidates", "model_gate_needs_credit"]) await resolveException(c, kind, scope(cap), now);
+        await resolveModelWaits(c, cap, now);
         // Signals saved while nothing could read them are worked off now, once each (D-053), and pages that waited
         // for a reader to be read again under the current evidence rule are read now (D-076).
         if (cap === "extract") {

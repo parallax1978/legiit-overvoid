@@ -19,6 +19,8 @@ import { GATE_CASES, casesFor } from "../../src/gate/cases";
 import { REPAIR_NOTES } from "../../src/gate/notes";
 import { creditReader, GATE_ORDER, gateTx, modelGateHandler, runGate, type GateEnv } from "../../src/gate/runner";
 import { readCreditStop } from "../../src/gate/credit-words";
+import { openException } from "../../src/engine/exceptions";
+import { modelWaitOf, modelWaits, testingLine } from "../../src/web/dashboard/work-blockers";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -454,6 +456,37 @@ describe("scenario 5: the private model gate", () => {
     expect(statuses(last)).toEqual([{ capability: "analyse", status: "passed" }]);
     expect(calls.filter((r) => r === "analyst")).toHaveLength(total); // no question was asked twice
     expect(await h.su(`select count(*)::int as n, count(distinct (run_id, case_id, repeat))::int as different from ov.gate_results`)).toEqual([{ n: total, different: total }]);
+  }, 90_000);
+
+  it("while a test is under way the briefing can say what is being tested; once the model has passed, the record that work waited for one is closed", async () => {
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({}) });
+    // As production records it when no model may take a piece, before the reason can be known; and a record about
+    // something else, which a passed test must leave alone.
+    const note = (scope: string) =>
+      h!.deps.db.tx("ov_app", (c) => openException(c, { kind: "capability", scope, summary: "Production waits: no configured model is certified for routine analyse work as analyst", tried: [], ifNoAnswer: "This work waits.", smallestFix: "Add a stronger model." }));
+    await note("capability:no_qualified_model");
+    await note("reply:account-1");
+    const waits = () => h!.deps.db.tx("ov_app", (c) => modelWaits(c));
+    const open = () => h!.su(`select scope from ov.exceptions where kind = 'capability' and state = 'open' order by scope`);
+    const before = await waits();
+    expect(before.waits.map((w) => w.why)).toEqual(Array(GATE_ORDER.length).fill("testing"));
+    expect(before).toMatchObject({ answers: 0, unexplained: 0 });
+    // One slice of the test for learning from results: three answers are in, and it is still being tested.
+    const slice = () => envFor(h!, () => true, 3);
+    let last = await runGate(slice(), ["analyse"]);
+    expect(last.results[0]!.status).toBe("paused");
+    const during = await waits();
+    expect(during.answers).toBe(3);
+    expect(testingLine(during)).toMatch(/ 3 test answers are in so far\. Nothing is needed from you\.$/);
+    expect(modelWaitOf({ kind: "capability", scope: "capability:no_qualified_model" }, during)).toBe("testing");
+    expect(await open()).toEqual([{ scope: "capability:no_qualified_model" }, { scope: "reply:account-1" }]);
+    const total = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
+    for (let i = 0; i < total && last.results[0]!.status === "paused"; i++) last = await runGate(slice(), ["analyse"]);
+    expect(statuses(last)).toEqual([{ capability: "analyse", status: "passed" }]);
+    // Learning from results has its tested model: it is no longer named, and the record that work waited is closed.
+    const after = await waits();
+    expect(after.waits.map((w) => w.capability)).toEqual(GATE_ORDER.filter((cap) => cap !== "analyse"));
+    expect(await open()).toEqual([{ scope: "reply:account-1" }]);
   }, 90_000);
 
   it("a provider that stops answering while several questions are in flight pauses the attempt once and keeps the answers that arrived", async () => {
