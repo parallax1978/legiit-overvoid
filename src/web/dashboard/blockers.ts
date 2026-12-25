@@ -572,11 +572,15 @@ export interface IntegrationUnlock {
   integration: string;
   title: string;
   kind: BlockerKind;
+  /** The most valuable thing it holds back, as the blocker group names it ("No account may publish posts on X"). */
+  headline: string;
   pieces: number;
   value: number;
   /** What connecting or allowing it would let go ahead, in numbers from the records. */
   text: string;
   action: { label: string; href: string };
+  /** The blocker groups behind it, most valuable first. */
+  groups: string[];
 }
 
 /**
@@ -592,7 +596,7 @@ export function integrationRanking(b: Blockers): IntegrationUnlock[] {
     const whats = [...(had?.whats ?? []), g.what];
     const pieces = (had?.pieces ?? 0) + g.count;
     by.set(g.integration, {
-      integration: g.integration, title: g.integrationTitle ?? g.integration, kind: had?.kind ?? g.kind, pieces, value: (had?.value ?? 0) + g.value, whats,
+      integration: g.integration, title: g.integrationTitle ?? g.integration, kind: had?.kind ?? g.kind, headline: had?.headline ?? g.title, pieces, value: (had?.value ?? 0) + g.value, whats, groups: [...(had?.groups ?? []), g.key],
       text: `${list(whats).replace(/^./, (ch) => ch.toUpperCase())} ${pieces === 1 ? "waits" : "wait"} for it.`,
       action: had?.action ?? g.action,
     });
