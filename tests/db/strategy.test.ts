@@ -3,7 +3,7 @@
  * to matter (its research questions are searched, its needs become assignments, its campaign seeds become campaigns).
  * The deterministic model double stands in for the model throughout.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createModelDouble, MODEL_DOUBLE_ID, RESPONDERS } from "@overvoid/emulators";
 import { serving } from "../support/forum-pages";
 import { fixtureAccount, harness, type Harness } from "../support/harness";
@@ -38,6 +38,8 @@ const calls = (model: { calls: number } | null) => model?.calls ?? 0;
 const putOff = async (id: string) => (await h!.su<{ wake_condition: string; due_at: Date }>(`select wake_condition, due_at from ov.jobs where id = $1`, [id]))[0]!;
 /** Move the clock to the moment a job that was put off looks again. */
 const untilDue = async (id: string) => h!.clock.advance(Math.max(0, ((await putOff(id)).due_at.getTime() - h!.clock.now().getTime()) / 1000));
+/** What a job records when no answer came from a call that a model may have worked on. */
+const CUT_SHORT = "The model provider gave no answer after a model may have worked on the request.";
 /** What the job records while the provider refuses the account (as when its credit has run out). */
 const REFUSED = "the model provider did not answer. It refused the request for this account. That happens when the account has no credit left, or when its key or its access to the model is not accepted. Overvoid tries again by itself";
 
@@ -617,10 +619,54 @@ describe("the marketing strategy", () => {
     const ran = await runNow(h!, "strategy");
     expect((await h!.su<{ status: string }>(`select status from ov.role_runs where job_id = $1`, [ran.id])).map((r) => r.status).sort()).toEqual(["timeout", "unavailable"]);
     expect(ran.state).toBe("succeeded");
-    expect(ran.result).toMatchObject({ stored: false, reason: "The model provider was not available.", code: "unavailable" });
+    expect(ran.result).toMatchObject({ stored: false, reason: CUT_SHORT, code: "unavailable" });
     expect(model.calls).toBe(2);
     expect(await h!.su(`select kind from ov.exceptions where state = 'open'`)).toEqual([{ kind: "strategy" }]);
     expect(await strategies()).toHaveLength(0);
+  });
+
+  it("a call the provider took and then cut off may have been paid for: it is an attempt, and the job does not ask again by itself", async () => {
+    // The provider answers with a fault of its own, but only after the call has run for most of a minute: a model may
+    // have been working on it by then. (The length of a call is measured on the machine's clock, moved here.)
+    const real = Date.now.bind(Date);
+    let passed = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + passed);
+    try {
+      const model = createModelDouble({ fail: (call) => (call.roleId === "cmo" ? ((passed += 45_000), new ModelUnavailable("server", "504 the upstream took too long")) : undefined) });
+      h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+      await world();
+      const ran = await runNow(h!, "strategy");
+      expect((await h!.su<{ status: string; long: boolean }>(`select status, duration_ms >= 30000 as long from ov.role_runs where job_id = $1`, [ran.id]))).toEqual([{ status: "unavailable", long: true }]);
+      // Not put off to ask again: the job ends, and the problem is recorded as for any attempt that stored nothing.
+      expect(ran.state).toBe("succeeded");
+      expect(ran.result).toMatchObject({ stored: false, reason: CUT_SHORT, code: "unavailable" });
+      expect(await h!.su(`select kind, summary from ov.exceptions where state = 'open'`)).toEqual([{ kind: "strategy", summary: `No new marketing strategy was stored. ${CUT_SHORT}` }]);
+      expect(model.calls).toBe(1);
+      h!.clock.advance(6 * 3600);
+      expect((await runNow(h!, "strategy")).result).toMatchObject({ skipped: expect.stringMatching(/on this same evidence stored nothing/) });
+      expect(model.calls).toBe(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("the same fault answered at once is a wait: only the length of the call tells the two apart", async () => {
+    let down = true;
+    const model = createModelDouble({ fail: (call) => (down && call.roleId === "cmo" ? new ModelUnavailable("server", "503 no capacity") : undefined) });
+    h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+    await world();
+    const waiting = await runNow(h!, "strategy");
+    expect(waiting.state).toBe("deferred");
+    // Had that call lasted long enough for a model to have worked on it, the job would have asked: at its next look
+    // it does not ask a second time.
+    await h!.su(`update ov.role_runs set duration_ms = 30000 where job_id = $1`, [waiting.id]);
+    down = false;
+    await untilDue(waiting.id);
+    const again = await runQueued(h!, "strategy");
+    expect(again.map((r) => [r.id, r.state])).toEqual([[waiting.id, "succeeded"]]);
+    expect(again[0]!.result).toMatchObject({ stored: false, reason: expect.stringMatching(/^This job already asked the model once/) });
+    expect(model.calls).toBe(1);
+    expect((await h!.su<{ kind: string }>(`select kind from ov.exceptions where state = 'open'`)).map((e) => e.kind)).toEqual(["strategy"]);
   });
 
   it("strategy runs that fall due together do not each ask the model: one goes on and the others give way", async () => {
