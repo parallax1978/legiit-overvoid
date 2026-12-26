@@ -2040,3 +2040,9 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 4. A release asks for no strategy (`resyncAfterRelease`). The retry D-087 added was cut off and charged again at this release (12:33 UTC), out of the credit the first posts needed. The record that production waited for a tested writer is closed once (migration 0061) and whenever a piece is written.
 
 **Proof.** `tests/db/writing-test-off.test.ts`: a post whose writer holds no writing certificate is written and sent once under the classifier's clearance; the classifier and the reviewer are refused without a certificate. The earlier cases that exercise certificates through the writer keep the rule switched on in their own files.
+
+## D-101. A support request is on record and sends no alert (2026-12-26)
+
+**What happened.** X was read for the first time at 12:18 UTC. Each mention that was a support request, a dispute or a question about selling was routed to support and opened its own notice, and every notice sent an alert: eight Slack messages in seven minutes, none of which needed the owner.
+
+**Decision.** `support_routing` is on record only (`ON_RECORD_ONLY`, `src/engine/exceptions.ts`): the notice is written and shown in the dashboard as before, the conversation is still stopped and routed to support, and no alert is sent. Every other kind alerts as before.
