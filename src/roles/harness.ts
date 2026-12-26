@@ -30,6 +30,7 @@ import { evidenceClassOfEnv } from "../core/types";
 import { assessTask, TIERS, type Assessment, type Tier } from "./difficulty";
 import { identityOf, parseAliases, type Identity } from "./identity";
 import { certHashFor, fallbackWhy, selectModel, selectionReason, type CandidateView } from "./select";
+import { WRITING_TEST } from "./writing-test";
 import { effortFor, type Effort } from "./effort";
 import { envClass } from "../engine/deps";
 import { loadChoices, numOrNull } from "../engine/choices";
@@ -258,7 +259,7 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
   // A job that was put off and goes on asks nothing twice: what a model already answered this job to this very
   // question, under these instructions, tools and checks and at this level, is taken again (D-095). Only while a
   // model that gave it may still take this work.
-  const draft = !!opts.draft && spec.capability === DRAFT_CAPABILITY;
+  const draft = (!!opts.draft || !WRITING_TEST) && spec.capability === DRAFT_CAPABILITY;
   const keep = opts.purpose === "live" && opts.jobId && !opts.pin ? { jobId: opts.jobId, roleId, key: sha(canonicalJson({ roleId, version, ...hashes, tier: assessment.tier, prompt })) } : null;
   if (keep) {
     const kept = await keptAnswer<RoleOutput<R>>(deps, keep, async (modelId) => {
@@ -352,8 +353,9 @@ async function keepAnswer<O>(deps: Deps, k: Kept, run: RoleRun<O>): Promise<void
 }
 
 /**
- * The one kind of work a private draft may be given to a model that has not passed its test: writing. The roles that
- * check safety, facts and recruitment, and every other kind of work, are asked only of a tested model (D-094).
+ * The one kind of work that may be given to a model that has not passed its test: writing. A private draft always
+ * (D-094), and work that goes out too while no writing test is asked for (D-100, writing-test.ts). The roles that
+ * check safety, facts and recruitment, and every other kind of work, are asked only of a tested model.
  */
 const DRAFT_CAPABILITY = "write";
 
@@ -377,7 +379,7 @@ export async function refusalBeforeCall(deps: Deps, roleId: RoleId, tier: Tier =
   const prep = await prepare(deps, roleId, spec.capability);
   const instructions = prep.ver?.instructions ?? spec.instructions;
   const hashes = { instructionsHash: instructionsHash(instructions), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion) };
-  const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier, draft: draft && spec.capability === DRAFT_CAPABILITY, minSample: prep.minSample }));
+  const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier, draft: (draft || !WRITING_TEST) && spec.capability === DRAFT_CAPABILITY, minSample: prep.minSample }));
   return sel.ranked.length ? null : noQualifiedModel(spec, roleId, tier, [], sel.excluded);
 }
 

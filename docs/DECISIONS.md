@@ -2027,3 +2027,14 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 5. The Overview's "Add credit" item reads the same class, not the wording.
 
 **Not Overvoid's to do.** Credit at X is bought by the owner at X (OD-26). Nothing here changes what the account may do.
+
+## D-100. No writing test decides what goes out (2026-12-26)
+
+**What happened.** X accepted every permission check at 12:18 UTC once the owner had added API credit. Nothing could follow: work that can be sent was asked only of a writer holding a passed writing test for the role's current instructions (D-094), and none of the listed writers held one (`anthropic/claude-fable-5.2` was never tested for writing; the certificate of `openai/gpt-6.2-sol` was for earlier instructions). The owner stopped model qualification on 26 December ("NO more model qualification", "Remove the unnecessary restrictions preventing Overvoid from doing its job"), so no test would ever have been passed and Overvoid would never have written a piece it may send.
+
+**Decisions.**
+1. `WRITING_TEST` (`src/roles/writing-test.ts`) is off. The writers the owner listed write everything, the first listed first, for private drafts and for work that goes out alike; a run is recorded as holding no certificate.
+2. At the send, the certificate a writer's copy was recorded under is not asked for (`clearanceState`, `dispatch`). Every other run in a version is still held to a certificate that stands.
+3. Unchanged: the seller-rule classifier and every other non-writing role are asked only of a tested model; a version goes out only under a clearance of the exact message; a recruitment verdict is never lifted; the checks in code, the grants, reviews A and B, rule C and purchase approvals apply as before. Private previews stay unsendable.
+
+**Proof.** `tests/db/writing-test-off.test.ts`: a post whose writer holds no writing certificate is written and sent once under the classifier's clearance; the classifier and the reviewer are refused without a certificate. The earlier cases that exercise certificates through the writer keep the rule switched on in their own files.

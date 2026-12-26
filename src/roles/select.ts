@@ -241,7 +241,7 @@ export function fallbackWhy(sel: Selection, chosen: CandidateView): string | nul
 export function selectionReason(sel: Selection, chosen: CandidateView): string {
   const cost = chosen.expectedCostPerSuccessMinor === null ? (chosen.price ? "cost per usable answer not yet measured" : "price not recorded: cost unknown") : `${(chosen.expectedCostPerSuccessMinor / 100).toFixed(4)} USD expected per usable answer${chosen.tokens?.basis === "role" ? " (tokens estimated from this role's runs on other models)" : ""}`;
   const others = sel.ranked.filter((x) => x.modelId !== chosen.modelId).length;
-  const held = chosen.certifiedFor ? `certified for ${chosen.certifiedFor}` : "writing a private draft without a certificate for this work";
+  const held = chosen.certifiedFor ? `certified for ${chosen.certifiedFor}` : "writing without a certificate for this work";
   if (sel.basis === "quality") {
     const why = fallbackWhy(sel, chosen);
     const place = why ? `fallback for ${sel.preferred} (${why})` : "the preferred model for this work (quality before cost)";

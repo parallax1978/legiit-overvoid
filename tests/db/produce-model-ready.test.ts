@@ -7,7 +7,7 @@
  * model still paid for its brief, stopped at the writer, waited four pulses and paid for the brief again, for as long
  * as the writer stayed untested. Now it asks nothing of any model until all of them can do their part.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { harness, type Harness } from "../support/harness";
 import { simAdapters, simWorld } from "../support/sim-adapters";
 import { coreHandlers } from "../../src/engine/handlers";
@@ -16,6 +16,10 @@ import { insertOpportunity } from "../../src/engine/pipeline/discover";
 import { rolesAhead } from "../../src/engine/pipeline/produce";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
 import { issueCertificates, refusalBeforeCall } from "../../src/roles/harness";
+
+// No writing test is asked for any more (D-100, tests/db/writing-test-off.test.ts). These cases exercise the
+// certificate rules through the writer, so the rule is switched on here to keep each case as it was written.
+vi.mock("../../src/roles/writing-test", () => ({ WRITING_TEST: true }));
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -153,7 +157,7 @@ describe("a piece asks nothing of any model until every model it needs has passe
     // The record says which model wrote without a certificate; every checking role held one.
     const held = (await h!.su(`select role_id, bool_and(certified) as every, bool_or(certified) as some from ov.role_runs group by 1 order by 1`)) as Array<{ role_id: string; every: boolean; some: boolean }>;
     expect(held.map((r) => `${r.role_id}:${r.every}:${r.some}`)).toEqual(["copywriter:false:false", "editor:true:true", "reviewer:true:true", "seller_rule_classifier:true:true", "strategist:true:true"]);
-    expect((await h!.su(`select distinct selection->>'reason' as reason from ov.role_runs where role_id = 'copywriter'`)).every((r: { reason: string }) => r.reason.includes("writing a private draft without a certificate for this work"))).toBe(true);
+    expect((await h!.su(`select distinct selection->>'reason' as reason from ov.role_runs where role_id = 'copywriter'`)).every((r: { reason: string }) => r.reason.includes("writing without a certificate for this work"))).toBe(true);
   }, 120_000);
 
   it("a private draft at the harder level of a task is written by a writer that passed for ordinary tasks only (D-094)", async () => {

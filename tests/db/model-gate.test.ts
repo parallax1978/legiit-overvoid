@@ -8,7 +8,7 @@
  * that passes again; a provider outage pauses the attempt with one exception, and credit down to what running work
  * needs stops it with one exception; work is sliced across jobs; prompts never carry case ids or expectations.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
 import { harness, TEST_HOST, type Harness } from "../support/harness";
 import { createModelDouble, MODEL_DOUBLE_ID, RESPONDERS } from "../../packages/emulators/src/model-double";
@@ -23,6 +23,10 @@ import { openException } from "../../src/engine/exceptions";
 import { STRATEGY_FIRST, strategyWorkFirst } from "../../src/engine/pipeline/strategy-first";
 import type { Handler } from "../../src/engine/runner";
 import { modelWaitOf, modelWaits, testingLine } from "../../src/web/dashboard/work-blockers";
+
+// No writing test is asked for any more (D-100, tests/db/writing-test-off.test.ts). These cases exercise the
+// certificate rules through the writer, so the rule is switched on here to keep each case as it was written.
+vi.mock("../../src/roles/writing-test", () => ({ WRITING_TEST: true }));
 
 let h: Harness | undefined;
 afterEach(async () => {

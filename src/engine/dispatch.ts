@@ -29,6 +29,7 @@ import { offerDefects } from "../families/claims";
 import { RENDER_OPERATION, renderDestinations } from "./pipeline/ops";
 import { outgoingText, recordedItems, requestedItemIssues } from "./requested-items";
 import { clearAtDispatch, clearanceState, isNoModel, type ClearanceState } from "./clearance";
+import { WRITING_TEST } from "../roles/writing-test";
 import { blockPage, contentVerdict, existingContentOf, readContent, withContentBlock } from "./content-clearance";
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up", "newsletter", "return_campaign"]);
@@ -599,7 +600,8 @@ async function gatherFacts(c: pg.PoolClient, ctx: JobCtx, a: ActionRow, choices:
   const cap = await one(c, `select status from ov.capability_status where operation = $1 and account_id in ($2, '*') order by (account_id = '*') asc limit 1`, [a.operation, a.account_id ?? "*"]);
   const av = a.asset_version_id ? await one(c, `select * from ov.asset_versions where id = $1`, [a.asset_version_id]) : null;
   let certificate = { required: false, valid: true } as DispatchFacts["certificate"];
-  if (av?.model_cert_hash) {
+  // The version's own hash is its writer's: asked for only while a writing test decides what goes out (D-100).
+  if (WRITING_TEST && av?.model_cert_hash) {
     const cert = await one(c, `select valid from ov.model_certificates where cert_hash = $1`, [av.model_cert_hash]);
     certificate = { required: true, valid: !!cert?.valid, reason: cert ? (cert.valid ? undefined : "certificate revoked") : "no certificate" };
   }

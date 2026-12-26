@@ -4,7 +4,7 @@
  * incomplete pricing, simultaneous jobs, retries and recovery, one configured model and no qualified alternative.
  * Everything runs through the production role harness against the deterministic model double; only the model ids differ.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { harness, type Harness } from "../support/harness";
 import { createModelDouble, MODEL_DOUBLE_ID, type ModelDoubleOptions } from "../../packages/emulators/src/model-double";
 import { issueCertificates, runRole } from "../../src/roles/harness";
@@ -12,6 +12,11 @@ import { ModelUnavailable } from "../../src/roles/model";
 import type { Tier } from "../../src/roles/difficulty";
 import { untrusted } from "../../src/roles/specs";
 import * as read from "../../src/web/dashboard/read";
+
+// These cases use the copywriter to exercise the certificate rules, which still decide every kind of model work
+// except writing. No writing test is asked for any more (D-100, tests/db/writing-test-off.test.ts), so the rule is
+// switched on here to keep each case as it was written.
+vi.mock("../../src/roles/writing-test", () => ({ WRITING_TEST: true }));
 
 const CHEAP = "test-double/cheap-1";
 const STRONG = "test-double/strong-1";

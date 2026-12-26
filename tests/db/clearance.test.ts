@@ -10,11 +10,15 @@
  * Each case lets the first attempt fail at the provider (rate limited, nothing written) so the change lands between
  * the first attempt and its retry, the path where a stale clearance could otherwise slip through.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { familyWorld, sentWith, type FamilyWorld } from "../families/kit";
 import { outgoingSurface, surfaceHash } from "../../src/core/clearance";
 import { issueCertificates } from "../../src/roles/harness";
 import { MODEL_DOUBLE_ID } from "../../packages/emulators/src/model-double";
+
+// No writing test is asked for any more (D-100, tests/db/writing-test-off.test.ts). These cases exercise the
+// certificate rules through the writer, so the rule is switched on here to keep each case as it was written.
+vi.mock("../../src/roles/writing-test", () => ({ WRITING_TEST: true }));
 
 const SEO = "https://legiit.com/categories/seo";
 const VIDEO = "https://www.youtube.com/watch?v=hire-seo-freelancer";

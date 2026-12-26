@@ -21,7 +21,8 @@ import { all, one } from "../db/pool";
 import type { JobCtx } from "./runner";
 import type { ActionRow } from "./action-model";
 import { runRole, RoleRefused, type RoleRun } from "../roles/harness";
-import { untrusted } from "../roles/specs";
+import { ROLE_SPECS, untrusted } from "../roles/specs";
+import { WRITING_TEST } from "../roles/writing-test";
 import { classifierText, otherSurfaces, outgoingSurface, surfaceHash, type OutgoingSurface } from "../core/clearance";
 import { channelRules, conversationForReview, reviewAudience, verifiedFactsFor } from "./pipeline/produce";
 
@@ -56,6 +57,14 @@ async function recordedCertificates(c: pg.PoolClient, av: VersionRow): Promise<s
   return [...new Set(hashes.filter((h): h is string => typeof h === "string" && h.length > 0))];
 }
 
+/** The certificate hashes a version's writing runs were recorded under: its copy, and any run of a writing role. */
+function writerCertificates(av: VersionRow): Set<string> {
+  const runs: Array<{ role?: unknown; certHash?: unknown }> = Array.isArray(av.inputs?.modelRuns) ? av.inputs!.modelRuns : [];
+  const writing = (role: unknown) => role === "responder" || (ROLE_SPECS as Record<string, { capability?: string }>)[String(role)]?.capability === "write";
+  const hashes = [av.model_cert_hash, ...runs.filter((r) => writing(r?.role)).map((r) => r?.certHash)];
+  return new Set(hashes.filter((h): h is string => typeof h === "string" && h.length > 0));
+}
+
 /** Whether the action's message needs a model clearance, and the state of it. Null when none is needed. */
 export async function clearanceState(c: pg.PoolClient, a: Pick<ActionRow, "kind" | "asset_version_id" | "payload">): Promise<ClearanceState | null> {
   if (!a.asset_version_id || NO_CREATIVE.has(a.kind)) return null;
@@ -65,9 +74,13 @@ export async function clearanceState(c: pg.PoolClient, a: Pick<ActionRow, "kind"
   if (!hashes.length) return null;
   const certs = await all(c, `select cert_hash, capability, valid from ov.model_certificates where cert_hash = any($1)`, [hashes]);
   const byHash = new Map(certs.map((r) => [String(r.cert_hash), r]));
+  // No writing test decides what goes out (D-100): the certificate a writer's copy was recorded under is not asked
+  // for. Every other run in the version is still held to a certificate that stands.
+  const writers = WRITING_TEST ? new Set<string>() : writerCertificates(av);
   const revokedWriters = hashes.filter((h) => {
     const r = byHash.get(h);
     if (r && CLEARING.has(String(r.capability))) return false;
+    if (writers.has(h)) return false;
     return !r || !r.valid;
   });
   const surface = outgoingSurface(a.payload);
