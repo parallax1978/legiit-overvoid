@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { context, read } from "../../../_lib/data";
 import { words } from "../../../_lib/words";
 import { decisionItem } from "../../../../web/dashboard/read";
-import { DecideForm, DecisionBody, DecisionMeta, Requirements, reviewName } from "../../../_ui/decisions";
+import { DecideForm, DecisionBody, DecisionMeta, Requirements, Reworded, RewordForm, reviewName } from "../../../_ui/decisions";
 import { At, Badge, Card, PageHead } from "../../../_ui/kit";
 
 export const metadata = { title: "Decision" };
@@ -27,8 +27,15 @@ export default async function Item({ params }: { params: Promise<{ id: string }>
           <Card title="Your decision" id="decide">
             <Requirements i={d.item} />
             <p className="muted small">An approval covers exactly this content, account, recipients, attachments and live page. If any of them changes, the approval no longer counts and this is asked again, once.</p>
+            <Reworded i={d.item} />
             <DecideForm i={d.item} s={s} returnTo={`/items/${d.item.id}`} />
           </Card>
+          {d.item.piece?.rewordable && !d.item.piece.checking && (s.isOwner || s.roles.includes("reviewer")) && d.item.requirements.some((r) => r.youCanDecide) ? (
+            <Card title="Edit the wording" id="edit">
+              <p className="muted small">Your wording replaces this text. Overvoid checks it (length, links, facts and the seller rule) and does not rewrite it. It then shows here in place of the earlier text, a few minutes later, and still waits for approval. Nothing goes out until then.</p>
+              <RewordForm i={d.item} />
+            </Card>
+          ) : null}
         </>
       ) : (
         <Card title="Decided" id="decided">

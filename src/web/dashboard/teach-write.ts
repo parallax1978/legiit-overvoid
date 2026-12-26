@@ -14,13 +14,18 @@ import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import type { Db } from "../../db/pool";
 import { all, one } from "../../db/pool";
 import { requireRole, requireSession, webTx, type WebSession } from "../session";
-import { EDITORIAL, exampleText, NOTE_LENGTH, PREFERENCE_LENGTH, REWORK_KINDS, type TaughtKind } from "./teach";
+import { EDITORIAL, exampleText, NOTE_LENGTH, PREFERENCE_LENGTH, REWORK_KINDS, waitingPiece, type TaughtKind } from "./teach";
 import { InvalidInput, RECRUITMENT_REFUSAL } from "./write";
 
 const NOT_ON_RECORD = "That piece is not on record.";
 const NOT_A_DRAFT = "Only a private draft can be answered here. A piece that is going out is decided under Needs attention.";
 const NOTHING_WRITTEN = "Nothing has been written yet, so there is nothing to judge.";
 const BEING_WRITTEN = "A new version of this draft is being prepared. Answer it when it is here.";
+/** What a person can reword while it waits for approval (src/engine/pipeline/rework.ts, REWORDABLE_KINDS). */
+const REWORDABLE = ["original"];
+const NOT_WAITING = "This piece is not waiting for approval, so its wording cannot be changed here.";
+const NOT_REWORDABLE = "Only a new post or article can be reworded here. This one can be approved or rejected.";
+const EDIT_BEING_CHECKED = "Your earlier wording is still being checked. Change it again when it shows here.";
 /** What is asked for when someone wants another angle and names none. */
 const ANY_OTHER_ANGLE = "Try a different angle from the one this draft took.";
 
@@ -39,7 +44,7 @@ async function audit(c: pg.PoolClient, s: WebSession, action: string, subject: s
  * recruitment is refused, and the refusal is recorded with the wording that triggered it, in its own transaction so
  * the record survives the refusal.
  */
-async function refuseRecruitment(db: Db, s: WebSession, kind: "preference" | "example", text: string): Promise<void> {
+async function refuseRecruitment(db: Db, s: WebSession, kind: "preference" | "example" | "edit", text: string): Promise<void> {
   const hits = findRecruitmentWording({ [kind]: text });
   if (!hits.length) return;
   await webTx(db, s, (c) => audit(c, s, `${kind}.refused`, "seller_rule", { reason: "seller recruitment", wording: hits.map((h) => h.match).slice(0, 5), text: text.slice(0, 500), via: s.via ?? "dashboard" }));
@@ -90,9 +95,10 @@ const ReworkInput = z.object({
 });
 
 /**
- * Answer a private draft. One request is one job for the engine, keyed by the piece and the moment it was asked, with
- * the answer as the person gave it: the engine records it on the piece and writes any new version. The draft itself
- * is not touched here and stays unsendable.
+ * Answer a private draft, or give new wording for a new post or article that waits for approval (D-104). One request
+ * is one job for the engine, keyed by the piece and the moment it was asked, with the answer as the person gave it:
+ * the engine records it on the piece and writes any new version. Nothing is touched here: a draft stays unsendable,
+ * and a piece that waits keeps the version in its entry until the engine has checked the new wording.
  */
 export async function requestRework(db: Db, s0: WebSession | null, input: unknown, now: Date): Promise<{ key: string; queued: boolean; example: string | null }> {
   const s = requireRole(requireSession(s0), ["reviewer"]);
@@ -104,14 +110,23 @@ export async function requestRework(db: Db, s0: WebSession | null, input: unknow
   if (v.kind === "edit" && !v.text) throw new InvalidInput("The text is empty. Write the wording you want.");
   const p = await webTx(db, s, (c) => pieceOf(c, v.workOrderId));
   if (!p) throw new InvalidInput(NOT_ON_RECORD);
-  if (!p.preview) throw new InvalidInput(NOT_A_DRAFT);
-  if (!p.latest) throw new InvalidInput(NOTHING_WRITTEN);
-  if (v.kind === "edit" && v.text === p.latest.text && (v.title ?? "") === (p.latest.title ?? "")) throw new InvalidInput("That is the text as it stands. Change the wording, or give another answer.");
-  if (v.saveAs) await refuseRecruitment(db, s, "example", exampleText(p.latest));
+  // A piece that is going out keeps its approve and reject decisions where decisions are made. Its wording alone can
+  // be changed here, while it waits for approval (D-104): the engine puts it back through every check with that
+  // wording, and the checked version takes the earlier one's place in the same entry, still to be approved. Wording
+  // that recruits freelancers or sellers is refused before anything is queued, and the refusal is on record.
+  const going = !p.preview;
+  if (going && v.kind !== "edit") throw new InvalidInput(NOT_A_DRAFT);
+  if (going) await refuseRecruitment(db, s, "edit", [v.title ?? "", v.text!].join("\n"));
+  if (!going) {
+    if (!p.latest) throw new InvalidInput(NOTHING_WRITTEN);
+    if (v.kind === "edit" && v.text === p.latest.text && (v.title ?? "") === (p.latest.title ?? "")) throw new InvalidInput("That is the text as it stands. Change the wording, or give another answer.");
+    if (v.saveAs) await refuseRecruitment(db, s, "example", exampleText(p.latest!));
+  }
+  const saveAs = going ? undefined : v.saveAs;
   const payload = {
     workOrderId: p.id, kind: v.kind, note: v.kind === "angle" && !v.note ? ANY_OTHER_ANGLE : v.note, by: s.userId,
     ...(v.kind === "edit" ? { ...(v.title ? { title: v.title } : {}), text: v.text! } : {}),
-    ...(v.saveAs ? { saveAs: v.saveAs } : {}),
+    ...(saveAs ? { saveAs } : {}),
   };
   return webTx(db, s, async (c) => {
     // One answer at a time for a piece, so two copies of a request sent together are seen as the same request.
@@ -119,22 +134,35 @@ export async function requestRework(db: Db, s0: WebSession | null, input: unknow
     // The same answer from the same person while the first is still waiting is that request, not a second one.
     const waiting = await one<{ key: string }>(c, `select key from ov.jobs where class = 'rework' and state in ('queued', 'running', 'deferred') and payload = $1::jsonb limit 1`, [JSON.stringify(payload)]);
     if (waiting) return { key: waiting.key, queued: false, example: null };
-    // While a new version is on its way there is nothing to judge: an answer now would be about text nobody has read.
-    const busy = await one(
-      c,
-      `select 1 as x from ov.work_orders w where w.id = $1 and (w.state in ('queued', 'producing', 'checking', 'repairing')
-         or exists (select 1 from ov.jobs j where j.class = 'rework' and j.state in ('queued', 'running', 'deferred') and j.payload->>'workOrderId' = w.id::text and j.payload->>'kind' in ('rewrite', 'angle', 'edit')))`,
-      [p.id],
-    );
-    if (busy) throw new InvalidInput(BEING_WRITTEN);
+    let entry: string | null = null;
+    if (going) {
+      // One edit at a time, and only of a new post or article that waits in an entry now.
+      const w = await waitingPiece(c, p.id);
+      const asked = await one(c, `select 1 as x from ov.jobs j where j.class = 'rework' and j.state in ('queued', 'running', 'deferred') and j.payload->>'workOrderId' = $1 and j.payload->>'kind' = 'edit' limit 1`, [p.id]);
+      if (asked || (w?.editing && ["queued", "producing", "checking", "repairing"].includes(w.state))) throw new InvalidInput(EDIT_BEING_CHECKED);
+      if (!w?.itemId || w.state !== "scheduled") throw new InvalidInput(NOT_WAITING);
+      if (!REWORDABLE.includes(w.actionKind) || w.role === "responder") throw new InvalidInput(NOT_REWORDABLE);
+      if (v.text === w.text && (v.title ?? "") === w.title) throw new InvalidInput("That is the text as it stands. Change the wording, or approve it as it is.");
+      entry = w.itemId;
+    } else {
+      // While a new version is on its way there is nothing to judge: an answer now would be about text nobody has read.
+      const busy = await one(
+        c,
+        `select 1 as x from ov.work_orders w where w.id = $1 and (w.state in ('queued', 'producing', 'checking', 'repairing')
+           or exists (select 1 from ov.jobs j where j.class = 'rework' and j.state in ('queued', 'running', 'deferred') and j.payload->>'workOrderId' = w.id::text and j.payload->>'kind' in ('rewrite', 'angle', 'edit')))`,
+        [p.id],
+      );
+      if (busy) throw new InvalidInput(BEING_WRITTEN);
+    }
     const key = `rework:${p.id}:${now.toISOString()}`;
     const r = await c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'rework', $2, $3) on conflict (key) do nothing`, [key, payload, now]);
     if (!r.rowCount) return { key, queued: false, example: null };
-    const example = v.saveAs ? (await storeExample(c, s, p, v.saveAs)).id : null;
-    await audit(c, s, "rework.request", p.id, { kind: v.kind, key, note: payload.note.slice(0, 500), ...(v.saveAs ? { saveAs: v.saveAs } : {}) });
+    const example = saveAs ? (await storeExample(c, s, p, saveAs)).id : null;
+    await audit(c, s, "rework.request", p.id, { kind: v.kind, key, ...(entry ? { waiting: entry } : {}), note: payload.note.slice(0, 500), ...(saveAs ? { saveAs } : {}) });
     return { key, queued: true, example };
   });
 }
+
 
 const ExampleInput = z.object({ workOrderId: z.string().uuid(NOT_ON_RECORD), kind: z.enum(["example_good", "example_bad"], { error: "Choose what kind of example this is." }) });
 

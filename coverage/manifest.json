@@ -6513,6 +6513,7 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/browser/decision-previews.spec.ts",
         "tests/browser/matomo.spec.ts",
         "tests/browser/refused-check.spec.ts",
         "tests/db/attribution-window.test.ts",

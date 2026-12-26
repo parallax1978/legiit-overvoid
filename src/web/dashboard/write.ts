@@ -85,6 +85,16 @@ export async function decide(db: Db, s0: WebSession | null, input: unknown, now:
       if (!item) throw new InvalidInput(`entry ${itemId} is no longer waiting`);
       const seen = v.shown?.[itemId];
       if (seen && seen !== item.current_action_id) throw new InvalidInput("a newer draft replaced the one you saw in this entry; decide on the current version");
+      // A person's new wording for this piece is being checked (D-104): the text in the entry is about to be replaced,
+      // so it is not decided now. A check that never comes back stops holding the entry after two hours.
+      const rewording = await one(
+        c,
+        `select 1 as x from ov.actions a join ov.work_orders w on w.id = a.work_order_id
+          where a.id = $1 and (exists (select 1 from ov.jobs j where j.class = 'rework' and j.state in ('queued', 'running', 'deferred') and j.payload->>'workOrderId' = w.id::text and j.payload->>'kind' = 'edit')
+             or (w.meta ? 'editOf' and w.state in ('queued', 'producing', 'checking', 'repairing') and (w.meta->'editOf'->>'at')::timestamptz > $2::timestamptz - interval '2 hours'))`,
+        [item.current_action_id, now],
+      );
+      if (rewording) throw new InvalidInput("New wording for this piece is being checked. It shows here in a few minutes; decide then.");
       const open = (await all(c, `select kind from ov.action_requirements where action_id = $1 and state in ('open', 'void')`, [item.current_action_id])).map((r) => r.kind as RequirementKind);
       const asked = v.kinds ? open.filter((k) => v.kinds!.includes(k)) : open;
       const mine = asked.filter((k) => hasAuthority(roles, k));

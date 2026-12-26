@@ -64,6 +64,31 @@ export interface DecisionView {
    * its fingerprint and whether the maximum is guaranteed now, charges billed on top included.
    */
   purchase: PurchaseView | null;
+  /**
+   * The piece behind the entry, for a person who wants to reword it (D-104): whether it can be reworded, its wording
+   * as it stands, whether new wording is being checked now, and what the checks found in wording they refused.
+   */
+  piece: { workOrderId: string; rewordable: boolean; title: string | null; text: string; checking: boolean; refused: { at: string | null; reasons: string[] } | null; reworded: { at: string | null; byId: string | null } | null } | null;
+}
+
+/** What the checks found in a person's wording, in words (the codes are the checks' own: produce.ts). */
+export function refusedReasons(defects: unknown): string[] {
+  const list = Array.isArray(defects) ? (defects as Array<{ code?: unknown; detail?: unknown }>) : [];
+  const out = list.map((d) => {
+    const code = String(d?.code ?? "");
+    const detail = String(d?.detail ?? "");
+    if (code === "too_long") {
+      const m = /^(\d+) > (\d+)/.exec(detail);
+      return m ? `It is too long: ${m[1]} characters where the limit is ${m[2]}.` : "It is too long for this channel.";
+    }
+    if (code === "empty") return "It had no text.";
+    if (code === "decided") return "The earlier wording was decided before yours was checked.";
+    if (code === "not_checked") return "Overvoid could not check it. Try again.";
+    if (/seller|recruit/.test(code)) return "It reads as inviting people to sell or freelance on Legiit. Overvoid never does that.";
+    if (/url|link|destination/.test(code)) return `It links somewhere other than the page planned for this piece${detail ? ` (${detail})` : ""}.`;
+    return `${code.replace(/_/g, " ")}${detail ? `: ${detail}` : ""}`.trim();
+  });
+  return [...new Set(out.filter(Boolean))];
 }
 
 const roleOf = (s: WebSession) => (s.isOwner ? [...s.roles, "owner"] : s.roles) as Role[];
@@ -71,11 +96,19 @@ const roleOf = (s: WebSession) => (s.isOwner ? [...s.roles, "owner"] : s.roles) 
 export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise<DecisionView[]> {
   const items = await all(
     c,
-    `select d.*, a.id as a_id, a.channel as a_channel, a.operation as a_operation, a.kind as a_kind, a.account_id as a_account,
-            acc.display_name as a_account_name, acc.identity as a_identity
+    `select d.*, a.id as a_id, a.channel as a_channel, a.operation as a_operation, a.kind as a_kind, a.account_id as a_account, a.state as a_state,
+            acc.display_name as a_account_name, acc.identity as a_identity,
+            w.id as w_id, w.state as w_state, w.action_kind as w_kind, w.role as w_role, w.meta->'editOf' as w_edit_of, w.meta->'editRefused' as w_refused, w.meta->'reworded' as w_reworded,
+            av.content->>'title' as v_title, coalesce(av.content->>'text', av.content->>'body') as v_text,
+            exists (select 1 from ov.jobs j where j.class = 'rework' and j.state in ('queued', 'running', 'deferred') and j.payload->>'workOrderId' = w.id::text and j.payload->>'kind' = 'edit') as w_edit_asked,
+            coalesce((w.meta->'editOf'->>'at')::timestamptz > now() - interval '2 hours', false) as w_edit_recent
        from ov.decision_items d left join ov.actions a on a.id = d.current_action_id left join ov.accounts acc on acc.id = a.account_id
+       left join ov.work_orders w on w.id = a.work_order_id left join ov.asset_versions av on av.id = a.asset_version_id
       where d.state = 'waiting' order by d.requested_at asc limit 200`,
   );
+  const checking = (i: any): boolean =>
+    i.w_edit_asked === true ||
+    (!!i.w_edit_of && i.w_edit_recent === true && ["queued", "producing", "checking", "repairing"].includes(String(i.w_state)));
   const ids = items.map((i) => i.a_id).filter(Boolean);
   const reqs = ids.length ? await all(c, `select action_id, kind, state, scope from ov.action_requirements where action_id = any($1::uuid[]) order by kind`, [ids]) : [];
   const roles = roleOf(s);
@@ -125,6 +158,17 @@ export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise
         } satisfies RequirementView;
       }),
     purchase: (i.a_id && terms.get(i.a_id)) || null,
+    piece: i.w_id
+      ? {
+          workOrderId: String(i.w_id),
+          rewordable: i.w_kind === "original" && i.w_role !== "responder" && i.a_state === "pending_review" && (i.w_state === "scheduled" || checking(i)),
+          title: typeof i.v_title === "string" && i.v_title.trim() ? i.v_title.trim() : null,
+          text: typeof i.v_text === "string" ? i.v_text : "",
+          checking: checking(i),
+          refused: i.w_refused ? { at: typeof i.w_refused.at === "string" ? i.w_refused.at : null, reasons: refusedReasons(i.w_refused.defects) } : null,
+          reworded: i.w_reworded ? { at: typeof i.w_reworded.at === "string" ? i.w_reworded.at : null, byId: typeof i.w_reworded.by === "string" ? i.w_reworded.by : null } : null,
+        }
+      : null,
   }));
 }
 

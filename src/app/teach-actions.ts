@@ -80,6 +80,14 @@ export async function reworkAction(form: FormData) {
   });
 }
 
+/** A person's own wording for a new post or article that waits for approval (D-104). Nothing is sent. */
+export async function rewordAction(form: FormData) {
+  return run(form, "/attention", "Only a reviewer or the owner can change the wording of a piece that waits for approval.", async ({ db, now, s }) => {
+    const r = await teach.requestRework(db, s, { workOrderId: str(form, "workOrderId"), kind: "edit", note: str(form, "note"), title: str(form, "title") || undefined, text: str(form, "text") }, now);
+    return { notice: r.queued ? "Saved. Your wording is being checked. It takes the earlier text's place here in a few minutes. Nothing goes out until it is approved." : "That was already asked for. Overvoid is checking it.", anchor: str(form, "anchor") || undefined };
+  });
+}
+
 /** Keep this piece as an example of good work, or of what to avoid. */
 export async function exampleAction(form: FormData) {
   return run(form, pieceOf(form), TEACHERS, async ({ db, s }) => {

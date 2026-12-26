@@ -41,6 +41,38 @@ async function holdAction(key: string, kinds: string[], kind: string, payload: R
   }
 }
 
+const POST = "Before you hire an SEO freelancer, ask what they shipped last month for a business like yours.\n\nCompare SEO freelancers on Legiit: https://legiit.com/categories/seo";
+const REWORDED = "Hiring an SEO freelancer? Ask what they shipped last month for a business like yours.\n\nCompare SEO freelancers on Legiit: https://legiit.com/categories/seo";
+
+/** A new post Overvoid wrote that waits for approval before it goes out (the owner's option). Local test data only. */
+async function holdPost(key: string) {
+  const t = app.t;
+  const gate = (await t.su.query(`insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome) values ('work_order', 'work_order', $1, 'h', 'seller-rule/5', true, 'pass') returning id`, [key])).rows[0].id;
+  const wo = (
+    await t.su.query(
+      `insert into ov.work_orders (family, channel, form, kind, action_kind, audience, evidence, angle, destination_url, measurement, role, next_decision_at, state, work_order_gate_id, preview, products, objective, meta)
+       values ('09-organic-social', 'x', 'post', 'original', 'original', '{"intents": ["buyers_of_services"]}', '{}', 'Vetting an SEO freelancer', 'https://legiit.com/categories/seo', '{"metrics": ["qualified_visits"]}', 'copywriter', now() + interval '1 day', 'scheduled', $1, false, '{marketplace}', 'buyer_acquisition', '{}') returning id`,
+      [gate],
+    )
+  ).rows[0].id;
+  const asset = (await t.su.query(`insert into ov.assets (work_order_id, kind, channel) values ($1, 'post', 'x') returning id`, [wo])).rows[0].id;
+  const version = (await t.su.query(`insert into ov.asset_versions (asset_id, version, content, content_hash, quality_passed, inputs) values ($1, 1, $2, $3, true, '{}') returning id`, [asset, { text: POST }, `h-${key}`])).rows[0].id;
+  const a = (
+    await t.su.query(
+      `insert into ov.actions (action_key, channel, operation, kind, content_hash, state, wake_at, payload, recipients, work_order_id, asset_version_id)
+       values ($1, 'x', 'x.posts.create', 'original', $1, 'eligible', now(), $2, '[]', $3, $4) returning *`,
+      [key, { text: POST }, wo, version],
+    )
+  ).rows[0];
+  const c = await t.su.connect();
+  try {
+    return { wo: String(wo), actionId: String(a.id), itemId: (await holdForReview(c, a, ["review_o"] as never, new Date(), null)).itemId };
+  } finally {
+    c.release();
+  }
+}
+let post: Awaited<ReturnType<typeof holdPost>>;
+
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => {
   app = await startApp();
@@ -50,6 +82,7 @@ test.beforeAll(async () => {
   extra.article = await holdAction("item-article", ["review_a"], "requested_item", { text: reply, request: { text: reply } }, [{ id: "e1", name: "Sam Editor", address: "sam@publisher.example.test" }], {
     attachments: [{ id: "item:browser", hash: contentHashOf({ title: ARTICLE.title, body: ARTICLE.body }), ...ARTICLE }],
   });
+  post = await holdPost("post-waiting");
 });
 test.afterAll(async () => app?.stop());
 
@@ -95,4 +128,69 @@ test("a requested item is shown whole to the reviewer, exactly as it will be sen
   await expect(page.locator(".requested-item")).toContainText("In the message once, exactly as shown.");
   await accessible(page);
   expect(await fits(page)).toBe(true);
+});
+
+test("a waiting post has Approve, Edit and Reject; new wording is checked before it takes the text's place, and nothing is sent", async ({ page }, info) => {
+  const shot = async (name: string, target: { screenshot: (o: { path: string }) => Promise<unknown> } = page) => {
+    if (process.env.OV_SHOTS) await target.screenshot({ path: `${process.env.OV_SHOTS}/${name}-${info.project.name}.png` });
+  };
+  const q = async (sql: string, args: unknown[] = []) => (await app.t.su.query(sql, args)).rows;
+  await openAs(page, app, "owner", "/attention");
+  const row = page.locator(`li.item#item-${post.itemId}`);
+  await expect(row).toContainText("Before you hire an SEO freelancer");
+  await expect(row.getByRole("button", { name: "Approve" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Reject" })).toBeVisible();
+  // A reply or a requested item keeps Approve and Reject only.
+  const article = page.locator(`li.item#item-${extra.article}`);
+  await expect(article.getByRole("button", { name: "Approve" })).toBeVisible();
+  await expect(article.getByRole("link", { name: "Edit" })).toHaveCount(0);
+
+  await shot("post-row", row);
+  await row.getByRole("link", { name: "Edit" }).click();
+  await expect(page).toHaveURL(new RegExp(`/items/${post.itemId}#edit$`));
+  const edit = page.locator("#edit");
+  await expect(edit.getByRole("heading", { name: "Edit the wording" })).toBeVisible();
+  const box = edit.getByLabel("Text");
+  expect(await box.inputValue()).toBe(POST);
+  await accessible(page);
+  expect(await fits(page)).toBe(true);
+  await box.fill(REWORDED);
+  await shot("post-edit");
+  await edit.getByRole("button", { name: "Save my wording" }).click();
+  await expect(answer(page)).toContainText("Your wording is being checked");
+  // While it is checked the entry is not decided, here or in the list, and the earlier text is still what is shown.
+  await expect(page.getByText("New wording for this piece is being checked.", { exact: false }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await expect(page.locator("#edit")).toHaveCount(0);
+  await shot("post-checking");
+  await page.goto(`${app.url}/attention`);
+  await expect(row).toContainText("New wording for this piece is being checked.");
+  await expect(row.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await expect(row.getByRole("link", { name: "Edit" })).toHaveCount(0);
+
+  // One request for the engine with the wording as written; the piece, its action and its entry are untouched.
+  const jobs = await q(`select payload from ov.jobs where class = 'rework' and payload->>'workOrderId' = $1`, [post.wo]);
+  expect(jobs.map((j) => ({ kind: j.payload.kind, text: j.payload.text }))).toEqual([{ kind: "edit", text: REWORDED }]);
+  expect(await q(`select state, external_id from ov.actions where id = $1`, [post.actionId])).toEqual([{ state: "pending_review", external_id: null }]);
+  expect(await q(`select state, current_action_id from ov.decision_items where id = $1`, [post.itemId])).toEqual([{ state: "waiting", current_action_id: post.actionId }]);
+  expect(await q(`select state from ov.work_orders where id = $1`, [post.wo])).toEqual([{ state: "scheduled" }]);
+
+  // What the checks refused is said in words, and the earlier wording can be approved after all.
+  await q(`update ov.jobs set state = 'succeeded' where class = 'rework' and payload->>'workOrderId' = $1`, [post.wo]);
+  await q(`update ov.work_orders set meta = meta || $2 where id = $1`, [post.wo, { editRefused: { at: new Date().toISOString(), defects: [{ code: "too_long", detail: "301 > 280 (x.posts.create)" }] } }]);
+  await page.reload();
+  await expect(row).toContainText("Your wording was not used.");
+  await expect(row).toContainText("It is too long: 301 characters where the limit is 280.");
+  await shot("post-refused", row);
+  await expect(row.getByRole("button", { name: "Approve" })).toBeVisible();
+  await expect(row.getByRole("link", { name: "Edit" })).toBeVisible();
+});
+
+test("a viewer sees a waiting post and cannot edit it", async ({ page }) => {
+  await openAs(page, app, "viewer", "/attention");
+  const row = page.locator(`li.item#item-${post.itemId}`);
+  await expect(row).toContainText("Before you hire an SEO freelancer");
+  await expect(row.getByRole("link", { name: "Edit" })).toHaveCount(0);
+  await page.goto(`${app.url}/items/${post.itemId}`);
+  await expect(page.locator("#edit")).toHaveCount(0);
 });

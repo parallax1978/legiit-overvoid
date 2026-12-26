@@ -16,6 +16,8 @@ import { createModelDouble } from "../../packages/emulators/src/model-double";
 import { insertOpportunity } from "../../src/engine/pipeline/discover";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
 import { taughtFor } from "../../src/engine/pipeline/brief-context";
+import { recordDecision } from "../../src/engine/decisions";
+import { refusedReasons } from "../../src/web/dashboard/read";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -219,6 +221,114 @@ describe("a person's verdict on a piece (D-075)", () => {
     expect(results.length).toBe(4);
     for (const r of results) expect(r.result.unchanged).toMatch(/not a private draft/);
   }, 180_000);
+
+  it("takes a person's wording for a new post that waits for approval: checked, back in the same entry, and sent once as approved (D-104)", async () => {
+    await start();
+    await fixtureAccount(h!.t.su, "x-legiit", "legiit", "x", "simx", ["x.posts.create", "x.users.posts"]);
+    await run("calibrate");
+    // The owner's option: every new piece waits for a person before it goes out.
+    await h!.su(`alter table ov.review_controls disable trigger user`);
+    await h!.su(`update ov.review_controls set enabled = true where control = 'review_o'`);
+    await h!.su(`alter table ov.review_controls enable trigger user`);
+    const staff = String((await h!.su(`insert into ov.users (email, display_name) values ('rev@example.test', 'Reviewer') returning id`))[0].id);
+    await h!.su(`insert into ov.user_roles (user_id, role) values ($1, 'reviewer')`, [staff]);
+    const now = h!.clock.now();
+    const c = await h!.t.su.connect();
+    try {
+      await insertOpportunity(c, { family: "09-organic-social", origin: "calendar_roll", findingIds: [], products: ["marketplace"], objective: "buyer_acquisition", audienceIntents: ["buyers_of_services"], angle: "What a local SEO order includes", workKind: "original", channel: "x", destinationUrl: DEST, nextCheckAt: now, ownerRole: "strategist", dedupeKey: "held-1", components: { evidenceStrength: 0.8, audienceRelevance: 0.8 } }, "simulated", now);
+    } finally {
+      c.release();
+    }
+    await run("select");
+    const items = async () => (await h!.su(`select id, state, current_action_id, preview, request_count from ov.decision_items order by requested_at`)) as any[];
+    await pulses(80, async () => (await items()).some((i) => i.state === "waiting"));
+    const [item] = await items();
+    expect(item).toMatchObject({ state: "waiting", request_count: 1 });
+    const wo = String((await h!.su(`select work_order_id from ov.actions where id = $1`, [item.current_action_id]))[0].work_order_id);
+    const action = async (id: string) => (await h!.su(`select id, state, state_reason, decision_item_id, payload, external_id, requirement_kinds from ov.actions where id = $1`, [id]))[0] as any;
+    const first = await action(item.current_action_id);
+    expect(first).toMatchObject({ state: "pending_review" });
+    expect((await piece(wo)).state).toBe("scheduled");
+    const briefs = async () => Number((await h!.su(`select count(*)::int n from ov.role_runs where role_id = 'strategist'`))[0].n);
+    const briefsBefore = await briefs();
+    const reworks = async () => (await h!.su(`select result from ov.jobs where class = 'rework' and state = 'succeeded' order by created_at`)) as any[];
+
+    // Wording the checks refuse (too long for the channel) changes nothing: the earlier version stands in its entry.
+    await ask(wo, "edit", { text: "Ask every provider what they did last month for a business like yours. ".repeat(6) });
+    await pulses(40, async () => !!(await piece(wo)).meta.editRefused);
+    let p = await piece(wo);
+    expect(p.state).toBe("scheduled");
+    expect(p.meta.editRefused.defects.map((d: any) => d.code)).toContain("too_long");
+    expect(p.meta.personEdit).toBeUndefined();
+    expect(p.meta.editOf).toBeUndefined();
+    expect((await items())[0]).toMatchObject({ id: item.id, state: "waiting", current_action_id: first.id, request_count: 1 });
+    expect((await action(first.id)).state).toBe("pending_review");
+    expect(Number((await h!.su(`select count(*)::int n from ov.actions where work_order_id = $1`, [wo]))[0].n)).toBe(1);
+
+    const unchanged = async () => {
+      expect((await items())[0]).toMatchObject({ id: item.id, state: "waiting", current_action_id: first.id, request_count: 1 });
+      expect((await action(first.id)).state).toBe("pending_review");
+      expect(Number((await h!.su(`select count(*)::int n from ov.actions where work_order_id = $1`, [wo]))[0].n)).toBe(1);
+      const q = await piece(wo);
+      expect(q.state).toBe("scheduled");
+      expect(q.meta.personEdit).toBeUndefined();
+      expect(q.meta.editOf).toBeUndefined();
+      expect(q.meta.retired).toBeUndefined();
+      return q;
+    };
+    await unchanged();
+
+    // Wording that recruits sellers is refused whoever wrote it (OD-09, OD-10), and says so in words.
+    await ask(wo, "edit", { text: "Become a seller on Legiit and start freelancing today. Sign up and list your first service." });
+    await pulses(40, async () => refusedReasons((await piece(wo)).meta.editRefused?.defects).some((r) => /sell or freelance on Legiit/.test(r)));
+    p = await unchanged();
+    expect(refusedReasons(p.meta.editRefused.defects)).toContain("It reads as inviting people to sell or freelance on Legiit. Overvoid never does that.");
+
+    // A check that ends any other way (here the piece's window has closed) changes nothing either: the piece is put back.
+    const mine = "Before you hire for local SEO, ask what the provider did last month for a business like yours.";
+    await h!.su(`update ov.work_orders set meta = meta || $2 where id = $1`, [wo, { closesAt: h!.clock.now().toISOString() }]);
+    await ask(wo, "edit", { text: mine });
+    await pulses(40, async () => (await piece(wo)).meta.editRefused?.defects?.[0]?.code === "not_usable");
+    p = await unchanged();
+    expect(p.meta.editRefused.defects[0].detail).toMatch(/no sending time inside its window/);
+    await h!.su(`update ov.work_orders set meta = meta - 'closesAt' where id = $1`, [wo]);
+
+    // Wording that passes: the checked version takes the earlier one's place in the same entry and waits there.
+    await ask(wo, "edit", { text: mine, note: "plainer" });
+    await pulses(40, async () => (await items())[0].current_action_id !== first.id);
+    const [same, ...more] = await items();
+    expect(more).toEqual([]);
+    expect(same).toMatchObject({ id: item.id, state: "waiting", request_count: 1 });
+    expect(String(same.preview.text)).toContain(mine);
+    const second = await action(same.current_action_id);
+    expect(second).toMatchObject({ state: "pending_review", decision_item_id: item.id, external_id: null });
+    expect(second.requirement_kinds).toContain("review_o");
+    expect(String(second.payload.text)).toContain(mine);
+    expect(await action(first.id)).toMatchObject({ state: "voided", state_reason: "superseded by a newer draft", external_id: null });
+    expect((await h!.su(`select kind, state from ov.action_requirements where action_id = $1`, [second.id])) as any[]).toEqual([{ kind: "review_o", state: "open" }]);
+    p = await piece(wo);
+    expect(p.state).toBe("scheduled");
+    expect(p.meta.reworded).toMatchObject({ by: PERSON });
+    expect(p.meta.personEdit).toBeUndefined();
+    expect(p.meta.editOf).toBeUndefined();
+    expect(p.meta.editRefused).toBeUndefined();
+    // No model wrote a new brief for wording no model wrote, and the seller-rule classifier read the new wording.
+    expect(await briefs()).toBe(briefsBefore);
+    const v = await versions(wo);
+    expect(v.at(-1)!.content.text).toContain(mine);
+    expect(v.at(-1)!.inputs.modelRuns.map((r: any) => r.role)).toEqual(["seller_rule_classifier"]);
+    expect((await reworks()).map((r) => r.result.recorded)).toEqual(["edit", "edit", "edit", "edit"]);
+    // Nothing went out while it waited.
+    expect(Number((await h!.su(`select count(*)::int n from ov.actions where external_id is not null`))[0].n)).toBe(0);
+
+    // Approved: exactly the wording the person gave goes out, once.
+    await h!.deps.db.tx("ov_web", (c2) => recordDecision(c2, { itemId: item.id, userId: staff, verdict: "approve", kinds: ["review_o"], stepUp: false, now: h!.clock.now() }), { "ov.actor_user_id": staff, "ov.actor_via": "dashboard" });
+    await pulses(120, async () => ["submitted", "verified", "measured"].includes((await action(second.id)).state));
+    const sent = (await h!.su(`select id, payload->>'text' as text from ov.actions where external_id is not null`)) as any[];
+    expect(sent.map((a) => a.id)).toEqual([second.id]);
+    expect(String(sent[0].text)).toContain(mine);
+    expect((await action(first.id)).state).toBe("voided");
+  }, 240_000);
 
   it("ignores a request that names no piece or no known kind", async () => {
     await start();

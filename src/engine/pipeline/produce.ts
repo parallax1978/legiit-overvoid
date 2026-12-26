@@ -26,7 +26,8 @@ import { familyById } from "../../families/registry";
 import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/types";
 import { contentHashOf, createAction } from "../outbox";
 import { openException, resolveModelWaits } from "../exceptions";
-import type { ActionKind, ChannelId, Product } from "../../core/types";
+import type { ActionKind, ChannelId, Product, RequirementKind } from "../../core/types";
+import type { ActionRow } from "../action-model";
 import { untrusted, adCreativeDefects, briefDefects, cleanBrief, foreignUrls, recordUrls, ROLE_SPECS, type CreativeBriefT, type RoleId, type RoleOutput } from "../../roles/specs";
 import { editorialDecision, editorRepairs, fillerDefects, type EditorialDecision } from "../../core/editorial";
 import { briefContextFor, taughtInput } from "./brief-context";
@@ -67,6 +68,13 @@ export function senderMissingException(missing: string, workOrderId: string) {
 export const produceHandler: Handler = Object.assign(produce, {
   /** Out of attempts: the work order is blocked with the reason instead of waiting in 'producing' with no job. */
   onDead: async (c: import("pg").PoolClient, job: { id: string; payload: Record<string, unknown> }, error: string, now: Date) => {
+    // A person's wording for a piece that waits for approval could not be checked (D-104): the piece is as it was
+    // before the edit, and the version in its entry stands.
+    const restored = await c.query(
+      `update ov.work_orders set state = 'scheduled', meta = (meta - 'personEdit' - 'editOf') || $3, updated_at = $4 where id = $1 and state = 'producing' and producing_job = $2 and not preview and meta ? 'editOf'`,
+      [String(job.payload.workOrderId), job.id, { editRefused: { at: now.toISOString(), defects: [{ code: "not_checked", detail: error.slice(0, 300) }] } }, now],
+    );
+    if (restored.rowCount) return;
     await c.query(`update ov.work_orders set state = 'blocked', meta = meta || $3, updated_at = $4 where id = $1 and state = 'producing' and producing_job = $2`, [String(job.payload.workOrderId), job.id, { blocked: { reason: "production failed", job: job.id, error: error.slice(0, 500) } }, now]);
   },
 });
@@ -74,7 +82,31 @@ export const produceHandler: Handler = Object.assign(produce, {
 /** What stands where a review's result is read when no model reviewed the piece: nothing found, and no run to name. */
 const NOT_REVIEWED = { runId: null, certHash: null, tier: null, defects: [], output: { pass: true, score: 0, defects: [] } } as unknown as RoleRun<RoleOutput<"reviewer">>;
 
+/**
+ * A person's wording for a piece that waits for approval (rework.ts, D-104) either takes the earlier version's place
+ * in its entry or changes nothing. Whatever else this attempt came to (a wait for a model or for setup, a piece the
+ * checks retired or blocked), the piece is put back as it was before the edit with what was found: the earlier
+ * version stands in its entry and can be decided, and the person can give their wording again.
+ */
 async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<Handler>>> {
+  const out = await produceOnce(ctx);
+  const now = ctx.deps.clock.now();
+  const why = out.kind === "defer" ? out.reason : out.kind === "dead" ? out.error : null;
+  const restored = await ctx.tx("ov_app", (c) =>
+    c.query(
+      `update ov.work_orders
+          set state = 'scheduled', producing_job = null, updated_at = $5,
+              meta = (meta - 'personEdit' - 'editOf' - 'retired' - 'blocked' - 'modelWait')
+                || jsonb_build_object('editRefused', jsonb_build_object('at', $2::text, 'by', meta->'editOf'->>'by', 'defects',
+                     jsonb_build_array(jsonb_build_object('code', $3::text, 'detail', left(coalesce(meta->>'retired', meta->'blocked'->>'reason', $4::text, ''), 300)))))
+        where id = $1 and not preview and meta ? 'editOf' and (producing_job = $6 or (producing_job is null and state = 'queued'))`,
+      [String(ctx.job.payload.workOrderId), now.toISOString(), out.kind === "done" ? "not_usable" : "not_checked", why, now, ctx.job.id],
+    ),
+  );
+  return restored.rowCount ? { kind: "done", result: { editRefused: [out.kind === "done" ? "not_usable" : "not_checked"], ...(why ? { why } : {}) } } : out;
+}
+
+async function produceOnce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<Handler>>> {
   const { deps } = ctx;
   const now = deps.clock.now();
   const env = envClass(deps);
@@ -480,7 +512,12 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // The lines the campaign's text points at are the writer's (CampaignBrief): the strategist is given its text only.
       const campaignText = context.campaign ? { title: context.campaign.title, concept: context.campaign.concept, role: context.campaign.role, audience: context.campaign.audience, positioning: context.campaign.positioning } : null;
       const taught = taughtInput(context.taught);
-      const s1 = await runRole(deps, "strategist", {
+      // A person's wording for a piece that waits for approval (rework.ts, D-104) keeps the angle and the action the
+      // version it replaces was written and checked under: no model writes a new brief for text no model writes.
+      const rewordOf = editOfPiece(wo);
+      const kept = rewordOf ? await ctx.tx("ov_app", (c) => one<{ review: { angle?: unknown; cta?: unknown } | null }>(c, `select v.inputs->'review' as review from ov.actions a join ov.asset_versions v on v.id = a.asset_version_id where a.id = $1 and a.work_order_id = $2`, [rewordOf.actionId, wo.id])) : null;
+      const keptCta = typeof kept?.review?.cta === "string" && kept.review.cta ? (kept.review.cta as CtaType) : null;
+      const s1 = keptCta ? ({ runId: null, certHash: null, tier: null, defects: [], output: { angle: typeof kept?.review?.angle === "string" && kept.review.angle ? kept.review.angle : wo.angle, objective: wo.objective ?? "awareness", cta: keptCta, brief: null } } as unknown as RoleRun<RoleOutput<"strategist">>) : await runRole(deps, "strategist", {
         opportunity: { id: wo.opportunity_id ?? wo.id, kind: opp?.work_kind ?? wo.kind, product: (wo.products?.[0] as string) ?? "unknown", topic: wo.angle, evidence, audience: wo.audience?.segment ?? (wo.audience?.intents ?? []).join(","), language: (wo.meta?.locale ?? "en").slice(0, 2), country: wo.meta?.country ?? null },
         facts,
         channels: [wo.channel],
@@ -497,8 +534,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       const planned = context.planned;
       // A brief whose idea, action or offer reads as recruitment is never handed to the writer (OD-09, before content
       // generation): the piece is then written from the angle and the facts alone, and the record says why.
-      briefWithheld = briefDefects(s1.output.brief, evidence, facts).filter((d) => d.code === "recruitment").map((d) => d.detail);
-      creative = briefWithheld.length ? null : {
+      briefWithheld = keptCta ? [] : briefDefects(s1.output.brief, evidence, facts).filter((d) => d.code === "recruitment").map((d) => d.detail);
+      creative = keptCta || briefWithheld.length ? null : {
         ...cleanBrief(s1.output.brief, evidence, facts),
         ...(planned?.approach ? { approach: planned.approach } : {}),
         ...(planned?.register ? { register: planned.register } : {}),
@@ -506,7 +543,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         ...taught,
         ...(context.campaign ? { campaign: context.campaign } : {}),
       };
-      strat = { output: { ...s1.output, cta: ctaForDestination(s1.output.cta, wo.destination_url) }, runId: s1.runId, certHash: s1.certHash };
+      strat = { output: { ...s1.output, cta: keptCta ?? ctaForDestination(s1.output.cta, wo.destination_url) }, runId: s1.runId, certHash: s1.certHash };
       variant = chosenVariant;
       applied = lessons.filter((l) => !!chosen?.applied.includes(l.id) && !(l.dimension && wo.variant?.[l.dimension] !== undefined));
       destination = variant.link === false ? null : wo.destination_url ? trackedUrl(wo.destination_url, wo) : null;
@@ -653,7 +690,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         else defects = [...defects, ...loc.defects.map((d) => ({ ...d, code: d.code === "american_spelling" ? "locale_spelling" : `localiser_${d.code}` }))];
       }
       if (footer.length) {
-        content = { ...content, text: `${content.text}\n\n${footer.join("\n")}` };
+        // A person's wording taken from the earlier version already ends with these lines: they are not added twice.
+        if (!(person && content.text.trimEnd().endsWith(footer.join("\n")))) content = { ...content, text: `${content.text}\n\n${footer.join("\n")}` };
         codeLines = [...codeLines, ...footer];
       }
       // An item a person asked for and that is written whole here (a journalist's quote) is recorded as the item, so
@@ -774,6 +812,19 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // Written once (D-098): what the checks in code found is kept with a private draft and does not hide it; only
       // recruitment does. Work that would be sent still goes only when every check in code passes.
       const held = !MODEL_REVIEWS && wo.preview ? classifier.output.recruits : !qualityPassed;
+      // A person's wording for a piece that waits for approval (D-104). Wording the checks refuse changes nothing: the
+      // piece is as it was before the edit and the version in its entry stands, with what was found on record.
+      const reword = editOfPiece(wo);
+      const refuseEdit = async (found: Array<{ code: string; detail?: string }>) => {
+        await c.query(`update ov.work_orders set state = 'scheduled', meta = (meta - 'personEdit' - 'editOf') || $2, updated_at = $3 where id = $1`, [wo.id, JSON.stringify({ editRefused: { at: now.toISOString(), by: reword!.by, version: av!.id, defects: found.slice(0, 8).map((d) => ({ code: d.code, detail: String(d.detail ?? "").slice(0, 300) })) } }), now]);
+        await c.query(`insert into ov.defects (kind, subject, detail) values ('quality', $1, $2)`, [wo.id, { edit: true, defects: found, recruits: classifier.output.recruits }]);
+        return { kind: "done" as const, result: { editRefused: found.map((d) => d.code) } };
+      };
+      if (held && reword) return refuseEdit([...defects, ...(review.output.pass ? [] : [{ code: "review", detail: "the review did not pass it" }]), ...(classifier.output.recruits ? [{ code: "seller_classifier", detail: "it reads as recruiting freelancers or sellers" }] : [])]);
+      // The entry it waited in was decided, or its version replaced, while the wording was being checked: the wording
+      // is not used, so nothing goes out that nobody approved and nothing is asked for twice.
+      const entry = reword ? await one<{ expires_at: string | null }>(c, `select d.expires_at from ov.decision_items d join ov.actions a on a.id = d.current_action_id where d.id = $1 and d.state = 'waiting' and a.id = $2 and a.state = 'pending_review' for update of d`, [reword.itemId, reword.actionId]) : null;
+      if (reword && !entry) return refuseEdit([{ code: "decided", detail: "the earlier wording was decided before this one was checked" }]);
       if (held) {
         await c.query(`update ov.work_orders set state = 'blocked', variant = $2, updated_at = $3 where id = $1`, [wo.id, variant, now]);
         await c.query(`insert into ov.defects (kind, subject, detail) values ('quality', $1, $2)`, [wo.id, { defects, reviewer: review.output, recruits: classifier.output.recruits }]);
@@ -791,6 +842,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       const targeting = { intents: (issue || pushAudience) && audienceRow ? (audienceRow.intents ?? []) : (wo.audience?.intents ?? []), descriptors: wo.audience?.descriptors ?? [], sellerOnly, sellerVerification, expansion: { lookalike: false, broadMatch: false, interestExpansion: false } };
       const gate = evaluateSellerRule("audience", { objective: wo.objective ?? strat.output.objective, products: (wo.products ?? []) as Product[], targeting, recipients: sellerOnly ? recipients : undefined, creative: { text: content.text, title: content.title ?? undefined, imageText: content.imageText, captions: content.captions, headlines: content.headlines, descriptions: content.descriptions, altText: content.altText ?? undefined, ctas: [{ type: strat.output.cta, text: strat.output.cta }], links: content.links } });
       const g = await one(c, `insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome, violations) values ('audience', 'work_order', $1, $2, $3, $4, $5, $6) returning id`, [wo.id, gate.subjectHash, gate.ruleVersion, gate.passed, gate.outcome, JSON.stringify(gate.violations)]);
+      if (!gate.passed && reword) return refuseEdit([{ code: "seller_rule", detail: gate.violations.map((v) => v.code).join("; ") || "the seller rule" }]);
       if (!gate.passed) {
         await c.query(`update ov.work_orders set state = 'retired', audience_gate_id = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, g!.id, { retired: gate.outcome === "skip" ? "seller-only audience not verifiable: skipped" : "seller rule" }, now]);
         return { kind: "done" as const, result: { retired: gate.outcome } };
@@ -880,6 +932,17 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         evidenceClass: wo.evidence_class,
       });
       if (seq) await c.query(`update ov.sequences set first_action_id = $2 where id = $1`, [seq.id, res.id]);
+      if (reword) {
+        // The checked wording takes the earlier version's place in the entry it waited in, under every approval that
+        // version needed and any the controls ask for now. The earlier version is voided there: nobody approved it.
+        const { holdForReview } = await import("../decisions");
+        const row = await one<ActionRow>(c, `select * from ov.actions where id = $1`, [res.id]);
+        const needed = (await all(c, `select kind from ov.action_requirements where action_id = $1`, [reword.actionId])).map((r) => r.kind as RequirementKind);
+        const kinds = [...new Set([...needed, ...((row!.requirement_kinds ?? []) as RequirementKind[])])];
+        if (!kinds.length) throw new Error(`the version being replaced (${reword.actionId}) waits for no approval`);
+        await holdForReview(c, row!, kinds, now, entry!.expires_at ? new Date(entry!.expires_at) : null);
+        await c.query(`update ov.work_orders set meta = (meta - 'personEdit' - 'editOf' - 'editRefused') || $2 where id = $1`, [wo.id, JSON.stringify({ reworded: { at: reword.at, by: reword.by, version: av!.id } })]);
+      }
       // A scannable code for linked work that carries one (event invitations): it encodes this work order's short
       // link. Made once per work order; the send never waits for it (links.ts).
       if (wo.meta?.qr === true && destination && !wo.meta?.qrCode?.code) await attachQrToWorkOrder(c, { workOrderId: wo.id, now }, { base: deps.links?.base ?? null, store: deps.media?.store ?? null });
@@ -937,7 +1000,13 @@ interface PieceShape {
   role?: string | null;
   action_kind?: string | null;
   preview?: boolean | null;
-  meta?: { pitch?: unknown; personEdit?: { text?: unknown } | null; requestedItem?: unknown; locale?: unknown } | null;
+  meta?: { pitch?: unknown; personEdit?: { text?: unknown } | null; editOf?: unknown; requestedItem?: unknown; locale?: unknown } | null;
+}
+/** What a person's wording for a piece that waits for approval is meant to replace (rework.ts, D-104), if this is one. */
+function editOfPiece(wo: { preview?: boolean | null; meta?: Record<string, any> | null }): { actionId: string; itemId: string; by: string | null; at: string | null } | null {
+  const e = wo.meta?.editOf;
+  if (wo.preview || !e || typeof e.actionId !== "string" || typeof e.itemId !== "string") return null;
+  return { actionId: e.actionId, itemId: e.itemId, by: typeof e.by === "string" ? e.by : null, at: typeof e.at === "string" ? e.at : null };
 }
 /** The role and the level of work an earlier attempt of this piece found no tested model for, if it recorded one. */
 function refusedLevelOf(wo: { meta?: { modelWait?: unknown } | null }): { roleId: RoleId; tier: Tier } | null {
@@ -946,8 +1015,8 @@ function refusedLevelOf(wo: { meta?: { modelWait?: unknown } | null }): { roleId
 }
 /** A follow-up to a first pitch that proposed Chris: its sequence recorded the approved pitch, and code builds it. */
 const isRuleCFollowUp = (wo: PieceShape): boolean => wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch.trim().length > 0;
-/** A private draft that carries a person's own wording (rework.ts): the copy as they wrote it. */
-const hasOwnWording = (wo: PieceShape): boolean => !!wo.preview && typeof wo.meta?.personEdit?.text === "string" && wo.meta.personEdit.text.trim().length > 0;
+/** A private draft, or a piece that waits for approval, that carries a person's own wording (rework.ts): the copy as they wrote it. */
+const hasOwnWording = (wo: PieceShape): boolean => (!!wo.preview || !!wo.meta?.editOf) && typeof wo.meta?.personEdit?.text === "string" && wo.meta.personEdit.text.trim().length > 0;
 
 /**
  * The model roles a piece passes through, in the order it reaches them, from the same conditions its steps use. A
@@ -966,7 +1035,8 @@ function everyRoleAhead(wo: PieceShape, image: boolean): RoleId[] {
   if (isRuleCFollowUp(wo)) return ["reviewer", "seller_rule_classifier"];
   const own = hasOwnWording(wo);
   const localised = !own && typeof wo.meta?.locale === "string" && BRITISH_LOCALES.test(wo.meta.locale);
-  return ["strategist", ...(own ? [] : (["copywriter"] as const)), "reviewer", ...(own ? [] : (["editor"] as const)), ...(localised ? (["localiser"] as const) : []), ...(image ? (["designer"] as const) : []), "seller_rule_classifier"];
+  // Wording for a piece that waits for approval keeps the brief of the version it replaces: no strategist either.
+  return [...(own && !wo.preview ? [] : (["strategist"] as const)), ...(own ? [] : (["copywriter"] as const)), "reviewer", ...(own ? [] : (["editor"] as const)), ...(localised ? (["localiser"] as const) : []), ...(image ? (["designer"] as const) : []), "seller_rule_classifier"];
 }
 
 /**

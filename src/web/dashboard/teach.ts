@@ -495,6 +495,26 @@ export async function taught(c: pg.PoolClient, now: Date): Promise<{ preferences
 }
 
 /** Whether every new piece waits for a person before it is published; null when the control is not recorded. */
+/**
+ * A piece that is going out, as the entry it waits in shows it (D-104): that entry, the wording of the version
+ * waiting there, and whether wording a person gave is already on its way through the checks.
+ */
+export async function waitingPiece(c: pg.PoolClient, workOrderId: string): Promise<{ state: string; actionKind: string; role: string | null; editing: boolean; itemId: string | null; title: string; text: string } | null> {
+  const w = await one<any>(
+    c,
+    `select w.state, w.action_kind, w.role, (w.meta ? 'editOf') as editing, d.id as item_id, av.content
+       from ov.work_orders w
+       left join ov.actions a on a.work_order_id = w.id and a.state = 'pending_review'
+       left join ov.decision_items d on d.current_action_id = a.id and d.state = 'waiting'
+       left join ov.asset_versions av on av.id = a.asset_version_id
+      where w.id = $1 order by d.requested_at desc nulls last limit 1`,
+    [workOrderId],
+  );
+  if (!w) return null;
+  const s = (x: unknown) => (typeof x === "string" ? x.trim() : "");
+  return { state: String(w.state), actionKind: String(w.action_kind), role: (w.role as string | null) ?? null, editing: w.editing === true, itemId: w.item_id ? String(w.item_id) : null, title: s(w.content?.title), text: s(w.content?.text) || s(w.content?.body) };
+}
+
 export async function approveBeforePublishing(c: pg.PoolClient): Promise<boolean | null> {
   const r = await one<{ enabled: boolean }>(c, `select enabled from ov.review_controls where control = 'review_o'`);
   return r ? r.enabled === true : null;

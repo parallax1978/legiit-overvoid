@@ -8,6 +8,7 @@ import type { WebSession } from "../../web/session";
 import type { SitePreview } from "../../site/preview";
 import { describeRedirect } from "../../site/render";
 import { decideAction } from "../actions";
+import { rewordAction } from "../teach-actions";
 import { ACTION_KIND, channel, REVIEW, words } from "../_lib/words";
 import { Form, Submit } from "./client";
 import { MediaFiles, PostPreview } from "./content";
@@ -197,9 +198,34 @@ export function Requirements({ i }: { i: Item }) {
 }
 
 /** The form names the draft and, for a purchase, the exact terms it displayed: a decision covers exactly those. */
+/** What became of wording a person gave for this piece (D-104): being checked, or not used and why. */
+export function Reworded({ i }: { i: Item }) {
+  const p = i.piece;
+  if (!p) return null;
+  if (p.checking) return <p className="notice">New wording for this piece is being checked. It takes this text&apos;s place here in a few minutes. Nothing goes out until it is approved.</p>;
+  if (p.refused)
+    return (
+      <div className="notice notice-bad stack-sm">
+        <p>
+          <strong>Your wording was not used.</strong> The text above is the earlier wording.
+        </p>
+        {p.refused.reasons.length > 0 && (
+          <ul className="bullets">
+            {p.refused.reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  return null;
+}
+
 export function DecideForm({ i, s, returnTo }: { i: Item; s: WebSession; returnTo?: string }) {
   const mine = i.requirements.filter((r) => r.youCanDecide);
+  if (i.piece?.checking) return null;
   if (!mine.length) return <p className="notice">Nothing here is for your role to decide.</p>;
+  const reword = i.piece?.rewordable && (s.isOwner || s.roles.includes("reviewer"));
   const step = mine.some((r) => r.needsStepUp) && !s.stepUp;
   return (
     <Form action={decideAction} label={`Decide: ${i.title}`}>
@@ -220,10 +246,44 @@ export function DecideForm({ i, s, returnTo }: { i: Item; s: WebSession; returnT
         <Submit name="verdict" value="approve" busy="Approving…" disabled={!!i.purchase?.problems.length && mine.some((r) => r.kind === "purchase")}>
           {step ? "Approve (second sign-in step first)" : i.purchase ? `Approve up to ${money(i.purchase.maxTotalMinor, i.purchase.currency)}` : "Approve"}
         </Submit>
+        {reword ? (
+          <Link className="btn" href={`/items/${i.id}#edit`} prefetch={false}>
+            Edit
+          </Link>
+        ) : null}
         <Submit name="verdict" value="reject" className="btn" busy="Rejecting…">
           Reject
         </Submit>
       </div>
+    </Form>
+  );
+}
+
+/** The wording of a new post or article that waits for approval, for a person to change (D-104). */
+export function RewordForm({ i }: { i: Item }) {
+  const p = i.piece!;
+  return (
+    <Form action={rewordAction} label="Edit the wording" className="form stack-sm">
+      <input type="hidden" name="workOrderId" value={p.workOrderId} />
+      <input type="hidden" name="returnTo" value={`/items/${i.id}`} />
+      <input type="hidden" name="anchor" value="decide" />
+      {p.title ? (
+        <label className="field">
+          <span className="label">Title</span>
+          <input name="title" defaultValue={p.title} maxLength={300} />
+        </label>
+      ) : null}
+      <label className="field">
+        <span className="label">Text</span>
+        <textarea name="text" rows={Math.min(24, Math.max(6, Math.ceil(p.text.length / 70) + 2))} required maxLength={60000} defaultValue={p.text} />
+      </label>
+      <label className="field">
+        <span className="label">
+          What you changed <span className="muted">(optional)</span>
+        </span>
+        <input name="note" maxLength={600} autoComplete="off" />
+      </label>
+      <Submit busy="Saving…">Save my wording</Submit>
     </Form>
   );
 }
@@ -259,6 +319,7 @@ export function DecisionCard({ i, s, now, zone }: { i: Item; s: WebSession; now:
       <div className="card-pad stack-sm">
         <DecisionMeta i={i} now={now} zone={zone} />
         <DecisionBody i={i} />
+        <Reworded i={i} />
         <Requirements i={i} />
         <DecideForm i={i} s={s} />
       </div>

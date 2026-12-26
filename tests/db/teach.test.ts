@@ -11,6 +11,9 @@ import { AuthRequired, Forbidden, resolveSession, type WebSession } from "../../
 import * as teach from "../../src/web/dashboard/teach";
 import * as write from "../../src/web/dashboard/teach-write";
 import { InvalidInput, RECRUITMENT_REFUSAL } from "../../src/web/dashboard/write";
+import * as dashboardWrite from "../../src/web/dashboard/write";
+import * as dashboardRead from "../../src/web/dashboard/read";
+import { holdForReview } from "../../src/engine/decisions";
 
 const NOW = new Date("2027-01-04T12:00:00Z");
 const later = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
@@ -326,7 +329,7 @@ describe("answering a private draft", () => {
       await expect(write.requestRework(t.db, S.owner!, { workOrderId: NOBODY, ...input }, NOW), kind).rejects.toThrow(/not on record/);
       await expect(write.requestRework(t.db, S.owner!, { workOrderId: "not-an-id", ...input }, NOW), kind).rejects.toThrow(/not on record/);
       // Work that is going out is decided where decisions are made, never here.
-      await expect(write.requestRework(t.db, S.owner!, { workOrderId: going.id, ...input }, NOW), kind).rejects.toThrow(/Only a private draft/);
+      await expect(write.requestRework(t.db, S.owner!, { workOrderId: going.id, ...input }, NOW), kind).rejects.toThrow(kind === "edit" ? /not waiting for approval/ : /Only a private draft/);
       await expect(write.requestRework(t.db, S.owner!, { workOrderId: unwritten.id, ...input }, NOW), kind).rejects.toThrow(/Nothing has been written/);
       // A draft that is being written again is answered when the new version is here.
       await expect(write.requestRework(t.db, S.owner!, { workOrderId: rewriting.id, ...input }, NOW), kind).rejects.toThrow(/new version of this draft is being prepared/);
@@ -531,5 +534,92 @@ describe("what the piece page and the Content list read back", () => {
     await t.su.query(`update ov.review_controls set enabled = true where control = 'review_o'`);
     await t.su.query(`alter table ov.review_controls enable trigger user`);
     expect(await asWeb(S.viewer!, (c) => teach.approveBeforePublishing(c))).toBe(true);
+  });
+});
+
+describe("new wording for a post that waits for approval (D-104)", () => {
+  /** A piece that is going out and waits in an entry of Decisions waiting. Local test data only. */
+  async function waiting(o: { actionKind?: string; role?: string; meta?: Record<string, unknown>; title?: string } = {}) {
+    const p = await piece({ preview: false, state: "scheduled", meta: o.meta, versions: [{ text: POST, ...(o.title ? { title: o.title } : {}) }] });
+    if (o.actionKind || o.role) await t.su.query(`update ov.work_orders set action_kind = coalesce($2, action_kind), role = coalesce($3, role) where id = $1`, [p.id, o.actionKind ?? null, o.role ?? null]);
+    const a = (
+      await t.su.query(
+        `insert into ov.actions (action_key, channel, operation, kind, content_hash, state, wake_at, payload, recipients, work_order_id, asset_version_id)
+         values ($1, 'x', 'x.post', $2, $1, 'eligible', $3, $4, '[]', $5, $6) returning *`,
+        [`wo:${p.id}:1`, o.actionKind ?? "original", NOW, { text: POST }, p.id, p.versions[0]],
+      )
+    ).rows[0];
+    const c = await t.su.connect();
+    try {
+      return { ...p, actionId: String(a.id), itemId: (await holdForReview(c, a, ["review_o"] as never, NOW, null)).itemId };
+    } finally {
+      c.release();
+    }
+  }
+  const row = async (itemId: string, s = S.owner!) => (await asWeb(s, (c) => dashboardRead.decisionsWaiting(c, s))).find((d) => d.id === itemId)!;
+  const MINE = "Before you hire a Shopify developer, ask what broke after their last launch, and who fixed it.";
+
+  it("queues one check of the wording, holds the entry meanwhile, and changes nothing itself", async () => {
+    const p = await waiting();
+    expect((await row(p.itemId)).piece).toMatchObject({ workOrderId: p.id, rewordable: true, title: null, text: POST, checking: false, refused: null, reworded: null });
+    const before = (await t.su.query(`select state, meta from ov.work_orders where id = $1`, [p.id])).rows[0];
+    // Who may: a reviewer or the owner. Every other answer stays where decisions are made.
+    await expect(write.requestRework(t.db, S.viewer!, { workOrderId: p.id, kind: "edit", text: MINE }, NOW)).rejects.toThrow(Forbidden);
+    await expect(write.requestRework(t.db, S.editor!, { workOrderId: p.id, kind: "edit", text: MINE }, NOW)).rejects.toThrow(Forbidden);
+    for (const kind of ["approve", "reject", "rewrite", "angle"]) await expect(write.requestRework(t.db, S.owner!, { workOrderId: p.id, kind, note: "A reason." }, NOW), kind).rejects.toThrow(/Only a private draft/);
+    await expect(write.requestRework(t.db, S.reviewer!, { workOrderId: p.id, kind: "edit", text: POST }, NOW)).rejects.toThrow(/as it stands/);
+    // Wording that recruits sellers is refused before anything is queued, and the refusal is on record.
+    await expect(write.requestRework(t.db, S.reviewer!, { workOrderId: p.id, kind: "edit", text: "Become a seller on Legiit and start freelancing today." }, NOW)).rejects.toThrow(RECRUITMENT_REFUSAL);
+    expect((await t.su.query(`select count(*)::int n from ov.audit_log where action = 'edit.refused' and actor = $1`, [S.reviewer!.userId])).rows[0].n).toBe(1);
+    expect((await t.su.query(`select count(*)::int n from ov.jobs where payload->>'workOrderId' = $1`, [p.id])).rows[0].n).toBe(0);
+
+    const r = await write.requestRework(t.db, S.reviewer!, { workOrderId: p.id, kind: "edit", text: MINE, note: "plainer" }, NOW);
+    expect(r).toMatchObject({ queued: true, key: `rework:${p.id}:${NOW.toISOString()}` });
+    const asked = (await t.su.query(`select class, state, payload from ov.jobs where payload->>'workOrderId' = $1`, [p.id])).rows;
+    expect(asked).toEqual([{ class: "rework", state: "queued", payload: { workOrderId: p.id, kind: "edit", note: "plainer", by: S.reviewer!.userId, text: MINE } }]);
+    expect((await t.su.query(`select detail from ov.audit_log where action = 'rework.request' and subject = $1`, [p.id])).rows).toEqual([{ detail: { kind: "edit", key: r.key, waiting: p.itemId, note: "plainer" } }]);
+    // The request changes nothing: the piece, its action and its entry are as they were.
+    expect((await t.su.query(`select state, meta from ov.work_orders where id = $1`, [p.id])).rows[0]).toEqual(before);
+    expect((await t.su.query(`select state from ov.actions where id = $1`, [p.actionId])).rows[0].state).toBe("pending_review");
+    expect((await t.su.query(`select state, current_action_id from ov.decision_items where id = $1`, [p.itemId])).rows[0]).toEqual({ state: "waiting", current_action_id: p.actionId });
+
+    // While the wording is being checked the text in the entry is about to be replaced: nobody decides on it, and one edit runs at a time.
+    expect((await row(p.itemId)).piece).toMatchObject({ rewordable: true, checking: true });
+    await expect(dashboardWrite.decide(t.db, S.owner!, { itemIds: [p.itemId], verdict: "approve" }, NOW)).rejects.toThrow(/being checked/);
+    await expect(dashboardWrite.decide(t.db, S.owner!, { itemIds: [p.itemId], verdict: "reject", note: "no" }, NOW)).rejects.toThrow(/being checked/);
+    await expect(write.requestRework(t.db, S.owner!, { workOrderId: p.id, kind: "edit", text: `${MINE} Again.` }, later(1))).rejects.toThrow(/still being checked/);
+    expect((await t.su.query(`select state from ov.decision_items where id = $1`, [p.itemId])).rows[0].state).toBe("waiting");
+    // The engine has the piece (rework.ts): still held, until the checked wording is in the entry.
+    await settle(p.id);
+    // The list reads the database's own clock, so the moment the engine took the piece is a real one here.
+    const taken = new Date();
+    const after = (minutes: number) => new Date(taken.getTime() + minutes * 60_000);
+    await t.su.query(`update ov.work_orders set state = 'producing', meta = meta || $2 where id = $1`, [p.id, { editOf: { actionId: p.actionId, itemId: p.itemId, by: S.reviewer!.userId, at: taken.toISOString() } }]);
+    expect((await row(p.itemId, S.reviewer!)).piece).toMatchObject({ rewordable: true, checking: true });
+    await expect(dashboardWrite.decide(t.db, S.owner!, { itemIds: [p.itemId], verdict: "approve" }, after(5))).rejects.toThrow(/being checked/);
+    await expect(write.requestRework(t.db, S.owner!, { workOrderId: p.id, kind: "edit", text: `${MINE} Again.` }, after(5))).rejects.toThrow(/still being checked/);
+    // A check that never came back stops holding the entry after two hours: the earlier wording can be decided again.
+    await t.su.query(`update ov.work_orders set meta = jsonb_set(meta, '{editOf,at}', to_jsonb($2::text)) where id = $1`, [p.id, after(-121).toISOString()]);
+    expect((await row(p.itemId)).piece).toMatchObject({ rewordable: false, checking: false });
+    await dashboardWrite.decide(t.db, S.owner!, { itemIds: [p.itemId], verdict: "reject", note: "not this one" }, taken);
+    expect((await t.su.query(`select state from ov.decision_items where id = $1`, [p.itemId])).rows[0].state).not.toBe("waiting");
+  });
+
+  it("says in words why wording was not used, and keeps Edit to new posts and articles", async () => {
+    const refused = await waiting({ title: "Vetting a Shopify developer", meta: { editRefused: { at: NOW.toISOString(), by: S.reviewer!.userId, defects: [{ code: "too_long", detail: "412 > 280 (x.post)" }, { code: "seller_classifier", detail: "it reads as recruiting freelancers or sellers" }] } } });
+    expect((await row(refused.itemId)).piece).toMatchObject({
+      rewordable: true, checking: false, title: "Vetting a Shopify developer", text: POST,
+      refused: { at: NOW.toISOString(), reasons: ["It is too long: 412 characters where the limit is 280.", "It reads as inviting people to sell or freelance on Legiit. Overvoid never does that."] },
+    });
+    // A reply, a requested item, an email to a list: each keeps its approve and reject decisions only.
+    const reply = await waiting({ actionKind: "reply", role: "responder" });
+    expect((await row(reply.itemId)).piece).toMatchObject({ rewordable: false, checking: false });
+    await expect(write.requestRework(t.db, S.owner!, { workOrderId: reply.id, kind: "edit", text: MINE }, NOW)).rejects.toThrow(/Only a new post or article can be reworded/);
+    const letter = await waiting({ actionKind: "newsletter" });
+    expect((await row(letter.itemId)).piece).toMatchObject({ rewordable: false });
+    await expect(write.requestRework(t.db, S.owner!, { workOrderId: letter.id, kind: "edit", text: MINE }, NOW)).rejects.toThrow(/Only a new post or article can be reworded/);
+    expect((await t.su.query(`select count(*)::int n from ov.jobs where payload->>'workOrderId' = any($1)`, [[reply.id, letter.id]])).rows[0].n).toBe(0);
+    // An entry with no piece behind it (a purchase, a pitch built elsewhere) has nothing to reword.
+    expect(dashboardRead.refusedReasons([{ code: "decided" }, { code: "not_checked", detail: "x" }, { code: "foreign_url", detail: "https://example.com" }])).toEqual(["The earlier wording was decided before yours was checked.", "Overvoid could not check it. Try again.", "It links somewhere other than the page planned for this piece (https://example.com)."]);
   });
 });
