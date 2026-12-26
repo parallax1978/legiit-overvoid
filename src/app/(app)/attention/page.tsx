@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { can, context, integrationsNow, one, read, type Query } from "../../_lib/data";
+import { can, context, integrationsNow, one, read, standingNow, type Query } from "../../_lib/data";
 import { channel } from "../../_lib/words";
 import { paidValuesAction } from "../../actions";
 import { attention, incidentNeed } from "../../_ui/attention";
@@ -7,7 +7,7 @@ import { Form, OpenTarget, Submit } from "../../_ui/client";
 import { DecisionCard, PitchBatch } from "../../_ui/decisions";
 import { Icon } from "../../_ui/icons";
 import { At, Badge, Card, Empty, Fold, More, PageHead, Segmented } from "../../_ui/kit";
-import { NeedRow } from "../../_ui/needs";
+import { AskRows, NeedRow } from "../../_ui/needs";
 import { plain } from "../../_ui/format";
 
 export const metadata = { title: "Needs attention" };
@@ -20,6 +20,8 @@ export default async function Attention({ searchParams }: { searchParams: Query 
   const view = one((await searchParams).view) === "problems" ? "problems" : "decisions";
   const { views } = await integrationsNow();
   const a = await read((c) => attention(c, s, now, views));
+  // What needs this reader apart from the decisions listed below: the same items the menu's count and the Overview show.
+  const asks = (await standingNow()).needs.filter((g) => g.id !== "decisions");
   const pitches = a.decisions.filter((i) => i.requirements.some((r) => r.kind === "rule_c" && r.youCanDecide));
   const toDecide = a.decisions.length + a.proposals.length;
   const wrong = a.problems.length + a.incidents.length;
@@ -32,11 +34,20 @@ export default async function Attention({ searchParams }: { searchParams: Query 
         current={view}
         items={[
           { id: "decisions", label: `Decisions (${toDecide})`, href: "/attention" },
-          { id: "problems", label: `Problems and setup (${wrong + a.setup.length})`, href: "/attention?view=problems" },
+          // No count: nothing under it waits for the reader, so it is not a number to work down.
+          { id: "problems", label: "Problems and setup", href: "/attention?view=problems" },
         ]}
       />
       {view === "decisions" ? (
         <>
+          {asks.length > 0 && (
+            <section className="card home-needs needs-some" id="needs" aria-labelledby="h-asks">
+              <h2 id="h-asks">
+                Needs you <span className="home-count">{asks.length}</span>
+              </h2>
+              <AskRows needs={asks} />
+            </section>
+          )}
           <section id="decisions" className="stack" aria-labelledby="h-decisions">
             <h2 id="h-decisions">Decisions waiting ({a.decisions.length})</h2>
             {a.decisions.length === 0 && (
@@ -109,13 +120,6 @@ export default async function Attention({ searchParams }: { searchParams: Query 
                 );
               })}
             </section>
-          )}
-          {a.decisions.length === 0 && wrong + a.setup.length > 0 && (
-            <Card title="Worth setting up" id="setup-next" action={<More href="/attention?view=problems">See all</More>} pad={false}>
-              {a.setup.map((n) => (
-                <NeedRow key={n.id} n={n} />
-              ))}
-            </Card>
           )}
         </>
       ) : (

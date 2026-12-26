@@ -367,6 +367,21 @@ const MEANWHILE = "Overvoid keeps researching and preparing the work that does n
 const department = (who: string): Department => (["owner", "developer", "marketer", "writer", "designer"].includes(who) ? (who as Department) : "other");
 
 /**
+ * The marketing lead addresses questions about the products and requests for figures to the owner. Staff can answer
+ * those, so they are the marketers' work. The owner keeps what is his alone: a permission, a purchase, a decision or
+ * his own word. Anything that is not plainly a request for information stays where the lead put it.
+ * (Migration 0059 applies the same two patterns to the tasks that existed before this rule.)
+ */
+const ASKS_FOR_FACTS =
+  /^(?:an answer|answers?\b|(?:more )?(?:verified )?facts?\b|(?:before publication, )?confirm (?:whether|if)\b|(?:share|provide|supply|send)\b.{0,80}\b(?:figures?|numbers?|data|counts?|statistics|stats|results|facts?|lists?|exports?|reports?|starts|sign-?ups|metrics)\b)/i;
+const OWNERS_ALONE =
+  /\b(?:(?:allow|permi|authori[sz]|grant|approv|sign[- ]in|log[- ]in|purchas|budget|contract|deci[ds]|personal|yourself)|(?:pay|pays|paying|payments?|paid|buy|buys|buying|your own|in person|on camera)\b)/i;
+export function departmentFor(who: string, what: string): Department {
+  const d = department(who);
+  return d === "owner" && ASKS_FOR_FACTS.test(what.trim()) && !OWNERS_ALONE.test(what) ? "marketer" : d;
+}
+
+/**
  * What a stored strategy sets in motion.
  * - Each need becomes one assignment under a key made from who it is for and what it asks, so the same need in the
  *   next strategy is the same assignment. The strategy gives no step-by-step, so the assignment says what is asked,
@@ -396,7 +411,7 @@ export async function applyStrategy(
       {
         key: `strategy:need:${sha(`${n.who}|${n.what.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()}`).slice(0, 20)}`,
         title: clean(n.what, 200),
-        department: department(n.who),
+        department: departmentFor(n.who, n.what),
         value: null,
         valueBasis: "",
         body: {
@@ -444,7 +459,7 @@ export async function campaignTasks(c: pg.PoolClient, k: { id: string; key: stri
       {
         key: `campaign:${k.key}:${i + 1}`,
         title: clean(t.task, 200),
-        department: department(t.who),
+        department: departmentFor(t.who, t.task),
         value: null,
         valueBasis: "",
         body: {

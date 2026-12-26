@@ -1,6 +1,6 @@
 import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
-import { can, context, frame, read as query } from "../_lib/data";
+import { can, context, frame, read as query, standingNow } from "../_lib/data";
 import { runningAds } from "../../web/dashboard/read";
 import { pauseAction } from "../actions";
 import { Dialog, Drawer, Form, MenuButton, NavLinks, Notices, OpenTarget, Submit, Updated, Zone, type NavItem } from "../_ui/client";
@@ -15,10 +15,11 @@ const ROLE: Record<string, string> = { owner: "Owner", reviewer: "Reviewer", ins
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const { s, now, zone } = await context();
   const f = await frame();
+  const { status: state, needs } = await standingNow();
   const ads = await query((c) => runningAds(c));
   const operator = can(s, "operator");
   const groups: Array<{ label: string; items: NavItem[] }> = [
-    { label: "Workspace", items: [{ href: "/", label: "Overview", icon: "overview" }, { href: "/attention", label: "Needs attention", icon: "inbox", count: f.attention }, { href: "/strategy", label: "Strategy", icon: "sparkle" }, { href: "/team", label: "Team tasks", icon: "check" }, { href: "/opportunities", label: "Opportunities", icon: "compass" }, { href: "/content", label: "Content", icon: "file" }, { href: "/activity", label: "Activity", icon: "pulse" }] },
+    { label: "Workspace", items: [{ href: "/", label: "Overview", icon: "overview" }, { href: "/attention", label: "Needs attention", icon: "inbox", count: needs.length }, { href: "/strategy", label: "Strategy", icon: "sparkle" }, { href: "/team", label: "Team tasks", icon: "check" }, { href: "/opportunities", label: "Opportunities", icon: "compass" }, { href: "/content", label: "Content", icon: "file" }, { href: "/activity", label: "Activity", icon: "pulse" }] },
     { label: "Performance", items: [{ href: "/results", label: "Results", icon: "bars" }, { href: "/learning", label: "Learning", icon: "bulb" }, { href: "/spending", label: "Spending", icon: "wallet" }] },
     { label: "Manage", items: [{ href: "/accounts", label: "Accounts", icon: "plug" }, { href: "/settings", label: "Settings", icon: "gear" }] },
   ];
@@ -74,11 +75,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             Legiit Overvoid
           </Link>
           <div className="states" aria-label="Operating state">
-            {[f.discovery, f.publishing].map((x) => (
-              <Link key={x.label} className="state" href={x.href} title={x.why} prefetch={false}>
-                <span className={`dot dot-${x.tone}`} /> {x.label}
-              </Link>
-            ))}
+            <Link className="state" href={state.href} title={state.note} prefetch={false}>
+              <span className={`dot dot-${state.tone}`} /> {state.label}
+            </Link>
           </div>
           <div className="top-actions">
             <Updated at={now.toISOString()} />

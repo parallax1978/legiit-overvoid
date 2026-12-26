@@ -321,3 +321,6 @@ a.cite { color: inherit; text-decoration: underline dotted var(--brand); text-de
   .home .card-head { padding-top: 10px; } .home-chart .card-pad, .home-team .card-pad { padding-bottom: 8px; }
 }
 @media (min-width: 1200px) and (max-height: 719px) { .stage-note, .kpi-sub, .home-chart .chart-foot { display: none; } }
+
+/* On the Overview the state is the screen's own heading, so the top bar does not say it a second time. */
+.main-wrap:has(.home) .topbar .states { display: none; }

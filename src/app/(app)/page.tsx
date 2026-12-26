@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { context, frame, integrationsNow, one, read, type Query } from "../_lib/data";
+import { context, creditNow, frame, integrationsNow, one, read, type Query } from "../_lib/data";
 import { noteVisit } from "../../web/dashboard/briefing";
 import { home, type HomeStage, type HomeTone } from "../../web/dashboard/home";
 import { PERIODS, series, type Period, type SeriesKey } from "../../web/dashboard/overview";
@@ -8,6 +8,7 @@ import { OldLinks } from "../_ui/client";
 import { money } from "../_ui/format";
 import { Icon, type IconName } from "../_ui/icons";
 import { At } from "../_ui/kit";
+import { AskRows } from "../_ui/needs";
 
 export const metadata = { title: "Overview" };
 
@@ -22,17 +23,6 @@ const CHARTS: Record<string, { key: SeriesKey; tab: string; unit: string; title:
 const SHORT: Record<Period, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
 /** As many needs as the screen lists; the count beside the heading is always the whole number. */
 const NEEDS_SHOWN = 3;
-
-/** The balance at the model provider, in cents. Null when it is not reported in time: the screen never waits for it. */
-async function creditNow(model: { credits?: () => Promise<{ amountMinor: number; currency: string } | null> } | null): Promise<number | null> {
-  if (!model?.credits) return null;
-  try {
-    const b = await Promise.race([model.credits(), new Promise<null>((ok) => setTimeout(() => ok(null), 2500))]);
-    return b && b.currency === "USD" ? b.amountMinor : null;
-  } catch {
-    return null;
-  }
-}
 
 function Kpi({ href, icon, tone, value, label, sub }: { href: string; icon: IconName; tone: string; value: string; label: string; sub: string }) {
   return (
@@ -53,12 +43,12 @@ function Kpi({ href, icon, tone, value, label, sub }: { href: string; icon: Icon
  */
 export default async function Overview({ searchParams }: { searchParams: Query }) {
   const q = await searchParams;
-  const { s, deps, now, zone } = await context();
+  const { s, now, zone } = await context();
   const asked = one(q.period);
   const period: Period = asked === "24h" || asked === "30d" ? asked : "7d";
   const f = await frame();
   const { views } = await integrationsNow();
-  const credit = s.isOwner ? await creditNow(deps.model as never) : null;
+  const credit = s.isOwner ? await creditNow() : null;
   const d = await read(async (c) => {
     await noteVisit(c, now);
     const h = await home(c, now, { period, frame: f, views, isOwner: s.isOwner, roles: s.roles, creditMinor: credit });
@@ -136,35 +126,7 @@ export default async function Overview({ searchParams }: { searchParams: Query }
             Needs you <span className="home-count">{h.needs.length}</span>
           </h2>
           {h.needs.length ? (
-            <ul>
-              {h.needs.slice(0, NEEDS_SHOWN).map((g) => (
-                <li key={g.id} className="home-need">
-                  <span className={`tile tile-${g.tone}`}>
-                    <Icon name={g.icon} />
-                  </span>
-                  <span className="grow">
-                    <strong>{g.title}</strong>
-                    <span className="home-note">{g.note}</span>
-                  </span>
-                  {g.link.external ? (
-                    <a className="btn btn-primary btn-sm" href={g.link.href} target="_blank" rel="noreferrer" aria-label={`${g.link.label}: ${g.title}`}>
-                      {g.link.label} <Icon name="external" size={15} />
-                    </a>
-                  ) : (
-                    <Link className="btn btn-sm" href={g.link.href} prefetch={false} aria-label={`${g.link.label}: ${g.title}`}>
-                      {g.link.label}
-                    </Link>
-                  )}
-                </li>
-              ))}
-              {h.needs.length > NEEDS_SHOWN && (
-                <li>
-                  <Link className="more" href="/attention" prefetch={false}>
-                    {h.needs.length - NEEDS_SHOWN} more <Icon name="arrow" size={16} />
-                  </Link>
-                </li>
-              )}
-            </ul>
+            <AskRows needs={h.needs} limit={NEEDS_SHOWN} />
           ) : (
             <p className="home-clear">
               <Icon name="done" size={34} />

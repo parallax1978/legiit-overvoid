@@ -106,7 +106,8 @@ for (const [what, paths] of Object.entries(LOOKS)) {
 test("the first visit, with nothing connected: a whole draft within two taps, and why it has not been sent", async ({ page }) => {
   await signIn(page, bare, "owner");
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
-  await expect(page.getByRole("banner").or(page.locator(".app"))).toContainText(["Publishing off"]);
+  // Nothing may publish: the Publish stage says so in a word.
+  await expect(page.getByRole("main").getByRole("link", { name: /^Publish: Off/ })).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "Latest draft" }).click();
   await expect(page).toHaveURL(/\/work\//);
   const main = page.getByRole("main");

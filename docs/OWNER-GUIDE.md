@@ -79,7 +79,7 @@ The menu is on the left on a computer and behind the menu button on a phone. The
 | Screen | What it shows |
 |---|---|
 | **Overview** | One screen: whether Overvoid is working, what it is doing now, what it did, what that brought, and what needs you in person. **Full briefing** opens the long form: what it did since your last visit, what it plans next, its strategy and recommendations, what is blocked and why, and the state of every marketing activity |
-| **Needs attention** | Decisions waiting, with the exact text, recipients, attachments, target and (for published content) before and after; problems, each once, with what was tried and the smallest fix; setup that holds work back |
+| **Needs attention** | First, what needs you in person (the same items as on the Overview; the number beside the menu entry counts exactly these). Then decisions waiting, with the exact text, recipients, attachments, target and (for published content) before and after. Under **Problems and setup**, on demand: problems, each once, with what was tried and the smallest fix, and setup that would unlock more |
 | **Strategy** | The current marketing strategy with the evidence behind it and what it changed in the work, its earlier versions, and every campaign with its plan, its pieces and your decision |
 | **Team tasks** | Ready-to-use assignments for developers, marketers, writers and designers, grouped by who should do each, with a button that copies one for Slack |
 | **Opportunities** | What people asked for, in their words, where and when, why it matters, what Overvoid decided and what happens next; the sources it reads and whether each works |

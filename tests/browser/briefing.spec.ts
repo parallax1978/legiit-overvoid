@@ -107,6 +107,26 @@ test("the Overview answers five questions on one screen, and the rest is one pre
     }
     await page.setViewportSize({ width: 1280, height: 900 });
   }
+  // The frame agrees with this screen and adds nothing: the menu counts what needs the reader, the Needs attention
+  // screen opens with the same items and no setup suggestions, and the top bar carries the one state on every screen
+  // but this one, where the heading already says it.
+  if (info.project.name === "desktop") {
+    const count = Number(await page.locator("#h-needs .home-count").textContent());
+    const state = (await page.locator("#h-status").textContent())!;
+    const menu = page.locator(".nav-link", { hasText: "Needs attention" });
+    expect(count).toBeGreaterThan(0);
+    await expect(menu.locator(".count")).toHaveText(new RegExp(`^${count}\\b`));
+    await expect(page.getByLabel("Operating state")).toBeHidden();
+    await menu.click();
+    await expect(page).toHaveURL(/\/attention$/);
+    await expect(page.getByLabel("Operating state").getByRole("link")).toHaveText([state]);
+    await expect(page.locator("#needs .home-need")).toHaveCount(count);
+    await expect(page.getByRole("main")).not.toContainText("Worth setting up");
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    await page.goBack();
+    await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  }
   // One press to the newest draft, and one to everything the Overview leaves out.
   await main.getByRole("link", { name: "Latest draft" }).click();
   await expect(page).toHaveURL(/\/work\//);
