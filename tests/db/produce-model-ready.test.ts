@@ -111,12 +111,18 @@ describe("a piece asks nothing of any model until every model it needs has passe
   };
   const runs = async () => ((await h!.su(`select role_id, count(*)::int as n from ov.role_runs group by 1 order by 1`)) as Array<{ role_id: string; n: number }>).map((r) => `${r.role_id}:${r.n}`);
 
-  it("waits whole while the writer is untested, then while the editor is, and is written once when both have passed", async () => {
+  it("a private draft does not wait for the writer's test: it waits whole while the editor is untested, and is then written by the first listed writer, recorded as not certified (D-094)", async () => {
     const calls = await start();
     // The brief's model, the review's and the classifier's have passed. The writer's and the editor's have not.
     await certify("strategy", "classify", "review");
     expect((await refusalBeforeCall(h!.deps, "strategist"))).toBeNull();
+    // Work that can be sent still needs a tested writer. A private draft, which is never sent, does not.
     expect((await refusalBeforeCall(h!.deps, "copywriter"))?.code).toBe("no_qualified_model");
+    expect(await refusalBeforeCall(h!.deps, "copywriter", "routine", true)).toBeNull();
+    // That holds for writing alone: the roles that check facts, rules and recruitment are never asked untested.
+    await h!.su(`update ov.model_certificates set valid = false where capability = 'review'`);
+    expect((await refusalBeforeCall(h!.deps, "reviewer", "routine", true))?.code).toBe("no_qualified_model");
+    await h!.su(`update ov.model_certificates set valid = true where capability = 'review'`);
 
     // Twelve pulses: the piece is taken up, waits four pulses and is taken up again, more than once.
     await pulses(12);
@@ -128,7 +134,7 @@ describe("a piece asks nothing of any model until every model it needs has passe
     for (const job of waiting) {
       expect(job.state).toBe("deferred");
       expect(job.wake_condition).toBe("capability");
-      expect(job.defer_reason).toMatch(/^no configured model is certified for routine write work as copywriter/);
+      expect(job.defer_reason).toMatch(/^no configured model is certified for routine editorial work as editor/);
     }
     // Nothing was asked of any model, the brief's included: no call reached the provider and none is on record.
     expect(calls).toEqual([]);
@@ -136,15 +142,7 @@ describe("a piece asks nothing of any model until every model it needs has passe
     const told = (await h!.su(`select scope, summary from ov.exceptions where kind = 'capability' and state = 'open'`)) as Array<{ scope: string; summary: string }>;
     expect(told).toHaveLength(1);
     expect(told[0]!.scope).toBe("capability:no_qualified_model");
-    expect(told[0]!.summary).toMatch(/^Production waits: no configured model is certified for routine write work as copywriter/);
-
-    // The writer's model passes. The editor's has not: the piece still asks nothing, and says what it waits for now.
-    await certify("write");
-    await pulses(8);
-    expect((await pieces()).every((s) => s === "queued")).toBe(true);
-    for (const job of await produceJobs()) expect(job.defer_reason).toMatch(/^no configured model is certified for routine editorial work as editor/);
-    expect(calls).toEqual([]);
-    expect(await runs()).toEqual([]);
+    expect(told[0]!.summary).toMatch(/^Production waits: no configured model is certified for routine editorial work as editor/);
 
     // The editor's model passes: every piece is written by itself, and each model is asked once for each piece.
     await certify("editorial");
@@ -152,31 +150,30 @@ describe("a piece asks nothing of any model until every model it needs has passe
     const once = planned.length;
     expect(await runs()).toEqual([`copywriter:${once}`, `editor:${once}`, `reviewer:${once}`, `seller_rule_classifier:${once}`, `strategist:${once}`]);
     expect(calls).toHaveLength(once * 5);
+    // The record says which model wrote without a certificate; every checking role held one.
+    const held = (await h!.su(`select role_id, bool_and(certified) as every, bool_or(certified) as some from ov.role_runs group by 1 order by 1`)) as Array<{ role_id: string; every: boolean; some: boolean }>;
+    expect(held.map((r) => `${r.role_id}:${r.every}:${r.some}`)).toEqual(["copywriter:false:false", "editor:true:true", "reviewer:true:true", "seller_rule_classifier:true:true", "strategist:true:true"]);
+    expect((await h!.su(`select distinct selection->>'reason' as reason from ov.role_runs where role_id = 'copywriter'`)).every((r: { reason: string }) => r.reason.includes("writing a private draft without a certificate for this work"))).toBe(true);
   }, 120_000);
 
-  it("a piece refused at the harder level of a task pays for its brief once, not at every retry", async () => {
+  it("a private draft at the harder level of a task is written by a writer that passed for ordinary tasks only (D-094)", async () => {
     const calls = await start();
     // Every kind of work has a tested model, but the writer's passed for ordinary tasks only. This subject has no
     // verified fact to write from, which the difficulty rules make a harder task: that is known once the brief exists.
     await certify("strategy", "classify", "review", "editorial");
     await h!.t.db.tx("ov_gate", (c) => issueCertificates(c, { capability: "write", modelId: MODEL_DOUBLE_ID, report: { fixture: "test" }, at: h!.clock.now(), tiers: ["routine"] }));
     expect(await refusalBeforeCall(h!.deps, "copywriter")).toBeNull();
+    // Work that can be sent is still refused at the harder level; a private draft is not.
     expect((await refusalBeforeCall(h!.deps, "copywriter", "demanding"))?.need).toEqual({ roleId: "copywriter", tier: "demanding" });
+    expect(await refusalBeforeCall(h!.deps, "copywriter", "demanding", true)).toBeNull();
 
-    await pulses(16);
-    const planned = await pieces();
-    expect(planned.length).toBeGreaterThan(0);
-    expect(planned.every((s) => s === "queued")).toBe(true);
-    // What a retry says: it asked about that level before anything else, and asked no model.
-    for (const job of await produceJobs()) expect(job.defer_reason).toMatch(/^no configured model is certified for demanding write work as copywriter: .*certified for routine work only/);
-    // Sixteen pulses are several retries. Each piece asked for its brief the first time and never again.
-    expect(calls).toEqual(planned.map(() => "strategist"));
-    expect((await h!.su(`select meta->'modelWait' as w from ov.work_orders`)).map((r: { w: unknown }) => r.w)).toEqual(planned.map(() => ({ roleId: "copywriter", tier: "demanding" })));
-
-    // A model passes for the harder level: the pieces are written by themselves.
-    await certify("write");
     expect((await written()).every((s) => s === "preview")).toBe(true);
-    expect(await runs()).toEqual([`copywriter:${planned.length}`, `editor:${planned.length}`, `reviewer:${planned.length}`, `seller_rule_classifier:${planned.length}`, `strategist:${planned.length * 2}`]);
+    const n = (await pieces()).length;
+    expect(n).toBeGreaterThan(0);
+    // Each piece asked for its brief once and was written once.
+    expect(await runs()).toEqual([`copywriter:${n}`, `editor:${n}`, `reviewer:${n}`, `seller_rule_classifier:${n}`, `strategist:${n}`]);
+    expect(calls.filter((r) => r === "strategist")).toHaveLength(n);
+    expect((await h!.su(`select distinct tier, certified from ov.role_runs where role_id = 'copywriter'`)) as Array<{ tier: string; certified: boolean }>).toEqual([{ tier: "demanding", certified: false }]);
   }, 120_000);
 
   it("a provider that is not configured is the same wait, and a model that has passed is asked as before", async () => {

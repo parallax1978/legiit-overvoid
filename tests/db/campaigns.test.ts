@@ -236,26 +236,31 @@ describe("campaigns", () => {
     // campaign, whose plan is written, is said to be writing its pieces, not to be planned.
     expect(await waits()).toBeNull();
     expect(await state()).toEqual({ wait: null });
-    // As after a release that changed the writer's instructions: the model chosen for writing has to pass its test
-    // again, and until it has, production defers the piece. The test is under way.
+    // A private draft does not wait for the writer's test (D-094): with no tested writer nothing is said to wait.
     await h!.su(`update ov.model_certificates set valid = false where capability = 'write'`);
-    const attempt = (await h!.su<{ id: string }>(`insert into ov.gate_attempts (capability, trigger, candidates, status) values ('write', '{}', $1, 'running') returning id`, [["test-model"]]))[0]!.id;
-    expect(await waits()).toEqual({ capability: "write", work: "writing", why: "testing" });
+    expect(await waits()).toBeNull();
+    expect(await state()).toEqual({ wait: null });
+    await h!.su(`update ov.model_certificates set valid = true where capability = 'write'`);
+    // As after a release that changed the editor's instructions: the model chosen for editorial judgement has to pass
+    // its test again, and until it has, production defers the piece. The test is under way.
+    await h!.su(`update ov.model_certificates set valid = false where capability = 'editorial'`);
+    const attempt = (await h!.su<{ id: string }>(`insert into ov.gate_attempts (capability, trigger, candidates, status) values ('editorial', '{}', $1, 'running') returning id`, [["test-model"]]))[0]!.id;
+    expect(await waits()).toEqual({ capability: "editorial", work: "editorial judgement", why: "testing" });
     expect(await state()).toEqual({ wait: "testing" });
     // The test stopped for credit, as the model check records it: that is what the piece waits for now.
     await h!.deps.db.tx("ov_app", (c) =>
-      openException(c, { kind: "model_gate_needs_credit", scope: "capability:write", summary: "Testing for writing is waiting for AI credit.", tried: [], ifNoAnswer: "The test resumes by itself once credit is added.", smallestFix: "Add AI credit at the provider." }),
+      openException(c, { kind: "model_gate_needs_credit", scope: "capability:editorial", summary: "Testing for editorial judgement is waiting for AI credit.", tried: [], ifNoAnswer: "The test resumes by itself once credit is added.", smallestFix: "Add AI credit at the provider." }),
     );
-    expect(await waits()).toEqual({ capability: "write", work: "writing", why: "credit" });
+    expect(await waits()).toEqual({ capability: "editorial", work: "editorial judgement", why: "credit" });
     expect(await state()).toEqual({ wait: "credit" });
     // Where several kinds of work wait, the reason that needs someone to act is the one given: the safety check comes
-    // before writing on a piece's way and is only being tested.
+    // before the editor on a piece's way and is only being tested.
     await h!.su(`update ov.model_certificates set valid = false where capability = 'classify'`);
-    expect(await waits()).toEqual({ capability: "write", work: "writing", why: "credit" });
+    expect(await waits()).toEqual({ capability: "editorial", work: "editorial judgement", why: "credit" });
     await h!.su(`update ov.exceptions set state = 'resolved', resolved_at = now() where kind = 'model_gate_needs_credit'`);
     expect(await waits()).toEqual({ capability: "classify", work: "the safety check", why: "testing" });
     await h!.deps.db.tx("ov_app", (c) =>
-      openException(c, { kind: "model_gate_needs_credit", scope: "capability:write", summary: "Testing for writing is waiting for AI credit.", tried: [], ifNoAnswer: "The test resumes by itself once credit is added.", smallestFix: "Add AI credit at the provider." }),
+      openException(c, { kind: "model_gate_needs_credit", scope: "capability:editorial", summary: "Testing for editorial judgement is waiting for AI credit.", tried: [], ifNoAnswer: "The test resumes by itself once credit is added.", smallestFix: "Add AI credit at the provider." }),
     );
     await h!.su(`update ov.model_certificates set valid = true where capability = 'classify'`);
     // The wait is said of pieces that are waiting to be written only: nothing is claimed once the piece is set aside,
@@ -265,11 +270,11 @@ describe("campaigns", () => {
     await h!.su(`update ov.work_orders set meta = meta - 'retired', state = 'producing' where id = $1`, [wo]);
     expect(await waits()).toBeNull();
     await h!.su(`update ov.work_orders set state = 'queued' where id = $1`, [wo]);
-    expect(await waits()).toEqual({ capability: "write", work: "writing", why: "credit" });
+    expect(await waits()).toEqual({ capability: "editorial", work: "editorial judgement", why: "credit" });
     // The model passes: the piece is being written again, and the page may say so.
     await h!.su(`update ov.gate_attempts set status = 'passed', finished_at = now() where id = $1`, [attempt]);
     await h!.su(`update ov.exceptions set state = 'resolved', resolved_at = now() where kind = 'model_gate_needs_credit'`);
-    await h!.su(`update ov.model_certificates set valid = true where capability = 'write'`);
+    await h!.su(`update ov.model_certificates set valid = true where capability = 'editorial'`);
     expect(await waits()).toBeNull();
     expect(await state()).toEqual({ wait: null });
     // Only a campaign that is planned and not yet up for a decision is said to be writing its pieces: one that is

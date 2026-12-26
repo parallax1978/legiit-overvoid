@@ -277,7 +277,9 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
   const ahead = rolesAhead(wo, mediaPlanFor({ ...wo, variant: chosenVariant })?.kind === "image");
   const harder = refusedLevelOf(wo);
   for (const roleId of ahead) {
-    const refusal = (await refusalBeforeCall(deps, roleId)) ?? (harder?.roleId === roleId ? await refusalBeforeCall(deps, roleId, harder.tier) : null);
+    // A private preview is a draft that is never sent: its writer does not wait for the writing test (D-094).
+    const draft = !!wo.preview && (roleId === "copywriter" || roleId === "localiser");
+    const refusal = (await refusalBeforeCall(deps, roleId, "routine", draft)) ?? (harder?.roleId === roleId ? await refusalBeforeCall(deps, roleId, harder.tier, draft) : null);
     if (refusal) return waitForModel(ctx, wo, refusal, now, env);
   }
   const draft: WorkOrderDraft = { channel: wo.channel, accountId: wo.account_id, operation: wo.operation, form: wo.form, actionKind: wo.action_kind, audience: wo.audience, destinationUrl: wo.destination_url, mentionTarget: wo.mention_target, measurement: wo.measurement, role: wo.role, recipients: wo.meta?.recipients ?? [], conversationId: wo.meta?.conversationId ?? null, liveTarget: wo.meta?.liveTarget ?? null, variant: wo.variant, meta: wo.meta };
@@ -339,7 +341,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       let idef: Array<{ code: string; detail: string }> = [];
       if (wo.meta?.requestedItem) {
         const itemBrief = { angle: wo.meta?.requestedTopic ?? wo.angle, channel: wo.channel, form: String(wo.meta.requestedItem), language: (cls.language ?? "en").slice(0, 2), locale: null, facts, destinationUrl: null, cta: "none" as const, maxChars: null, voice, recipientName: wo.meta?.counterpartName ?? null, requestedItem: String(wo.meta.requestedItem), hook: null };
-        let itemRun = await runRole(deps, "copywriter", { brief: itemBrief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        let itemRun = await runRole(deps, "copywriter", { brief: itemBrief }, { purpose: "live", draft: !!wo.preview, jobId: ctx.job.id, usage: ctx.usage });
         // The requested item is checked like any original work (numbers and claims only from verified facts, no
         // expired offer) and repaired from its defects while repairs make progress; what remains blocks the reply.
         const itemDefects = (o: typeof itemRun.output, own: typeof itemRun.defects) => {
@@ -352,7 +354,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         for (let n = 0; idef.length && n < maxRepairs; n++) {
           const ask = itemLog.ask(idef);
           for (const d of idef) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: `item: ${d.detail}` });
-          const next = await runRole(deps, "copywriter", { brief: itemBrief, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: itemEscalated }).catch(unlessNoDemanding(itemEscalated));
+          const next = await runRole(deps, "copywriter", { brief: itemBrief, repair: ask }, { purpose: "live", draft: !!wo.preview, jobId: ctx.job.id, usage: ctx.usage, escalate: itemEscalated }).catch(unlessNoDemanding(itemEscalated));
           if (!next) break;
           itemRun = next;
           idef = itemDefects(itemRun.output, itemRun.defects);
@@ -527,7 +529,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         copy = { runId: null, certHash: null, tier: null, defects: ROLE_SPECS.copywriter.validate(own as any, { brief } as any), output: own } as unknown as RoleRun<any>;
       } else {
         // Copy, then targeted repair from machine-readable defects, only while repairs make progress.
-        copy = await runRole(deps, "copywriter", { brief }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        copy = await runRole(deps, "copywriter", { brief }, { purpose: "live", draft: !!wo.preview, jobId: ctx.job.id, usage: ctx.usage });
       }
       content = toContent(wo, copy.output, destination);
       // Validated against the variant actually chosen (a link-free arm carries no destination by design).
@@ -541,7 +543,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       while (defects.length && repairs < repairLimit) {
         const ask = log.ask(defects);
         for (const d of defects) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        const next = await runRole(deps, "copywriter", { brief, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
+        const next = await runRole(deps, "copywriter", { brief, repair: ask }, { purpose: "live", draft: !!wo.preview, jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
         if (!next) break;
         copy = next;
         content = toContent(wo, copy.output, destination);
@@ -563,7 +565,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         const asked = [...defects, ...rv.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` }))];
         const ask = log.ask(asked);
         for (const d of asked) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-        const next = await runRole(deps, "copywriter", { brief, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
+        const next = await runRole(deps, "copywriter", { brief, repair: ask }, { purpose: "live", draft: !!wo.preview, jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
         if (!next) break;
         copy = next;
         content = toContent(wo, copy.output, destination);
@@ -592,7 +594,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
           const asked = editorRepairs(edited.run.output, edited.decision);
           const ask = log.ask(asked);
           for (const d of asked) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-          const next = await runRole(deps, "copywriter", { brief, repair: ask }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
+          const next = await runRole(deps, "copywriter", { brief, repair: ask }, { purpose: "live", draft: !!wo.preview, jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
           if (!next) break;
           copy = next;
           content = toContent(wo, copy.output, destination);
@@ -603,7 +605,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
             // The rewrite broke something the earlier version had right: one repair of exactly that.
             const broke = [...defects, ...(rv.output.pass ? [] : rv.output.defects.map((d) => ({ code: d.code, detail: `review: ${d.detail}` })))];
             for (const d of broke) if (!repaired.some((r) => r.code === d.code && r.detail === d.detail)) repaired.push({ code: d.code, detail: d.detail });
-            const fix = await runRole(deps, "copywriter", { brief, repair: log.ask(broke) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
+            const fix = await runRole(deps, "copywriter", { brief, repair: log.ask(broke) }, { purpose: "live", draft: !!wo.preview, jobId: ctx.job.id, usage: ctx.usage, escalate: escalated }).catch(unlessNoDemanding(escalated));
             if (!fix) break;
             copy = fix;
             content = toContent(wo, copy.output, destination);
@@ -630,11 +632,11 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // The adaptation is confirmed in code: words still in American spelling get one more pass with their British
       // forms named; any left after it make a content defect, so the copy is never sent with American spelling.
       if (!person && wo.meta?.locale && BRITISH_LOCALES.test(wo.meta.locale)) {
-        let loc = await runRole(deps, "localiser", { text: content.text, locale: wo.meta.locale, glossary: [] }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+        let loc = await runRole(deps, "localiser", { text: content.text, locale: wo.meta.locale, glossary: [] }, { purpose: "live", draft: !!wo.preview, jobId: ctx.job.id, usage: ctx.usage });
         otherRuns.push({ role: "localiser", run: loc });
         const left = americanSpellings(loc.output?.text ?? content.text);
         if (left.length && !loc.defects.some((d) => d.code === "urls_changed")) {
-          loc = await runRole(deps, "localiser", { text: loc.output?.text ?? content.text, locale: wo.meta.locale, glossary: left.map((w) => ({ from: w, to: britishForm(w) })) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
+          loc = await runRole(deps, "localiser", { text: loc.output?.text ?? content.text, locale: wo.meta.locale, glossary: left.map((w) => ({ from: w, to: britishForm(w) })) }, { purpose: "live", draft: !!wo.preview, jobId: ctx.job.id, usage: ctx.usage });
           otherRuns.push({ role: "localiser", run: loc });
         }
         if (!loc.defects.length) content = { ...content, text: loc.output.text };

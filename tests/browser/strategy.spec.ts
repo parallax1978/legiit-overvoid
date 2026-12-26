@@ -297,7 +297,7 @@ test.describe("a strategy and its campaigns", () => {
     const waiting = await q(`update ov.work_orders set state = 'queued' where state = 'producing' returning id`);
     expect(waiting.rowCount).toBe(1);
     await app.t.db.tx("ov_app", (c) =>
-      openException(c, { kind: "model_gate_needs_credit", scope: "capability:write", summary: "Testing for writing is waiting for AI credit.", tried: [], ifNoAnswer: "The test resumes by itself once credit is added.", smallestFix: "Add AI credit at the provider." }),
+      openException(c, { kind: "model_gate_needs_credit", scope: "capability:editorial", summary: "Testing for writing is waiting for AI credit.", tried: [], ifNoAnswer: "The test resumes by itself once credit is added.", smallestFix: "Add AI credit at the provider." }),
     );
     await page.reload();
     const held = page.locator("#pieces .piece").nth(2);
@@ -319,7 +319,7 @@ test.describe("a strategy and its campaigns", () => {
     const row = page.locator("#campaigns li").filter({ has: page.locator('a[href="/strategy/cc-friday-reports"]') }).first();
     await expect(row.locator(".badge").first()).toHaveText("Pieces wait for AI credit");
     await expect(row).toContainText("Its plan is written. Its pieces are not written yet: the model chosen for that work has to pass its test first, and the test stopped because AI credit ran short.");
-    await app.t.db.tx("ov_app", (c) => resolveException(c, "model_gate_needs_credit", "capability:write", new Date()));
+    await app.t.db.tx("ov_app", (c) => resolveException(c, "model_gate_needs_credit", "capability:editorial", new Date()));
     await q(`update ov.work_orders set state = 'producing' where id = $1`, [waiting.rows[0].id]);
     await q(`update ov.campaigns set state = 'ready' where key = 'cc-friday-reports'`);
     await page.goto(`${app.url}/strategy/cc-friday-reports`);

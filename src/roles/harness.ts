@@ -155,6 +155,12 @@ export interface RunRoleOptions {
   candidate?: { modelId: string; instructions?: string; tier?: Tier };
   /** Ask for the demanding tier from the start (the caller saw this work fail before). */
   escalate?: boolean;
+  /**
+   * A private draft: work that is never sent. A listed model takes it without waiting for its test of this work to
+   * pass, the owner's first choice first, and the run is recorded as not certified (D-094). Never for work that can
+   * go out, and never for the roles that check safety, facts or recruitment.
+   */
+  draft?: boolean;
   /** Evaluation baselines only: the one configured model to use (it must still be certified for the task's tier). */
   pin?: string;
   /** Groups the calls of one task in the records; a fresh id when not given. */
@@ -254,7 +260,7 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
   let failoverFrom: string | null = null;
   let last: RoleRefused | null = null;
   for (let attempt = 1; attempt <= 16; attempt++) {
-    const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier: assessment.tier, exclude: tried, pin: opts.pin, minSample: prep.minSample }));
+    const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier: assessment.tier, exclude: tried, pin: opts.pin, draft: !!opts.draft && spec.capability === DRAFT_CAPABILITY, minSample: prep.minSample }));
     const chosen: CandidateView | undefined = sel.ranked[0];
     if (!chosen) {
       if (last) throw last;
@@ -277,10 +283,10 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
       ...(opts.pin ? { pinned: true } : {}),
     };
     const effort = effortFor(spec, parsedIn.data, assessment.tier);
-    const r = await callOnce(deps, spec, roleId, parsedIn.data, { modelId: chosen.modelId, certHash: chosen.certHash!, certified: true, tier: assessment.tier, version, instructions, prompt, prep, opts, taskKey, effort, selection: { ...selection, ...(effort ? { effort } : {}) } });
+    const r = await callOnce(deps, spec, roleId, parsedIn.data, { modelId: chosen.modelId, certHash: chosen.certHash!, certified: !!chosen.certifiedFor, tier: assessment.tier, version, instructions, prompt, prep, opts, taskKey, effort, selection: { ...selection, ...(effort ? { effort } : {}) } });
     calls.push({ runId: r.runId, modelId: chosen.modelId, certHash: chosen.certHash!, status: r.status, tier: assessment.tier });
     tried.push(chosen.modelId);
-    if (!r.failure) return finish(r, chosen.modelId, chosen.certHash!, true, assessment.tier);
+    if (!r.failure) return finish(r, chosen.modelId, chosen.certHash!, !!chosen.certifiedFor, assessment.tier);
     last = r.failure;
     if (r.unavailable === "provider") throw r.failure; // the provider refused the account: every model behind it would too
     if (r.unavailable === "model" || r.status === "model_mismatch") {
@@ -300,6 +306,12 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
   throw last ?? new RoleRefused("error", "no model answered");
 }
 
+/**
+ * The one kind of work a private draft may be given to a model that has not passed its test: writing. The roles that
+ * check safety, facts and recruitment, and every other kind of work, are asked only of a tested model (D-094).
+ */
+const DRAFT_CAPABILITY = "write";
+
 /** No configured model holds a certificate for a role's work at a tier: the refusal, with why each one is out. */
 function noQualifiedModel(spec: Pick<RoleSpec, "capability">, roleId: string, tier: Tier, reasons: readonly string[], excluded: ReadonlyArray<{ modelId: string; why: string }>): RoleRefused {
   return new RoleRefused("no_qualified_model", `no configured model is certified for ${tier} ${spec.capability} work as ${roleId}${reasons.length ? ` (${reasons.join("; ")})` : ""}: ${excluded.map((x) => `${x.modelId}: ${x.why}`).join("; ") || "no model is configured for this capability"}`, false, { roleId, tier });
@@ -313,14 +325,14 @@ function noQualifiedModel(spec: Pick<RoleSpec, "capability">, roleId: string, ti
  * input when it is asked (difficulty.ts): the caller asks about ordinary work, and about the harder level once a task
  * of its own was refused at it (the refusal names the role and the level).
  */
-export async function refusalBeforeCall(deps: Deps, roleId: RoleId, tier: Tier = "routine"): Promise<RoleRefused | null> {
+export async function refusalBeforeCall(deps: Deps, roleId: RoleId, tier: Tier = "routine", draft = false): Promise<RoleRefused | null> {
   const spec = ROLE_SPECS[roleId] as unknown as RoleSpec;
   if (!deps.model) return new RoleRefused("no_model", "no model provider is configured");
   if (deps.model.kind === "test_double" && deps.env.name === "production") return new RoleRefused("test_double_in_production", "the test double never runs in production");
   const prep = await prepare(deps, roleId, spec.capability);
   const instructions = prep.ver?.instructions ?? spec.instructions;
   const hashes = { instructionsHash: instructionsHash(instructions), toolsHash: toolsHash(spec), validatorsHash: sha(spec.validatorsVersion) };
-  const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier, minSample: prep.minSample }));
+  const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier, draft: draft && spec.capability === DRAFT_CAPABILITY, minSample: prep.minSample }));
   return sel.ranked.length ? null : noQualifiedModel(spec, roleId, tier, [], sel.excluded);
 }
 

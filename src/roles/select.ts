@@ -140,6 +140,11 @@ export interface SelectInput {
   exclude?: readonly string[];
   /** Evaluation baselines only: consider this one configured model and no other. */
   pin?: string;
+  /**
+   * A private draft only (work that is never sent): a listed model takes the task whether or not it holds a
+   * certificate for it, in the owner's order where the role prefers quality. Its record says it held none (D-094).
+   */
+  draft?: boolean;
   /** learning.min_sample: live runs needed before they replace the gate's measurement. */
   minSample: number;
 }
@@ -157,16 +162,17 @@ export async function selectModel(c: pg.PoolClient, s: SelectInput): Promise<Sel
   const allHashes = [...hashes.values()].flatMap((h) => Object.values(h));
   const valid = new Set(allHashes.length ? (await all(c, `select cert_hash from ov.model_certificates where valid and cert_hash = any($1)`, [allHashes])).map((r) => String(r.cert_hash)) : []);
   const rates = ((await one(c, `select value from ov.settings where key = 'cost.rates'`))?.value ?? {}) as CostRates;
-  const eligible: Array<{ modelId: string; rank: number; held: Tier; certHash: string }> = [];
+  const eligible: Array<{ modelId: string; rank: number; held: Tier | null; certHash: string }> = [];
   models.forEach((m, rank) => {
     const h = hashes.get(m)!;
     const held = valid.has(h.demanding) ? "demanding" : valid.has(h.routine) ? "routine" : null;
     if (s.exclude?.includes(m)) return void excluded.push({ modelId: m, why: "already tried for this task" });
-    if (!held) return void excluded.push({ modelId: m, why: "no valid certificate for this role's current instructions" });
-    if (!tierCovers(held, s.tier)) return void excluded.push({ modelId: m, why: `certified for routine work only; this task is ${s.tier}` });
+    const covers = !!held && tierCovers(held, s.tier);
+    if (!covers && !s.draft) return void excluded.push({ modelId: m, why: held ? `certified for routine work only; this task is ${s.tier}` : "no valid certificate for this role's current instructions" });
     // The task runs under the lowest certificate that covers it, so its record names the evidence that qualified it.
-    const certHash = s.tier === "routine" && valid.has(h.routine) ? h.routine : h.demanding;
-    eligible.push({ modelId: m, rank, held, certHash });
+    // A private draft written without one is recorded under the certificate this configuration would need.
+    const certHash = covers ? (s.tier === "routine" && valid.has(h.routine) ? h.routine : h.demanding) : h[s.tier];
+    eligible.push({ modelId: m, rank, held: covers ? held : null, certHash });
   });
   if (!eligible.length) return { tier: s.tier, ranked: [], excluded, basis, preferred };
 
@@ -235,10 +241,11 @@ export function fallbackWhy(sel: Selection, chosen: CandidateView): string | nul
 export function selectionReason(sel: Selection, chosen: CandidateView): string {
   const cost = chosen.expectedCostPerSuccessMinor === null ? (chosen.price ? "cost per usable answer not yet measured" : "price not recorded: cost unknown") : `${(chosen.expectedCostPerSuccessMinor / 100).toFixed(4)} USD expected per usable answer${chosen.tokens?.basis === "role" ? " (tokens estimated from this role's runs on other models)" : ""}`;
   const others = sel.ranked.filter((x) => x.modelId !== chosen.modelId).length;
+  const held = chosen.certifiedFor ? `certified for ${chosen.certifiedFor}` : "writing a private draft without a certificate for this work";
   if (sel.basis === "quality") {
     const why = fallbackWhy(sel, chosen);
     const place = why ? `fallback for ${sel.preferred} (${why})` : "the preferred model for this work (quality before cost)";
-    return `${sel.tier} task; ${chosen.modelId} certified for ${chosen.certifiedFor}; ${place}; ${cost}${others ? `; ${others} qualified fallback(s) after it` : "; no qualified fallback"}`;
+    return `${sel.tier} task; ${chosen.modelId} ${held}; ${place}; ${cost}${others ? `; ${others} qualified fallback(s) after it` : "; no qualified fallback"}`;
   }
-  return `${sel.tier} task; ${chosen.modelId} certified for ${chosen.certifiedFor}; ${cost} (success ${Math.round(chosen.success.rate * 100)}% from ${chosen.success.source}, n=${chosen.success.runs})${others ? `; ${others} other qualified model(s) ranked after it` : "; the only qualified model"}`;
+  return `${sel.tier} task; ${chosen.modelId} ${held}; ${cost} (success ${Math.round(chosen.success.rate * 100)}% from ${chosen.success.source}, n=${chosen.success.runs})${others ? `; ${others} other qualified model(s) ranked after it` : "; the only qualified model"}`;
 }

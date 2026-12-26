@@ -139,8 +139,11 @@ export async function modelWaits(c: pg.PoolClient): Promise<ModelWaits> {
   return { waits, answers: running.filter((r) => tested.has(r.capability)).reduce((a, r) => a + Number(r.answers), 0), unexplained: without.length - waits.length };
 }
 
-/** The kinds of model work a written piece passes through: while one has no tested model, no piece is finished. */
-export const PIECE_WORK: ReadonlySet<string> = new Set(["strategy", "write", "classify", "review", "editorial"]);
+/**
+ * The kinds of model work a private draft waits for: while one has no tested model, no piece is finished. Writing is
+ * not among them: a private draft is written by the first listed writer without waiting for the writing test (D-094).
+ */
+export const PIECE_WORK: ReadonlySet<string> = new Set(["strategy", "classify", "review", "editorial"]);
 
 /**
  * Why a piece that is planned and not written yet is not being written now: a kind of model work on its way that has
