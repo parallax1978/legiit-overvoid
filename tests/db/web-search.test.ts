@@ -297,7 +297,7 @@ describe("from a search to an opportunity", () => {
     expect(await release("rev-3")).toBe(true);
   });
 
-  it("a release looks at the strategy once when the last attempt at one stored nothing, and not otherwise", async () => {
+  it("a release asks for no strategy, also when the last attempt at one stored nothing (D-100)", async () => {
     await start(world(() => []));
     const looks = () => h!.su(`select key, class, state, payload from ov.jobs where key like 'strategy:release:%' order by key`);
     const release = (revision: string) => asInstaller(h!, (c) => resyncAfterRelease(c, revision, h!.clock.now()));
@@ -307,10 +307,6 @@ describe("from a search to an opportunity", () => {
     await h!.su(`insert into ov.exceptions (kind, scope, summary, tried, if_no_answer, smallest_fix) values ('strategy', 'strategy:0123456789abcdef', 'No new marketing strategy was stored. The model did not answer in time.', '{}', 'x', 'y')`);
     await release("rev-2");
     await release("rev-2");
-    expect(await looks()).toEqual([{ key: "strategy:release:rev-2", class: "strategy", state: "queued", payload: { reason: "release" } }]);
-    // A resolved problem asks for no look.
-    await h!.su(`update ov.exceptions set state = 'resolved', resolved_at = $1 where kind = 'strategy'`, [h!.clock.now()]);
-    await release("rev-3");
-    expect((await looks()).map((r) => r.key)).toEqual(["strategy:release:rev-2"]);
+    expect(await looks()).toEqual([]);
   });
 });

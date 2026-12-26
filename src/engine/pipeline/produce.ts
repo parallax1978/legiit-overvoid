@@ -25,7 +25,7 @@ import { evaluateSellerRule, validateNoRecruitmentSteps, type CtaType } from "..
 import { familyById } from "../../families/registry";
 import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/types";
 import { contentHashOf, createAction } from "../outbox";
-import { openException } from "../exceptions";
+import { openException, resolveModelWaits } from "../exceptions";
 import type { ActionKind, ChannelId, Product } from "../../core/types";
 import { untrusted, adCreativeDefects, briefDefects, cleanBrief, foreignUrls, recordUrls, ROLE_SPECS, type CreativeBriefT, type RoleId, type RoleOutput } from "../../roles/specs";
 import { editorialDecision, editorRepairs, fillerDefects, type EditorialDecision } from "../../core/editorial";
@@ -755,6 +755,9 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), ...(exploredIds.length ? { exploredAgainst: exploredIds } : {}), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}), ...(creative ? { brief: creative } : {}), ...(briefWithheld.length ? { briefWithheld } : {}), ...(context.refs.strategyVersion || context.refs.campaignId ? { context: context.refs } : {}), ...(person ? { person: { by: person.by, at: person.at } } : {}), ...(wo.meta?.rework ? { request: wo.meta.rework } : {}) }, { defects, repairs, repaired, reviewer: review.runId ? review.output : null, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") }, ...(edited ? { editor: { ...edited.run.output, decision: edited.decision } } : {}) }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
       );
       await recordClearance(c, { assetVersionId: av!.id, surfaceHash: surfaceHash(surface), classifier, review: review.runId ? review : null, source: "produce", actionId: null });
+      // A piece has just passed through every role it needs: a record that work waits for a model is closed. Work
+      // that still waits records it again at its next attempt, so the record never outlives its cause.
+      await resolveModelWaits(c, "write", now);
       // A private preview is not work that went out: no lesson counts it as applied or explored.
       if (!wo.preview) for (const l of applied) {
         await c.query(`insert into ov.lesson_applications (lesson_id, work_order_id, applied_at) values ($1, $2, $3) on conflict do nothing`, [l.id, wo.id, now]);

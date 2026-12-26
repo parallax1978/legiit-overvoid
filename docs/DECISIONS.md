@@ -2037,4 +2037,6 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 2. At the send, the certificate a writer's copy was recorded under is not asked for (`clearanceState`, `dispatch`). Every other run in a version is still held to a certificate that stands.
 3. Unchanged: the seller-rule classifier and every other non-writing role are asked only of a tested model; a version goes out only under a clearance of the exact message; a recruitment verdict is never lifted; the checks in code, the grants, reviews A and B, rule C and purchase approvals apply as before. Private previews stay unsendable.
 
+4. A release asks for no strategy (`resyncAfterRelease`). The retry D-087 added was cut off and charged again at this release (12:33 UTC), out of the credit the first posts needed. The record that production waited for a tested writer is closed once (migration 0061) and whenever a piece is written.
+
 **Proof.** `tests/db/writing-test-off.test.ts`: a post whose writer holds no writing certificate is written and sent once under the classifier's clearance; the classifier and the reviewer are refused without a certificate. The earlier cases that exercise certificates through the writer keep the rule switched on in their own files.
