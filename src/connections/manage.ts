@@ -10,7 +10,7 @@ import { APP_KEYS, SIGN_INS, type SignInId } from "./catalog";
 import { checkAlertUrl, checkApiKey, checkAppKey, checkGatewayKey, checkOAuthClient, type CheckContext, type CheckResult } from "./check";
 import { oauthClientFromEnv, type Env } from "./config";
 import { secretRefs } from "./secret-store";
-import { ConnectInputError, storeApiKey, storeAppKey, type ConnectContext } from "./service";
+import { ConnectInputError, queueProbes, storeApiKey, storeAppKey, type ConnectContext } from "./service";
 import { MANAGED_SETTINGS, normalizeSettings, removeSettings, saveSettings } from "./settings";
 
 /** The provider refused the value, so nothing was saved. */
@@ -127,10 +127,19 @@ export async function recheck(x: ConnectContext, session: WebSession | null, int
     });
     for (const k of conns) if (k.secret && k.secret_ref === secretRefs.apiKey(k.id)) results.push(await checkApiKey(checks(x), { provider: what.provider, externalId: k.external_user, secret: k.secret, meta: k.meta ?? {} }));
   }
-  if (!results.length) throw new ConnectInputError("There is nothing saved to check yet.");
-  const worst = results.find((q) => q.outcome === "refused") ?? results.find((q) => q.outcome === "unconfirmed") ?? results[0]!;
+  const worst = results.find((q) => q.outcome === "refused") ?? results.find((q) => q.outcome === "unconfirmed") ?? results[0] ?? null;
+  // Each permission on this integration's accounts is checked again too (the six-hourly check would otherwise be
+  // next). Not after a refusal: a credential the provider has just refused is not sent again.
+  const providers = [what.signIn, what.provider].filter((p): p is NonNullable<typeof p> => !!p);
+  const queued = worst?.outcome !== "refused" && providers.length
+    ? await webTx(x.db, s, async (c) => ((await queueProbes(c, providers, x.clock.now())) ? { paused: !!(await one(c, `select 1 from ov.pause_controls where scope_kind = 'org' and paused`)) } : null))
+    : null;
+  // A pause holds the check with everything else (tick.ts), so the page must not promise a result in minutes.
+  const again = !queued ? "" : queued.paused ? "Overvoid is paused, so each permission is checked again as soon as you resume it." : "Each permission is being checked again: the result shows on this page within a few minutes.";
+  if (!worst && !again) throw new ConnectInputError("There is nothing saved to check yet.");
+  if (!worst) return { outcome: "unconfirmed", detail: again };
   await recordCheck(x, s, integration, worst);
-  return worst;
+  return again ? { ...worst, detail: `${worst.detail} ${again}` } : worst;
 }
 
 /** Tick or untick a step done on the provider's own site, so setup can be left and resumed. */

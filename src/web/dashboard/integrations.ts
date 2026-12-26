@@ -55,6 +55,8 @@ export interface CapabilityView {
   /** `ready` works now; `waiting` is allowed but not usable yet; `off` was not allowed by you; `unavailable` cannot be. */
   state: "ready" | "waiting" | "off" | "unavailable";
   detail: string | null;
+  /** The provider's failure class when its last check was refused (`credits_exhausted`, ...); null while none was. */
+  failure: string | null;
 }
 
 export interface IntegrationView {
@@ -109,11 +111,37 @@ const OPS = new Map<string, OperationSpec[]>(ADAPTERS.map((a) => [a.id, a.operat
 const barred = (o: OperationSpec): string | null =>
   o.restriction.automated === "not_allowed" ? "The platform does not allow this to run automatically." : o.restriction.automated === "unverified" ? "Not confirmed to work yet, so it stays off." : null;
 
+/**
+ * A check the provider refused, in plain words: what it said and what settles it. The adapter's text opens with its
+ * failure class (calibrate.ts). A check that was refused is never described as a check that is still running.
+ */
+const AGAIN = "Overvoid checks again by itself.";
+const REFUSED: Record<string, (title: string) => string> = {
+  credits_exhausted: (t) => `${t} refused the check because its API credit is used up or capped. Add credit at ${t}, then press Check now.`,
+  auth_expired: (t) => `${t} no longer accepts this sign-in. Connect again.`,
+  missing_credential: (t) => `${t} no longer accepts this sign-in. Connect again.`,
+  plan_limit: (t) => `${t} says this account's plan does not include this.`,
+  rate_limited: (t) => `${t} is limiting requests right now. ${AGAIN}`,
+  transient: (t) => `${t} could not be reached at the last check. ${AGAIN}`,
+  timeout_unknown_outcome: (t) => `${t} could not be reached at the last check. ${AGAIN}`,
+};
+const SAID = new Set(["setup_required", "policy_denial", "hard_refusal", "not_found"]);
+
+export function refusedCheck(title: string, fix: string): { failure: string; detail: string } | null {
+  const m = /^([a-z_]+): ([\s\S]+)$/.exec(fix);
+  if (!m) return null;
+  const [, failure, said] = m as unknown as [string, string, string];
+  if (REFUSED[failure]) return { failure, detail: REFUSED[failure]!(title) };
+  if (!SAID.has(failure)) return null;
+  const words = said.trim();
+  return { failure, detail: `${title} refused the check: ${words}${/[.!?]$/.test(words) ? "" : "."}` };
+}
+
 function capabilitiesOf(i: Integration, f: Facts, accounts: AccountView[]): CapabilityView[] {
   const ops = i.adapters.flatMap((a) => OPS.get(a) ?? []);
   return ops.map((o) => {
     const title = `${operationName(o.id, o.title)}${/\(held for review A\)/.test(o.title) ? " (you approve each one)" : /\(review B\)/.test(o.title) ? " (you approve each change)" : ""}`;
-    const base = { id: o.id, title, read: o.isRead };
+    const base = { id: o.id, title, read: o.isRead, failure: null };
     const no = barred(o);
     if (no) return { ...base, state: "unavailable" as const, detail: no };
     if (i.builtIn) return { ...base, state: "ready" as const, detail: null };
@@ -123,6 +151,8 @@ function capabilitiesOf(i: Integration, f: Facts, accounts: AccountView[]): Capa
     if (usable && (granted.length || rows.some((r) => r.accountId === "*" && USABLE.has(r.status)))) return { ...base, state: "ready" as const, detail: null };
     if (granted.length) {
       const bad = rows.find((r) => granted.some((a) => a.id === r.accountId) && !USABLE.has(r.status));
+      const refused = bad?.fix ? refusedCheck(i.title, bad.fix) : null;
+      if (refused) return { ...base, state: "waiting" as const, ...refused };
       return { ...base, state: "waiting" as const, detail: bad ? (bad.fix ?? "Its check has not passed yet.") : "Its first check runs within a few minutes." };
     }
     return { ...base, state: "off" as const, detail: accounts.length ? "You have not allowed this." : null };
@@ -161,7 +191,7 @@ export function deriveView(i: Integration, f: Facts): IntegrationView {
   const permissions = [...new Set(mine.flatMap((k) => k.scopes as string[]))];
   const lastAt = [check?.at, ...mine.map((k) => k.lastCheckedAt), ...f.conns.capabilities.filter((k) => accounts.some((a) => a.id === k.accountId)).map((k) => k.lastCheckAt)].filter((x): x is string => !!x).sort().at(-1) ?? null;
   const connError = broken[0]?.lastError ?? null;
-  const lastCheck = lastAt ? { at: lastAt, ok: !broken.length && check?.outcome !== "refused", detail: connError ?? (check && check.at === lastAt ? check.detail : "The connection answered.") } : null;
+  const lastCheck = lastAt ? { at: lastAt, ok: !broken.length && check?.outcome !== "refused" && !capabilities.some((k) => k.failure), detail: connError ?? (check && check.at === lastAt ? check.detail : "The connection answered.") } : null;
   const view = (status: StatusId, summary: string, next: IntegrationView["next"], error: string | null = null): IntegrationView => ({
     spec: i, status, summary, missing, next, accounts, connections: mine, unbound, capabilities, permissions, lastCheck, error: error ?? connError ?? (check?.outcome === "refused" ? check.detail : null), appReady,
   });
@@ -200,6 +230,9 @@ export function deriveView(i: Integration, f: Facts): IntegrationView {
   const waitsForProvider = f.conns.capabilities.some((k) => k.status === "needs_review" && accounts.some((a) => a.id === k.accountId && a.grant?.operations.includes(k.operation)));
   if (!ready.length && waitsForProvider) return view("provider_approval", i.approval ?? "The provider has to approve this first.", { label: "See what is needed", href: here });
   const why = allowed.find((c) => c.state !== "ready");
+  // A check the provider refused is said as that, with what settles it: it is not a check that is still running.
+  const refused = allowed.find((c) => c.failure);
+  if (refused) return view("limited", ready.length ? `Works in part. ${refused.detail}` : refused.detail!, { label: "See what to do", href: here }, null);
   return view("limited", ready.length ? `Works in part: ${why?.title.toLowerCase()} is waiting.` : "Allowed. The first checks are still running.", { label: "See details", href: here }, null);
 }
 

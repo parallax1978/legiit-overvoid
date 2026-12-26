@@ -889,8 +889,10 @@ describe("a token Matomo refused is never sent again by a scheduled job", () => 
     expect(await w.waiting()).toHaveLength(1);
 
     // A person presses Check now while the token is still refused: that one request is theirs, and nothing resumes.
+    const queued = () => h!.su(`select 1 from ov.jobs where class = 'health_probe' and key like 'health_probe:connection:%:check:%'`);
     h!.clock.advance(60);
     expect(await recheck(w.x, w.operator, "matomo", { provider: "matomo" })).toMatchObject({ outcome: "refused" });
+    expect(await queued()).toEqual([]);
     before = w.asked();
     await scheduledProbe();
     expect(w.asked()).toBe(before);
@@ -901,7 +903,16 @@ describe("a token Matomo refused is never sent again by a scheduled job", () => 
     await scheduledProbe();
     expect(w.asked()).toBe(before);
     h!.clock.advance(60);
-    expect(await recheck(w.x, w.operator, "matomo", { provider: "matomo" })).toMatchObject({ outcome: "passed" });
+    // A check that passed also has each permission checked again at the next pulse, not at the next six-hourly check.
+    const said = await recheck(w.x, w.operator, "matomo", { provider: "matomo" });
+    expect(said).toMatchObject({ outcome: "passed" });
+    expect(said.detail).toMatch(/Each permission is being checked again/);
+    expect(await queued()).toHaveLength(1);
+    // While Overvoid is paused the check waits with everything else, and the answer says so.
+    await h!.su(`insert into ov.pause_controls (scope_kind, scope_id, paused) values ('org', '*', true) on conflict (scope_kind, scope_id) do update set paused = true`);
+    h!.clock.advance(60);
+    expect((await recheck(w.x, w.operator, "matomo", { provider: "matomo" })).detail).toMatch(/Overvoid is paused, so each permission is checked again as soon as you resume it\./);
+    await h!.su(`delete from ov.pause_controls where scope_kind = 'org'`);
     before = w.asked();
     h!.clock.advance(60);
     expect(await scheduledProbe()).toMatchObject({ ok: 1, degraded: 0 });

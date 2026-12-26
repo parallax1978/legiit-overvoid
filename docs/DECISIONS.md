@@ -2014,3 +2014,16 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 5. Existing content is left alone: nothing written before this is changed, re-read or brought back. An earlier failed review of a message still stands for that message.
 
 **Not done, by instruction.** No test was run on this change and the tests that describe the reviewing steps were not updated; they will fail until they are. Work that Overvoid sends by itself still needs a tested writing model (D-094 covers private drafts only).
+
+## D-099. A check the provider refused is said as that (2026-12-26)
+
+**What happened.** The X account page read "Allowed. The first checks are still running" and "This takes a few minutes" from the first check on 25 December. The checks were not running. X had refused every one of them (five permissions, every six hours and at each change of permission) with `credits-depleted`: no API credit on the X developer account. The reason sat at the bottom of the page in the adapter's own words, the step "Add credit at X" showed a tick because later steps were complete, the summary card said the last check passed, and "Check now" checked the keys only, so a fix at the provider would not have shown for up to six hours.
+
+**Decisions.**
+1. `refusedCheck` (`src/web/dashboard/integrations.ts`) reads the failure class the adapter wrote and says it in plain words with what settles it. A capability carries that class (`failure`). An account whose checks were refused has that sentence as its summary, on its page and in the Accounts list; "still running" is left for a first check that has not run.
+2. A setup step can name the refusal that reopens it (`reopenedBy`). "Add credit at X" is open again while X reports no credit, whatever was ticked, and offers the check in place of the tick.
+3. The last-check line reads failed while a permission's check was refused, and each such permission reads "Check failed".
+4. "Check now" also has each permission on the integration's accounts checked again at the next pulse (`queueProbes`), except after a refusal of the key itself: a credential the provider has just refused is not sent again.
+5. The Overview's "Add credit" item reads the same class, not the wording.
+
+**Not Overvoid's to do.** Credit at X is bought by the owner at X (OD-26). Nothing here changes what the account may do.

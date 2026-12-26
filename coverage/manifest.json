@@ -6460,12 +6460,14 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/browser/refused-check.spec.ts",
         "tests/db/pipeline.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
-        "tests/unit/providers/x.test.ts"
+        "tests/unit/providers/x.test.ts",
+        "tests/unit/web/refused-check.test.ts"
       ]
     },
     {
@@ -6511,6 +6513,7 @@
       "code": "src/providers/x",
       "tests": [
         "tests/browser/matomo.spec.ts",
+        "tests/browser/refused-check.spec.ts",
         "tests/db/attribution-window.test.ts",
         "tests/db/blockers.test.ts",
         "tests/db/campaign-pieces.test.ts",
@@ -6558,6 +6561,7 @@
         "tests/unit/providers/text-length.test.ts",
         "tests/unit/providers/x.test.ts",
         "tests/unit/sim-judge.test.ts",
+        "tests/unit/web/refused-check.test.ts",
         "src/core/core.test.ts",
         "src/core/cost-rates.test.ts",
         "src/core/policy/approvals.test.ts"
@@ -6599,7 +6603,9 @@
       },
       "code": "src/providers/x",
       "tests": [
-        "tests/unit/providers/x.test.ts"
+        "tests/browser/refused-check.spec.ts",
+        "tests/unit/providers/x.test.ts",
+        "tests/unit/web/refused-check.test.ts"
       ]
     },
     {
@@ -6688,6 +6694,7 @@
       "code": "src/providers/x",
       "tests": [
         "tests/browser/briefing.spec.ts",
+        "tests/browser/refused-check.spec.ts",
         "tests/db/blockers.test.ts",
         "tests/db/briefing.test.ts",
         "tests/db/continuous-discovery.test.ts",
@@ -6700,7 +6707,8 @@
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
-        "tests/unit/providers/x.test.ts"
+        "tests/unit/providers/x.test.ts",
+        "tests/unit/web/refused-check.test.ts"
       ]
     },
     {
@@ -6739,13 +6747,15 @@
       },
       "code": "src/providers/x",
       "tests": [
+        "tests/browser/refused-check.spec.ts",
         "tests/db/campaign-pieces.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/previews.test.ts",
         "tests/db/rework.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
-        "tests/unit/providers/x.test.ts"
+        "tests/unit/providers/x.test.ts",
+        "tests/unit/web/refused-check.test.ts"
       ]
     },
     {

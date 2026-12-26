@@ -88,8 +88,6 @@ export interface HomeInput extends StandingInput {
 
 /** The provider's own page for credit: the same one the models screen links to. */
 export const CREDIT_PAGE = "https://vercel.com/dashboard/ai-gateway";
-/** A provider refused a granted account for lack of its own credit (src/core/recovery.ts names the class). */
-const OUT_OF_CREDIT = /^credits_exhausted\b/;
 
 const n = (x: number): string => x.toLocaleString("en-US");
 const short = (x: number): string => (x >= 10_000 ? `${(x / 1000).toFixed(x >= 100_000 ? 0 : 1)}k` : n(x));
@@ -130,7 +128,7 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
     `select count(*) filter (where state in ('queued', 'producing', 'checking', 'repairing'))::int as making, count(*) filter (where state = 'preview')::int as ready from ov.work_orders`,
   ))!;
   // A granted account its own provider refuses for lack of credit: nothing goes out through it until credit is added there.
-  const unpaid = views.filter((v) => v.capabilities.some((k) => !k.read && k.state === "waiting" && OUT_OF_CREDIT.test(k.detail ?? "")));
+  const unpaid = views.filter((v) => v.capabilities.some((k) => !k.read && k.state === "waiting" && k.failure === "credits_exhausted"));
   // Everything else for publishing is in place, and what is sent has no tested model.
   const proof = f.publishing.tone === "warn" && !st.orgPaused ? await activationProof(c, now) : null;
   const sendingNeedsTest = !!proof && !proof.done && /^models certified\b/.test(proof.waitingOn ?? "") && !noCredit && (sending.some(acts) || drafting.some(acts));

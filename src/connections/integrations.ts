@@ -35,6 +35,8 @@ export interface SetupStep {
   scopes?: true;
   /** This step is a form in Overvoid. */
   form?: "app" | "key" | "settings" | "app_key";
+  /** The provider's refusal that reopens this step, whatever was ticked: the failure class its checks report. */
+  reopenedBy?: "credits_exhausted";
 }
 
 export interface Integration {
@@ -175,7 +177,7 @@ export const INTEGRATIONS: Integration[] = [
         ],
         copy: ["callback"], links: [{ label: "Open the X developer console", url: "https://console.x.com" }],
       },
-      { id: "x_credits", title: "Add credit at X", body: ["X charges for each post and each read, from credit you buy in the same console. Without credit X refuses every request."], links: [{ label: "Open the X developer console", url: "https://console.x.com" }] },
+      { id: "x_credits", title: "Add credit at X", body: ["X charges for each post and each read, from credit you buy in the same console. Without credit X refuses every request."], links: [{ label: "Open the X developer console", url: "https://console.x.com" }], reopenedBy: "credits_exhausted" },
       appForm(["Under **Keys and Tokens**, copy the OAuth 2.0 Client ID and Client Secret. X shows the secret only once."]),
       { id: "x_bearer", title: "Enter the Bearer token", body: ["In the same **Keys and Tokens** page, generate the **Bearer Token** and paste it here."], form: "app_key" },
     ],

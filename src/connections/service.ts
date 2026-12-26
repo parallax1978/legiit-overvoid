@@ -199,6 +199,17 @@ async function queueProbe(c: pg.PoolClient, connectionId: string | null, tag: st
   await enqueue(c, { key: `health_probe:${connectionId ? `connection:${connectionId}` : "app"}:${tag}:${now.toISOString()}`, class: "health_probe", payload: connectionId ? { connectionId } : {}, dueAt: now });
 }
 
+/**
+ * Check now: what is granted on the accounts these providers' connections serve is checked again at the next pulse,
+ * so a fix made at the provider (credit added, access approved) shows within minutes. Presses in the same minute are one
+ * check. It grants nothing and posts nothing: each check is the adapter's read-only probe.
+ */
+export async function queueProbes(c: pg.PoolClient, providers: readonly string[], now: Date): Promise<number> {
+  const rows = await all<{ id: string }>(c, `select id from ov.connections where provider = any($1) and status = 'connected'`, [providers]);
+  for (const r of rows) await enqueue(c, { key: `health_probe:connection:${r.id}:check:${now.toISOString().slice(0, 16)}`, class: "health_probe", payload: { connectionId: r.id }, dueAt: now });
+  return rows.length;
+}
+
 async function dropAccountCredentials(c: pg.PoolClient, store: SecretStore, connectionId: string): Promise<void> {
   const rows = await all<{ account_id: string; kind: string; secret_ref: string }>(c, `select account_id, kind, secret_ref from ov.account_credentials where connection_id = $1`, [connectionId]);
   for (const r of rows) {

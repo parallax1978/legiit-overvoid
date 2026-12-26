@@ -21,6 +21,8 @@ interface Step {
   byHand?: boolean;
   /** Ticked by a person, as opposed to shown by later evidence. */
   ticked?: boolean;
+  /** The provider's last check refused what this step sets up, so it is open again whatever was ticked. */
+  reopened?: boolean;
   body: ReactNode;
 }
 
@@ -68,9 +70,11 @@ export default async function IntegrationPage({ params }: { params: Promise<{ in
   const steps: Step[] = i.steps.map((st, n) => {
     // Something entered later shows that the provider's own steps before it were done.
     const later = evidence.some((e, m) => e && m > n) || live.length > 0;
-    const done = st.form ? formDone(st) : ticked.has(st.id) || later;
+    // What the provider refused at its last check outranks a tick: the step is open until a check passes.
+    const refusal = st.reopenedBy ? v.capabilities.find((c) => c.failure === st.reopenedBy) : undefined;
+    const done = !refusal && (st.form ? formDone(st) : ticked.has(st.id) || later);
     return {
-      id: st.id, title: st.title, done, optional: optional(st), byHand: !st.form, ticked: ticked.has(st.id),
+      id: st.id, title: st.title, done, optional: optional(st), byHand: !st.form, ticked: ticked.has(st.id), reopened: !!refusal,
       body: (
         <>
           {st.body.length > 0 && (st.body.length === 1 ? <p><Rich text={st.body[0]!} /></p> : <ol className="bullets numbered">{st.body.map((b) => <li key={b}><Rich text={b} /></li>)}</ol>)}
@@ -121,9 +125,15 @@ export default async function IntegrationPage({ params }: { params: Promise<{ in
     });
     steps.push({ id: "allow", title: "Choose permissions", done: granted.length > 0, body: v.accounts.length ? <p><a href="#permissions">Choose what Overvoid may do.</a></p> : <p className="muted">Decide what Overvoid may do with the account. Until then it does nothing.</p> });
     const allowed = v.capabilities.filter((c) => granted.some((a) => a.grant!.operations.includes(c.id)));
+    const refused = allowed.find((c) => c.failure);
     steps.push({
       id: "ready", title: "Check readiness", done: granted.length > 0 && allowed.every((c) => c.state === "ready"),
-      body: granted.length ? <p>{allowed.every((c) => c.state === "ready") ? "Every check passed. Overvoid uses this account by itself, under your reviews." : "Overvoid is checking each permission. This takes a few minutes."}</p> : <p className="muted">Each permission is tested without posting anything. Work starts by itself once its test passes.</p>,
+      body: !granted.length ? <p className="muted">Each permission is tested without posting anything. Work starts by itself once its test passes.</p> : allowed.every((c) => c.state === "ready") ? <p>Every check passed. Overvoid uses this account by itself, under your reviews.</p> : refused ? (
+        <>
+          <p>{refused.detail}</p>
+          {operator && <CheckNow i={i} />}
+        </>
+      ) : <p>Overvoid is checking each permission. This takes a few minutes.</p>,
     });
   }
   const current = steps.find((x) => !x.done && !x.optional)?.id ?? null;
@@ -144,7 +154,8 @@ export default async function IntegrationPage({ params }: { params: Promise<{ in
               </summary>
               <div className="stack-sm step-body">
                 {x.body}
-                {x.byHand && operator && (
+                {x.reopened && operator && <CheckNow i={i} className="btn btn-sm btn-tint" />}
+                {x.byHand && operator && !x.reopened && (
                   <Form action={stepAction} className="" guard={false} label={`Progress: ${x.title}`}>
                     <input type="hidden" name="integration" value={i.id} />
                     <input type="hidden" name="returnTo" value={`/accounts/${i.id}`} />
@@ -380,9 +391,9 @@ function Capabilities({ v }: { v: IntegrationView }) {
           <li key={c.id} className="row row-between row-top" style={{ flexWrap: "nowrap" }}>
             <span>
               {c.title}
-              {c.detail && c.state !== "off" && <span className="hint" style={{ display: "block" }}>{c.detail}</span>}
+              {c.detail && c.state !== "off" && c.detail !== v.summary && <span className="hint" style={{ display: "block" }}>{c.detail}</span>}
             </span>
-            <Badge tone={CAP[c.state].tone}>{CAP[c.state].label}</Badge>
+            <Badge tone={CAP[c.state].tone}>{c.failure ? "Check failed" : CAP[c.state].label}</Badge>
           </li>
         ))}
       </ul>
