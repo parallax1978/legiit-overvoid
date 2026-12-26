@@ -20,6 +20,7 @@ import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, num, numOrNull } from "../choices";
 import { refusalBeforeCall, runRole, RoleRefused, type RoleRun, type Tier } from "../../roles/harness";
+import { MODEL_REVIEWS } from "../model-review";
 import { evaluateSellerRule, validateNoRecruitmentSteps, type CtaType } from "../../core/policy/seller-rule";
 import { familyById } from "../../families/registry";
 import type { AssetDraftContent, Defect, WorkOrderDraft } from "../../families/types";
@@ -69,6 +70,9 @@ export const produceHandler: Handler = Object.assign(produce, {
     await c.query(`update ov.work_orders set state = 'blocked', meta = meta || $3, updated_at = $4 where id = $1 and state = 'producing' and producing_job = $2`, [String(job.payload.workOrderId), job.id, { blocked: { reason: "production failed", job: job.id, error: error.slice(0, 500) } }, now]);
   },
 });
+
+/** What stands where a review's result is read when no model reviewed the piece: nothing found, and no run to name. */
+const NOT_REVIEWED = { runId: null, certHash: null, tier: null, defects: [], output: { pass: true, score: 0, defects: [] } } as unknown as RoleRun<RoleOutput<"reviewer">>;
 
 async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<Handler>>> {
   const { deps } = ctx;
@@ -294,7 +298,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     // How the provider counts toward that limit (X counts every URL as 23 characters, D-049).
     const lengthRule = reg?.spec.textLimit?.rule ?? "chars";
     const adLimits = reg?.spec.creativeLimits ? { headlines: reg.spec.creativeLimits.headlines, descriptions: reg.spec.creativeLimits.descriptions } : null;
-    const maxRepairs = numOrNull(choices, "jobs.max_attempts", ["job_class:produce"], now, env) ?? 0;
+    // Written once (D-098): nothing is sent back to be rewritten.
+    const maxRepairs = MODEL_REVIEWS ? (numOrNull(choices, "jobs.max_attempts", ["job_class:produce"], now, env) ?? 0) : 0;
     const voice = account?.identity === "chris_personal" ? ("chris_personal" as const) : ("legiit_brand" as const);
     let strat: { output: { angle: string; objective: string; cta: CtaType }; runId: string | null; certHash: string | null };
     let copy: RoleRun<any>;
@@ -323,6 +328,8 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     const emailReq = issue ? emailRequest(issue, account?.meta) : null;
     const shownBesides = (cnt: AssetDraftContent, cta: string) => otherSurfaces(outgoingSurface(outgoingOf(wo, cnt, draft, { destination, ctaType: cta }, emailReq)), { ...cnt, exclude: [cta] });
     const reviewOf = (cnt: AssetDraftContent, angle: string, cta: string) => {
+      // No model reviews a piece (D-098): nothing is asked, and nothing is recorded as a review.
+      if (!MODEL_REVIEWS) return Promise.resolve(NOT_REVIEWED);
       const other = shownBesides(cnt, cta);
       return runRole(deps, "reviewer", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(cnt.headlines?.length ? { headlines: cnt.headlines } : {}), ...(cnt.descriptions?.length ? { descriptions: cnt.descriptions } : {}), ...(cnt.altText ? { altText: cnt.altText } : {}), ...(codeLines.length ? { requiredLines: codeLines } : {}), ...(other.length ? { otherSurfaces: other } : {}) }, ...(conversation ? { conversation } : {}), brief: { angle, audience: reviewAudience(wo), cta }, facts, rules: channelRules(wo.channel) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
     };
@@ -587,7 +594,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       // and will it do its commercial job? A piece it sends back is rewritten from its named problems, inside the same
       // repair limit and only while rewrites make progress; every rewrite passes the checks in code and the review
       // again before the editor reads it. A piece it turns down is not repaired: the work ends with the reason.
-      if (!person && !defects.length && rv.output.pass) {
+      if (MODEL_REVIEWS && !person && !defects.length && rv.output.pass) {
         const editorOf = async (cnt: AssetDraftContent) => {
           const run = await runRole(deps, "editor", { asset: { channel: wo.channel, form: wo.form, title: cnt.title, text: cnt.text, ...(cnt.headlines?.length ? { headlines: cnt.headlines } : {}), ...(cnt.descriptions?.length ? { descriptions: cnt.descriptions } : {}) }, brief: { angle: s1.output.angle, creative: creative ? cleanBrief(creative, evidence, facts) : null }, facts, ...(taught ? { taught } : {}) }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
           return { run, decision: editorialDecision(run.output, creative?.sell ?? null), title: cnt.title, text: cnt.text };
@@ -737,7 +744,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         ...otherRuns.map((r) => ({ role: r.role, runId: r.run.runId, certHash: r.run.certHash, tier: r.run.tier })),
         ...designer.map((r) => ({ role: String(r.role_id), runId: String(r.id), certHash: r.cert_hash ?? null, tier: r.tier ?? null })),
         { role: "seller_rule_classifier", runId: classifier.runId, certHash: classifier.certHash, tier: classifier.tier },
-        { role: "reviewer", runId: review.runId, certHash: review.certHash, tier: review.tier },
+        ...(review.runId ? [{ role: "reviewer", runId: review.runId, certHash: review.certHash, tier: review.tier }] : []),
         ...(edited ? [{ role: "editor", runId: edited.run.runId, certHash: edited.run.certHash, tier: edited.run.tier }] : []),
       ];
       // What the reviewer was given besides the asset, so a review made again at dispatch has the same brief.
@@ -745,9 +752,9 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
       const av = await one(
         c,
         `insert into ov.asset_versions (asset_id, version, content, content_hash, inputs, quality, quality_passed, model_cert_hash, claims, rights) values ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
-        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), ...(exploredIds.length ? { exploredAgainst: exploredIds } : {}), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}), ...(creative ? { brief: creative } : {}), ...(briefWithheld.length ? { briefWithheld } : {}), ...(context.refs.strategyVersion || context.refs.campaignId ? { context: context.refs } : {}), ...(person ? { person: { by: person.by, at: person.at } } : {}), ...(wo.meta?.rework ? { request: wo.meta.rework } : {}) }, { defects, repairs, repaired, reviewer: review.output, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") }, ...(edited ? { editor: { ...edited.run.output, decision: edited.decision } } : {}) }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
+        [asset!.id, content, contentHashOf(content as any), { strategist: strat.runId, copy: copy.runId, lessons: applied.map((l) => l.id), ...(exploredIds.length ? { exploredAgainst: exploredIds } : {}), facts: copy.output.factIds ?? [], certs, modelRuns, review: reviewContext, attachments, ...(media.designerRuns.length ? { designer: media.designerRuns } : {}), ...(creative ? { brief: creative } : {}), ...(briefWithheld.length ? { briefWithheld } : {}), ...(context.refs.strategyVersion || context.refs.campaignId ? { context: context.refs } : {}), ...(person ? { person: { by: person.by, at: person.at } } : {}), ...(wo.meta?.rework ? { request: wo.meta.rework } : {}) }, { defects, repairs, repaired, reviewer: review.runId ? review.output : null, sellerClassifier: { recruits: classifier.output.recruits, reason: classifier.output.reasons.join("; ") }, ...(edited ? { editor: { ...edited.run.output, decision: edited.decision } } : {}) }, qualityPassed, copy.certHash, ((copy.output as any).factIds as string[]) ?? [], JSON.stringify(media.rights)],
       );
-      await recordClearance(c, { assetVersionId: av!.id, surfaceHash: surfaceHash(surface), classifier, review, source: "produce", actionId: null });
+      await recordClearance(c, { assetVersionId: av!.id, surfaceHash: surfaceHash(surface), classifier, review: review.runId ? review : null, source: "produce", actionId: null });
       // A private preview is not work that went out: no lesson counts it as applied or explored.
       if (!wo.preview) for (const l of applied) {
         await c.query(`insert into ov.lesson_applications (lesson_id, work_order_id, applied_at) values ($1, $2, $3) on conflict do nothing`, [l.id, wo.id, now]);
@@ -761,7 +768,10 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         await c.query(`update ov.work_orders set state = 'retired', variant = $2, meta = meta || $3, updated_at = $4 where id = $1`, [wo.id, variant, { retired: `editor: ${editorial.why}`.slice(0, 600), editorRejected: { at: now.toISOString(), version: av!.id } }, now]);
         return { kind: "done" as const, result: { retired: "the editor turned it down", why: editorial.why } };
       }
-      if (!qualityPassed) {
+      // Written once (D-098): what the checks in code found is kept with a private draft and does not hide it; only
+      // recruitment does. Work that would be sent still goes only when every check in code passes.
+      const held = !MODEL_REVIEWS && wo.preview ? classifier.output.recruits : !qualityPassed;
+      if (held) {
         await c.query(`update ov.work_orders set state = 'blocked', variant = $2, updated_at = $3 where id = $1`, [wo.id, variant, now]);
         await c.query(`insert into ov.defects (kind, subject, detail) values ('quality', $1, $2)`, [wo.id, { defects, reviewer: review.output, recruits: classifier.output.recruits }]);
         return { kind: "done" as const, result: { blocked: defects.map((d) => d.code).concat(review.output.pass ? [] : ["review"]).concat(classifier.output.recruits ? ["seller_classifier"] : []) } };
@@ -943,6 +953,12 @@ const hasOwnWording = (wo: PieceShape): boolean => !!wo.preview && typeof wo.met
  * classifier, whoever wrote it.
  */
 export function rolesAhead(wo: PieceShape, image: boolean): RoleId[] {
+  const ahead = everyRoleAhead(wo, image);
+  // No model reviews a piece (D-098), so none waits for a reviewing model.
+  return MODEL_REVIEWS ? ahead : ahead.filter((r) => r !== "reviewer" && r !== "editor");
+}
+
+function everyRoleAhead(wo: PieceShape, image: boolean): RoleId[] {
   if (wo.role === "responder") return [...(wo.meta?.requestedItem ? (["copywriter"] as const) : []), "responder", "reviewer", "seller_rule_classifier"];
   if (isRuleCFollowUp(wo)) return ["reviewer", "seller_rule_classifier"];
   const own = hasOwnWording(wo);

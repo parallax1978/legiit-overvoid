@@ -43,8 +43,8 @@ beforeAll(async () => {
   // A run a minute ago, and every kind of work with a tested model: nothing stands in the way.
   await t.su.query(`insert into ov.heartbeats (name, at, detail) values ('tick', $1, '{}') on conflict (name) do update set at = excluded.at`, [new Date(NOW.getTime() - 60_000)]);
   await t.su.query(`insert into ov.settings (key, value) values ('model.candidates', $1) on conflict (key) do update set value = excluded.value`, [JSON.stringify([MODEL_DOUBLE_ID])]);
-  await t.db.tx("ov_gate", async (c) => {
-    for (const k of AI_TASKS) await issueCertificates(c, { capability: k.id, modelId: MODEL_DOUBLE_ID, report: { fixture: "test" }, at: NOW });
+  await t.db.tx("ov_gate", async (g) => {
+    for (const k of AI_TASKS) await issueCertificates(g, { capability: k.id, modelId: MODEL_DOUBLE_ID, report: { fixture: "test" }, at: NOW });
   });
 });
 afterAll(async () => t?.drop());

@@ -2001,3 +2001,16 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Unchanged.** Who may decide what (`src/core/policy/approvals.ts`), every approval and review, every role, instruction, schema and validator (so no model test is needed and no model was called), the Problems and setup view, and Team tasks itself. Overvoid still contacts nobody: a task reaches a member of staff when they sign in or when someone hands it over.
 
 **Evidence.** `tests/db/standing.test.ts` (working; waiting for credit and asking only the owner; credit back before the record is cleared; working again; a used-up balance said early), `tests/unit/engine/department-for.test.ts` (the six kinds of request seen in production, what stays with the owner, nobody else's tasks change), `tests/browser/briefing.spec.ts` (the menu count equals the Overview's count; Needs attention opens with the same items and no setup card; one state in the top bar, hidden on the Overview), `tests/browser/views.spec.ts`, `tests/browser/dashboard.spec.ts`, and the strategy, campaign and team-task database tests.
+
+## D-098. No model reviews a piece: written once, saved, shown (2026-12-26)
+
+**Owner instruction, 2026-12-26.** "NO more automated content reviews. NO more editorial scoring or rewrite loops." "Content should be written once, saved and made available immediately. Stop having multiple AI agents critique, reject and rewrite everything." Then: "Finish removing the automatic content reviews and deploy the application to production immediately. Abandon every other outstanding task. NO TESTING." This replaces the independent review and the editor of D-044, D-070 and the brief's "a separate reviewer with fresh context checks every asset".
+
+**Decisions.**
+1. One switch, `MODEL_REVIEWS = false` in `src/engine/model-review.ts`. With it off, `src/engine/pipeline/produce.ts` never calls the reviewer or the editor, and asks for no rewrite (the repair limit is zero): the writer writes once.
+2. A private draft is saved and shown whatever the checks in code found; their findings are kept with the version. Only a recruitment verdict keeps a draft back. Work that would be sent still goes only when every check in code passes.
+3. At the send (`src/engine/clearance.ts`) only the seller-rule classifier reads the message. A clearance is its verdict alone; migration `0060_clearance_without_review.sql` drops the check that every clearance carry a reviewer's result. A piece no longer waits for a reviewing model (`rolesAhead`).
+4. **Kept, by the owner's standing rules:** the seller rule with both of its checks (code and classifier), every approval (reviews A and B by people, rule C, purchases), account permissions and spending limits. Private drafts stay unsendable.
+5. Existing content is left alone: nothing written before this is changed, re-read or brought back. An earlier failed review of a message still stands for that message.
+
+**Not done, by instruction.** No test was run on this change and the tests that describe the reviewing steps were not updated; they will fail until they are. Work that Overvoid sends by itself still needs a tested writing model (D-094 covers private drafts only).

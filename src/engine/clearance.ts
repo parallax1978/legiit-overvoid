@@ -16,6 +16,7 @@
  * certificates; versions without any are test fixtures, judged by the code checks alone, as with the certificate.
  */
 import type pg from "pg";
+import { MODEL_REVIEWS } from "./model-review";
 import { all, one } from "../db/pool";
 import type { JobCtx } from "./runner";
 import type { ActionRow } from "./action-model";
@@ -74,7 +75,7 @@ export async function clearanceState(c: pg.PoolClient, a: Pick<ActionRow, "kind"
   const rows = await all(
     c,
     `select k.surface_hash, k.recruits, k.classifier_reason, k.review_pass, k.review, k.created_at,
-            coalesce(mc.valid, false) and (k.recruits or coalesce(mr.valid, false)) as certs_valid
+            coalesce(mc.valid, false) and (k.recruits or k.reviewer_cert_hash is null or coalesce(mr.valid, false)) as certs_valid
        from ov.clearances k
        left join ov.model_certificates mc on mc.cert_hash = k.classifier_cert_hash
        left join ov.model_certificates mr on mr.cert_hash = k.reviewer_cert_hash
@@ -86,7 +87,8 @@ export async function clearanceState(c: pg.PoolClient, a: Pick<ActionRow, "kind"
   const blocking = rows.find((r) => r.recruits || recruitmentDefect(r));
   const recruits = blocking ? { reason: blocking.recruits ? String(blocking.classifier_reason ?? "the seller-rule classifier found recruitment") : `review: ${recruitmentDefect(blocking)?.detail ?? "seller recruitment"}` } : null;
   const current = rows.filter((r) => r.surface_hash === hash && r.certs_valid);
-  const cleared = current.some((r) => !r.recruits && r.review_pass === true);
+  // A surface the classifier cleared is cleared when no review ran on it (D-098); an earlier failed review still stands.
+  const cleared = current.some((r) => !r.recruits && (r.review_pass === true || (!MODEL_REVIEWS && r.review_pass === null)));
   const failed = !cleared ? current.find((r) => !r.recruits && r.review_pass === false) : undefined;
   return { hash, surface, recruits, cleared, reviewFailed: failed ? { defects: Array.isArray(failed.review?.defects) ? failed.review.defects : [] } : null, revokedWriters };
 }
@@ -97,7 +99,8 @@ export async function recordClearance(
   i: { assetVersionId: string; surfaceHash: string; classifier: RoleRun<{ recruits: boolean; reasons: string[] }>; review: RoleRun<{ pass: boolean; score: number; defects: Array<{ code: string; detail: string }> }> | null; source: "produce" | "dispatch"; actionId: string | null },
 ): Promise<void> {
   // A run with no certificate cannot clear anything: nothing is recorded, and dispatch runs the checks again.
-  if (!i.classifier.certHash || (!i.classifier.output.recruits && !i.review?.certHash)) return;
+  // With no model review (D-098) the classifier's verdict is the whole clearance.
+  if (!i.classifier.certHash || (MODEL_REVIEWS && !i.classifier.output.recruits && !i.review?.certHash)) return;
   await c.query(
     `insert into ov.clearances (asset_version_id, surface_hash, classifier_run_id, classifier_cert_hash, recruits, classifier_reason, reviewer_run_id, reviewer_cert_hash, review_pass, review, source, action_id)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
@@ -129,7 +132,7 @@ export async function clearAtDispatch(ctx: JobCtx, a: ActionRow, state: Clearanc
   const taskKey = `clearance:${a.id}:${state.hash}`;
   const classifier = await runRole(deps, "seller_rule_classifier", { creative: untrusted(classifierText(state.surface), "own_draft"), ctaText: cta, destinationTitle: null }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, taskKey });
   let review: RoleRun<{ pass: boolean; score: number; defects: Array<{ code: string; detail: string }> }> | null = null;
-  if (!classifier.output.recruits) {
+  if (MODEL_REVIEWS && !classifier.output.recruits) {
     const text = typeof p.text === "string" ? p.text : "";
     const title = typeof p.title === "string" ? p.title : null;
     const headlines: string[] = Array.isArray(p.ad?.headlines) ? p.ad.headlines.map(String) : [];

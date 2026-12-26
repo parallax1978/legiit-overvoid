@@ -224,6 +224,7 @@ Open any piece from **Content**. Under the piece itself, its page shows:
 - **Why it was written this way:** who it is for, their problem, the idea, the approach, the proof it used, what it asks the reader to do and the campaign it belongs to.
 - **What the editor thought:** the verdict in words, six scores out of ten and what it asked to change. The editor judges quality only.
 - **Checks:** the factual review, the seller rule and the rules checked in code, kept apart from the editor. A good verdict from the editor never overrules a check.
+- **From 26 December 2026 no model reviews a piece.** A piece is written once, saved and shown. A new piece carries no editor's verdict and no factual review, and nothing is sent back to be rewritten. The rules checked in code still run, and what they find is shown with the draft without hiding it. The seller rule still blocks. Pieces written before then keep what was recorded for them.
 - **Versions:** every version, newest first, with what changed it (a person's request, a person's own wording, or Overvoid writing it again) and the text before and after side by side.
 
 **Answer a private draft** (a reviewer or Chris). A private draft is never sent, whatever you answer:
