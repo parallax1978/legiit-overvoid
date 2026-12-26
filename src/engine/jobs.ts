@@ -17,6 +17,8 @@ export interface JobRow {
   lease_until: Date | null;
   attempts: number;
   evidence_class: string;
+  /** What the job's last wait was for, if it ever waited. */
+  wake_condition?: string | null;
 }
 
 export class LeaseLost extends Error {
@@ -132,7 +134,9 @@ export async function finish(c: pg.PoolClient, jobId: string, leaseNo: number, n
       r = await c.query(`update ov.jobs set state = 'queued', lease_until = null, last_error = $3, due_at = $4::timestamptz + make_interval(secs => $5), updated_at = $4 where id = $1 and lease_no = $2 and state = 'running'`, [jobId, leaseNo, o.error.slice(0, 2000), now, o.afterSeconds]);
       break;
     case "defer":
-      r = await c.query(`update ov.jobs set state = 'deferred', lease_until = null, defer_reason = $3, wake_condition = $4, due_at = $5, updated_at = $6 where id = $1 and lease_no = $2 and state = 'running'`, [jobId, leaseNo, o.reason, o.wake, o.dueAt, now]);
+      // A wait is not a failed attempt: the claim that found the job still waiting is not counted against it, so a job
+      // that waited many times keeps all its recorded retries for a real failure (D-095).
+      r = await c.query(`update ov.jobs set state = 'deferred', lease_until = null, defer_reason = $3, wake_condition = $4, due_at = $5, updated_at = $6, attempts = greatest(attempts - 1, 0) where id = $1 and lease_no = $2 and state = 'running'`, [jobId, leaseNo, o.reason, o.wake, o.dueAt, now]);
       break;
     case "dead":
       r = await c.query(`update ov.jobs set state = 'dead', lease_until = null, last_error = $3, updated_at = $4 where id = $1 and lease_no = $2 and state = 'running'`, [jobId, leaseNo, o.error.slice(0, 2000), now]);

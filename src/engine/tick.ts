@@ -12,6 +12,8 @@ import { recordUnattendedProof } from "./operating-proof";
 import { requestRecheck } from "./content-clearance";
 import { requestEvidenceRecheck } from "./evidence-rule";
 import { requestSchedules, wakeHeld } from "./pipeline/sources-sync";
+import { creditBalanceUsd } from "./pipeline/strategy-wake";
+import { closeProviderWait, PROVIDER_WAIT, SPEAKS_OF_CREDIT, WAKE_PROVIDER } from "./provider-wait";
 
 export interface TickResult {
   paused: boolean;
@@ -31,6 +33,12 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
   const now = deps.clock.now();
   const env = envClass(deps);
   const res: TickResult = { paused: false, reaped: 0, scheduled: 0, discovery: 0, dispatchSwept: 0, claimed: 0, monitorStale: false };
+  // Work that waits because the model provider refused the account for want of credit (provider-wait.ts) goes on at
+  // the first pulse after the account has credit again, and is not sent to ask while the provider says it has none.
+  // Reading the balance costs nothing, and it is read only while such a wait is on record. A balance that cannot be
+  // read, or a refusal for another reason, changes nothing: such work asks again at its own time.
+  const refused = await deps.db.tx("ov_app", (c) => one<{ summary: string }>(c, `select summary from ov.exceptions where kind = $1 and scope = $2 and state = 'open'`, [PROVIDER_WAIT.kind, PROVIDER_WAIT.scope]));
+  const credit = refused && SPEAKS_OF_CREDIT.test(refused.summary) ? await creditBalanceUsd(deps) : null;
   const claimed = await deps.db.tx("ov_app", async (c) => {
     await c.query(`insert into ov.heartbeats (name, at, detail) values ($1, $2, $3) on conflict (name) do update set at = excluded.at, detail = excluded.detail`, [via === "recovery" ? "recovery" : "tick", now, { via }]);
     if (via === "recovery") {
@@ -48,6 +56,14 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
       return claim(c, now, num(choices, "scheduler.claim_batch_size", [], now, env), num(choices, "jobs.lease_seconds", [], now, env));
     }
     const choices = await loadChoices(c);
+    if (credit !== null && credit > 0) {
+      const woken = await c.query(`update ov.jobs set due_at = $1 where state = 'deferred' and wake_condition = $2 and due_at > $1`, [now, WAKE_PROVIDER]);
+      if ((woken.rowCount ?? 0) > 0) deps.log("provider_waits_resumed", { jobs: woken.rowCount, creditUsd: credit });
+      await closeProviderWait(c, now);
+    } else if (credit !== null) {
+      const again = num(choices, "scheduler.pulse_interval_seconds", [], now, env) * 4;
+      await c.query(`update ov.jobs set due_at = $1::timestamptz + make_interval(secs => $3) where state = 'deferred' and wake_condition = $2 and due_at <= $1`, [now, WAKE_PROVIDER, again]);
+    }
     // Due schedules: one job per due time under a unique key, cadence from its operating choice.
     const schedules = await all(c, `select * from ov.schedules where active and next_due_at <= $1 for update skip locked`, [now]);
     for (const s of schedules) {

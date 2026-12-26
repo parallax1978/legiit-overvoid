@@ -13,8 +13,8 @@ const CAMPAIGNS = { href: "/spending#running", label: "See the campaigns" };
 
 /** Models are chosen on the dashboard; the model check itself still names the older deploy setting. */
 const MODEL_TEXT: Record<string, string> = {
-  model_gate_no_candidates: "Choose the models under Accounts → AI providers and models. Overvoid tests them by itself at its next check.",
-  model_gate_failed: "Add another model for this kind of work under Accounts → AI providers and models. Overvoid tests it by itself at its next check.",
+  model_gate_no_candidates: "Choose the models under Accounts → AI providers and models, then start the test there. A test is paid from your AI credit, so none starts by itself.",
+  model_gate_failed: "Add another model for this kind of work under Accounts → AI providers and models, then start the test there. A test is paid from your AI credit, so none starts by itself.",
 };
 
 export function fixFor(kind: string, scope: string, recorded: string | null): Fix {

@@ -425,6 +425,13 @@ export async function disconnectAction(form: FormData) {
 export async function modelConfigurationAction(form: FormData) {
   return run(form, "/accounts/ai", async ({ db, s }) => {
     const r = await w.setModelConfiguration(db, s, { candidates: str(form, "candidates"), aliases: str(form, "aliases") });
-    return { notice: r.changed ? "Saved. Overvoid tests any new model before it is used; the models in use now keep working until then." : "Unchanged: that is already the configuration." };
+    return { notice: r.changed ? "Saved. A new model is used once it has passed its test; the models in use now keep working. Start the test with Test the models now. It is paid from your AI credit." : "Unchanged: that is already the configuration." };
+  });
+}
+
+export async function testModelsAction(form: FormData) {
+  return run(form, "/accounts/ai", async ({ db, s, now }) => {
+    const r = await w.testModelsNow(db, s, {}, now);
+    return { notice: r.queued ? "The test starts within a few minutes and continues by itself. It is paid from your AI credit." : "A test was already asked for a moment ago." };
   });
 }

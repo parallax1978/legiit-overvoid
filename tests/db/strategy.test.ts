@@ -313,12 +313,17 @@ describe("the marketing strategy", () => {
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
     expect(calls(model)).toBe(1);
 
-    // Nine new statements are not yet material. The page then loads at a later try and its finding is kept: the tenth.
+    // New buyer statements alone start no new strategy between reviews (D-095). Nine arrive, the page then loads at
+    // a later try and its finding is kept, the tenth: the scheduled run still asks nothing.
     for (let i = 0; i < 9; i++) await buyerSays(h!, "marketplace", `We want to hire an illustrator for book ${"abcdefghi"[i]}.`);
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
     await h!.su(`update ov.findings set meta = (meta - 'evidenceRecheck') || $2 where id = $1`, [failed, { evidenceRule: EVIDENCE_RULE, signal: "question", rereadAt: h!.clock.now().toISOString() }]);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    expect(calls(model)).toBe(1);
+    // The review takes them up: a week after the first strategy, one is written from everything that stands then.
+    h!.clock.advance(8 * 86400);
     const second = await runNow(h!, "strategy");
-    expect(second.result).toMatchObject({ version: 2, trigger: "new_evidence" });
+    expect(second.result).toMatchObject({ version: 2, trigger: "weekly" });
     expect((await strategies())[1]!.inputs.evidence.map((e: any) => e.findingId)).toContain(failed);
     expect(calls(model)).toBe(2);
   });
@@ -534,28 +539,28 @@ describe("the marketing strategy", () => {
     expect((await strategies())[1]).toMatchObject({ version: 2, reason: "The owner's directions or the team's guidance changed." });
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
 
-    // New buyer statements: nine are not yet material, the tenth is.
+    // New buyer statements alone start no new strategy between reviews, however many arrive (D-095).
     h!.clock.advance(3600);
     for (let i = 0; i < 9; i++) await buyerSays(h!, "marketplace", `We want to hire a video editor for series ${"abcdefghi"[i]}.`);
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
     await buyerSays(h!, "command_center", "I need someone to tell me what my shop should do this month.", { signal: "problem" });
-    const third = await runNow(h!, "strategy");
-    expect(third.result).toMatchObject({ version: 3, trigger: "new_evidence" });
-    expect((await strategies())[2]!.reason).toBe("10 new buyer statements arrived since the last strategy.");
-    expect(calls(model)).toBe(3);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    expect(calls(model)).toBe(2);
 
-    // The weekly review: a week on with nothing new, nothing is written; with one new statement, it is.
+    // The weekly review takes them up: a week on, one strategy is written from what stands then. A further week with
+    // nothing new writes nothing.
+    h!.clock.advance(8 * 86400);
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 3, trigger: "weekly" });
+    expect((await strategies())[2]!.reason).toBe("Weekly review: what the strategy rests on changed since the last one.");
     h!.clock.advance(8 * 86400);
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
-    await buyerSays(h!, "marketplace", "Can someone recommend a bookkeeper who knows restaurants?");
-    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 4, trigger: "weekly" });
-    expect((await strategies())[3]!.reason).toBe("Weekly review: what the strategy rests on changed since the last one.");
+    expect(calls(model)).toBe(3);
 
     // The owner asks: written again although nothing changed.
     h!.clock.advance(60);
-    expect((await runNow(h!, "strategy", { trigger: "owner" })).result).toMatchObject({ version: 5, trigger: "owner" });
-    expect((await strategies())[4]!.reason).toBe("The owner asked for a fresh strategy.");
-    expect(calls(model)).toBe(5);
+    expect((await runNow(h!, "strategy", { trigger: "owner" })).result).toMatchObject({ version: 4, trigger: "owner" });
+    expect((await strategies())[3]!.reason).toBe("The owner asked for a fresh strategy.");
+    expect(calls(model)).toBe(4);
   });
 
   it("a channel that changed state causes a new version that says which", async () => {

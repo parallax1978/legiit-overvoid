@@ -81,7 +81,8 @@ export function strategyDue(r: StrategyRecords, x: { asked: boolean; reviewDays:
   if (x.asked) return "owner";
   if (!sameList(r.inputs.directions, cur.inputs.directions ?? []) || !sameList(r.inputs.taught, cur.inputs.taught ?? [])) return "direction";
   if (changedChannels(r).length || r.inputs.channels.length !== (cur.inputs.channels ?? []).length) return "channels";
-  if (r.newEvidence >= x.materialNewEvidence && r.hash !== cur.inputHash) return "new_evidence";
+  // New buyer statements alone no longer start a new strategy between reviews (owner instruction, 2026-12-26: stop
+  // unnecessary strategy regeneration; D-095). They are taken up at the next review, or when the owner asks.
   if (x.now.getTime() - cur.createdAt.getTime() >= x.reviewDays * DAY && r.hash !== cur.inputHash) return "weekly";
   return null;
 }

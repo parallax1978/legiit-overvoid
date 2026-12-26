@@ -1948,3 +1948,24 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Evidence.** `tests/db/produce-model-ready.test.ts` (a private draft waits for the editor's test but not the writer's, is written by the first listed writer and recorded as not certified; the reviewer is never asked untested; a draft at the harder level is written by a writer certified for ordinary work only), `tests/db/campaigns.test.ts`, `tests/db/model-selection.test.ts`, `tests/db/roles.test.ts`.
 
 **Recorded for later, not fixed here.** The scheduled strategy refresh of 09:19 UTC was cut off by the provider after 300 seconds, stored nothing and was charged about $1.19 (the balance fell from $2.08 to $0.89). It is not repeated at once.
+
+## D-095. Work waits for the model provider instead of ending; what was paid for is kept; tests and strategy refreshes no longer start by themselves (2026-12-26)
+
+**Owner instruction, 2026-12-26.** "Five production jobs have already entered a dead state following the latest deployment. Investigate and recover them without duplicating completed work. An unavailable capability must not prevent unrelated work. Stop consuming AI credits on automated model qualification, repeated evaluations and unnecessary strategy regeneration."
+
+**What happened.** At 09:34 UTC five campaign pieces were being written when the AI credit ran out (balance −$0.68). Each had paid for its brief and its draft (about $1.57 together). The provider refused the next call. The runner treated the refusal as an ordinary failure, and the jobs had no attempts left because every earlier wait had been counted as an attempt (7 against a limit of 5). They ended, their pieces were blocked and nothing they had paid for was kept. Over 25 and 26 December about $10 of $17 went to model tests, about $3 to strategy calls that stored nothing.
+
+**Decisions.**
+1. A model call the provider refuses for the account, or cannot be reached for, puts the job off with the wake condition `provider`, for every kind of job (`src/engine/provider-wait.ts`, `src/engine/runner.ts`). One record says so (`capability` / `provider:model`), in the words the screens read as "no credit". Rate limits, server faults and a model that is not served keep their retries.
+2. A wait is not a failed attempt: a job that is put off gets its attempt back (`src/engine/jobs.ts`).
+3. While a refusal for want of credit is on record, the pulse reads the balance, which costs nothing. With no credit the waiting jobs are not sent to ask again. At the first pulse with a positive balance they go on (`src/engine/tick.ts`).
+4. What a model answered a job is kept until the job ends (`ov.job_answers`, migration 0058; `src/roles/harness.ts`). A later attempt of the same job that asks the same role the same question under the same instructions takes the kept answer, if the model that gave it may still do that work. A piece's choice by chance is kept the same way, so the later attempt asks the same questions (`src/engine/pipeline/produce.ts`). Role instructions, schemas and checks are unchanged, so no test is invalidated.
+5. The pieces that ended are put back by migration 0058: the same jobs wait for the provider with their attempts counted afresh, and their pieces are queued again. Nothing is created twice.
+6. Model tests no longer start by themselves: the `model_gate` schedule is switched off (migration 0058). Every pass on record stays valid. The owner starts a test under Accounts → AI providers and models ("Test the models now"). A fresh installation still tests once by itself.
+7. New buyer statements alone no longer start a new strategy between reviews (`strategyDue`). It is written first, at the weekly review, when directions or channels change, and when the owner asks.
+
+**Unchanged.** Every safety check, the certificate requirement for work that is sent, the reviews, the seller rule, spending approvals. No test was started and no model was called for this change.
+
+**Evidence.** `tests/db/provider-wait.test.ts` (pieces wait instead of ending, with attempts untouched; nothing is asked while the balance is not positive; with credit back each piece is finished by its own job and the brief and the draft are not paid for again; the migration's own recovery statements put production-shaped records back, twice over without a second effect, and each piece is written once), `tests/db/strategy.test.ts`, `tests/db/engine.test.ts`, `tests/db/model-gate.test.ts`.
+
+**Recorded for later, not fixed here.** The marketing lead's strategy call can exceed its five-minute limit, is charged and stores nothing. An old discussion can still be read as a current request (the New Jersey guest-post request of 7 June 2025). Two old `destination_check` jobs from 22 December stay ended.

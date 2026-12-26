@@ -1,5 +1,5 @@
 import { can, context, integrationsNow, read } from "../../../_lib/data";
-import { modelConfigurationAction, setupSettingAction } from "../../../actions";
+import { modelConfigurationAction, setupSettingAction, testModelsAction } from "../../../actions";
 import { integration } from "../../../../connections/integrations";
 import { ANSWER_SURFACES } from "../../../../core/setup-settings";
 import { addObserved, AI_TASKS, modelName, modelReport, type Observed, type Responsibility } from "../../../../web/dashboard/ai";
@@ -352,6 +352,15 @@ export default async function Ai() {
 
       <Card title="Your model choices" id="choices">
         <p className="muted">Only these models may ever be used. A new one is tested privately first; until it passes, the ones in use keep working.</p>
+        {s.isOwner && (
+          <Form action={testModelsAction} className="inline-form" guard={false} label="Test the models">
+            <input type="hidden" name="returnTo" value="/accounts/ai#choices" />
+            <Submit className="btn" busy="Asking…">
+              <Icon name="refresh" size={16} /> Test the models now
+            </Submit>
+            <span className="hint">Tests are paid from your AI credit, so Overvoid starts none by itself. Every test already passed stays valid.</span>
+          </Form>
+        )}
         {s.isOwner ? (
           <Form action={modelConfigurationAction} label="Model choices">
             <input type="hidden" name="returnTo" value="/accounts/ai" />

@@ -15,6 +15,7 @@ import { standsSql } from "../../families/evidence";
 import { textLength, type LengthRule } from "../../providers/text-length";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
+import { LeaseLost } from "../jobs";
 import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, num, numOrNull } from "../choices";
@@ -257,7 +258,9 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     );
     for (const r of rows) counts.set(r.id, { applied: r.applied, explored: r.explored, counted: r.counted });
   }
-  const chosen = wo.role === "responder" ? null : chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random, explore, counts, sample);
+  // The choice is made once for the job: an attempt that goes on after a wait writes the piece its first attempt
+  // set out to write, so the brief and the copy that attempt already paid for are the ones it needs (D-095).
+  const chosen = wo.role === "responder" ? null : await keptChoice(ctx, "variant", () => chooseVariant(wo.channel as ChannelId, wo.form, lessons, deps.random, explore, counts, sample));
   // A private preview is text: no image is rendered or waited for on work that cannot go out.
   const chosenVariant: Record<string, unknown> = { ...chosen?.variant, ...wo.variant, ...(wo.preview ? { image: false } : {}) };
   // Lessons this item tests an alternative to (an arm the plan fixed, such as a platform's link rule, is not one).
@@ -893,6 +896,25 @@ async function waitForModel(ctx: JobCtx, wo: { id: string }, e: RoleRefused, now
   });
   const wait = num(await ctx.tx("ov_app", (c) => loadChoices(c)), "scheduler.pulse_interval_seconds", [], now, env);
   return { kind: "defer", dueAt: new Date(now.getTime() + wait * 4 * 1000), wake: "capability", reason: e.message };
+}
+
+/**
+ * What a job chose by chance is chosen once: kept with the answers its models gave (table ov.job_answers, cleared when
+ * the job ends), and taken again by a later attempt. A choice that cannot be kept or read is simply made.
+ */
+async function keptChoice<T>(ctx: JobCtx, name: string, choose: () => T): Promise<T> {
+  const key = `choice:${name}`;
+  try {
+    const row = await ctx.tx("ov_app", (c) => one<{ run: { value: T } }>(c, `select run from ov.job_answers where job_id = $1 and key = $2`, [ctx.job.id, key]));
+    if (row?.run && "value" in row.run) return row.run.value;
+    const value = choose();
+    await ctx.tx("ov_app", (c) => c.query(`insert into ov.job_answers (job_id, key, role_id, run, created_at) values ($1, $2, 'choice', $3, $4) on conflict (job_id, key) do nothing`, [ctx.job.id, key, JSON.stringify({ value }), ctx.now]));
+    return value;
+  } catch (e) {
+    if (e instanceof LeaseLost) throw e;
+    ctx.deps.log("choice_not_kept", { job: ctx.job.id, name, error: String((e as Error)?.message ?? e).slice(0, 200) });
+    return choose();
+  }
 }
 
 const OUTREACH_KINDS = new Set(["cold_outreach", "follow_up"]);

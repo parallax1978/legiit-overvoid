@@ -9,6 +9,7 @@ import { assertLease, finish, LeaseLost, type JobOutcome, type JobRow } from "./
 import type { DbRole } from "../db/pool";
 import { one } from "../db/pool";
 import { loadChoices, numOrNull } from "./choices";
+import { closeProviderWait, providerWaitOf, recordProviderWait, WAKE_PROVIDER } from "./provider-wait";
 import { backoffSeconds } from "../core/recovery";
 import { redact } from "../core/redact";
 
@@ -53,14 +54,35 @@ export async function runJob(deps: Deps, handlers: Record<string, Handler>, jobI
     else outcome = await handler(ctx);
   } catch (e) {
     if (e instanceof LeaseLost) return { ran: true };
-    outcome = await genericFailure(deps, job, e as Error);
+    outcome = (await waitForProvider(deps, job, e)) ?? (await genericFailure(deps, job, e as Error));
   }
   await deps.db.tx("ov_app", async (c) => {
     const finished = await finish(c, jobId, leaseNo, deps.clock.now(), outcome);
     if (finished && outcome.kind === "dead" && handler?.onDead) await handler.onDead(c, job, outcome.error, deps.clock.now(), envClass(deps));
+    // What models answered this job is kept only while the job can still go on (src/roles/harness.ts, keptAnswer).
+    if (finished && (outcome.kind === "done" || outcome.kind === "dead")) await c.query(`delete from ov.job_answers where job_id = $1`, [jobId]);
+    // A job that waited for the provider and has now ended its work was answered: the record of that wait is closed
+    // unless other work still waits the same way.
+    if (finished && outcome.kind === "done" && job.wake_condition === WAKE_PROVIDER && !(await one(c, `select 1 from ov.jobs where state = 'deferred' and wake_condition = $1 and id <> $2 limit 1`, [WAKE_PROVIDER, jobId]))) await closeProviderWait(c, deps.clock.now());
     await c.query(`update ov.job_runs set finished_at = $2, outcome = $3, error = $4, usage = $5 where id = $1`, [run!.id, deps.clock.now(), outcome.kind, "error" in outcome ? outcome.error : null, ctx.usage]);
   });
   return { ran: true, outcome: outcome.kind };
+}
+
+/**
+ * The model provider refused the account or could not be reached (provider-wait.ts): the job waits for the provider,
+ * as long as that takes, with what it already has. Null for every other failure.
+ */
+async function waitForProvider(deps: Deps, job: JobRow, e: unknown): Promise<JobOutcome | null> {
+  const w = providerWaitOf(e);
+  if (!w) return null;
+  deps.log("job_waits_for_provider", { job: job.key, words: w.words });
+  const now = deps.clock.now();
+  const pulse = await deps.db.tx("ov_app", async (c) => {
+    await recordProviderWait(c, w, job.id);
+    return numOrNull(await loadChoices(c), "scheduler.pulse_interval_seconds", [], now, envClass(deps));
+  });
+  return { kind: "defer", dueAt: new Date(now.getTime() + (pulse ?? 300) * 4 * 1000), wake: WAKE_PROVIDER, reason: w.reason };
 }
 
 async function genericFailure(deps: Deps, job: JobRow, e: Error): Promise<JobOutcome> {

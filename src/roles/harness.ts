@@ -255,12 +255,24 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
 
   // Live and simulated work: the task's tier, then the best qualified model, failing over on availability faults.
   let assessment: Assessment = assessTask(roleId, parsedIn.data, { escalate: opts.escalate });
+  // A job that was put off and goes on asks nothing twice: what a model already answered this job to this very
+  // question, under these instructions, tools and checks and at this level, is taken again (D-095). Only while a
+  // model that gave it may still take this work.
+  const draft = !!opts.draft && spec.capability === DRAFT_CAPABILITY;
+  const keep = opts.purpose === "live" && opts.jobId && !opts.pin ? { jobId: opts.jobId, roleId, key: sha(canonicalJson({ roleId, version, ...hashes, tier: assessment.tier, prompt })) } : null;
+  if (keep) {
+    const kept = await keptAnswer<RoleOutput<R>>(deps, keep, async (modelId) => {
+      const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier: assessment.tier, draft, minSample: prep.minSample }));
+      return sel.ranked.some((x) => x.modelId === modelId);
+    });
+    if (kept) return kept;
+  }
   const tried: string[] = [];
   let escalatedFrom: string | null = null;
   let failoverFrom: string | null = null;
   let last: RoleRefused | null = null;
   for (let attempt = 1; attempt <= 16; attempt++) {
-    const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier: assessment.tier, exclude: tried, pin: opts.pin, draft: !!opts.draft && spec.capability === DRAFT_CAPABILITY, minSample: prep.minSample }));
+    const sel = await deps.db.tx("ov_app", (c) => selectModel(c, { spec, ...hashes, tier: assessment.tier, exclude: tried, pin: opts.pin, draft, minSample: prep.minSample }));
     const chosen: CandidateView | undefined = sel.ranked[0];
     if (!chosen) {
       if (last) throw last;
@@ -286,7 +298,11 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
     const r = await callOnce(deps, spec, roleId, parsedIn.data, { modelId: chosen.modelId, certHash: chosen.certHash!, certified: !!chosen.certifiedFor, tier: assessment.tier, version, instructions, prompt, prep, opts, taskKey, effort, selection: { ...selection, ...(effort ? { effort } : {}) } });
     calls.push({ runId: r.runId, modelId: chosen.modelId, certHash: chosen.certHash!, status: r.status, tier: assessment.tier });
     tried.push(chosen.modelId);
-    if (!r.failure) return finish(r, chosen.modelId, chosen.certHash!, !!chosen.certifiedFor, assessment.tier);
+    if (!r.failure) {
+      const run = finish(r, chosen.modelId, chosen.certHash!, !!chosen.certifiedFor, assessment.tier);
+      if (keep) await keepAnswer(deps, keep, run);
+      return run;
+    }
     last = r.failure;
     if (r.unavailable === "provider") throw r.failure; // the provider refused the account: every model behind it would too
     if (r.unavailable === "model" || r.status === "model_mismatch") {
@@ -304,6 +320,35 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
     throw r.failure;
   }
   throw last ?? new RoleRefused("error", "no model answered");
+}
+
+/** A job's kept answer to one question (table ov.job_answers; the rows go when the job ends, src/engine/runner.ts). */
+interface Kept {
+  jobId: string;
+  roleId: string;
+  key: string;
+}
+
+async function keptAnswer<O>(deps: Deps, k: Kept, mayStill: (modelId: string) => Promise<boolean>): Promise<RoleRun<O> | null> {
+  // Looking for a kept answer never costs the work either: when it cannot be read, the model is asked.
+  try {
+    const row = await deps.db.tx("ov_app", (c) => one<{ run: RoleRun<O> }>(c, `select run from ov.job_answers where job_id = $1 and key = $2`, [k.jobId, k.key]));
+    if (!row?.run || !(await mayStill(row.run.modelId))) return null;
+    deps.log("role_answer_kept", { job: k.jobId, role: k.roleId, run: row.run.runId });
+    return row.run;
+  } catch (e) {
+    deps.log("role_answer_not_read", { job: k.jobId, role: k.roleId, error: String((e as Error)?.message ?? e).slice(0, 200) });
+    return null;
+  }
+}
+
+/** Keeping the answer never costs the answer: a failure to store it is logged and the work goes on. */
+async function keepAnswer<O>(deps: Deps, k: Kept, run: RoleRun<O>): Promise<void> {
+  try {
+    await deps.db.tx("ov_app", (c) => c.query(`insert into ov.job_answers (job_id, key, role_id, run, created_at) values ($1, $2, $3, $4, $5) on conflict (job_id, key) do update set run = excluded.run, created_at = excluded.created_at`, [k.jobId, k.key, k.roleId, JSON.stringify(run), deps.clock.now()]));
+  } catch (e) {
+    deps.log("role_answer_not_kept", { job: k.jobId, role: k.roleId, error: String((e as Error)?.message ?? e).slice(0, 200) });
+  }
 }
 
 /**

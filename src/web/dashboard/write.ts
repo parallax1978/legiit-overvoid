@@ -682,3 +682,19 @@ export async function setModelConfiguration(db: Db, s0: WebSession | null, input
     return { changed };
   });
 }
+
+/**
+ * The owner starts a test of the models now. Tests are paid from the AI credit, so none starts by itself (D-095):
+ * this queues the one job that tests every kind of work that has no passed test for its instructions as they are
+ * written today, and it continues by itself until it is through. One request a minute: a second press adds nothing.
+ */
+export async function testModelsNow(db: Db, s0: WebSession | null, _input: unknown, now: Date = new Date()): Promise<{ key: string; queued: boolean }> {
+  const s = requireOwner(requireSession(s0));
+  return webTx(db, s, async (c) => {
+    const key = `model_gate:owner:${now.toISOString().slice(0, 16)}`;
+    const r = await c.query(`insert into ov.jobs (key, class, payload, due_at) values ($1, 'model_gate', '{}', $2) on conflict (key) do nothing`, [key, now]);
+    const queued = (r.rowCount ?? 0) > 0;
+    if (queued) await audit(c, s, "models.test_requested", key, {});
+    return { key, queued };
+  });
+}
