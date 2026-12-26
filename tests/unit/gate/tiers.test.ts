@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { GATE_CASES } from "../../../src/gate/cases";
+import { BRIEF_LENGTH_RULE, GATE_CASES } from "../../../src/gate/cases";
 import { EXPECTATIONS } from "../../../src/gate/expectations";
 import { GATE_REVISION } from "../../../src/gate/revision";
 import { computeGateRevision } from "../../../src/gate/revision-check";
 import { caseTier, casesNeeded, lowerTier, routineFirst, tierEarned, tiersUpTo } from "../../../src/gate/tiers";
 import { GATE_ORDER, casesForPhase } from "../../../src/gate/runner";
 import { assessTask, minimumTier } from "../../../src/roles/difficulty";
+import { ROLE_SPECS, type RoleInput } from "../../../src/roles/specs";
+import { ADAPTERS } from "../../../src/providers/registry";
 
 describe("the gate's case tiers", () => {
   it("records a case revision that matches the cases (update src/gate/revision.ts with the printed value)", () => {
@@ -14,6 +16,26 @@ describe("the gate's case tiers", () => {
       const want = computeGateRevision(cap);
       expect(GATE_REVISION[cap], `GATE_REVISION.${cap} should be "${want}"`).toBe(want);
     }
+  });
+
+  it("briefs the writer with the length rule production gives for the channel, so a post X accepts is not marked too long", () => {
+    // Production takes the rule from the publishing operation (src/engine/pipeline/produce.ts). Every channel whose
+    // operations publish a rule is in the cases' table with that rule, and no other channel is.
+    const published = new Map<string, string>();
+    for (const a of ADAPTERS) for (const o of a.operations) if (!o.isRead && o.textLimit?.rule) published.set(o.channel, o.textLimit.rule);
+    expect(Object.fromEntries(published)).toEqual({ ...BRIEF_LENGTH_RULE });
+    const briefs = GATE_CASES.flatMap((gc) => gc.steps.flatMap((st) => (st.role === "copywriter" && typeof st.input !== "function" ? [{ id: gc.id, brief: (st.input as RoleInput<"copywriter">).brief }] : [])));
+    expect(briefs.length).toBeGreaterThan(5);
+    for (const b of briefs) expect(b.brief.lengthRule, `${b.id} (${b.brief.channel})`).toBe(published.get(b.brief.channel) ?? "chars");
+
+    // The case Fable 5.2 failed on 2026-12-26: 245 characters of text and the case's own 46-character tracked link
+    // are 291 characters, which X counts as 268. Past 280 as X counts them, the post is still too long.
+    const input = GATE_CASES.find((gc) => gc.id === "write.post-with-tracked-link")!.steps[0]!.input as RoleInput<"copywriter">;
+    const link = input.brief.destinationUrl!;
+    expect(link).toHaveLength(46);
+    const codes = (text: string) => ROLE_SPECS.copywriter.validate!({ title: null, text, factIds: [] } as never, input as never).map((d) => d.code);
+    expect(codes(`${"a".repeat(244)} ${link}`)).not.toContain("too_long");
+    expect(codes(`${"a".repeat(257)} ${link}`)).toContain("too_long");
   });
 
   it("gives every capability routine and demanding cases in both the development and the held-out set", () => {

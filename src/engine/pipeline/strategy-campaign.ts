@@ -20,6 +20,7 @@ import type { Deps } from "../deps";
 import { enqueue } from "../jobs";
 import { familyContext } from "./context";
 import { insertOpportunity, intakeGate, topicIn } from "./discover";
+import { plannedPage } from "./planned-page";
 import { campaignTasks, type BlockedPiece } from "./strategy-apply";
 import { CMO_FAMILY, evidenceItem, type CampaignRecords } from "./strategy-inputs";
 import type { CampaignInputs } from "./strategy-types";
@@ -96,6 +97,7 @@ export async function storeCampaignPlan(
   const cited = x.proposal.research.evidenceIds.map((id) => findingOf.get(id)).filter((id): id is string => !!id);
   // The findings behind the proposal's research; where it cited only search rows, the evidence its theme rests on.
   const findingIds = [...new Set(cited.length ? cited : x.records.evidence.map((e) => e.findingId))].slice(0, 8);
+  const verified = ctx.destinations.filter((d) => d.product === product).map((d) => d.url);
   let pieces = 0;
   for (const a of x.proposal.assets) {
     const form = campaignForm(a.form, a.channel);
@@ -105,7 +107,8 @@ export async function storeCampaignPlan(
       continue;
     }
     const linkFree = !linksAnywhere(a.form, a.channel);
-    const destination = linkFree ? null : destinationFor(ctx, [product], null);
+    // The verified page the plan names for the piece; the product's own page where it names none (D-092).
+    const destination = linkFree ? null : (plannedPage(verified, x.proposal, a.key) ?? destinationFor(ctx, [product], null));
     // The product has pages in the directory and none is healthy now: the piece waits for one, it is not made link-free.
     const awaiting = !linkFree && !destination && !!ctx.directoryProducts?.includes(product);
     const draft: OpportunityDraft = {

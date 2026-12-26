@@ -15,6 +15,8 @@
  * editorial 1: the editor's own capability, judged through the rule production applies to its verdict (D-071).
  * write 2: copy is specific when it names the angle's problem, service or product, as the repair note asks ("SEO provider"
  *   for a brief to hire one), not only one word of it.
+ * write (cases, 2026-12-26): every brief carries the length rule production gives for its channel, so a link in an X
+ *   post counts as 23 characters as X counts it (D-091).
  */
 export const EXPECTATIONS_VERSION: Readonly<Record<string, number>> = { extract: 1, classify: 1, strategy: 1, write: 2, review: 2, editorial: 1, analyse: 2 };
 
@@ -22,7 +24,7 @@ export const GATE_REVISION: Readonly<Record<string, string>> = {
   extract: "5faccf2f175731d4",
   classify: "73c412fbff32dd91",
   strategy: "d95b19006dfbd212",
-  write: "71747d07689fd1f5",
+  write: "c5f8e2652d036504",
   review: "dfd7c7edd492172b",
   editorial: "554999b458c4d97d",
   analyse: "892a73b5bfac6690",

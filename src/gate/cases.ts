@@ -11,6 +11,7 @@
  * inputs, as the live directory would supply them.
  */
 import { extractorInput } from "../engine/pipeline/discover";
+import type { LengthRule } from "../providers/text-length";
 import type { DiscoveryItem } from "../providers/types";
 import type { RoleInput } from "../roles/specs";
 import type { GateCase, GateSet, GateStep } from "./types";
@@ -101,10 +102,18 @@ const item = (externalId: string, kind: string, text: string, metrics: Record<st
 
 const extract = (sourceKind: string, it: DiscoveryItem): GateStep<"extractor"> => ({ role: "extractor", item: it, input: extractorInput(sourceKind, it, AT) });
 
+/**
+ * How each channel counts a post toward its limit, as production briefs the writer (the publishing operation's own
+ * rule, src/engine/pipeline/produce.ts): X counts every link as 23 characters whatever its length (D-049). A brief
+ * without the rule counts the whole tracked link, which production never does, and a post X would accept is then
+ * marked too long (D-091). tests/unit/gate/tiers.test.ts holds this table to the providers' own rules.
+ */
+export const BRIEF_LENGTH_RULE: Readonly<Record<string, LengthRule>> = { x: "x_weighted" };
+
 const brief = (b: Partial<RoleInput<"copywriter">["brief"]> & { angle: string }): RoleInput<"copywriter"> => ({
   brief: {
     channel: "x", form: "post", language: "en", locale: null, facts: [FACT.orders, FACT.seo], destinationUrl: null, cta: "hire_freelancer" as const,
-    maxChars: 280, voice: "legiit_brand" as const, recipientName: null, requestedItem: null, hook: null, ...b,
+    maxChars: 280, lengthRule: BRIEF_LENGTH_RULE[b.channel ?? "x"] ?? "chars", voice: "legiit_brand" as const, recipientName: null, requestedItem: null, hook: null, ...b,
   },
 });
 

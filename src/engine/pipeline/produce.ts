@@ -93,9 +93,20 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
 
   const loaded = await ctx.tx("ov_app", async (c) => {
     const opp = wo.opportunity_id ? await one(c, `select * from ov.opportunities where id = $1`, [wo.opportunity_id]) : null;
-    const findings = opp?.finding_ids?.length ? await all(c, `select kind, quote, url, meta->>'who' as who, meta->>'wants' as wants, meta->>'signal' as signal from ov.findings f where id = any($1) and ${standsSql("f")}`, [opp.finding_ids]) : [];
+    const findings = opp?.finding_ids?.length ? await all(c, `select id, kind, quote, url, meta->>'who' as who, meta->>'wants' as wants, meta->>'signal' as signal from ov.findings f where id = any($1) and ${standsSql("f")}`, [opp.finding_ids]) : [];
     // What people taught Overvoid, the current strategy's reading of this product and the piece's campaign (D-070).
     const context = await briefContextFor(c, wo, opp);
+    // A campaign's piece links to the verified page its plan names (D-092). A piece queued before that rule, or before
+    // the page was verified, is brought in line here, before anything reads its destination. A piece that carries no
+    // link stays without one.
+    const page = context.planned?.page ?? null;
+    if (page && wo.destination_url && page !== wo.destination_url) {
+      await c.query(`update ov.work_orders set destination_url = $2, updated_at = $3 where id = $1`, [wo.id, page, now]);
+      if (opp) await c.query(`update ov.opportunities set destination_url = $2, updated_at = $3 where id = $1`, [opp.id, page, now]);
+      wo.destination_url = page;
+    }
+    // Its angle reaches every role in the words its campaign's screen uses, never in the planner's own ids.
+    if (context.angle) wo.angle = context.angle;
     const { factRows, facts } = await verifiedFactsFor(c, wo, now);
     const factValues = new Map<string, unknown>(factRows.map((f) => [f.key as string, f.value]));
     // Event work states its record as it stands now: a copy written again after the record changed says the new thing.
@@ -447,7 +458,15 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
     } else {
       // Strategy, with validated lessons applied (the strategist may move fit and angle quality one bounded step). The
       // strategist is given what people actually wrote, who was speaking and what they wanted, and writes the brief.
-      const evidence = findings.map((f) => ({ quote: String(f.quote), url: String(f.url ?? ""), ...(f.who ? { speaker: String(f.who).slice(0, 120) } : {}), ...(f.wants ? { wants: String(f.wants).slice(0, 200) } : {}), ...(f.signal ? { signal: String(f.signal) } : {}) })).slice(0, 5);
+      // A campaign's text reaches the strategist with the statements it cites numbered ("the buyer in statement 1").
+      // Those statements come first in the evidence, in that order, each with its number beside who was speaking: the
+      // strategist's input keeps the shape its model test covered, so the number has no field of its own (D-092).
+      const cited = (f: { id?: unknown }) => context.statements[String(f.id)] ?? null;
+      const place = (f: { id?: unknown }) => Number(/\d+$/.exec(cited(f) ?? "")?.[0] ?? Number.MAX_SAFE_INTEGER);
+      const speakerOf = (f: { id?: unknown; who?: unknown }) => [f.who ? String(f.who).slice(0, 120) : "", cited(f) ? (f.who ? `(${cited(f)})` : cited(f)!) : ""].filter(Boolean).join(" ");
+      const evidence = [...findings].sort((a, b) => place(a) - place(b)).map((f) => ({ quote: String(f.quote), url: String(f.url ?? ""), ...(speakerOf(f) ? { speaker: speakerOf(f) } : {}), ...(f.wants ? { wants: String(f.wants).slice(0, 200) } : {}), ...(f.signal ? { signal: String(f.signal) } : {}) })).slice(0, 5);
+      // The lines the campaign's text points at are the writer's (CampaignBrief): the strategist is given its text only.
+      const campaignText = context.campaign ? { title: context.campaign.title, concept: context.campaign.concept, role: context.campaign.role, audience: context.campaign.audience, positioning: context.campaign.positioning } : null;
       const taught = taughtInput(context.taught);
       const s1 = await runRole(deps, "strategist", {
         opportunity: { id: wo.opportunity_id ?? wo.id, kind: opp?.work_kind ?? wo.kind, product: (wo.products?.[0] as string) ?? "unknown", topic: wo.angle, evidence, audience: wo.audience?.segment ?? (wo.audience?.intents ?? []).join(","), language: (wo.meta?.locale ?? "en").slice(0, 2), country: wo.meta?.country ?? null },
@@ -458,7 +477,7 @@ async function produce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnType<
         playbook: `${wo.family}/${wo.form}`,
         form: wo.form,
         ...(context.strategy ? { strategy: context.strategy } : {}),
-        ...(context.campaign ? { campaign: context.campaign } : {}),
+        ...(campaignText ? { campaign: campaignText } : {}),
         ...(taught ? { taught } : {}),
       }, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
       // The brief as the writer gets it: only words found in the evidence and only facts that exist go on, and a piece

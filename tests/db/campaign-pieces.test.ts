@@ -44,9 +44,9 @@ function declarationsOnly(): ProviderAdapter {
   };
   return { id: "declared", hostKeys: [], operations, execute: never, reconcile: never, read: never, metrics: never, probe: never } as unknown as ProviderAdapter;
 }
-const start = async () => {
+const start = async (onCall?: (call: { roleId: string; prompt: string }) => void) => {
   const w = simWorld();
-  h = await harness({ adapters: [...simAdapters(w), declarationsOnly()], handlers: coreHandlers, model: createModelDouble(), certify: true });
+  h = await harness({ adapters: [...simAdapters(w), declarationsOnly()], handlers: coreHandlers, model: createModelDouble(onCall ? { onCall } : {}), certify: true });
   await h.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', 'legiit_com', 'marketplace', 'healthy', 'Hire SEO freelancers', 'SEO services', $2)`, [DEST, h.clock.now()]);
   return w;
 };
@@ -144,6 +144,101 @@ describe("a campaign's pieces (D-074)", () => {
     await run("select");
     await pulses(8);
     expect((await orders()).length).toBe(5);
+  }, 180_000);
+
+  it("link to the verified page their plan names, and their writers read the plan's research in words, never its ids (D-092)", async () => {
+    const prompts: Array<{ roleId: string; prompt: string }> = [];
+    await start((call) => prompts.push({ roleId: call.roleId, prompt: call.prompt }));
+    // The product's own page, which every piece of a campaign was given until now, beside the page the plan names.
+    const FRONT = "https://legiit.com/marketplace";
+    await h!.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', 'legiit_com', 'marketplace', 'healthy', 'Marketplace', 'Services', $2)`, [FRONT, h!.clock.now()]);
+    const quote = "Looking to buy guest posts on quality home improvement blogs, ideally New Jersey-focused.";
+    // A statement the plan does not cite, kept before the cited one: the strategist reads the cited one first.
+    const other = await finding("Does anyone have a list of blogs that accept guest posts about gardening?", { signal: "buying_request", who: "a gardener", wants: "blogs that take guest posts" }, "https://forum.example/t/gardening-blogs/7");
+    const f = await finding(quote, { signal: "buying_request", who: "a site owner on a forum", wants: "guest posts for one niche and one place" }, "https://forum.example/t/wtb-guest-posts/41");
+    const cid = await campaign("ready");
+    const article = { key: "placement-article", form: "article", channel: "legiit_blog", sell: "soft", approach: "teach", angle: "How to buy a guest post for one niche and one place: what to write in your brief and what to check before ordering.", purpose: "Give the e1 buyer a checklist and send them to https://legiit.com/categories/seo." };
+    // A piece whose own angle cites an id, and whose purpose names no page: the plan as a whole names one.
+    const page = { key: "placement-page", form: "landing_page", channel: "overvoid_site", sell: "direct", approach: "plain", angle: "Write your brief in a few lines, using the e1 request (home improvement, New Jersey) as the worked example.", purpose: "Convert buyers who already know what placement they want." };
+    await h!.su(`update ov.campaigns set proposal = proposal || $2::jsonb, inputs = $3 where id = $1`, [
+      cid,
+      JSON.stringify({ customer: "Site owners buying placements, like the forum poster in e1", problem: "They cannot see price or fit before they ask (s5)", assets: [article, page] }),
+      {
+        evidence: [{ id: "e1", findingId: f, product: "marketplace", signal: "buying_request", speaker: "a site owner on a forum", wants: "guest posts for one niche and one place", quote, url: "https://forum.example/t/wtb-guest-posts/41", observed: "2026-12-23T10:00:00.000Z" }],
+        search: [{ id: "s5", query: "buy backlinks", impressions: 5147, clicks: 71, position: 2, page: "https://legiit.com/categories/seo/backlinks", source: "search console", product: "marketplace" }],
+        facts: [],
+      },
+    ]);
+    // The pieces as they were stored before the rule: with the product's own page, and the planner's ids as written.
+    const stored = async (a: typeof article) => {
+      const c = await h!.t.su.connect();
+      try {
+        const out = await insertOpportunity(
+          c,
+          {
+            family: "01-virtual-cmo", origin: "strategy", findingIds: [other, f], products: ["marketplace"], objective: "buyer_acquisition", audienceIntents: ["buyers_of_services"], angle: a.angle, workKind: "original", channel: a.channel as never,
+            destinationUrl: FRONT, nextCheckAt: h!.clock.now(), ownerRole: "strategist", dedupeKey: `campaign:c:${a.key}`, components: { evidenceStrength: 0.8, audienceRelevance: 0.8 },
+            meta: { campaignId: cid, campaignKey: "c", assetKey: a.key, themeId: "th-1", form: a.form, purpose: a.purpose, campaignAsset: true },
+          },
+          "simulated",
+          h!.clock.now(),
+        );
+        expect(out).toBe("inserted");
+      } finally {
+        c.release();
+      }
+    };
+    await stored(article);
+    await stored(page);
+    await run("select");
+    await pulses(40, async () => (await h!.su(`select count(*)::int n from ov.work_orders where state in ('preview', 'blocked')`))[0].n >= 2);
+    const made = (await h!.su(`select w.id, w.form, w.state, w.destination_url, w.angle, o.destination_url as opportunity_page from ov.work_orders w join ov.opportunities o on o.id = w.opportunity_id`)) as any[];
+    const wo = (form: string) => made.find((m) => m.form === form);
+    // Each piece and its record carry the page the plan names; the stored angle stays as the planner wrote it.
+    expect(wo("article")).toMatchObject({ state: "preview", destination_url: DEST, opportunity_page: DEST, angle: article.angle });
+    expect(wo("landing_page")).toMatchObject({ destination_url: DEST, opportunity_page: DEST, angle: page.angle });
+    const versions = (await h!.su(`select a.work_order_id, v.quality_passed, v.content from ov.asset_versions v join ov.assets a on a.id = v.asset_id order by v.created_at`)) as any[];
+    const written = versions.filter((v) => v.work_order_id === wo("article").id).at(-1);
+    expect(written.quality_passed).toBe(true);
+    expect(JSON.stringify(written.content)).toContain("legiit.com/categories/seo");
+    expect(JSON.stringify(versions.map((v) => v.content))).not.toContain("legiit.com/marketplace");
+    // What the strategist and the writer were given: words where the plan cites, never its ids.
+    const given = (role: string, about: string) => prompts.filter((x) => x.roleId === role && x.prompt.includes(about)).map((x) => x.prompt);
+    for (const role of ["strategist", "copywriter"]) {
+      const read = given(role, "what to check before ordering");
+      expect(read.length).toBeGreaterThan(0);
+      for (const prompt of read) {
+        expect(prompt).not.toMatch(/\be1\b|\bs5\b/);
+        expect(prompt).toContain("like the forum poster in statement 1");
+        expect(prompt).toContain("Give the statement 1 buyer a checklist");
+      }
+    }
+    // The writer reads the cited lines beside the text: the buyer's own words, and the search with its figures.
+    for (const prompt of given("copywriter", "what to check before ordering")) {
+      expect(prompt).toContain("Statement 1: “Looking to buy guest posts on quality home improvement blogs, ideally New Jersey-focused.”");
+      expect(prompt).toContain("Search figure 5: People search for “buy backlinks”: shown 5,147 times, clicked 71 times, average position 2");
+    }
+    // The strategist's input keeps the shape its model test covered: no research lines. The statement the text cites
+    // comes first in its evidence, marked with its number beside who was speaking.
+    for (const prompt of given("strategist", "what to check before ordering")) {
+      expect(prompt).not.toContain("Search figure 5");
+      expect(prompt).not.toContain("Statement 1:");
+      expect(prompt).toContain("a site owner on a forum (statement 1)");
+      expect(prompt).toContain("a gardener");
+      expect(prompt).not.toContain("a gardener (");
+      expect(prompt.indexOf("ideally New Jersey-focused")).toBeLessThan(prompt.indexOf("guest posts about gardening"));
+    }
+    // The second piece's angle reached its roles in the same words. The stand-in writer repeats its angle, label and
+    // all; a piece that shows a label fails its own check, is sent back, and never becomes a draft.
+    const second = given("strategist", "Write your brief in a few lines");
+    expect(second.length).toBeGreaterThan(0);
+    expect(second[0]).toContain("using the statement 1 request (home improvement, New Jersey) as the worked example");
+    expect(second[0]).not.toMatch(/\be1\b/);
+    expect(wo("landing_page").state).toBe("blocked");
+    expect(versions.filter((v) => v.work_order_id === wo("landing_page").id).every((v) => v.quality_passed === false)).toBe(true);
+    const sentBack = (await h!.su(`select defects from ov.role_runs where role_id = 'copywriter' and status = 'defects'`)) as any[];
+    expect(sentBack.length).toBeGreaterThan(0);
+    expect(sentBack.every((r) => r.defects.some((d: any) => d.code === "reference_label" && d.detail === "statement 1"))).toBe(true);
   }, 180_000);
 
   it("stay drafts on a granted account until a person approves the campaign, then go out as planned work in their own form", async () => {

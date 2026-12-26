@@ -10,6 +10,8 @@ import type pg from "pg";
 import { all, one } from "../../db/pool";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import type { Approach } from "../../core/editorial";
+import { citedItems, citedText, type CitedRefs } from "../../web/dashboard/cited";
+import { plannedPage } from "./planned-page";
 
 export interface Taught {
   guidance: string[];
@@ -20,13 +22,27 @@ export interface Taught {
 export interface BriefContext {
   taught: Taught;
   strategy: { positioning: string; audience: string; theme: string } | null;
-  campaign: { title: string; concept: string; role: string; audience: string; positioning: string } | null;
-  /** What the campaign's plan fixed for this piece; the strategist's brief is brought in line with it in code. */
-  planned: { approach: Approach | null; sell: "none" | "soft" | "direct" | null; register: "serious" | "dry" | "playful" | null } | null;
+  /**
+   * The campaign as the piece's writers are given it. Its plan cites what it rests on by short ids (e1, s5, f61) that
+   * only the planner was given: here each one reads as on the campaign's screen ("statement 1"), and `research` holds
+   * the items so cited, one line each, so the words point at something the writer can read (D-092).
+   */
+  campaign: { title: string; concept: string; role: string; audience: string; positioning: string; research?: string[] } | null;
+  /** The piece's own angle in the same words, when it belongs to a campaign. */
+  angle: string | null;
+  /** The label of each statement among `campaign.research` ("statement 1"), by the finding it was read from. */
+  statements: Record<string, string>;
+  /**
+   * What the campaign's plan fixed for this piece; the strategist's brief is brought in line with it in code. `page`
+   * is the verified page the plan names for the piece (strategy-campaign.ts plannedPage), or null.
+   */
+  planned: { approach: Approach | null; sell: "none" | "soft" | "direct" | null; register: "serious" | "dry" | "playful" | null; page: string | null } | null;
   /** The strategy version and campaign the piece was briefed under, for its record. */
   refs: { strategyVersion: number | null; campaignId: string | null; assetKey: string | null };
 }
 
+/** How many cited items a piece's writers are given: what the texts handed to them point at, never the whole research. */
+const RESEARCH_LINES = 8;
 /** The scope of editorial preferences and examples in ov.shared_instructions. */
 export const EDITORIAL_SCOPE = "editorial";
 const clean = (t: unknown, max: number): string => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -68,9 +84,9 @@ export async function taughtFor(c: pg.PoolClient, wo: { family: string; channel:
 /** The current strategy's reading for this piece, and its campaign when it belongs to one. */
 export async function strategyFor(
   c: pg.PoolClient,
-  wo: { products?: string[] | null; evidence_class?: string | null },
+  wo: { products?: string[] | null; evidence_class?: string | null; angle?: string | null },
   opp: { meta?: Record<string, any> | null } | null,
-): Promise<Pick<BriefContext, "strategy" | "campaign" | "planned" | "refs">> {
+): Promise<Pick<BriefContext, "strategy" | "campaign" | "angle" | "statements" | "planned" | "refs">> {
   const product = (wo.products?.[0] as string | undefined) ?? null;
   const s = await one(c, `select version, body from ov.strategies where evidence_class = $1 order by version desc limit 1`, [wo.evidence_class ?? "live"]);
   const body = (s?.body ?? null) as null | { positioning?: any[]; audiences?: any[]; themes?: any[] };
@@ -87,25 +103,48 @@ export async function strategyFor(
     : null;
   const campaignId = typeof opp?.meta?.campaignId === "string" ? opp.meta.campaignId : null;
   const assetKey = typeof opp?.meta?.assetKey === "string" ? opp.meta.assetKey : null;
-  const row = campaignId ? await one(c, `select title, proposal from ov.campaigns where id = $1`, [campaignId]) : null;
+  const row = campaignId ? await one(c, `select title, proposal, inputs from ov.campaigns where id = $1`, [campaignId]) : null;
   const p = (row?.proposal ?? null) as null | Record<string, any>;
   const asset = p?.assets?.find((a: any) => a.key === assetKey) ?? null;
-  const campaign = p
+  // What the plan was written from, stored beside it: the ids in its wording are read against these and no others.
+  const cited: CitedRefs = { evidence: row?.inputs?.evidence ?? [], search: row?.inputs?.search ?? [], facts: row?.inputs?.facts ?? [] };
+  const said = p
     ? {
-        title: clean(row!.title, 200),
-        concept: clean(`${p.concept?.idea ?? ""}${p.concept?.line ? ` Working line: ${p.concept.line}` : ""}`, 600),
-        role: clean(asset?.purpose ?? "", 300),
-        audience: clean(`${p.customer ?? ""}. Their problem: ${p.problem ?? ""}`, 400),
-        positioning: clean(p.positioning?.statement ?? "", 600),
+        title: String(row!.title ?? ""),
+        concept: `${p.concept?.idea ?? ""}${p.concept?.line ? ` Working line: ${p.concept.line}` : ""}`,
+        role: String(asset?.purpose ?? ""),
+        audience: `${p.customer ?? ""}. Their problem: ${p.problem ?? ""}`,
+        positioning: String(p.positioning?.statement ?? ""),
       }
     : null;
-  const planned = p ? { approach: (asset?.approach ?? p.concept?.approach ?? null) as Approach | null, sell: (asset?.sell ?? null) as "none" | "soft" | "direct" | null, register: (p.concept?.register ?? null) as "serious" | "dry" | "playful" | null } : null;
-  return { strategy, campaign, planned, refs: { strategyVersion: s ? Number(s.version) : null, campaignId, assetKey } };
+  const items = said ? citedItems([...Object.values(said), wo.angle], cited).slice(0, RESEARCH_LINES) : [];
+  const research = items.map((x) => clean(`${x.label}: ${x.line}`, 500));
+  const statements: Record<string, string> = {};
+  for (const x of items) {
+    const findingId = x.kind === "statement" ? (cited.evidence ?? []).find((e) => e.id === x.id)?.findingId : null;
+    if (findingId) statements[String(findingId)] = x.label.toLowerCase();
+  }
+  const campaign = said
+    ? {
+        title: clean(citedText(said.title, cited), 200),
+        concept: clean(citedText(said.concept, cited), 600),
+        role: clean(citedText(said.role, cited), 300),
+        audience: clean(citedText(said.audience, cited), 400),
+        positioning: clean(citedText(said.positioning, cited), 600),
+        ...(research.length ? { research } : {}),
+      }
+    : null;
+  // The verified page the plan names for the piece, among the product's healthy buyer pages in the directory.
+  const pages = p && product ? (await all(c, `select url from ov.destinations where status = 'healthy' and destination_class in ('buyer', 'neutral') and product = $1`, [product])).map((d) => String(d.url)) : [];
+  const planned = p
+    ? { approach: (asset?.approach ?? p.concept?.approach ?? null) as Approach | null, sell: (asset?.sell ?? null) as "none" | "soft" | "direct" | null, register: (p.concept?.register ?? null) as "serious" | "dry" | "playful" | null, page: plannedPage(pages, p, assetKey) }
+    : null;
+  return { strategy, campaign, angle: p && wo.angle ? citedText(wo.angle, cited) : null, statements, planned, refs: { strategyVersion: s ? Number(s.version) : null, campaignId, assetKey } };
 }
 
 export async function briefContextFor(
   c: pg.PoolClient,
-  wo: { family: string; channel: string; form: string; products?: string[] | null; evidence_class?: string | null; meta?: Record<string, any> | null },
+  wo: { family: string; channel: string; form: string; products?: string[] | null; evidence_class?: string | null; angle?: string | null; meta?: Record<string, any> | null },
   opp: { meta?: Record<string, any> | null } | null,
 ): Promise<BriefContext> {
   return { taught: await taughtFor(c, wo), ...(await strategyFor(c, wo, opp)) };
