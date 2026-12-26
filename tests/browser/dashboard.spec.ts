@@ -27,7 +27,7 @@ test("signed out, the dashboard sends you to sign-in; an address that is not inv
 test("a reviewer approves the reply in a guest pitch; the entry keeps waiting for Chris", async ({ page }, info) => {
   await signIn(page, app, "reviewer");
   // One tap from the first screen to the decisions.
-  await page.locator("#needs").getByRole("link", { name: "Review now" }).click();
+  await page.locator("#needs").getByRole("link", { name: /^Review: \d+ decisions? to review$/ }).click();
   await expect(page.getByRole("heading", { name: "Decisions waiting (3)" })).toBeVisible();
   const guest = page.locator("li.item", { has: page.getByRole("link", { name: /Pitch proposing Chris/ }) });
   await expect(guest.locator(".req", { hasText: "Your approval of a speaking pitch" })).toContainText("decided by Chris");
@@ -69,7 +69,14 @@ test("a purchase approval needs the second sign-in step first", async ({ page })
 });
 
 test("the owner decides rule C, switches review B off and on, and can pause everything", async ({ page }) => {
-  await openAs(page, app, "owner", "/attention");
+  await signIn(page, app, "owner");
+  // Of the three decisions waiting, one is the owner's alone: the pitch that proposes him. The others are his team's.
+  const needs = page.locator("#needs");
+  await expect(needs).toContainText("1 decision only you can make");
+  await expect(needs).not.toContainText(/placement fee|Legiit vs Fiverr/);
+  await expect(page.locator(".home-team .team-bars li", { hasText: "To review" }).locator(".num")).toHaveText("2");
+  await needs.getByRole("link", { name: "Decide: 1 decision only you can make" }).click();
+  await expect(page).toHaveURL(/\/attention$/);
   await page.locator("li.item", { has: page.getByRole("link", { name: /Pitch proposing Chris/ }) }).getByRole("button", { name: "Approve", exact: true }).click();
   await expect(answer(page)).toHaveText("Approved.");
   await expect(page.getByRole("heading", { name: "Decisions waiting (2)" })).toBeVisible();
@@ -101,11 +108,13 @@ test("the owner decides rule C, switches review B off and on, and can pause ever
 
 test("a viewer sees everything but can change nothing", async ({ page }) => {
   await signIn(page, app, "viewer");
-  await expect(page.getByRole("heading", { name: "Marketing overview" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   // No visit has a source yet: the figure is a gap and says why, never zero.
-  const visits = page.getByRole("link", { name: /^Site visits/ });
+  const visits = page.getByRole("main").getByRole("link", { name: /Visits earned/ });
   await expect(visits).toContainText("—");
-  await expect(visits).toContainText("Tracking off");
+  await expect(visits).toContainText("not tracked");
+  // Nothing here is a viewer's to decide, and what is the owner's alone is not put to them.
+  await expect(page.locator("#needs")).toContainText("Nothing needs you");
   await expect(page.getByRole("banner").getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
   await page.goto(`${app.url}/attention`);
   await expect(page.getByRole("heading", { name: /Decisions waiting/ })).toBeVisible();

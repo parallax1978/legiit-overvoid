@@ -1,7 +1,8 @@
 /**
- * The executive briefing as the owner uses it. The Overview answers his questions in his order from seeded records,
- * a blocker opens to its seven parts with its button, and a team task can be copied for Slack, handed to a person and
- * marked done, after which Overvoid checks it. Nothing here publishes, sends or contacts anyone: the seed is local
+ * The Overview and the full briefing as the owner uses them. The Overview answers five questions on one screen; the
+ * briefing, one press away, answers his questions in his order from seeded records. A blocker opens to its seven parts
+ * with its button, and a team task can be copied for Slack, handed to a person and marked done, after which Overvoid
+ * checks it. Nothing here publishes, sends or contacts anyone: the seed is local
  * test data, every address and name is made up.
  */
 import { expect, test, type Page } from "@playwright/test";
@@ -27,6 +28,12 @@ let app: App;
 /** What the hourly job does: bring the team's tasks up to date and re-check the ones marked done. */
 const hourly = () => app.t.db.tx("ov_app", (c) => syncTeamTasks(c, new Date(), { env: ENV, evidenceClass: "simulated" }));
 const shot = (page: Page, name: string, project: string) => page.screenshot({ path: `test-results/briefing-${name}-${project}.png`, fullPage: true });
+/** The full briefing: one press from the Overview, which is where signing in lands. */
+async function openBriefing(page: Page): Promise<void> {
+  await signIn(page, app, "owner");
+  await page.getByRole("main").getByRole("link", { name: "Full briefing" }).click();
+  await expect(page).toHaveURL(/\/briefing$/);
+}
 
 test.beforeAll(async () => {
   app = await startApp(
@@ -56,9 +63,74 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => app?.stop());
 
-test("the Overview answers the owner's questions in his order, from the records", async ({ page }, info) => {
+test("the Overview answers five questions on one screen, and the rest is one press away", async ({ page }, info) => {
   await signIn(page, app, "owner");
-  await expect(page.getByRole("heading", { level: 1, name: "Marketing overview" })).toBeVisible();
+  const main = page.getByRole("main");
+  await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+  // Is it working: one state in words, with when it last checked. What is it doing: five stages, each a link.
+  await expect(page.locator("#h-status")).toHaveText(/^(Working|Waiting for AI credit|Waiting for a model test|Waiting for an AI model|Paused|Stopped|Not started|Problem found)$/);
+  await expect(page.locator(".home-check")).toContainText("Last check");
+  const stages = main.getByRole("list", { name: "What Overvoid is doing now" }).getByRole("link");
+  await expect(stages.locator(".stage-label")).toHaveText(["Find", "Plan", "Create", "Publish", "Measure"]);
+  await expect(stages.nth(1)).toContainText("2");
+  await expect(stages.nth(1)).toHaveAttribute("href", "/strategy");
+  // Nothing may publish: the stage says so in a word and nothing is counted as published.
+  await expect(stages.nth(3)).toContainText("Off");
+  // What it did and what that brought: six figures, none of them a sentence.
+  await expect(main.locator(".kpi .kpi-label")).toHaveText(["Source checks", "Opportunities", "Drafts ready", "Published", "Visits earned", "Spent"]);
+  await expect(main.locator(".kpi", { hasText: "Opportunities" }).locator(".kpi-value")).toHaveText("23");
+  await expect(main.locator(".kpi", { hasText: "Published" }).locator(".kpi-value")).toHaveText("0");
+  await expect(main.locator(".kpi", { hasText: "Visits earned" }).locator(".kpi-value")).toHaveText("—");
+  // What needs the owner in person: the count is the number of rows, and each row has one button.
+  const needs = page.locator("#needs");
+  const rows = await needs.locator(".home-need").count();
+  await expect(needs.locator(".home-count")).toHaveText(String(rows));
+  if (!rows) await expect(needs).toContainText("Nothing needs you");
+  for (let i = 0; i < rows; i++) await expect(needs.locator(".home-need").nth(i).getByRole("link")).toHaveCount(1);
+  // The team's work is a count by who does it, never a list of assignments.
+  const team = main.locator(".home-team");
+  const counts = (await team.locator(".team-bars li .num").allTextContents()).map(Number);
+  await expect(team.locator(".home-count")).toHaveText(String(counts.reduce((a, b) => a + b, 0)));
+  await expect(team.getByRole("link", { name: "Team tasks" })).toHaveAttribute("href", "/team");
+  // No paragraphs, no strategy text, no assignment list, no engine words.
+  for (const text of await main.locator("p, li, dd").allTextContents()) expect(text.trim().length, text).toBeLessThan(110);
+  await expect(main).not.toContainText(/work order|capability|certificate|exception|grant\b/i);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+  await shot(page, "home", info.project.name);
+  if (info.project.name === "desktop") {
+    // A laptop's browser window, and a small one: all of it shows without scrolling.
+    for (const size of [{ width: 1440, height: 780 }, { width: 1366, height: 650 }, { width: 1280, height: 720 }]) {
+      await page.setViewportSize(size);
+      await page.waitForTimeout(150);
+      expect(await page.evaluate(() => Math.round(document.querySelector(".home")!.getBoundingClientRect().bottom + scrollY) <= innerHeight), `${size.width}x${size.height}`).toBe(true);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
+  // One press to the newest draft, and one to everything the Overview leaves out.
+  await main.getByRole("link", { name: "Latest draft" }).click();
+  await expect(page).toHaveURL(/\/work\//);
+  await page.goBack();
+  await main.getByRole("link", { name: "7 days" }).click();
+  await expect(page).toHaveURL(/\/\?period=7d$/);
+  await main.getByRole("link", { name: "Full briefing" }).click();
+  await expect(page).toHaveURL(/\/briefing\?period=7d$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Full briefing" })).toBeVisible();
+});
+
+test("a reviewer's Overview asks for the reviews that are theirs, and nothing that is the owner's alone", async ({ page }) => {
+  await signIn(page, app, "reviewer");
+  const needs = page.locator("#needs");
+  await expect(needs.locator(".home-need")).toHaveCount(1);
+  await expect(needs).toContainText("1 campaign to review");
+  await expect(needs).not.toContainText(/credit/i);
+  await needs.getByRole("link", { name: "Review: 1 campaign to review" }).click();
+  await expect(page).toHaveURL(/\/strategy$/);
+});
+
+test("the full briefing answers the owner's questions in his order, from the records", async ({ page }, info) => {
+  await openBriefing(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Full briefing" })).toBeVisible();
   const main = page.getByRole("main");
   // His nine questions, then every activity, in this order. A first visit has no earlier one to count from.
   expect((await main.locator("h2:visible").allTextContents()).slice(0, 10)).toEqual([
@@ -129,7 +201,7 @@ test("the Overview answers the owner's questions in his order, from the records"
 test("the next visit counts from the one before; the period switch still works", async ({ page }) => {
   // As if the owner had last opened the Overview two hours ago.
   await app.t.su.query(`update ov.users set overview_seen_at = now() - interval '2 hours', overview_seen_before = null where email = 'owner@example.test'`);
-  await signIn(page, app, "owner");
+  await openBriefing(page);
   const since = page.locator("#since");
   await expect(since.getByRole("heading", { name: "Since your last visit" })).toBeVisible();
   await expect(since).toContainText("You were last here 2 hours ago");
@@ -144,7 +216,7 @@ test("the next visit counts from the one before; the period switch still works",
 });
 
 test("a blocker opens to its seven parts, with the button that resolves it", async ({ page }, info) => {
-  await signIn(page, app, "owner");
+  await openBriefing(page);
   const blocked = page.locator("#blocked");
   await expect(blocked).toContainText("22 prepared pieces cannot go ahead, for 2 reasons.");
   const blog = blocked.locator("details.blocker", { hasText: "The Legiit blog cannot be published to yet" });
@@ -245,6 +317,14 @@ test("AI credit that ran short is one blocker for the work that waits, asked of 
     for (const capability of ["extract", "classify", "strategy", "review", "analyse"]) await issueCertificates(c, { capability, modelId: MODEL_DOUBLE_ID, report: { fixture: "test" }, at: new Date() });
   });
   await signIn(page, app, "owner");
+  // The Overview says it in a line, once, with the way to add credit; the briefing explains.
+  const home = page.locator("#needs");
+  await expect(page.locator(".home-status")).toContainText("Waiting for AI credit");
+  await expect(home.locator(".home-need")).toHaveCount(1);
+  await expect(home.getByRole("link", { name: "Add credit" })).toHaveAttribute("href", /^https:\/\/vercel\.com\//);
+  await expect(page.getByRole("main")).not.toContainText(/Production waits|anthropic\//);
+  await page.getByRole("main").getByRole("link", { name: "Full briefing" }).click();
+  await expect(page).toHaveURL(/\/briefing$/);
   const credit = page.locator("#blocked details.blocker", { hasText: "AI credit ran short: writing waits for it" });
   await expect(credit.locator("summary")).toContainText("Needs you");
   await credit.locator("summary").click();
@@ -274,7 +354,7 @@ test("AI credit that ran short is one blocker for the work that waits, asked of 
   await expect(waited).toContainText("To fix it: Nothing to change in Overvoid. The models chosen for this work could not finish their test because AI credit ran short.");
   await expect(waited).not.toContainText("Add a stronger model");
   await expect(waited.getByRole("link", { name: "Why, and what to do" })).toHaveAttribute("href", /^\/team\/blockers\?open=/);
-  await page.goto(`${app.url}/`);
+  await page.goto(`${app.url}/briefing`);
   await needs.getByRole("link", { name: "Why, and what to do" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "What is blocked, and why" })).toBeVisible();
   const open = page.locator("details.blocker[open]", { hasText: "AI credit ran short: writing waits for it" });
@@ -293,7 +373,7 @@ test("when the provider refuses for want of credit, what waits for it is part of
     await openException(c, { kind: "capability", scope: "capability:strategy", summary: plan, tried: ["asked once, and put off"], ifNoAnswer: "It asks again by itself.", smallestFix: "If the account has no credit left, adding credit is the owner's decision." });
     await openException(c, { kind: "source_setup", scope: "operation:web.search.query", summary: "Search the public web for demand, mentions and prospects is waiting: web.search.query failed: credits_exhausted: AI Gateway has no credit left for web searches", tried: [], ifNoAnswer: "The source is read again at its next run.", smallestFix: "Add credit at the provider." });
   });
-  await signIn(page, app, "owner");
+  await openBriefing(page);
   const needs = page.locator("#needs");
   // One item for the one cause, naming everything that waits for it.
   await expect(needs.getByRole("heading", { name: /^AI credit/ })).toHaveCount(1);
@@ -328,7 +408,7 @@ test("the briefing, the tasks and the blockers fit from 320 to 1440 pixels and r
   const other = info.project.name === "phone" ? { width: 320, height: 640 } : { width: 1440, height: 970 };
   const usual = page.viewportSize()!;
   const problems: string[] = [];
-  for (const path of ["/", "/team", "/team?show=finished", "/team/blockers"]) {
+  for (const path of ["/", "/briefing", "/team", "/team?show=finished", "/team/blockers"]) {
     await page.emulateMedia({ colorScheme: "light" });
     const r = await page.goto(`${app.url}${path}`);
     expect(r!.status(), path).toBe(200);

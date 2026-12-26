@@ -32,11 +32,13 @@ const actionStates = async () => (await app.t.su.query(`select action_key, state
 
 test("every source shows its last read, why it waits or fails, and its next run", async ({ page }, info) => {
   await signIn(page, app, "viewer");
-  // The first screen: how much was read, found and sent, and the opportunity itself.
-  await expect(page.locator("#chart")).toContainText(/Source reads\s*1/);
-  await expect(page.locator("#chart")).toContainText(/Findings\s*3/);
-  await expect(page.locator("a.metric", { hasText: "Opportunities" }).locator(".metric-value")).toHaveText("1");
-  await expect(page.locator("a.metric", { hasText: "Verified deliveries" }).locator(".metric-value")).toHaveText("0");
+  // The first screen: how much was read, found and sent. The opportunity itself is in the full briefing.
+  const figure = (label: string) => page.locator("a.kpi", { hasText: label });
+  await expect(figure("Source checks").locator(".kpi-value")).toHaveText("1");
+  await expect(figure("Source checks")).toContainText("3 findings");
+  await expect(figure("Opportunities").locator(".kpi-value")).toHaveText("1");
+  await expect(figure("Published").locator(".kpi-value")).toHaveText("0");
+  await page.getByRole("main").getByRole("link", { name: "Full briefing" }).click();
   await page.locator("#recent").getByRole("link", { name: /An owner asks who to hire/ }).click();
   await expect(page.locator("main")).toContainText("How to choose a Shopify SEO freelancer");
   await expect(page.getByText("“Can anyone recommend a good Shopify SEO freelancer?”").first()).toBeVisible();

@@ -1969,3 +1969,21 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Evidence.** `tests/db/provider-wait.test.ts` (pieces wait instead of ending, with attempts untouched; nothing is asked while the balance is not positive; with credit back each piece is finished by its own job and the brief and the draft are not paid for again; the migration's own recovery statements put production-shaped records back, twice over without a second effect, and each piece is written once), `tests/db/strategy.test.ts`, `tests/db/engine.test.ts`, `tests/db/model-gate.test.ts`.
 
 **Recorded for later, not fixed here.** The marketing lead's strategy call can exceed its five-minute limit, is charged and stores nothing. An old discussion can still be read as a current request (the New Jersey guest-post request of 7 June 2025). Two old `destination_check` jobs from 22 December stay ended.
+
+## D-096. The Overview is one screen; the briefing is one press away (2026-12-26)
+
+**Owner instruction, 2026-12-26.** "Replace the default Overview with a clean, visual executive dashboard that fits within one desktop screen. I should immediately see: Is Overvoid working? What has it accomplished? What business results has it generated? What is it actively doing? Does anything genuinely require my personal intervention?" "All existing details and advanced functionality should remain accessible on demand." "Only involve me when my personal authority or judgment is genuinely necessary. Human work belongs with the appropriate team member."
+
+**Decisions.**
+1. `/` is a new screen read by `src/web/dashboard/home.ts`: one state in words, five stages (Find, Plan, Create, Publish, Measure), six figures, one chart, what needs the reader, and the team's open work as a count by group. It holds no paragraph, no strategy text and no assignment list. The period defaults to seven days on this screen only.
+2. The previous Overview is unchanged at `/briefing` ("Full briefing"), one press away. Its old section bookmarks (`/#blocked` and the rest) open there.
+3. **Needs you** lists only what the reader alone can do and that holds work back now. For the owner: AI credit; credit at a provider whose permitted account is refused for want of it; a model test or a model choice, when it is what holds writing, or what holds sending once everything else is in place; decisions that the active staff roles cannot settle between them (`rolesWithAuthority`); campaign approvals only while no active staff member is a reviewer. For staff: the decisions and campaigns their roles may decide. Permissions the owner has not given, setup suggestions and open problem records are not listed there.
+4. Decisions and campaigns that staff may settle are counted for the team ("To review"), not put to the owner.
+5. Figures keep their meaning: "Visits earned" counts only visits through Overvoid's own links, and reads "—" when nothing measures them. The figure tiles wear no status colour; status colours are kept for the state and the stages, each with its words.
+6. The layout fits a browser window from 1200×650 to 1920×950 without scrolling, and stacks on a phone.
+
+**Unchanged.** Every reader behind the briefing, every other screen, every rule, role, permission and approval. No role, instruction, schema or validator was touched, so no model test is needed for this change, and no model was called.
+
+**Evidence.** `tests/browser/briefing.spec.ts` (the Overview answers the five questions; the count of what needs the reader equals its rows; all of it shows without scrolling at 1440×780, 1366×650 and 1280×720; a reviewer is asked for the campaign that is theirs and not for credit; with credit refused the Overview says so once with the way to add it), `tests/browser/dashboard.spec.ts` (of three waiting decisions the owner is asked for the one that is his alone and the other two are counted for the team; a reviewer is asked for theirs; a viewer for nothing), `tests/browser/views.spec.ts`, `tests/browser/owner-views.spec.ts`. Rendered over a read-only copy of production in light, dark and on a phone.
+
+**Not done yet.** The side menu's count and the Needs attention screen still use the wider rule, and the top bar still shows two states; they follow in the next release.

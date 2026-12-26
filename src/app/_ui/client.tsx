@@ -394,6 +394,8 @@ export function ReturnField({ to }: { to: string }) {
 const OLD: Record<string, string> = {
   decisions: "/attention", exceptions: "/attention?view=problems", status: "/settings/diagnostics", now: "/", connections: "/accounts", setup: "/settings/brand", previews: "/content", considered: "/opportunities", watching: "/opportunities?view=sources", activity: "/activity", results: "/results", outages: "/results#outages", learning: "/learning", costs: "/spending", models: "/accounts/ai", developers: "/settings/developers",
   controls: "/settings/controls", instructions: "/settings/direction", lists: "/settings/lists", facts: "/settings/facts", people: "/settings/people", chat: "/ask", "dead-letter": "/settings/diagnostics#dead-letter",
+  // The sections of the briefing the Overview held before it became one screen.
+  ...Object.fromEntries(["since", "working", "next", "strategy", "recommendations", "blocked", "needs", "team", "measured", "activities", "recent", "draft", "technical", "chart"].map((id) => [id, `/briefing#${id}`])),
 };
 export function OldLinks() {
   const router = useRouter();

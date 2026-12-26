@@ -29,7 +29,7 @@ const SCREENS: Array<[path: string, heading: string]> = [
   ["/results", "Results"], ["/learning", "Learning"], ["/spending", "Spending"], ["/accounts", "Accounts"], ["/ask", "Ask Overvoid"], ["/settings", "Settings"],
 ];
 const DEEPER = [
-  "/attention?view=problems", "/opportunities?view=sources", "/activity?view=upcoming", "/learning?view=values", "/accounts?show=publishing", "/accounts?show=tracking",
+  "/briefing", "/attention?view=problems", "/opportunities?view=sources", "/activity?view=upcoming", "/learning?view=values", "/accounts?show=publishing", "/accounts?show=tracking",
   "/accounts/ai", "/accounts/x", "/accounts/forum", "/accounts/facebook", "/accounts/matomo", "/accounts/ga4", "/accounts/clicky", "/accounts/getresponse", "/accounts/alerts", "/accounts/blog",
   "/settings/direction", "/settings/instructions", "/settings/priorities", "/settings/facts", "/settings/lists", "/settings/controls", "/settings/brand", "/settings/people", "/settings/developers", "/settings/diagnostics",
 ];
@@ -107,8 +107,7 @@ test("the first visit, with nothing connected: a whole draft within two taps, an
   await signIn(page, bare, "owner");
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await expect(page.getByRole("banner").or(page.locator(".app"))).toContainText(["Publishing off"]);
-  const draft = page.getByRole("region", { name: /draft/i }).first();
-  await draft.getByRole("link", { name: /draft/i }).first().click();
+  await page.getByRole("main").getByRole("link", { name: "Latest draft" }).click();
   await expect(page).toHaveURL(/\/work\//);
   const main = page.getByRole("main");
   await expect(main.getByText("Private preview").first()).toBeVisible();
@@ -148,6 +147,8 @@ test("old bookmarks open the screen that now holds that section", async ({ page 
     ["/#connections", /\/accounts$/], ["/#setup", /\/settings\/brand$/], ["/#previews", /\/content$/], ["/#considered", /\/opportunities$/], ["/#watching", /\/opportunities\?view=sources$/],
     ["/#outages", /\/results#outages$/], ["/#dead-letter", /\/settings\/diagnostics#dead-letter$/], ["/#decisions", /\/attention$/], ["/#controls", /\/settings\/controls$/], ["/#chat", /\/ask$/],
     ["/#costs", /\/spending$/], ["/#models", /\/accounts\/ai$/],
+    // The sections the Overview held before it became one screen are in the full briefing.
+    ["/#blocked", /\/briefing#blocked$/], ["/#recommendations", /\/briefing#recommendations$/],
   ] as const) {
     await page.goto("about:blank");
     await page.goto(`${app.url}${old}`);

@@ -36,7 +36,7 @@ Discovery and private drafts already run, with no account connected. Nothing is 
 
 1. **Sign in.** Open https://legiit-overvoid.vercel.app, enter your address and follow the emailed link.
 2. **Read a draft.** On **Overview**, open **Latest draft**. You see the whole text, where it would go, the source and its date, why Overvoid chose it and why it has not been sent. A private preview has no way to be sent.
-3. **Connect one account.** On **Overview**, **What it needs from you** names the account that would let the most prepared work go ahead. Follow it, or open **Accounts**, and choose an integration. Follow its numbered steps. Every ID, key and secret is entered there; the screen shows the callback address with a copy button and links to the provider's own page. You can leave at any step and come back: finished steps stay finished.
+3. **Connect one account.** Open **Accounts** and choose an integration. The **Full briefing**, one press from the Overview, names the account that would let the most prepared work go ahead. Follow its numbered steps. Every ID, key and secret is entered there; the screen shows the callback address with a copy button and links to the provider's own page. You can leave at any step and come back: finished steps stay finished.
    - A wrong key or secret is refused with the reason, and never replaces one that works.
    - If you press Cancel at the provider, nothing changes. Press the connect button again when you are ready.
 4. **Choose the account, then what it may do.** These are two separate decisions. Until you choose permissions the status reads **Connected**, and Overvoid can do nothing with the account. After you do, each permission is checked within minutes and eligible work starts by itself.
@@ -78,7 +78,7 @@ The menu is on the left on a computer and behind the menu button on a phone. The
 
 | Screen | What it shows |
 |---|---|
-| **Overview** | The briefing: what Overvoid did since your last visit, what it is working on and plans next, its strategy and recommendations, what is blocked and why, what it needs from you and from your team, results, and the state of every marketing activity |
+| **Overview** | One screen: whether Overvoid is working, what it is doing now, what it did, what that brought, and what needs you in person. **Full briefing** opens the long form: what it did since your last visit, what it plans next, its strategy and recommendations, what is blocked and why, and the state of every marketing activity |
 | **Needs attention** | Decisions waiting, with the exact text, recipients, attachments, target and (for published content) before and after; problems, each once, with what was tried and the smallest fix; setup that holds work back |
 | **Strategy** | The current marketing strategy with the evidence behind it and what it changed in the work, its earlier versions, and every campaign with its plan, its pieces and your decision |
 | **Team tasks** | Ready-to-use assignments for developers, marketers, writers and designers, grouped by who should do each, with a button that copies one for Slack |
@@ -96,7 +96,15 @@ Old bookmarks and links keep working and open the right screen.
 
 ## Read the Overview
 
-The Overview is a briefing. It is written from the current records each time you open it, and it answers these questions in this order:
+The Overview fits one screen and is written from the current records each time you open it. It answers five things:
+
+- **Is it working.** One state in words: **Working**, **Waiting for AI credit**, **Waiting for a model test**, **Paused**, **Stopped** or **Problem found**, with the time of its last check.
+- **What it is doing now.** Five stages, each a link: **Find**, **Plan**, **Create**, **Publish**, **Measure**. A green dot runs, an amber dot waits, a grey dot is off.
+- **What it did** and **what that brought**, for the period chosen at the top right: source checks, opportunities and drafts ready; pieces published, visits that arrived through Overvoid's own links, and money spent. A figure nobody measures reads **—**, never zero.
+- **Needs you.** Only what you alone can do and that holds work back now: credit at a provider, a model test, a decision nobody on your team may make, a campaign when nobody on your team reviews. **Nothing needs you** means exactly that.
+- **Your team.** How much open work your staff has, by group. The assignments themselves are under **Team tasks**.
+
+**Latest draft** opens the newest finished piece. **Full briefing** opens the long form, which answers these questions in this order:
 
 1. **Since your last visit.** What Overvoid found, prepared, sent and learned since you last opened the Overview. A new visit begins when you have not opened it for 30 minutes; until then the briefing keeps counting from the visit before. On your first visit it covers the period chosen at the top right instead, and says so.
 2. **Working on now**, and 3. **Planned next.** What it is reading, writing and confirming, what is scheduled, and when the strategy is reviewed next.
@@ -111,9 +119,9 @@ The Overview is a briefing. It is written from the current records each time you
 
 **Testing models.** A model does a kind of work only after it has passed a private test on Legiit's own cases, and every test already passed stays valid. Tests are paid from your AI credit, so Overvoid starts none by itself: after you choose another model, press **Test the models now** under **Accounts → AI providers and models**. Private drafts do not wait for the writer's test. The strategy is refreshed at its weekly review, when you change its directions or channels, or when you ask for it; new research alone does not start a new one.
 
-**Matomo.** Until Legiit's Matomo is connected, **What it needs from you** asks for it by name. It needs the site ID and a view-only token; the steps are under **Accounts → Matomo**.
+**Matomo.** Until Legiit's Matomo is connected, the briefing's **What it needs from you** asks for it by name. It needs the site ID and a view-only token; the steps are under **Accounts → Matomo**.
 
-**Technical details**, at the bottom, holds the discovery figures and the chart. Diagnostics stay under **Settings → Diagnostics**.
+**Technical details**, at the bottom of the briefing, holds the discovery figures and the chart. Diagnostics stay under **Settings → Diagnostics**.
 
 Overvoid never recommends connecting Bluesky, Facebook, Instagram or Threads. An account of those that is already connected keeps working.
 
@@ -130,7 +138,7 @@ When something needs a person, Overvoid writes an assignment you can hand straig
 
 A reviewer, an operator, an instruction editor, a purchase approver or the owner can change a task. A viewer can read and copy.
 
-**What is blocked** (linked from the Overview and from Team tasks) explains every blocker in full and links each one to its task.
+**What is blocked** (linked from the full briefing and from Team tasks) explains every blocker in full and links each one to its task.
 
 ## Manage integrations
 
