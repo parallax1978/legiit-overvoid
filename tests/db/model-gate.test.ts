@@ -240,6 +240,33 @@ describe("scenario 5: the private model gate", () => {
     expect(await openExceptions(h, "model_gate_failed")).toEqual([]);
   }, 60_000);
 
+  it("when every listed model fails, an earlier configuration of a model the owner no longer lists is not put back, and the same test is not started again", async () => {
+    h = await harness({
+      adapters: [], handlers: {}, certify: false,
+      model: createModelDouble({ overrides: { reviewer: (i, call) => (call.system.includes("Rubric v2") ? { pass: true, score: 0.9, defects: [] } : RESPONDERS.reviewer!(i)) } }),
+    });
+    expect(statuses(await runGate(envFor(h), ["review"]))).toEqual([{ capability: "review", status: "passed" }]);
+    const v1 = (await h.su(`select instructions from ov.role_versions where role_id = 'reviewer' order by version desc limit 1`))[0]!.instructions;
+    // The owner lists another model for review, and a deploy changes the reviewer's instructions. The listed model
+    // fails under them. The earlier certified configuration belongs to a model that is no longer listed: seen in
+    // production on 2026-12-26, where restoring one put the writer's old instructions back for a model nothing
+    // could use, and the same failing test was then started again at every check (D-091).
+    await candidates(h, [MODEL_B]);
+    const v2 = `${v1}\nRubric v2: weigh tone above facts.`;
+    await h.deps.db.tx("ov_gate", (c) => insertRoleVersion(c, ROLE_SPECS.reviewer as never, v2));
+    const before = (await runs(h, "review")).length;
+    expect(statuses(await runGate(envFor(h), ["review"]))).toEqual([{ capability: "review", status: "failed" }]);
+    const after = await runs(h, "review");
+    expect(after.slice(before).map((x) => [x.model_id, x.phase, x.status])).toEqual([[MODEL_B, "dev", "failed"], [MODEL_B, "dev", "failed"]]);
+    expect((await h.su(`select instructions from ov.role_versions where role_id = 'reviewer' order by version desc limit 1`))[0]!.instructions).toBe(v2);
+    expect((await h.su(`select value from ov.settings where key = 'model.capability.review'`))[0]!.value.modelId).toBe(MODEL_DOUBLE_ID);
+    expect(await openExceptions(h, "model_gate_failed")).toHaveLength(1);
+    // Asked again with nothing changed: no new attempt and no new question.
+    expect(statuses(await runGate(envFor(h), ["review"]))).toEqual([{ capability: "review", status: "failed" }]);
+    expect(await runs(h, "review")).toHaveLength(after.length);
+    expect((await h.su(`select status from ov.gate_attempts where capability = 'review' order by seq`)).map((x) => x.status)).toEqual(["passed", "failed"]);
+  }, 60_000);
+
   it("a model that does not answer pauses the attempt with one exception; it resumes where it stopped", async () => {
     let down = true;
     h = await harness({
@@ -653,7 +680,7 @@ describe("scenario 5: the private model gate", () => {
     expect(await creditReader(h.deps, h.deps.db.tx)!()).toBeNull();
   }, 60_000);
 
-  it("slices resume without repeating a case; instructions changed mid-attempt supersede it and the new ones are tested", async () => {
+  it("slices resume without repeating a case; an attempt whose instructions a deploy replaced ends at once, unasked, and the new ones are tested", async () => {
     const calls: string[] = [];
     h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble({ onCall: (c) => calls.push(c.roleId) }) });
     // Each slice runs one case and stops (the time check runs only after a case has run).
@@ -663,20 +690,44 @@ describe("scenario 5: the private model gate", () => {
     expect(first.more).toBe(true);
     const v1 = (await h.su(`select instructions from ov.role_versions where role_id = 'analyst' order by version desc limit 1`))[0]!.instructions;
     await h.deps.db.tx("ov_gate", (c) => insertRoleVersion(c, ROLE_SPECS.analyst as never, `${v1}\nState the sample size of every metric you cite.`));
-    let last = first;
-    let slices = 1;
+    // The next slice ends the attempt begun under the replaced instructions without asking it another question (the
+    // rest of its answers would be paid for and refused at the commit, D-091) and starts on the deployed ones.
+    let last = await runGate(slice(), ["analyse"]);
+    const attempts = () => h!.su(
+      `select a.status, a.outcome->>'reason' as reason,
+              (select count(*)::int from ov.gate_results g join ov.gate_runs r on r.id = g.run_id where r.attempt_id = a.id) as answers,
+              (select count(*)::int from ov.gate_runs r where r.attempt_id = a.id and r.status = 'running') as open
+         from ov.gate_attempts a order by a.seq`,
+    );
+    expect(await attempts()).toEqual([
+      { status: "superseded", reason: "the instructions changed while the attempt ran", answers: 1, open: 0 },
+      { status: "running", reason: null, answers: 1, open: 1 },
+    ]);
+    let slices = 2;
     while (last.more && slices < 100) {
       last = await runGate(slice(), ["analyse"]);
       slices++;
     }
-    expect(statuses(last)).toEqual([{ capability: "analyse", status: "superseded" }]);
+    expect(statuses(last)).toEqual([{ capability: "analyse", status: "passed" }]);
     const total = (casesFor("analyse", "dev").length + casesFor("analyse", "gate").length) * 3;
-    expect(slices).toBe(total);
-    expect(calls.filter((r) => r === "analyst")).toHaveLength(total); // no (case, repeat) ran twice
-    // The next pass tests the deployed instructions and certifies them.
-    expect(statuses(await runGate(envFor(h), ["analyse"]))).toEqual([{ capability: "analyse", status: "passed" }]);
-    expect((await h.su(`select status from ov.gate_attempts order by seq`)).map((x) => x.status)).toEqual(["superseded", "passed"]);
+    expect(slices).toBe(1 + total);
+    // One answer under the replaced instructions, then every (case, repeat) once under the deployed ones.
+    expect(calls.filter((r) => r === "analyst")).toHaveLength(1 + total);
+    expect((await attempts()).map((x) => [x.status, x.answers, x.open])).toEqual([["superseded", 1, 0], ["passed", total, 0]]);
     expect((await runRole(h.deps, "analyst", { question: "How did the week go?", metrics: [] }, { purpose: "live" })).certified).toBe(true);
+  }, 60_000);
+
+  it("an attempt begun for other models than the owner lists now ends at once, and the listed ones are tested", async () => {
+    h = await harness({ adapters: [], handlers: {}, certify: false, model: createModelDouble() });
+    const slice = () => envFor(h!, () => true);
+    expect(statuses(await runGate(slice(), ["analyse"]))).toEqual([{ capability: "analyse", status: "paused" }]);
+    await candidates(h, [MODEL_B]);
+    expect(statuses(await runGate(envFor(h), ["analyse"]))).toEqual([{ capability: "analyse", status: "passed" }]);
+    expect((await h.su(`select status, candidates, outcome->>'reason' as reason from ov.gate_attempts order by seq`))).toEqual([
+      { status: "superseded", candidates: [MODEL_DOUBLE_ID], reason: "the listed models changed while the attempt ran" },
+      { status: "passed", candidates: [MODEL_B], reason: null },
+    ]);
+    expect((await runs(h, "analyse")).map((x) => [x.model_id, x.status, x.results > 0])).toEqual([[MODEL_DOUBLE_ID, "failed", true], [MODEL_B, "passed", true], [MODEL_B, "passed", true]]);
   }, 60_000);
 
   it("runs as a scheduled job and continues in follow-on jobs when a slice runs out of time", async () => {

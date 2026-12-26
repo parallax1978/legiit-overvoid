@@ -167,7 +167,8 @@ function repairCatalogue(cap: string): Record<string, Record<string, string>> {
   }
   return out;
 }
-const triggerHashOf = (candidates: string[], instructions: Record<string, string>, cap: string) => sha(canonicalJson({ candidates, instructions, gateRevision: GATE_REVISION[cap] ?? "", repairs: repairCatalogue(cap) }));
+/** What an attempt tests: the listed models, the roles' instructions, the capability's cases and its repair notes. */
+export const triggerHashOf = (candidates: string[], instructions: Record<string, string>, cap: string) => sha(canonicalJson({ candidates, instructions, gateRevision: GATE_REVISION[cap] ?? "", repairs: repairCatalogue(cap) }));
 const scope = (cap: string) => `capability:${cap}`;
 
 /**
@@ -182,7 +183,7 @@ export function casesForPhase(capability: string, phase: GatePhase, tier: Tier =
 
 // ---------------------------------------------------------------------------------------------- the capability's situation
 
-interface Situation {
+export interface Situation {
   instructions: Record<string, string>;
   candidates: string[];
   /** Per configured candidate: the highest tier it holds a valid certificate for under the instructions in force. */
@@ -426,9 +427,14 @@ async function startRun(c: pg.PoolClient, attempt: AttemptRow, phase: GatePhase,
 }
 
 /** Earlier certified configurations of this capability, newest first, with the certificates that carry them. */
-async function earlierConfigs(c: pg.PoolClient, cap: string): Promise<Array<{ modelId: string; instructions: Record<string, string> }>> {
+/**
+ * Earlier certified configurations of the models the owner lists for this capability, newest first. One whose model is
+ * no longer listed is no fallback: no work could run under it, and committing it would put its old instructions back
+ * for nobody and record a model the owner did not choose (D-091).
+ */
+async function earlierConfigs(c: pg.PoolClient, cap: string, candidates: readonly string[]): Promise<Array<{ modelId: string; instructions: Record<string, string> }>> {
   const rows = await all(c, `select report->'config' as config, max(passed_at) as at from ov.model_certificates where capability = $1 and valid and report ? 'config' group by report->'config' order by at desc`, [cap]);
-  return rows.map((r) => r.config).filter((x) => x && typeof x.modelId === "string" && x.instructions && typeof x.instructions === "object");
+  return rows.map((r) => r.config).filter((x) => x && typeof x.modelId === "string" && candidates.includes(x.modelId) && x.instructions && typeof x.instructions === "object");
 }
 
 // ---------------------------------------------------------------------------------------------- attempts
@@ -719,7 +725,7 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
           st.stage = "reverify";
         }
         // 5. Nothing earned a tier: an earlier certified configuration, reverified on both sets.
-        for (const prior of await earlierConfigs(c, cap)) {
+        for (const prior of await earlierConfigs(c, cap, attempt.candidates)) {
           const instructions = Object.fromEntries(Object.keys(st.base).map((r) => [r, prior.instructions[r] ?? st.base[r]!]));
           const h = configHash(prior.modelId, instructions);
           if (st.reverted.includes(h) || st.tried.includes(h)) continue;
@@ -838,12 +844,40 @@ async function begin(env: GateEnv, cap: string, s: Situation, repeats: number): 
  * instructions, case revision) and every certificate it issued is still valid: a failed attempt is retried when the
  * configuration changes, a revoked certificate is earned again.
  */
-function settled(s: Situation): CapabilityStatus | null {
+export function settled(s: Situation): CapabilityStatus | null {
   const anyCertified = s.candidates.some((m) => s.held[m]);
   if (s.candidates.length && s.candidates.every((m) => s.held[m] === "demanding")) return "certified";
   const same = s.last && (s.last.trigger?.hash === s.triggerHash || s.last.settledHash === s.triggerHash);
-  if (s.last && same && s.last.status !== "superseded" && s.last.certificatesValid) return anyCertified ? "certified" : s.last.status === "failed" ? "failed" : null;
+  // An attempt that ended by restoring an earlier configuration, and left no listed model certified, failed for this
+  // configuration as much as one that restored nothing: asking the same questions again would cost the same and end
+  // the same (D-091).
+  if (s.last && same && s.last.status !== "superseded" && s.last.certificatesValid) return anyCertified ? "certified" : s.last.status === "failed" || s.last.status === "reverted" ? "failed" : null;
   return null;
+}
+
+/**
+ * Why a running attempt no longer tests what would be tested today, or null when it still does. A deploy changed the
+ * capability's cases or repair notes since it began, the owner changed the listed models, or the roles' instructions
+ * are no longer the ones it works under (a deploy seeded new ones). Its remaining questions would be paid for and the
+ * result refused, or issued under a case revision it did not wholly answer, so it ends where it stands and the
+ * current configuration is tested from the start (D-091).
+ */
+function outdated(s: Situation): string | null {
+  const a = s.running;
+  if (!a) return null;
+  if (triggerHashOf(a.candidates, a.state.base, a.capability) !== a.trigger?.hash) return "the test's cases or repair notes changed while the attempt ran";
+  if (canonicalJson(a.candidates) !== canonicalJson(s.candidates)) return "the listed models changed while the attempt ran";
+  if (canonicalJson(s.instructions) !== canonicalJson(inForce(a.state))) return "the instructions changed while the attempt ran";
+  return null;
+}
+
+/** End an outdated attempt this worker holds: its unfinished run is closed, and the answers it has stay on record. */
+async function supersede(env: GateEnv, attempt: AttemptRow, reason: string): Promise<void> {
+  const now = env.deps.clock.now();
+  await env.tx("ov_gate", async (c) => {
+    await c.query(`update ov.gate_runs set status = 'failed', report = report || $2::jsonb, finished_at = $3 where attempt_id = $1 and status = 'running'`, [attempt.id, JSON.stringify({ superseded: reason }), now]);
+    await finishAttempt(c, attempt, "superseded", { reason }, now);
+  });
 }
 
 /** Claim a running attempt for this worker, unless another worker holds an unexpired claim on it. */
@@ -902,19 +936,23 @@ export async function runGate(env: GateEnv, only?: readonly string[]): Promise<{
         found.set(cap, { capability: cap, status: "waiting", detail: first });
         continue;
       }
-      let attempt: AttemptRow | null;
-      if (s.running) attempt = await claim(env, s.running.id);
-      else {
+      let attempt: AttemptRow | null = s.running ? await claim(env, s.running.id) : null;
+      if (s.running && !attempt) {
+        found.set(cap, { capability: cap, status: "busy" });
+        continue;
+      }
+      const why = attempt ? outdated(s) : null;
+      if (attempt && why) {
+        await supersede(env, attempt, why);
+        attempt = null;
+      }
+      if (!attempt) {
         const b = await begin(env, cap, s, repeats);
         if (typeof b === "string") {
           found.set(cap, { capability: cap, status: b });
           continue;
         }
         attempt = b;
-      }
-      if (!attempt) {
-        found.set(cap, { capability: cap, status: "busy" });
-        continue;
       }
       let status: CapabilityStatus;
       try {
