@@ -74,8 +74,35 @@ export interface Ran {
   id: string;
 }
 
-/** Run one job of a class now, as the runner runs a claimed job, and return how it ended. */
-export async function runNow(h: Harness, cls: string, payload: Record<string, unknown> = {}): Promise<Ran> {
+/**
+ * Put the newest plan to work as the engine did before a plan waited for the owner (D-103): in use with nobody's
+ * approval on it, so its campaigns are prepared and still wait for a person. Returns what the plan set in motion.
+ * The owner's own approval is `decidePlan` (tests/db/plan-approval.test.ts).
+ */
+export async function putToWork(h: Harness): Promise<Record<string, any>> {
+  const [p] = await h.su<{ id: string; state: string }>(`select id, state from ov.strategies order by version desc limit 1`);
+  if (!p || p.state !== "waiting") return {};
+  await h.su(`update ov.strategies set state = 'approved' where id = $1`, [p.id]);
+  const now = h.clock.now();
+  const id = (
+    await h.su<{ id: string }>(
+      `insert into ov.jobs (key, class, payload, state, due_at, lease_no, lease_until, attempts, fairness_key, created_at, updated_at) values ($1, 'strategy', $2, 'running', $3, 1, $4, 1, 'strategy', $3, $3) returning id`,
+      [`test:strategy:apply:${++serial}`, JSON.stringify({ apply: p.id }), now, new Date(now.getTime() + 600_000)],
+    )
+  )[0]!.id;
+  await runJob(h.deps, coreHandlers, id, 1);
+  const r = (await h.su<Ran>(`select id, state, result, defer_reason, last_error from ov.jobs where id = $1`, [id]))[0]!;
+  if (r.state !== "succeeded" || !r.result?.applied) throw new Error(`the plan was not put to work: ${JSON.stringify(r)}`);
+  const { applied: _applied, version: _version, ...set } = r.result;
+  return set;
+}
+
+/**
+ * Run one job of a class now, as the runner runs a claimed job, and return how it ended. A strategy job that stores a
+ * version is followed by `putToWork`, and what that set in motion is added to its result, unless `waiting` is asked
+ * for: most tests here are about what a plan in use does, not about its approval.
+ */
+export async function runNow(h: Harness, cls: string, payload: Record<string, unknown> = {}, opts: { waiting?: boolean } = {}): Promise<Ran> {
   const now = h.clock.now();
   const id = (
     await h.su<{ id: string }>(
@@ -84,7 +111,9 @@ export async function runNow(h: Harness, cls: string, payload: Record<string, un
     )
   )[0]!.id;
   await runJob(h.deps, coreHandlers, id, 1);
-  return (await h.su<Ran>(`select id, state, result, defer_reason, last_error from ov.jobs where id = $1`, [id]))[0]!;
+  const r = (await h.su<Ran>(`select id, state, result, defer_reason, last_error from ov.jobs where id = $1`, [id]))[0]!;
+  if (cls === "strategy" && !opts.waiting && r.state === "succeeded" && r.result?.waiting === true) r.result = { ...r.result, ...(await putToWork(h)) };
+  return r;
 }
 
 /** Run the jobs of a class that are waiting and due, oldest first, and return how each ended. */
@@ -95,7 +124,9 @@ export async function runQueued(h: Harness, cls: string): Promise<Array<Ran & { 
   for (const j of due) {
     const lease = (await h.su<{ lease_no: number }>(`update ov.jobs set state = 'running', lease_no = lease_no + 1, lease_until = $2, attempts = attempts + 1 where id = $1 returning lease_no`, [j.id, new Date(now.getTime() + 600_000)]))[0]!.lease_no;
     await runJob(h.deps, coreHandlers, j.id, lease);
-    out.push((await h.su<Ran & { payload: Record<string, any> }>(`select id, state, result, defer_reason, last_error, payload from ov.jobs where id = $1`, [j.id]))[0]!);
+    const r = (await h.su<Ran & { payload: Record<string, any> }>(`select id, state, result, defer_reason, last_error, payload from ov.jobs where id = $1`, [j.id]))[0]!;
+    if (cls === "strategy" && r.state === "succeeded" && r.result?.waiting === true) r.result = { ...r.result, ...(await putToWork(h)) };
+    out.push(r);
   }
   return out;
 }

@@ -625,7 +625,7 @@ describe("the marketing strategy", () => {
       { question: "q", query: "Superstar SEO reviews", product: "marketplace", why: "w" },
       { question: "q", query: "x".repeat(201), product: "marketplace", why: "w" },
     ];
-    await h!.su(`insert into ov.strategies (version, body, inputs, input_hash, reason, created_at) values (2, $1, $2, 'h2', 'test', $3)`, [JSON.stringify({ ...s!.body, research }), JSON.stringify(s!.inputs), h!.clock.now()]);
+    await h!.su(`insert into ov.strategies (version, body, inputs, input_hash, reason, created_at, state) values (2, $1, $2, 'h2', 'test', $3, 'approved')`, [JSON.stringify({ ...s!.body, research }), JSON.stringify(s!.inputs), h!.clock.now()]);
     await sync();
     const later = (await plan()).map((x) => x.q);
     expect(later).toContain("owners asking what marketing to do first");

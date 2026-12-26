@@ -184,8 +184,8 @@ export async function seedStrategy(t: TestDb): Promise<Seeded> {
   for (const e of EVIDENCE) evidence.push({ ...e, findingId: await finding(e, { signal: e.signal as Signal | null, said: e.signal ? "buyer" : "unknown" }) });
 
   const inputs: StrategyInputs = { evidence, facts: FACTS, search: SEARCH, channels: CHANNELS, directions: ["Marketplace and Command Center come first. Legiit Leads is a distant third."], evidenceAvailable: { command_center: 9, marketplace: 14, legiit_leads: 0 }, trigger: "new_evidence" };
-  await q(`insert into ov.strategies (version, body, inputs, input_hash, reason, role_run_id, created_at) values (1, $1, $2, 'h1', 'First strategy: none existed yet.', $3, $4)`, [FIRST_STRATEGY, { ...inputs, evidence: evidence.slice(2), trigger: "first" }, firstRun, at(9)]);
-  const strategy = (await q(`insert into ov.strategies (version, body, inputs, input_hash, reason, role_run_id, created_at) values (2, $1, $2, 'h2', $3, $4, $5) returning id`, [STRATEGY, inputs, "12 new buyer statements arrived since the last strategy.", secondRun, at(2)])).rows[0].id as string;
+  await q(`insert into ov.strategies (version, body, inputs, input_hash, reason, role_run_id, created_at, state) values (1, $1, $2, 'h1', 'First strategy: none existed yet.', $3, $4, 'approved')`, [FIRST_STRATEGY, { ...inputs, evidence: evidence.slice(2), trigger: "first" }, firstRun, at(9)]);
+  const strategy = (await q(`insert into ov.strategies (version, body, inputs, input_hash, reason, role_run_id, created_at, state) values (2, $1, $2, 'h2', $3, $4, $5, 'approved') returning id`, [STRATEGY, inputs, "12 new buyer statements arrived since the last strategy.", secondRun, at(2)])).rows[0].id as string;
 
   const campaignInputs: CampaignInputs = {
     evidence: evidence.slice(0, 2), facts: FACTS.slice(0, 1), search: SEARCH.slice(0, 1), channels: CHANNELS,

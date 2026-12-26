@@ -1,11 +1,14 @@
 import Link from "next/link";
-import { context, read } from "../../_lib/data";
+import { can, context, read } from "../../_lib/data";
 import { product } from "../../_lib/words";
 import { modelReport } from "../../../web/dashboard/ai";
 import { citedItems, citedText, wordingOf, type CitedRefs } from "../../../web/dashboard/cited";
 import { modelName } from "../../../web/dashboard/model-lines";
-import { campaignList, currentStrategy, strategyHistory, type CampaignView, type StrategyView } from "../../../web/dashboard/strategy";
-import { refreshStrategyAction } from "../../strategy-actions";
+import { all, one } from "../../../db/pool";
+import { campaignList, currentStrategy, strategyHistory, strategyVersion, waitingStrategy, type CampaignView, type StrategyView } from "../../../web/dashboard/strategy";
+import { directionAction } from "../../actions";
+import { decidePlanAction, tellOvervoidAction } from "../../strategy-actions";
+import { CampaignButtons, ProposedButtons } from "../../_ui/campaign-buttons";
 import { Cited, CitedList } from "../../_ui/cited";
 import { Form, Submit } from "../../_ui/client";
 import { Icon } from "../../_ui/icons";
@@ -33,24 +36,24 @@ const TRIGGER: Record<string, string> = {
 function Asked({ r, now, zone }: { r: StrategyRequest; now: Date; zone: string }) {
   const asked = (
     <>
-      A fresh strategy was asked for <At iso={r.askedAt} now={now} zone={zone} />.
+      You asked for a rewritten plan <At iso={r.askedAt} now={now} zone={zone} />.
     </>
   );
   return (
     <p className={r.state === "failed" ? "notice notice-bad" : "notice"} id="asked">
       {r.state === "working" ? (
-        <>{asked} Overvoid is writing it now. This page shows it when it is ready.</>
+        <>{asked} Overvoid is writing it now. It shows here when it is ready, and it waits for your approval.</>
       ) : r.state === "waiting" ? (
         <>
-          {asked} {r.note ? `It is waiting: ${sentence(r.note)}` : "Overvoid has not started on it yet. This page shows it when it is ready."}
+          {asked} {r.note ? `It is waiting: ${sentence(r.note)}` : "Overvoid has not started on it yet. It shows here when it is ready."}
         </>
       ) : r.state === "finished" ? (
         <>
-          {asked} Overvoid looked and wrote no new version{r.note ? `: ${sentence(r.note)}` : ". It recorded no reason."}
+          {asked} Overvoid wrote no new plan{r.note ? `: ${sentence(r.note)}` : ". It recorded no reason."}
         </>
       ) : (
         <>
-          {asked} The attempt stopped on an error, so no new version was written. <Link href="/settings/diagnostics">See diagnostics</Link>
+          {asked} The attempt stopped on an error, so no new plan was written. <Link href="/settings/diagnostics">See diagnostics</Link>
         </>
       )}
     </p>
@@ -92,13 +95,16 @@ function Ground({ g, qualified, now, zone }: { g: StrategyGround; qualified: boo
   );
 }
 
-function CampaignRow({ k, now, zone }: { k: CampaignView; now: Date; zone: string }) {
+function CampaignRow({ k, now, zone, may }: { k: CampaignView; now: Date; zone: string; may: boolean }) {
   // A plan that waits says what for, and a plan that is written says its pieces are next, in place of "Being planned".
-  const st = planWaitWords(k.planWait) ?? piecesWords(k.pieces) ?? CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" };
+  const set = k.state === "proposed" && !!k.decidedAt;
+  const st = set
+    ? { label: "Set to run", tone: "good" as const, means: "It starts by itself as soon as its pieces are written. Nothing more to decide." }
+    : (planWaitWords(k.planWait) ?? piecesWords(k.pieces) ?? CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" });
   // Closed by Overvoid before a plan was written: its record says why ("Not planned. <reason>").
   const unplanned = k.state !== "proposed" && !k.proposal?.research;
   return (
-    <li className="stack-sm">
+    <li className="stack-sm" id={`campaign-${k.key}`}>
       <div className="row row-between row-top">
         <h3 className="grow">
           <Link href={`/strategy/${k.key}`} prefetch={false}>
@@ -110,18 +116,153 @@ function CampaignRow({ k, now, zone }: { k: CampaignView; now: Date; zone: strin
       {k.seed?.whyNow && <p>{sentence(k.seed.whyNow)}</p>}
       <p className="small muted">
         {product(k.product)}
-        {k.strategyVersion !== null ? ` · proposed by version ${k.strategyVersion} of the strategy` : ""} · <At iso={k.createdAt} now={now} zone={zone} />
-        {k.decidedAt && k.decidedBy ? ` · ${k.state === "approved" ? "approved" : k.state === "declined" ? "declined" : "decided"} by ${k.decidedBy}` : ""}
+        {k.strategyVersion !== null ? ` · from version ${k.strategyVersion} of the plan` : ""} · <At iso={k.createdAt} now={now} zone={zone} />
+        {k.decidedAt && k.decidedBy ? ` · ${k.state === "declined" ? "left out" : "approved"} by ${k.decidedBy}` : ""}
       </p>
       <p className="small">
-        {unplanned ? (k.decisionNote ? sentence(k.decisionNote) : "Overvoid closed it before a plan was written.") : st.means}{" "}
-        <More href={`/strategy/${k.key}`}>{k.state === "ready" ? "Read the plan and decide" : k.state === "proposed" || unplanned ? "Open the campaign" : "Read the plan"}</More>
+        {unplanned ? (k.decisionNote ? sentence(k.decisionNote) : "Overvoid closed it before a plan was written.") : st.means} <More href={`/strategy/${k.key}`}>Read it</More>
       </p>
+      <CampaignButtons k={k} returnTo="/strategy" may={may} />
     </li>
   );
 }
 
-function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campaigns: CampaignView[]; history: Awaited<ReturnType<typeof strategyHistory>>; now: Date; zone: string }) {
+/** Where a plan stands, in a badge and one sentence. */
+function standing(s: StrategyView, inUse: StrategyView | null): { tone: "good" | "warn" | "idle" | "bad"; label: string; means: string } {
+  if (s.state === "waiting")
+    return { tone: "warn", label: "Waiting for your approval", means: inUse ? `Nothing changes until you approve it. Overvoid keeps working from version ${inUse.version} meanwhile.` : "Nothing in it starts until you approve it. Research and anything already running carry on meanwhile." };
+  if (s.state === "rejected") return { tone: "idle", label: "Rejected", means: "Overvoid does not work from this plan." };
+  if (s.state === "replaced") return { tone: "idle", label: "Replaced", means: "A newer plan was written before this one was decided." };
+  if (!s.inUse) return { tone: "idle", label: "Earlier plan", means: "A newer plan is in use." };
+  return { tone: "good", label: "In use", means: s.decidedBy ? "Overvoid works from this plan." : "Overvoid works from this plan. It was put to work before plans needed your approval, so nobody has approved it yet." };
+}
+
+/** The plan in a few lines, where it stands, and Approve · Edit · Reject right under it. */
+function Plan({ s, inUse, waiting, owner, refs, now, zone }: { s: StrategyView; inUse: StrategyView | null; waiting: StrategyView | null; owner: boolean; refs: CitedRefs; now: Date; zone: string }) {
+  const st = standing(s, inUse);
+  const live = s.state === "waiting" || s.inUse;
+  const approvable = s.state === "waiting" || (s.inUse && !s.decidedBy);
+  const starts = (s.body.campaigns ?? []).filter((k) => !s.leftOut.includes(k.key)).length;
+  return (
+    <Card id="plan" title={`The plan (version ${s.version})`} action={<Badge tone={st.tone}>{st.label}</Badge>}>
+      {paragraphs(s.body.summary).map((p, n) => (
+        <p key={n} className="lede">
+          <Cited text={p} refs={refs} />
+        </p>
+      ))}
+      <p className="small muted">
+        {st.means}
+        {s.decidedAt && s.decidedBy ? (
+          <>
+            {" "}
+            {s.state === "rejected" ? "Rejected" : "Approved"} by {s.decidedBy} <At iso={s.decidedAt} now={now} zone={zone} />.
+          </>
+        ) : null}
+        {s.edited ? (
+          <>
+            {" "}
+            Wording changed by {s.edited.by ?? "a person"} <At iso={s.edited.at} now={now} zone={zone} />.
+          </>
+        ) : null}
+      </p>
+      {s.decisionNote && <blockquote className="quote">{s.decisionNote}</blockquote>}
+      {owner && live && (
+        <>
+          <div className="row decide-row">
+            {approvable && (
+              <Form action={decidePlanAction} className="inline-form" guard={false} label="Approve this plan">
+                <input type="hidden" name="version" value={s.version} />
+                <Submit name="verdict" value="approve" busy="Approving…">
+                  Approve
+                </Submit>
+              </Form>
+            )}
+            <Link className="btn" href={`/strategy/edit?v=${s.version}`} prefetch={false}>
+              Edit
+            </Link>
+            <Form action={decidePlanAction} className="inline-form" guard={false} label="Reject this plan">
+              <input type="hidden" name="version" value={s.version} />
+              <Submit name="verdict" value="reject" className="btn btn-danger" busy="Rejecting…">
+                Reject
+              </Submit>
+            </Form>
+          </div>
+          <p className="small muted">
+            {approvable
+              ? `Approve: Overvoid works from this plan${starts ? ` and starts ${starts === 1 ? "the campaign" : `the ${starts} campaigns`} below that you did not leave out` : ""}. Nothing is published by approving. `
+              : ""}
+            Edit: change the wording yourself, free. Reject: {s.inUse ? "Overvoid stops working from this plan, and its campaigns that are not running yet are left out." : "this plan is dropped and nothing changes."}
+          </p>
+        </>
+      )}
+      {!owner && live && <p className="small muted">Only the owner approves, edits or rejects the plan.</p>}
+      {s.state !== "waiting" && waiting && waiting.version !== s.version && (
+        <p className="notice notice-warn">
+          A newer plan (version {waiting.version}) is waiting for approval. <Link href="/strategy">Open it</Link>
+        </p>
+      )}
+      {s.state === "waiting" && inUse && (
+        <p className="small">
+          <More href={`/strategy?v=${inUse.version}`}>See the plan in use (version {inUse.version})</More>
+        </p>
+      )}
+    </Card>
+  );
+}
+
+export type Direction = { id: string; text: string; by: string | null; at: string };
+
+/** "Tell Overvoid what to change": the one place a person changes the plan in words. */
+function Tell({ owner, editor, directions, lastCost, open, now, zone }: { owner: boolean; editor: boolean; directions: Direction[]; lastCost: number | null; open: boolean; now: Date; zone: string }) {
+  return (
+    <Card id="tell" title="Tell Overvoid what to change">
+      {editor ? (
+        <Form action={tellOvervoidAction} label="Tell Overvoid what to change">
+          <label className="field">
+            <span className="label">What should change?</span>
+            <textarea name="text" rows={3} required maxLength={4000} placeholder="For example: drop the AI-tools campaign and put everything into guest posts for local businesses." />
+            <span className="hint">
+              {owner
+                ? `Overvoid rewrites the plan to follow this. The new plan shows here and waits for your approval. A rewrite uses AI credit${lastCost !== null ? ` (the last one cost $${lastCost.toFixed(2)})` : ""}. Editing the plan yourself is free.`
+                : "Overvoid follows this the next time the plan is written."}
+            </span>
+          </label>
+          <Submit busy="Sending…">{owner ? (open ? "Send (a rewrite is already under way)" : "Send and rewrite the plan") : "Send"}</Submit>
+        </Form>
+      ) : (
+        <p className="muted">The owner, or a person who may write shared instructions, tells Overvoid what to change.</p>
+      )}
+      {directions.length > 0 && (
+        <>
+          <h3 className="sub">What you told it so far</h3>
+          <ul className="divided">
+            {directions.map((d) => (
+              <li key={d.id} className="row row-between row-top">
+                <div className="grow stack-sm">
+                  <p>{d.text}</p>
+                  <p className="small muted">
+                    {d.by ?? "Someone"} · <At iso={d.at} now={now} zone={zone} />
+                  </p>
+                </div>
+                {editor && (
+                  <Form action={directionAction} className="inline-form" guard={false} label="Remove this">
+                    <input type="hidden" name="id" value={d.id} />
+                    <input type="hidden" name="status" value="withdrawn" />
+                    <Submit className="btn" busy="Removing…">
+                      Remove
+                    </Submit>
+                  </Form>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function Document({ s, campaigns, history, now, zone, owner, reviewer }: { s: StrategyView; campaigns: CampaignView[]; history: Awaited<ReturnType<typeof strategyHistory>>; now: Date; zone: string; owner: boolean; reviewer: boolean }) {
   const b = s.body;
   const evidence = s.inputs.evidence ?? [];
   const facts = s.inputs.facts ?? [];
@@ -129,8 +270,13 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
   const audiences = new Map((b.audiences ?? []).map((a) => [a.id, a]));
   const themes = [...(b.themes ?? [])].sort((x, y) => (STATUS_ORDER[x.status] ?? 3) - (STATUS_ORDER[y.status] ?? 3));
   const earlier = history.filter((h) => h.version !== s.version);
+  // The campaigns of this plan first, as it proposes them; then any other campaign still on record.
+  const proposes = new Set((b.campaigns ?? []).map((k) => k.key));
   const known = new Set(campaigns.map((k) => k.key));
   const unstarted = (b.campaigns ?? []).filter((k) => !known.has(k.key));
+  const mine = campaigns.filter((k) => proposes.has(k.key) || k.strategyId === s.id);
+  const others = campaigns.filter((k) => !mine.includes(k) && (k.state === "proposed" || k.state === "ready" || k.state === "approved"));
+  const live = s.state === "waiting" || s.inUse;
   const available = Object.entries(s.inputs.evidenceAvailable ?? {});
   const readFor = (p: string) => evidence.filter((e) => e.product === p).length;
   const why = s.reason.trim() ? sentence(s.reason) : (TRIGGER[s.inputs.trigger] ?? null);
@@ -143,19 +289,45 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
   return (
     <>
       <nav className="chips" aria-label="On this page">
-        {[["summary", "In short"], ["changed", s.version > 1 ? "What changed" : "What it rests on"], ["positioning", "Positioning"], ["audiences", "Who it is for"], ["themes", "Themes"], ["research", "Research next"], ["needs", "What it needs"], ["campaigns", "Campaigns"], ...(cited.length ? [["cited", "What it cites"]] : []), ["written", "How it was written"]].map(([id, label]) => (
+        {[["campaigns", "Campaigns"], ["changed", s.version > 1 ? "What changed" : "What it rests on"], ["positioning", "Positioning"], ["audiences", "Who it is for"], ["themes", "Themes"], ["research", "Research next"], ["needs", "What it needs"], ...(cited.length ? [["cited", "What it cites"]] : []), ["written", "How it was written"]].map(([id, label]) => (
           <a key={id} href={`#${id}`}>
             {label}
           </a>
         ))}
       </nav>
 
-      <Card id="summary" title="In short">
-        {paragraphs(b.summary).map((p, n) => (
-          <p key={n} className="lede">
-            {T(p)}
-          </p>
-        ))}
+      <Card id="campaigns" title="Campaigns" pad={false}>
+        {mine.length === 0 && unstarted.length === 0 && others.length === 0 ? (
+          <p className="card-pad muted">{(b.campaigns ?? []).length ? "The campaigns this plan proposes are not on record yet." : "This plan proposes no campaign: the evidence supports none yet."}</p>
+        ) : (
+          <>
+            <p className="card-pad muted">Each campaign is one push Overvoid prepared from the plan. Run it, or leave it out. Running one publishes nothing by itself: each piece still waits for every approval that applies.</p>
+            <ul className="divided">
+              {mine.map((k) => (
+                <CampaignRow key={k.id} k={k} now={now} zone={zone} may={reviewer} />
+              ))}
+              {unstarted.map((k) => {
+                const out = s.leftOut.includes(k.key);
+                return (
+                  <li key={k.key} className="stack-sm" id={`campaign-${k.key}`}>
+                    <div className="row row-between row-top">
+                      <h3 className="grow">{W(k.title)}</h3>
+                      <Badge tone={out ? "idle" : s.state === "waiting" ? "warn" : "idle"}>{out ? "Left out" : s.state === "waiting" ? "Starts when you approve the plan" : s.inUse ? "Being set up" : "Not started"}</Badge>
+                    </div>
+                    <p>{T(sentence(k.whyNow))}</p>
+                    <p className="small muted">
+                      {product(k.product)} · {out ? "you left it out, so nothing is prepared for it" : s.state === "waiting" ? "nothing is prepared for it until you approve the plan" : s.inUse ? "Overvoid is setting it up" : "this plan proposed it and it was never prepared"}
+                    </p>
+                    {live && <ProposedButtons version={s.version} campaign={k.key} out={out} may={owner} />}
+                  </li>
+                );
+              })}
+              {others.map((k) => (
+                <CampaignRow key={k.id} k={k} now={now} zone={zone} may={reviewer} />
+              ))}
+            </ul>
+          </>
+        )}
       </Card>
 
       <Card id="changed" title={s.version > 1 ? "What changed since the last version, and why" : "What this first strategy rests on"}>
@@ -288,31 +460,6 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
         )}
       </Card>
 
-      <Card id="campaigns" title="Campaigns" pad={false}>
-        {campaigns.length === 0 && unstarted.length === 0 ? (
-          <p className="card-pad muted">{(b.campaigns ?? []).length ? "The campaigns this version proposes are not on record yet." : "This version proposes no campaign: the evidence supports none yet."}</p>
-        ) : (
-          <>
-            <p className="card-pad muted">A campaign is a plan Overvoid prepared from a theme. Approving one publishes nothing by itself.</p>
-            <ul className="divided">
-              {campaigns.map((k) => (
-                <CampaignRow key={k.id} k={k} now={now} zone={zone} />
-              ))}
-              {unstarted.map((k) => (
-                <li key={k.key} className="stack-sm">
-                  <div className="row row-between row-top">
-                    <h3 className="grow">{W(k.title)}</h3>
-                    <Badge>Not started</Badge>
-                  </div>
-                  <p>{T(sentence(k.whyNow))}</p>
-                  <p className="small muted">{product(k.product)} · this version proposes it, and no plan is on record yet</p>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-      </Card>
-
       {cited.length > 0 && (
         <Card id="cited" title="What it cites">
           <p className="muted">
@@ -366,15 +513,18 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
         )}
       </Card>
 
-      <Card id="history" title="Earlier versions" pad={false}>
+      <Card id="history" title="Other versions" pad={false}>
         {earlier.length === 0 ? (
-          <p className="card-pad muted">This is the first version.</p>
+          <p className="card-pad muted">This is the only version.</p>
         ) : (
           <ul className="divided">
             {earlier.map((h) => (
               <li key={h.version} className="stack-sm">
                 <p className="strong">
-                  Version {h.version} · <At iso={h.createdAt} now={now} zone={zone} />
+                  <Link href={`/strategy?v=${h.version}`} prefetch={false}>
+                    Version {h.version}
+                  </Link>{" "}
+                  · {h.state === "waiting" ? "waiting for approval" : h.state === "rejected" ? "rejected" : h.state === "replaced" ? "replaced before it was decided" : "approved"} · <At iso={h.createdAt} now={now} zone={zone} />
                 </p>
                 {h.reason && <p className="small muted">Why it was written: {sentence(h.reason)}</p>}
                 {h.changed && <p>{h.changed}</p>}
@@ -394,56 +544,59 @@ function Document({ s, campaigns, history, now, zone }: { s: StrategyView; campa
   );
 }
 
-/** The current marketing strategy as a document, and the campaigns prepared from it. */
-export default async function Strategy() {
+/** The plan: where it stands, its buttons, the box that changes it in words, its campaigns, then the full document. */
+export default async function Strategy({ searchParams }: { searchParams: Promise<{ v?: string }> }) {
   const { s, now, zone, env } = await context();
+  const asked = Number((await searchParams).v);
   const d = await read(async (c) => {
-    const strategy = await currentStrategy(c);
+    const inUse = await currentStrategy(c);
+    const waiting = await waitingStrategy(c);
+    // The plan that waits for a decision comes first; a version asked for by number is shown as asked.
+    const shown = (Number.isInteger(asked) && asked > 0 ? await strategyVersion(c, asked) : null) ?? waiting ?? inUse ?? (await strategyVersion(c));
+    const cost = await one<{ cost: string | null }>(c, `select r.cost_usd as cost from ov.strategies s join ov.role_runs r on r.id = s.role_run_id where r.cost_usd is not null order by s.version desc limit 1`);
     return {
-      strategy,
-      history: strategy ? await strategyHistory(c, 12) : [],
+      inUse,
+      waiting,
+      strategy: shown,
+      history: shown ? await strategyHistory(c, 12) : [],
       campaigns: await campaignList(c),
       request: await strategyRequest(c),
-      ground: strategy ? null : await strategyGround(c),
+      ground: shown ? null : await strategyGround(c),
       // Whether any model may write a strategy today, for the screen shown before the first one exists.
-      strategyRow: strategy ? null : ((await modelReport(c, now, env.OV_CMO_MODEL)).rows.find((r) => r.id === "strategy") ?? null),
+      strategyRow: shown ? null : ((await modelReport(c, now, env.OV_CMO_MODEL)).rows.find((r) => r.id === "strategy") ?? null),
+      directions: (await all<{ id: string; text: string; by: string | null; at: Date }>(c, `select d.id, d.text, u.display_name as by, d.created_at as at from ov.cmo_directions d left join ov.users u on u.id = d.created_by where d.status = 'active' order by d.created_at desc limit 30`)).map(
+        (r): Direction => ({ id: String(r.id), text: String(r.text), by: r.by ?? null, at: new Date(r.at).toISOString() }),
+      ),
+      lastCost: cost?.cost !== null && cost?.cost !== undefined && Number.isFinite(Number(cost.cost)) ? Number(cost.cost) : null,
     };
   });
   const open = d.request?.state === "waiting" || d.request?.state === "working";
   const st = d.strategy;
+  const reviewer = can(s, "reviewer");
+  const editor = can(s, "instruction_editor");
   return (
     <div className="page page-narrow strategy">
-      <PageHead
-        title="Strategy"
-        action={
-          s.isOwner && !open ? (
-            <Form action={refreshStrategyAction} className="inline-form" guard={false} label="Refresh the strategy">
-              <Submit className="btn" busy="Asking…">
-                <Icon name="refresh" size={16} /> Refresh the strategy now
-              </Submit>
-            </Form>
-          ) : undefined
-        }
-      >
-        What Overvoid is trying to do for Legiit, why, and the campaigns it has prepared.
-      </PageHead>
-      {st && (
-        <p className="small muted" id="version">
-          Version {st.version}, written <At iso={st.createdAt} now={now} zone={zone} />
-          {st.model ? ` by ${modelName(st.model.modelId)}` : ""}. Overvoid rewrites it when what it reads changes enough. <a href="#written">How it was written</a>
-        </p>
-      )}
+      <PageHead title="Strategy">The plan Overvoid works from, and its campaigns. Approve it, change it, or reject it here.</PageHead>
       {d.request && <Asked r={d.request} now={now} zone={zone} />}
       {st ? (
-        <Document s={st} campaigns={d.campaigns} history={d.history} now={now} zone={zone} />
+        <>
+          <Plan s={st} inUse={d.inUse} waiting={d.waiting} owner={s.isOwner} refs={{ evidence: st.inputs.evidence ?? [], search: st.inputs.search ?? [], facts: st.inputs.facts ?? [] }} now={now} zone={zone} />
+          <Tell owner={s.isOwner} editor={editor} directions={d.directions} lastCost={d.lastCost} open={open} now={now} zone={zone} />
+          <p className="small muted" id="version">
+            Version {st.version}, written <At iso={st.createdAt} now={now} zone={zone} />
+            {st.model ? ` by ${modelName(st.model.modelId)}` : ""}. <a href="#written">How it was written</a>
+          </p>
+          <Document s={st} campaigns={d.campaigns} history={d.history} now={now} zone={zone} owner={s.isOwner} reviewer={reviewer} />
+        </>
       ) : (
         <>
           <Ground g={d.ground!} qualified={d.strategyRow ? !d.strategyRow.uncovered.includes("the strategy") : null} now={now} zone={zone} />
+          <Tell owner={s.isOwner} editor={editor} directions={d.directions} lastCost={d.lastCost} open={open} now={now} zone={zone} />
           {d.campaigns.length > 0 && (
             <Card id="campaigns" title="Campaigns" pad={false}>
               <ul className="divided">
                 {d.campaigns.map((k) => (
-                  <CampaignRow key={k.id} k={k} now={now} zone={zone} />
+                  <CampaignRow key={k.id} k={k} now={now} zone={zone} may={reviewer} />
                 ))}
               </ul>
             </Card>

@@ -26,8 +26,8 @@ test("signed out, the dashboard sends you to sign-in; an address that is not inv
 
 test("a reviewer approves the reply in a guest pitch; the entry keeps waiting for Chris", async ({ page }, info) => {
   await signIn(page, app, "reviewer");
-  // One tap from the first screen to the decisions.
-  await page.locator("#needs").getByRole("link", { name: /^Review: \d+ decisions? to review$/ }).click();
+  // One tap from the first screen to a decision: each one waiting has its own line.
+  await page.locator("#needs").getByRole("link", { name: /^Open: / }).first().click();
   await expect(page.getByRole("heading", { name: "Decisions waiting (3)" })).toBeVisible();
   const guest = page.locator("li.item", { has: page.getByRole("link", { name: /Pitch proposing Chris/ }) });
   await expect(guest.locator(".req", { hasText: "Your approval of a speaking pitch" })).toContainText("decided by Chris");
@@ -72,11 +72,12 @@ test("the owner decides rule C, switches review B off and on, and can pause ever
   await signIn(page, app, "owner");
   // Of the three decisions waiting, one is the owner's alone: the pitch that proposes him. The others are his team's.
   const needs = page.locator("#needs");
-  await expect(needs).toContainText("1 decision only you can make");
+  await expect(needs).toContainText("Pitch proposing Chris");
+  await expect(needs).toContainText("Waiting for your approval");
   await expect(needs).not.toContainText(/placement fee|Legiit vs Fiverr/);
   await expect(page.locator(".home-team .team-bars li", { hasText: "To review" }).locator(".num")).toHaveText("2");
-  await needs.getByRole("link", { name: "Decide: 1 decision only you can make" }).click();
-  await expect(page).toHaveURL(/\/attention$/);
+  await needs.getByRole("link", { name: /^Open: .*Pitch proposing Chris/ }).click();
+  await expect(page).toHaveURL(/\/attention#item-/);
   await page.locator("li.item", { has: page.getByRole("link", { name: /Pitch proposing Chris/ }) }).getByRole("button", { name: "Approve", exact: true }).click();
   await expect(answer(page)).toHaveText("Approved.");
   await expect(page.getByRole("heading", { name: "Decisions waiting (2)" })).toBeVisible();

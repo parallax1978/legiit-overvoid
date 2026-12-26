@@ -343,6 +343,9 @@ const STRATEGY_LOCK = "ov.strategies:write";
 /**
  * Store the next version, unless another run stored one while this one was being written (then nothing is stored and
  * null is returned). One writer at a time: versions are taken under a transaction lock.
+ *
+ * A new version waits for the owner (D-103): it is stored as "waiting" and sets nothing in motion. An earlier version
+ * that was still waiting is replaced by it, so one plan at most waits for a decision.
  */
 export async function storeStrategy(
   c: pg.PoolClient,
@@ -353,6 +356,7 @@ export async function storeStrategy(
   const latest = await one<{ version: number }>(c, `select version from ov.strategies order by version desc limit 1`);
   if ((latest ? Number(latest.version) : null) !== s.previousVersion) return null;
   const version = (s.previousVersion ?? 0) + 1;
+  await c.query(`update ov.strategies set state = 'replaced' where state = 'waiting'`);
   const row = await one<{ id: string }>(
     c,
     `insert into ov.strategies (version, body, inputs, input_hash, reason, role_run_id, evidence_class, created_at) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
@@ -382,20 +386,22 @@ export function departmentFor(who: string, what: string): Department {
 }
 
 /**
- * What a stored strategy sets in motion.
+ * What an approved plan sets in motion (D-103: nothing before the owner approves it).
  * - Each need becomes one assignment under a key made from who it is for and what it asks, so the same need in the
  *   next strategy is the same assignment. The strategy gives no step-by-step, so the assignment says what is asked,
  *   why and what it unlocks, and states no steps or figures of its own. A need to connect a channel the owner has not
  *   asked for is not handed to anyone.
- * - Each campaign seed becomes a campaign to plan (one planning job each); a key that exists is left as it is.
+ * - Each campaign seed the owner did not leave out becomes a campaign to plan (one planning job each); a key that
+ *   exists is left as it is. Approving the plan approved these campaigns, so each carries that decision from the start
+ *   and runs once its pieces are written, with no second decision (strategy-campaign.ts).
  * - The searches are rebuilt, so the strategy's research questions are asked at the sources' next turn.
  */
 export async function applyStrategy(
   c: pg.PoolClient,
   s: { id: string; version: number; body: StrategyBody },
-  x: { channels: readonly ChannelStateT[]; evidenceClass: EvidenceClass },
+  x: { channels: readonly ChannelStateT[]; evidenceClass: EvidenceClass; leftOut?: readonly string[]; decidedBy?: string | null; decidedAt?: Date | null },
   now: Date,
-): Promise<{ tasks: number; needsNotAsked: number; campaigns: string[] }> {
+): Promise<{ tasks: number; needsNotAsked: number; campaigns: string[]; leftOut: string[] }> {
   let tasks = 0;
   let needsNotAsked = 0;
   for (const n of s.body.needs) {
@@ -435,19 +441,25 @@ export async function applyStrategy(
     if (r.created) tasks++;
   }
   const campaigns: string[] = [];
+  const leftOut: string[] = [];
+  const out = new Set(x.leftOut ?? []);
   for (const k of s.body.campaigns) {
+    if (out.has(k.key)) {
+      leftOut.push(k.key);
+      continue;
+    }
     const row = await one<{ id: string }>(
       c,
-      `insert into ov.campaigns (key, strategy_id, product, title, state, seed, proposal, inputs, evidence_class, created_at, updated_at)
-       values ($1, $2, $3, $4, 'proposed', $5, 'null'::jsonb, 'null'::jsonb, $6, $7, $7) on conflict (key) do nothing returning id`,
-      [k.key, s.id, k.product, clean(k.title, 200) || k.key, JSON.stringify({ key: k.key, product: k.product, themeId: k.themeId, title: k.title, whyNow: k.whyNow }), x.evidenceClass, now],
+      `insert into ov.campaigns (key, strategy_id, product, title, state, seed, proposal, inputs, evidence_class, decided_by, decided_at, created_at, updated_at)
+       values ($1, $2, $3, $4, 'proposed', $5, 'null'::jsonb, 'null'::jsonb, $6, $8, $9, $7, $7) on conflict (key) do nothing returning id`,
+      [k.key, s.id, k.product, clean(k.title, 200) || k.key, JSON.stringify({ key: k.key, product: k.product, themeId: k.themeId, title: k.title, whyNow: k.whyNow }), x.evidenceClass, now, x.decidedAt ? (x.decidedBy ?? null) : null, x.decidedAt ?? null],
     );
     if (!row) continue;
     campaigns.push(k.key);
     await enqueue(c, { key: `campaign_plan:${row.id}`, class: "campaign_plan", payload: { campaignId: row.id }, dueAt: now, fairnessKey: "campaign_plan", evidenceClass: x.evidenceClass });
   }
   await enqueue(c, { key: `sources_sync:strategy:${s.version}`, class: "sources_sync", payload: { reason: "strategy" }, dueAt: now, fairnessKey: "sources_sync" });
-  return { tasks, needsNotAsked, campaigns };
+  return { tasks, needsNotAsked, campaigns, leftOut };
 }
 
 /** A task the campaign's plan gives a person, under the campaign's key and the task's place in the plan. */

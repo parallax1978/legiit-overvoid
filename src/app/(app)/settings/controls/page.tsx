@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { can, context, read } from "../../../_lib/data";
 import { channel, words } from "../../../_lib/words";
 import { pauseAction, reviewControlAction } from "../../../actions";
@@ -39,13 +40,17 @@ export default async function Controls() {
                   <p className="small muted">{t.what}</p>
                   {r.enabled && s.isOwner && <p className="small muted">If you turn it off: {t.off}</p>}
                 </div>
-                {s.isOwner && (
+                {r.control === "review_o" ? (
+                  <Link className="btn" href="/attention#ask-first" prefetch={false}>
+                    Change it on Needs attention
+                  </Link>
+                ) : s.isOwner ? (
                   <Form action={reviewControlAction} className="inline-form" label={`${t.title}: turn ${r.enabled ? "off" : "on"}`} guard={false}>
                     <input type="hidden" name="control" value={r.control} />
                     <input type="hidden" name="enabled" value={r.enabled ? "false" : "true"} />
                     <Submit className={r.enabled ? "btn" : "btn btn-primary"}>Turn {r.enabled ? "off" : "on"}</Submit>
                   </Form>
-                )}
+                ) : null}
               </div>
             );
           })}

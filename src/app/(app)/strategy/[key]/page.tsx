@@ -6,9 +6,8 @@ import { channel as channelName, piece, product, reasonFor, WORK_STATE, words } 
 import { APPROACH_NAMES } from "../../../../roles/voice";
 import { campaignDetail, type CampaignAsset } from "../../../../web/dashboard/strategy";
 import { MODEL_WAIT_FIX, type ModelWait } from "../../../../web/dashboard/work-blockers";
-import { decideCampaignAction } from "../../../strategy-actions";
+import { CampaignButtons } from "../../../_ui/campaign-buttons";
 import { CitedList } from "../../../_ui/cited";
-import { Form, Submit } from "../../../_ui/client";
 import { At, Badge, Card, count, Fold, More, PageHead, type Tone } from "../../../_ui/kit";
 import { CAMPAIGN_STATE, CHANNEL_STATE, CREDIT_BLOCKER_HREF, Evidence, Facts, PERSON, piecesWords, planWaitWords, sentence, WrittenBy } from "../parts";
 
@@ -204,11 +203,25 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
           {k.strategyVersion !== null ? ` · proposed by version ${k.strategyVersion} of the strategy` : ""} · <At iso={k.createdAt} now={now} zone={zone} />
         </span>
       </p>
-      {k.state === "ready" && (
-        <p className="notice" id="waiting">
-          This campaign waits for a decision. Approving it publishes nothing by itself. <a href="#decision">Go to the decision</a>
-        </p>
-      )}
+      <div id="decision" className="stack-sm">
+        {k.state === "ready" ? (
+          <p className="notice">This campaign waits for you. Running it publishes nothing by itself: each piece still waits for every approval that applies.</p>
+        ) : k.state === "proposed" && k.decidedAt ? (
+          <p className="notice">
+            Set to run by {k.decidedBy ?? "a person who is no longer on record"} <At iso={k.decidedAt} now={now} zone={zone} />. It starts by itself as soon as its pieces are written.
+          </p>
+        ) : k.state === "proposed" ? (
+          <p className="small muted">You can decide now or wait until its pieces are written. Run it now, and it starts by itself when they are.</p>
+        ) : k.decidedAt ? (
+          <p className="small muted">
+            {k.state === "approved" ? "Running. Approved" : k.state === "declined" ? "Left out" : "Decided"} by {k.decidedBy ?? "a person who is no longer on record"} <At iso={k.decidedAt} now={now} zone={zone} />.
+            {k.state === "declined" ? " Nothing more is written for it and none of its pieces is sent. To get it back, tell Overvoid on the Strategy page to plan it again." : ""}
+          </p>
+        ) : null}
+        {k.decisionNote && p && <blockquote className="quote">{k.decisionNote}</blockquote>}
+        <CampaignButtons k={k} returnTo={`/strategy/${k.key}`} may={reviewer} />
+        {!reviewer && (k.state === "ready" || k.state === "proposed") && <p className="small muted">A reviewer or the owner decides this. You can read it.</p>}
+      </div>
 
       {!p && k.state !== "proposed" ? (
         <Card id="plan" title="This campaign was not planned">
@@ -461,70 +474,6 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
           </Card>
         </>
       )}
-
-      <Card id="decision" title="The decision">
-        {k.state === "ready" ? (
-          <>
-            <p>
-              <strong>Approving this campaign publishes nothing.</strong> It lets Overvoid prepare the pieces for publishing where an account is allowed to publish them. Every piece still needs every approval that applies before it goes out.
-            </p>
-            <p>Declining it stops the campaign: nothing more is written for it and none of its pieces is sent. Drafts already written are kept on record. A decision is recorded with the name of the person who made it and cannot be changed here afterwards.</p>
-            {reviewer ? (
-              <Form action={decideCampaignAction} label="Decide this campaign">
-                <input type="hidden" name="key" value={k.key} />
-                <div className="field">
-                  <label className="label" htmlFor="decision-note">
-                    Note <span className="hint">(optional)</span>
-                  </label>
-                  <textarea id="decision-note" name="note" maxLength={2000} rows={3} aria-describedby="decision-note-hint" />
-                  <span className="hint" id="decision-note-hint">
-                    Say why, for the record. Overvoid keeps it with the decision.
-                  </span>
-                </div>
-                <div className="row">
-                  <Submit name="verdict" value="approve" busy="Approving…">
-                    Approve this campaign
-                  </Submit>
-                  <Submit name="verdict" value="decline" className="btn btn-danger" busy="Declining…">
-                    Decline this campaign
-                  </Submit>
-                </div>
-              </Form>
-            ) : (
-              <p className="muted">A reviewer or the owner decides this. You can read it.</p>
-            )}
-          </>
-        ) : k.state === "proposed" ? (
-          <p>
-            {k.pieces
-              ? "Nothing to decide yet. Its plan is written. A reviewer or the owner can approve or decline this campaign once its pieces are written as private drafts."
-              : "Nothing to decide yet. A reviewer or the owner can approve or decline this campaign once its plan is written."}
-          </p>
-        ) : (
-          <>
-            <p>
-              <Badge tone={st.tone}>{st.label}</Badge>{" "}
-              {k.decidedAt ? (
-                <>
-                  {k.state === "approved" ? "Approved" : k.state === "declined" ? "Declined" : "Decided"} by {k.decidedBy ?? "a person who is no longer on record"} <At iso={k.decidedAt} now={now} zone={zone} />.
-                </>
-              ) : (
-                st.means
-              )}
-            </p>
-            {k.decisionNote && p && <blockquote className="quote">{k.decisionNote}</blockquote>}
-            {(k.state === "approved" || k.state === "declined" || k.decidedAt) && (
-              <p className="small muted">
-                {k.state === "approved"
-                  ? "Approval published nothing. Overvoid can prepare each piece for publishing where an account is allowed to publish it, and each piece still needs every approval that applies."
-                  : k.state === "declined"
-                    ? "Nothing more is written for this campaign and none of its pieces is sent. Drafts already written are kept on record."
-                    : st.means}
-              </p>
-            )}
-          </>
-        )}
-      </Card>
     </div>
   );
 }

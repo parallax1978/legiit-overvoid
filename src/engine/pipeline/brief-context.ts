@@ -88,7 +88,7 @@ export async function strategyFor(
   opp: { meta?: Record<string, any> | null } | null,
 ): Promise<Pick<BriefContext, "strategy" | "campaign" | "angle" | "statements" | "planned" | "refs">> {
   const product = (wo.products?.[0] as string | undefined) ?? null;
-  const s = await one(c, `select version, body, inputs->'evidence' as evidence, inputs->'search' as search, inputs->'facts' as facts from ov.strategies where evidence_class = $1 order by version desc limit 1`, [wo.evidence_class ?? "live"]);
+  const s = await one(c, `select version, body, inputs->'evidence' as evidence, inputs->'search' as search, inputs->'facts' as facts from ov.strategies where evidence_class = $1 and state = 'approved' order by version desc limit 1`, [wo.evidence_class ?? "live"]);
   const body = (s?.body ?? null) as null | { positioning?: any[]; audiences?: any[]; themes?: any[] };
   const themeId = typeof opp?.meta?.themeId === "string" ? opp.meta.themeId : null;
   const theme = body?.themes?.find((t) => (themeId ? t.id === themeId : t.product === product && t.status === "pursue")) ?? null;

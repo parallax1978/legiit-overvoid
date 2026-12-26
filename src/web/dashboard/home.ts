@@ -123,6 +123,9 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
     `select (select max(version) from ov.strategies) as strategy, count(*) filter (where state in ('proposed', 'ready', 'approved'))::int as campaigns,
             count(*) filter (where state = 'ready')::int as ready from ov.campaigns`,
   ))!;
+  // A plan waits for the owner when the newest version is undecided (D-103). Each campaign that waits is named.
+  const planWaiting = await one<{ version: number }>(c, `select version from (select version, state from ov.strategies order by version desc limit 1) s where state = 'waiting'`);
+  const readyCampaigns = await all<{ key: string; title: string }>(c, `select key, coalesce(nullif(proposal->>'title', ''), title) as title from ov.campaigns where state = 'ready' order by updated_at`);
   const work = (await one<{ making: number; ready: number }>(
     c,
     `select count(*) filter (where state in ('queued', 'producing', 'checking', 'repairing'))::int as making, count(*) filter (where state = 'preview')::int as ready from ov.work_orders`,
@@ -184,12 +187,14 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
         link: { href: "/accounts/ai", label: "Open" },
       });
     }
-    if (ownersAlone.length) needs.push({ id: "decisions", icon: "inbox", tone: "warn", title: `${n(ownersAlone.length)} ${plural(ownersAlone.length, "decision")} only you can make`, note: ownersAlone[0]!.title, link: { href: "/attention", label: "Decide" } });
-    if (campaignsForOwner) needs.push({ id: "campaigns", icon: "megaphone", tone: "warn", title: `${n(plan.ready)} ${plural(plan.ready, "campaign")} to approve`, note: "No reviewer is on your team yet", link: { href: "/strategy", label: "Review" } });
+    // One line per thing waiting for a click, each leading straight to it.
+    if (planWaiting) needs.push({ id: "plan", icon: "megaphone", tone: "warn", title: "A new plan is waiting for your approval", note: `Version ${planWaiting.version} · nothing changes until you approve it`, link: { href: "/strategy", label: "Open" } });
+    for (const d of ownersAlone) needs.push({ id: `decision-${d.id}`, icon: "inbox", tone: "warn", title: d.title, note: "Waiting for your approval", link: { href: `/attention#item-${d.id}`, label: "Open" } });
+    if (campaignsForOwner) for (const k of readyCampaigns) needs.push({ id: `campaign-${k.key}`, icon: "megaphone", tone: "warn", title: `Campaign waiting: ${k.title}`, note: "Run it or leave it out", link: { href: `/strategy#campaign-${k.key}`, label: "Open" } });
   } else {
     const mine = waitingItems.filter((d) => hasPart(d.kinds, new Set<string>(x.roles)));
-    if (mine.length) needs.push({ id: "decisions", icon: "inbox", tone: "warn", title: `${n(mine.length)} ${plural(mine.length, "decision")} to review`, note: mine[0]!.title, link: { href: "/attention", label: "Review" } });
-    if (plan.ready > 0 && x.roles.includes("reviewer")) needs.push({ id: "campaigns", icon: "megaphone", tone: "warn", title: `${n(plan.ready)} ${plural(plan.ready, "campaign")} to review`, note: "Approve or decline each plan", link: { href: "/strategy", label: "Review" } });
+    for (const d of mine) needs.push({ id: `decision-${d.id}`, icon: "inbox", tone: "warn", title: d.title, note: "Waiting for a review", link: { href: `/attention#item-${d.id}`, label: "Open" } });
+    if (x.roles.includes("reviewer")) for (const k of readyCampaigns) needs.push({ id: `campaign-${k.key}`, icon: "megaphone", tone: "warn", title: `Campaign waiting: ${k.title}`, note: "Run it or leave it out", link: { href: `/strategy#campaign-${k.key}`, label: "Open" } });
   }
 
   return {

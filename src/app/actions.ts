@@ -190,14 +190,14 @@ export async function visitOutageAction(form: FormData) {
 }
 
 export async function directionAction(form: FormData) {
-  return run(form, "/settings/direction", async ({ db, s }) => {
+  return run(form, "/strategy", async ({ db, s }) => {
     const id = str(form, "id");
     if (id) {
       await w.setDirectionStatus(db, s, id, str(form, "status"));
-      return { notice: "Direction updated." };
+      return { notice: "Removed. Overvoid no longer follows it when it writes the plan.", anchor: "tell" };
     }
     await w.addDirection(db, s, str(form, "text"));
-    return { notice: "Direction recorded. The CMO reads it on its next planning run." };
+    return { notice: "Recorded. Overvoid follows it the next time the plan is written.", anchor: "tell" };
   });
 }
 

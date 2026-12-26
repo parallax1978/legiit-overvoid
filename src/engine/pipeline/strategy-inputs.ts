@@ -413,9 +413,17 @@ export interface CurrentStrategy {
   createdAt: Date;
 }
 
+const strategyOf = (r: Record<string, any> | null | undefined): CurrentStrategy | null =>
+  r ? { id: String(r.id), version: Number(r.version), body: r.body as StrategyBody, inputs: (r.inputs ?? {}) as Partial<StoredStrategyInputs>, inputHash: String(r.input_hash), createdAt: new Date(r.created_at) } : null;
+
+/** The newest version written, whatever was decided about it: what tells whether the records have changed since. */
 export async function latestStrategy(c: pg.PoolClient): Promise<CurrentStrategy | null> {
-  const r = await one<Record<string, any>>(c, `select id, version, body, inputs, input_hash, created_at from ov.strategies order by version desc limit 1`);
-  return r ? { id: String(r.id), version: Number(r.version), body: r.body as StrategyBody, inputs: (r.inputs ?? {}) as Partial<StoredStrategyInputs>, inputHash: String(r.input_hash), createdAt: new Date(r.created_at) } : null;
+  return strategyOf(await one<Record<string, any>>(c, `select id, version, body, inputs, input_hash, created_at from ov.strategies order by version desc limit 1`));
+}
+
+/** The newest version the owner did not turn down: the one the next plan is told it follows (D-103). */
+export async function standingStrategy(c: pg.PoolClient): Promise<CurrentStrategy | null> {
+  return strategyOf(await one<Record<string, any>>(c, `select id, version, body, inputs, input_hash, created_at from ov.strategies where state <> 'rejected' order by version desc limit 1`));
 }
 
 export interface StrategyRecords {
@@ -446,6 +454,7 @@ function knowledge(p: StrategyProduct, facts: readonly FactRow[], pages: Map<str
 /** Everything a strategy is written from, as the records stand at `now`. Reads only. */
 export async function gatherStrategy(c: pg.PoolClient, now: Date, periodDays: number | null): Promise<StrategyRecords> {
   const current = await latestStrategy(c);
+  const standing = await standingStrategy(c);
   const { products: eligible } = await strategyProducts(c);
   const facts = await verifiedFacts(c, now);
   const pages = await buyerPages(c);
@@ -493,7 +502,7 @@ export async function gatherStrategy(c: pg.PoolClient, now: Date, periodDays: nu
     channels,
     directions,
     ...(taughtInput(taught) ? { taught: taughtInput(taught) } : {}),
-    previous: current ? { version: current.version, summary: clean(current.body.summary, 1200), themes: (current.body.themes ?? []).slice(0, LIMITS.themes).map((t) => ({ id: t.id, title: t.title, product: t.product, status: t.status })) } : null,
+    previous: standing ? { version: standing.version, summary: clean(standing.body.summary, 1200), themes: (standing.body.themes ?? []).slice(0, LIMITS.themes).map((t) => ({ id: t.id, title: t.title, product: t.product, status: t.status })) } : null,
     campaigns: campaigns.map((k) => ({ key: k.key, title: k.title, product: k.product, state: k.state })),
   };
   const had = new Set((current?.inputs.evidence ?? []).map((e) => e.findingId));

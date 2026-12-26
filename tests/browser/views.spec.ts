@@ -31,7 +31,7 @@ const SCREENS: Array<[path: string, heading: string]> = [
 const DEEPER = [
   "/briefing", "/attention?view=problems", "/opportunities?view=sources", "/activity?view=upcoming", "/learning?view=values", "/accounts?show=publishing", "/accounts?show=tracking",
   "/accounts/ai", "/accounts/x", "/accounts/forum", "/accounts/facebook", "/accounts/matomo", "/accounts/ga4", "/accounts/clicky", "/accounts/getresponse", "/accounts/alerts", "/accounts/blog",
-  "/settings/direction", "/settings/instructions", "/settings/priorities", "/settings/facts", "/settings/lists", "/settings/controls", "/settings/brand", "/settings/people", "/settings/developers", "/settings/diagnostics",
+  "/settings/instructions", "/settings/priorities", "/settings/facts", "/settings/lists", "/settings/controls", "/settings/brand", "/settings/people", "/settings/developers", "/settings/diagnostics",
 ];
 
 /** Moves by the menu, so each step also proves that the screen before it can be left. The chat is in the header. */

@@ -24,7 +24,7 @@ import { evidenceClassOfEnv, type EvidenceClass } from "../../core/types";
 import { PROVIDER_REFUSED_WHY } from "../../gate/credit-words";
 import { effortFor } from "../../roles/effort";
 import { RoleRefused, runRole } from "../../roles/harness";
-import { ROLE_SPECS } from "../../roles/specs";
+import { ROLE_SPECS, type StrategyBody } from "../../roles/specs";
 import { isNoModel } from "../clearance";
 import { loadChoices, num, numOrNull } from "../choices";
 import { envClass } from "../deps";
@@ -295,6 +295,8 @@ const READING = (n: number): string =>
 /** Job class `strategy` (schedule `strategy`; payload `{trigger: "owner"}` when a person asked). One model call at most. */
 export const strategyHandler: Handler = closingWait(async (ctx) => {
   const now = ctx.now;
+  // The owner approved a plan, or put back a campaign he had left out: what the plan sets in motion (no model call).
+  if (typeof ctx.job.payload?.apply === "string") return applyApproved(ctx, ctx.job.payload.apply);
   const env = envClass(ctx.deps);
   const evidenceClass = evidenceClassOfEnv(ctx.deps.env.name);
   const asked = ctx.job.payload?.trigger === "owner";
@@ -315,7 +317,7 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
       : await one<{ state: string }>(
           c,
           `select o.state from ov.jobs o join ov.jobs me on me.id = $1
-            where o.class = 'strategy' and o.id <> me.id
+            where o.class = 'strategy' and o.id <> me.id and not (o.payload ? 'apply')
               and (o.state = 'deferred' or (o.state = 'running' and o.lease_until > $2 and (o.payload->>'trigger' = 'owner' or (o.created_at, o.id) < (me.created_at, me.id))))
             order by (o.state = 'deferred') desc limit 1`,
           [ctx.job.id, now],
@@ -410,16 +412,48 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
       const s = await storeStrategy(c, { body, inputs, hash: r.hash, reason: reasonFor(trigger, r), roleRunId: run.runId, evidenceClass, previousVersion: r.current?.version ?? null }, now);
       if (!s) return null;
       await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $1 where kind = 'strategy' and state = 'open'`, [now]);
-      return { ...s, ...(await applyStrategy(c, { ...s, body }, { channels: r.inputs.channels, evidenceClass }, now)) };
+      // Stored as waiting: it sets nothing in motion until the owner approves it (applyApproved; D-103).
+      return s;
     });
     if (!stored) return done({ skipped: "a newer strategy was stored while this one was being written", trigger });
-    return done({ version: stored.version, trigger, themes: body.themes.length, research: body.research.length, tasks: stored.tasks, needsNotAsked: stored.needsNotAsked, campaigns: stored.campaigns, repairs: fixed.repairs, ...(pre.ahead ? { aheadOfReading: pre.ahead } : {}) });
+    return done({ version: stored.version, waiting: true, trigger, themes: body.themes.length, research: body.research.length, campaigns: body.campaigns.map((k) => k.key), repairs: fixed.repairs, ...(pre.ahead ? { aheadOfReading: pre.ahead } : {}) });
   } catch (e) {
     // The answer is paid for. A fault while storing it is recorded and never answered by asking the model again.
     if (e instanceof LeaseLost) throw e;
     return nothing("The answer could not be stored.", [run.runId], { detail: String((e as Error)?.message ?? e).slice(0, 500) });
   }
 });
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * What the plan in use sets in motion, once the owner has approved it: its needs become tasks, the campaigns he did
+ * not leave out are prepared, and its research questions are asked. Run again when he puts back a campaign he had
+ * left out: everything here is keyed, so what exists is left as it is. A plan that is not approved, or that a newer
+ * approved plan has taken the place of, sets nothing in motion.
+ */
+async function applyApproved(ctx: JobCtx, id: string): Promise<JobOutcome> {
+  if (!UUID_RE.test(id)) return done({ skipped: "not a plan" });
+  const out = await ctx.tx("ov_app", async (c) => {
+    const s = await one<{ id: string; version: number; body: StrategyBody; inputs: Partial<StrategyInputs> | null; state: string; left_out: string[] | null; decided_by: string | null; decided_at: Date | null; evidence_class: EvidenceClass }>(
+      c,
+      `select id, version, body, inputs, state, left_out, decided_by, decided_at, evidence_class from ov.strategies where id = $1`,
+      [id],
+    );
+    if (!s) return { skipped: "no such plan" };
+    if (s.state !== "approved") return { skipped: `the plan is ${s.state}, so it sets nothing in motion`, version: Number(s.version) };
+    const inUse = await one<{ id: string }>(c, `select id from ov.strategies where state = 'approved' order by version desc limit 1`);
+    if (inUse?.id !== s.id) return { skipped: "a newer plan is in use", version: Number(s.version) };
+    const r = await applyStrategy(
+      c,
+      { id: s.id, version: Number(s.version), body: s.body },
+      { channels: s.inputs?.channels ?? [], evidenceClass: s.evidence_class, leftOut: s.left_out ?? [], decidedBy: s.decided_by, decidedAt: s.decided_at ? new Date(s.decided_at) : null },
+      ctx.now,
+    );
+    return { applied: true, version: Number(s.version), ...r };
+  });
+  return done(out);
+}
 
 /**
  * Ask for a fresh strategy (the "Refresh strategy" button and Ask Overvoid). One request waits at a time. The job

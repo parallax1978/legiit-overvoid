@@ -1,6 +1,9 @@
 /**
- * The current marketing strategy and its campaigns, for the Strategy screen, the Overview briefing and Ask Overvoid.
- * Read-only: the strategy job writes these records; a person only decides a campaign.
+ * The marketing plan (the strategy) and its campaigns, for the Strategy screen, the Overview briefing and Ask Overvoid.
+ * Read-only: the strategy job writes these records; a person decides a plan and its campaigns (strategy-write.ts).
+ *
+ * A plan waits for the owner (D-103). The plan in use is the newest version he approved; a newer version that waits
+ * changes nothing until he approves it.
  */
 import type pg from "pg";
 import { all, one } from "../../db/pool";
@@ -22,6 +25,8 @@ export interface ModelUse {
   at: string;
 }
 
+export type PlanState = "waiting" | "approved" | "rejected" | "replaced";
+
 export interface StrategyView {
   id: string;
   version: number;
@@ -30,6 +35,17 @@ export interface StrategyView {
   reason: string;
   createdAt: string;
   model: ModelUse | null;
+  state: PlanState;
+  /** The plan Overvoid works from: the newest approved version. */
+  inUse: boolean;
+  /** Who decided it and when. A plan written before plans waited is approved with no name: nobody was asked. */
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  /** Keys of the campaigns it proposes that the owner left out. */
+  leftOut: string[];
+  /** Set when a person changed its wording. */
+  edited: { by: string | null; at: string } | null;
 }
 
 export interface CampaignAsset {
@@ -55,6 +71,8 @@ export interface CampaignView {
   product: string;
   title: string;
   state: "proposed" | "ready" | "approved" | "declined" | "closed";
+  /** The plan (strategy) it came from. */
+  strategyId: string | null;
   seed: { key: string; product: string; themeId: string; title: string; whyNow: string };
   proposal: CampaignProposal | null;
   inputs: CampaignInputs | null;
@@ -98,25 +116,42 @@ async function modelUse(c: pg.PoolClient, runId: string | null): Promise<ModelUs
 
 const strategyOf = async (c: pg.PoolClient, r: Record<string, any>): Promise<StrategyView> => ({
   id: String(r.id), version: Number(r.version), body: r.body as StrategyBody, inputs: (r.inputs ?? {}) as StrategyInputs, reason: String(r.reason ?? ""), createdAt: iso(r.created_at), model: await modelUse(c, r.role_run_id),
+  state: r.state as PlanState, inUse: r.in_use === true, decidedBy: r.decided_by_name ?? null, decidedAt: r.decided_at ? iso(r.decided_at) : null, decisionNote: r.decision_note ?? null,
+  leftOut: Array.isArray(r.left_out) ? r.left_out.map(String) : [], edited: r.edited_at ? { by: r.edited_by_name ?? null, at: iso(r.edited_at) } : null,
 });
+const STRATEGY_SQL = `select s.*, (select display_name from ov.users u where u.id = s.decided_by) as decided_by_name, (select display_name from ov.users u where u.id = s.edited_by) as edited_by_name,
+       s.id = (select id from ov.strategies where state = 'approved' order by version desc limit 1) as in_use
+  from ov.strategies s`;
 
-/** The strategy in force (the latest version), or null before the first one. */
+/** The plan in use (the newest approved version), or null when none is. */
 export async function currentStrategy(c: pg.PoolClient): Promise<StrategyView | null> {
-  const r = await one(c, `select * from ov.strategies order by version desc limit 1`);
+  const r = await one(c, `${STRATEGY_SQL} where s.state = 'approved' order by s.version desc limit 1`);
+  return r ? strategyOf(c, r) : null;
+}
+
+/** The newest version when it still waits for the owner, or null. */
+export async function waitingStrategy(c: pg.PoolClient): Promise<StrategyView | null> {
+  const r = await one(c, `${STRATEGY_SQL} order by s.version desc limit 1`);
+  return r && r.state === "waiting" ? strategyOf(c, r) : null;
+}
+
+/** One version, or the newest written when no version is named. */
+export async function strategyVersion(c: pg.PoolClient, version?: number | null): Promise<StrategyView | null> {
+  const r = version ? await one(c, `${STRATEGY_SQL} where s.version = $1`, [version]) : await one(c, `${STRATEGY_SQL} order by s.version desc limit 1`);
   return r ? strategyOf(c, r) : null;
 }
 
 /** Earlier versions, newest first: what changed and when. */
-export async function strategyHistory(c: pg.PoolClient, limit = 12): Promise<Array<{ version: number; createdAt: string; reason: string; changed: string; summary: string }>> {
+export async function strategyHistory(c: pg.PoolClient, limit = 12): Promise<Array<{ version: number; createdAt: string; reason: string; changed: string; summary: string; state: PlanState }>> {
   const rows = await all(
     c,
-    `select version, created_at, reason, body->>'changed' as changed, body->>'summary' as summary, inputs->'evidence' as evidence, inputs->'search' as search, inputs->'facts' as facts from ov.strategies order by version desc limit $1`,
+    `select version, state, created_at, reason, body->>'changed' as changed, body->>'summary' as summary, inputs->'evidence' as evidence, inputs->'search' as search, inputs->'facts' as facts from ov.strategies order by version desc limit $1`,
     [limit],
   );
   // Each version cites what that version was given: its sentences are put into a reader's words from its own record.
   return rows.map((r) => {
     const refs: CitedRefs = { evidence: r.evidence ?? [], search: r.search ?? [], facts: r.facts ?? [] };
-    return { version: Number(r.version), createdAt: iso(r.created_at), reason: String(r.reason ?? ""), changed: citedText(String(r.changed ?? ""), refs), summary: citedText(String(r.summary ?? ""), refs) };
+    return { version: Number(r.version), state: r.state as PlanState, createdAt: iso(r.created_at), reason: String(r.reason ?? ""), changed: citedText(String(r.changed ?? ""), refs), summary: citedText(String(r.summary ?? ""), refs) };
   });
 }
 
@@ -140,7 +175,7 @@ const preparing = (r: Record<string, any>): boolean => r.state === "proposed" &&
 const campaignOf = async (c: pg.PoolClient, r: Record<string, any>, refs: Map<string, CitedRefs>, waits: Map<string, CampaignView["planWait"]> = new Map(), pieces: ModelWait | null = null): Promise<CampaignView> => ({
   planWait: waits.get(String(r.id)) ?? null,
   pieces: preparing(r) ? { wait: pieces?.why ?? null } : null,
-  id: String(r.id), key: String(r.key), product: String(r.product), title: String(r.title), state: r.state,
+  id: String(r.id), key: String(r.key), product: String(r.product), title: String(r.title), state: r.state, strategyId: r.strategy_id ? String(r.strategy_id) : null,
   seed: r.seed && typeof r.seed.whyNow === "string" ? { ...r.seed, whyNow: citedText(r.seed.whyNow, refs.get(String(r.strategy_id)) ?? {}) } : r.seed,
   wording: campaignWording(
     planned(r) ? (r.proposal as CampaignProposal) : null,

@@ -37,9 +37,9 @@ export const PERSON: Record<string, string> = { owner: "Chris", developer: "A de
 const EFFORT: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Maximum" };
 export const CAMPAIGN_STATE: Record<string, { label: string; tone: Tone; means: string }> = {
   proposed: { label: "Being planned", tone: "idle", means: "The strategy proposed it. Its plan is not written yet." },
-  ready: { label: "Waiting for a decision", tone: "warn", means: "Its plan is written. A reviewer or the owner can approve or decline it." },
-  approved: { label: "Approved", tone: "good", means: "A person approved it. Its pieces can be prepared for publishing where an account allows it." },
-  declined: { label: "Declined", tone: "idle", means: "A person declined it. Nothing more is written for it and none of its pieces is sent." },
+  ready: { label: "Waiting for a decision", tone: "warn", means: "Its plan is written. It waits for a reviewer or the owner: run it, or leave it out." },
+  approved: { label: "Approved", tone: "good", means: "A person set it to run. Its pieces can be prepared for publishing where an account allows it." },
+  declined: { label: "Declined", tone: "idle", means: "A person left it out. Nothing more is written for it and none of its pieces is sent." },
   closed: { label: "Closed", tone: "idle", means: "Overvoid closed it. Nothing more is written for it." },
 };
 /** Where the credit blocker is told in full (src/web/dashboard/work-blockers.ts, CREDIT_KEY). */

@@ -3,7 +3,7 @@
  * The sentences below are the ones the first production strategy wrote (2026-12-25), ids as it wrote them.
  */
 import { describe, expect, it } from "vitest";
-import { campaignWording, carriedCites, citedIds, citedItem, citedItems, citedText, citedWording, citeParts, type CitedRefs } from "../../../src/web/dashboard/cited";
+import { campaignWording, carriedCites, citedIds, citedItem, citedItems, citedText, citedWording, citeParts, uncite, type CitedRefs } from "../../../src/web/dashboard/cited";
 
 const e = (n: number, over: Partial<CitedRefs["evidence"] extends ReadonlyArray<infer T> | null | undefined ? T : never> = {}) => ({
   id: `e${n}`, findingId: `finding-${n}`, product: "marketplace", signal: "buying_request", speaker: `buyer ${n}`, wants: `want ${n}`, quote: `The words of buyer ${n} about what they need.`, url: `https://forum.example.test/t/${n}`, observed: "2026-12-23T10:00:00.000Z", ...over,
@@ -231,5 +231,28 @@ describe("a campaign's plan and the strategy's reason for it under one numbering
   it("reads the reason as the strategy wrote it while there is no plan to number anything", () => {
     expect(campaignWording(null, {}, { raw, refs })).toEqual({ plan: null, cited: [], reason: "Statement 7 is an open buying request on Legiit's own forum observed 2026-12-23, and search figure 5 shows 'buy backlinks' at position 2 with 5131 impressions and 69 clicks." });
     expect(campaignWording(null, {}, { raw: null, refs: null })).toEqual({ plan: null, cited: [], reason: "" });
+  });
+});
+
+describe("a reader's words lead back to what they cite (D-103)", () => {
+  it("turns the words a person typed back into the ids, so an edited sentence reads the same again", () => {
+    for (const stored of [
+      "people who want niche guest posts (e7 on Legiit's own forum, s5 'buy backlinks' in Legiit's own search data)",
+      "e1, e3 and e6 ask for a price first, and e13 to e16 say the same",
+      "Command Center builds drafts (f47) and has SEO tools, which f56 and f59 back",
+    ]) {
+      const shown = citedText(stored, refs);
+      expect(shown).not.toBe(stored);
+      expect(citedText(uncite(shown, refs), refs)).toBe(shown);
+    }
+    expect(uncite("as statement 7 and search figures 1 and 2 show, and fact 61 says", refs)).toBe("as e7 and s1 and s2 show, and f61 says");
+    expect(uncite("Statements 1, 3 and 6 agree", refs)).toBe("e1, e3 and e6 agree");
+  });
+
+  it("leaves a number that stands for nothing on record, and any other wording, as typed", () => {
+    expect(uncite("statement 99 and fact 3 are not on record; 7 buyers asked in 2026", refs)).toBe("statement 99 and fact 3 are not on record; 7 buyers asked in 2026");
+    expect(uncite("In fact, statement-making is easy", refs)).toBe("In fact, statement-making is easy");
+    expect(uncite("", refs)).toBe("");
+    expect(uncite("statement 7", {})).toBe("statement 7");
   });
 });

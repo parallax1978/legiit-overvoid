@@ -343,6 +343,55 @@ describe("campaigns", () => {
     expect((await campaign("marketplace-buyers")).state).toBe("closed");
   });
 
+  it("a new plan waits for the owner: nothing starts until he approves it, then only what he did not leave out, and a campaign approved with its plan needs no second decision (D-103)", async () => {
+    const model = createModelDouble({ overrides: {} });
+    h = await harness({ adapters: [], handlers: coreHandlers, model, certify: true });
+    await seedKnowledge(h);
+    await seedBuyers(h);
+    const stored = await runNow(h, "strategy", {}, { waiting: true });
+    expect(stored.result).toMatchObject({ version: 1, waiting: true, campaigns: ["marketplace-buyers", "command_center-buyers"] });
+    const [p] = await h.su<{ id: string; state: string }>(`select id, state from ov.strategies`);
+    expect(p!.state).toBe("waiting");
+    // Nothing is set in motion: no campaign, no planner call, no rebuilt search plan, and the job that would do it refuses.
+    const started = async () => (await h!.su<{ n: number }>(`select ((select count(*) from ov.campaigns) + (select count(*) from ov.jobs where class = 'campaign_plan') + (select count(*) from ov.jobs where key = 'sources_sync:strategy:1'))::int as n`))[0]!.n;
+    expect(await started()).toBe(0);
+    expect((await runNow(h, "strategy", { apply: p!.id })).result).toEqual({ skipped: "the plan is waiting, so it sets nothing in motion", version: 1 });
+    expect(await started()).toBe(0);
+    // A piece written meanwhile is not briefed from a plan nobody approved.
+    expect(await h.su(`select 1 from ov.strategies where state = 'approved'`)).toHaveLength(0);
+
+    // The owner leaves one campaign out and approves the plan.
+    await h.su(`update ov.strategies set state = 'approved', decided_at = $2, left_out = '{marketplace-buyers}' where id = $1`, [p!.id, h.clock.now()]);
+    const applied = await runNow(h, "strategy", { apply: p!.id });
+    expect(applied.result).toMatchObject({ applied: true, version: 1, campaigns: ["command_center-buyers"], leftOut: ["marketplace-buyers"] });
+    expect((await h.su<{ key: string; state: string; decided: boolean }>(`select key, state, decided_at is not null as decided from ov.campaigns`))).toEqual([{ key: "command_center-buyers", state: "proposed", decided: true }]);
+    expect(await h.su(`select 1 from ov.jobs where key = 'sources_sync:strategy:1'`)).toHaveLength(1);
+    // Set in motion twice, nothing is added.
+    expect((await runNow(h, "strategy", { apply: p!.id })).result).toMatchObject({ applied: true, campaigns: [] });
+    expect(await h.su(`select 1 from ov.campaigns`)).toHaveLength(1);
+
+    // Its pieces written, it runs: approved with its plan, it does not stop at "ready" for a second decision.
+    await runQueued(h, "campaign_plan");
+    const k = await campaign("command_center-buyers");
+    expect(k.state).toBe("proposed");
+    for (const o of await pieces(k.id)) await draftFor(o, "preview");
+    expect((await runNow(h, "campaign_plan", { campaignId: k.id })).result).toMatchObject({ pending: 0, ready: true });
+    expect((await campaign("command_center-buyers")).state).toBe("approved");
+
+    // He puts the other one back: it is prepared now, approved from the start.
+    await h.su(`update ov.strategies set left_out = '{}' where id = $1`, [p!.id]);
+    expect((await runNow(h, "strategy", { apply: p!.id })).result).toMatchObject({ applied: true, campaigns: ["marketplace-buyers"], leftOut: [] });
+    expect(await campaign("marketplace-buyers")).toMatchObject({ state: "proposed" });
+    expect((await campaign("marketplace-buyers")).decided_at).not.toBeNull();
+
+    // A newer version takes nothing over until it is approved: the plan in use stays the one he approved.
+    await h.su(`insert into ov.strategies (version, body, inputs, input_hash, reason) select 2, body, inputs, 'h2', 'test' from ov.strategies where version = 1`);
+    const v2 = (await h.su<{ id: string }>(`select id from ov.strategies where version = 2`))[0]!.id;
+    expect((await runNow(h, "strategy", { apply: v2 })).result).toMatchObject({ skipped: expect.stringContaining("waiting") });
+    await h.su(`update ov.strategies set state = 'approved' where version = 2`);
+    expect((await runNow(h, "strategy", { apply: p!.id })).result).toEqual({ skipped: "a newer plan is in use", version: 1 });
+  });
+
   it("a campaign is ready once every piece is written, turned down or held with a reason", async () => {
     await boot();
     await runQueued(h!, "campaign_plan");

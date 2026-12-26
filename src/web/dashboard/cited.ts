@@ -136,6 +136,33 @@ function runsOf(text: string, c: Compiled): Run[] {
   return runs;
 }
 
+const NUMBERS = String.raw`(\d{1,4}(?:(?:\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or|to|through)\s+|\s*&\s*|\s*\u2013\s*)\d{1,4})*)`;
+const WORDS: ReadonlyArray<readonly [CiteKind, RegExp]> = [
+  ["statement", new RegExp(String.raw`\bstatements?\s+${NUMBERS}`, "gi")],
+  ["search", new RegExp(String.raw`\bsearch figures?\s+${NUMBERS}`, "gi")],
+  ["fact", new RegExp(String.raw`\bfacts?\s+${NUMBERS}`, "gi")],
+];
+
+/**
+ * The other way round, for wording a person typed while reading a reader's words: "statement 7" becomes e7 again and
+ * "search figures 1 and 2" s1 and s2, so the sentence still leads to what it cites. Only a number that stands for an
+ * item stored beside the document is touched; any other wording stays as typed.
+ */
+export function uncite(text: string | null | undefined, refs: CitedRefs): string {
+  const t = text ?? "";
+  const c = known(refs);
+  if (!c.ids.size || !t) return t;
+  const idOf = new Map([...c.ids.values()].map((k) => [`${k.kind}:${k.n}`, k.id]));
+  let out = t;
+  for (const [kind, re] of WORDS) {
+    out = out.replace(re, (whole: string, numbers: string) => {
+      const ids = numbers.replace(/\d{1,4}/g, (n) => idOf.get(`${kind}:${Number(n)}`) ?? n);
+      return ids === numbers ? whole : ids;
+    });
+  }
+  return out;
+}
+
 /** A piece of wording with each id it cites turned into a reader's words, in pieces: the text between, and one piece per cited item. */
 export function citeParts(text: string | null | undefined, refs: CitedRefs): CitedPart[] {
   const c = known(refs);

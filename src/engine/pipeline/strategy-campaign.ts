@@ -37,10 +37,12 @@ export interface CampaignRow {
   proposal: CampaignProposal | null;
   inputs: (CampaignInputs & { blocked?: BlockedPiece[] }) | null;
   evidence_class: EvidenceClass;
+  /** When a person decided it. Set while it is still "proposed", the decision was to run it: it was approved with its plan, or ahead of its pieces (D-103). */
+  decided_at: Date | null;
   updated_at: Date;
 }
 
-export const campaignRow = (c: pg.PoolClient, id: string, lock = false) => one<CampaignRow>(c, `select id, key, strategy_id, product, title, state, seed, proposal, inputs, evidence_class, updated_at from ov.campaigns where id = $1${lock ? " for update" : ""}`, [id]);
+export const campaignRow = (c: pg.PoolClient, id: string, lock = false) => one<CampaignRow>(c, `select id, key, strategy_id, product, title, state, seed, proposal, inputs, evidence_class, decided_at, updated_at from ov.campaigns where id = $1${lock ? " for update" : ""}`, [id]);
 
 /** The reason a retired piece and its work carry when a person declined its campaign. */
 export const DECLINED = "campaign declined";
@@ -155,9 +157,10 @@ export async function storeCampaignPlan(
     ...(x.repairs.length ? { repairs: x.repairs } : {}),
     ...(typeof x.reason === "string" ? { reason: x.reason } : {}),
   };
-  // With no piece to write the proposal is complete as it stands.
+  // With no piece to write the proposal is complete as it stands. One a person already chose to run needs no second
+  // decision (D-103).
   const ready = pieces === 0;
-  await c.query(`update ov.campaigns set proposal = $2, inputs = $3, role_run_id = $4, state = $5, updated_at = $6 where id = $1`, [k.id, JSON.stringify(x.proposal), JSON.stringify(inputs), x.roleRunId, ready ? "ready" : "proposed", now]);
+  await c.query(`update ov.campaigns set proposal = $2, inputs = $3, role_run_id = $4, state = $5, updated_at = $6 where id = $1`, [k.id, JSON.stringify(x.proposal), JSON.stringify(inputs), x.roleRunId, ready ? (cur.decided_at ? "approved" : "ready") : "proposed", now]);
   const tasks = await campaignTasks(c, k, x.proposal, k.evidence_class, now);
   if (!ready) await enqueueCheck(c, k, 1, new Date(now.getTime() + x.checkAfterSeconds * 1000));
   return { stored: true, pieces, blocked: blocked.length, tasks, ready };
@@ -170,7 +173,8 @@ export const enqueueCheck = (c: pg.PoolClient, k: Pick<CampaignRow, "id" | "evid
 const WRITING = ["queued", "producing", "checking", "repairing"];
 
 /**
- * Whether every piece of a proposed campaign is settled, and the campaign made "ready" when so. A piece is settled
+ * Whether every piece of a proposed campaign is settled, and the campaign made "ready" when so, or "approved" when a
+ * person already chose to run it (with its plan, or ahead of its pieces; D-103). A piece is settled
  * when its latest work order is no longer being written (a private draft, retired by the editor, blocked by its
  * checks, or further on), or when nothing will be written for it as things stand: its opportunity was retired,
  * declined or expired, or selection looked at it and recorded why it wrote nothing.
@@ -187,7 +191,7 @@ export async function settleCampaign(c: pg.PoolClient, k: Pick<CampaignRow, "id"
   const settled = (r: { state: string; reason: string | null; work: string | null }) => (r.work ? !WRITING.includes(r.work) : ["retired", "declined", "expired"].includes(r.state) || !!r.reason);
   const pending = rows.filter((r) => !settled(r)).length;
   if (pending) return { pieces: rows.length, pending, ready: false };
-  const r = await c.query(`update ov.campaigns set state = 'ready', updated_at = $2 where id = $1 and state = 'proposed' and proposal <> 'null'::jsonb`, [k.id, now]);
+  const r = await c.query(`update ov.campaigns set state = case when decided_at is not null then 'approved' else 'ready' end, updated_at = $2 where id = $1 and state = 'proposed' and proposal <> 'null'::jsonb`, [k.id, now]);
   return { pieces: rows.length, pending: 0, ready: (r.rowCount ?? 0) > 0 };
 }
 

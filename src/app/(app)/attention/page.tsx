@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { can, context, integrationsNow, one, read, standingNow, type Query } from "../../_lib/data";
 import { channel } from "../../_lib/words";
-import { paidValuesAction } from "../../actions";
+import { all as rows, one as row } from "../../../db/pool";
+import { paidValuesAction, reviewControlAction } from "../../actions";
+import { CampaignButtons } from "../../_ui/campaign-buttons";
 import { attention, incidentNeed } from "../../_ui/attention";
 import { Form, OpenTarget, Submit } from "../../_ui/client";
 import { DecisionCard, PitchBatch } from "../../_ui/decisions";
@@ -20,10 +22,18 @@ export default async function Attention({ searchParams }: { searchParams: Query 
   const view = one((await searchParams).view) === "problems" ? "problems" : "decisions";
   const { views } = await integrationsNow();
   const a = await read((c) => attention(c, s, now, views));
-  // What needs this reader apart from the decisions listed below: the same items the menu's count and the Overview show.
-  const asks = (await standingNow()).needs.filter((g) => g.id !== "decisions");
+  // The plan and the campaigns that wait for a click (D-103), and whether new pieces wait for approval.
+  const w = await read(async (c) => ({
+    plan: await row<{ version: number }>(c, `select version from (select version, state from ov.strategies order by version desc limit 1) s where state = 'waiting'`),
+    campaigns: await rows<{ key: string; title: string; why: string | null }>(c, `select key, coalesce(nullif(proposal->>'title', ''), title) as title, seed->>'whyNow' as why from ov.campaigns where state = 'ready' order by updated_at`),
+    askFirst: (await row<{ enabled: boolean }>(c, `select enabled from ov.review_controls where control = 'review_o'`))?.enabled ?? null,
+  }));
+  const reviewer = can(s, "reviewer");
+  // What needs this reader apart from what is listed below: the same items the menu's count and the Overview show.
+  const asks = (await standingNow()).needs.filter((g) => g.id !== "plan" && !g.id.startsWith("decision-") && !g.id.startsWith("campaign-"));
   const pitches = a.decisions.filter((i) => i.requirements.some((r) => r.kind === "rule_c" && r.youCanDecide));
-  const toDecide = a.decisions.length + a.proposals.length;
+  const planRows = (w.plan && s.isOwner ? 1 : 0) + (reviewer ? w.campaigns.length : 0);
+  const toDecide = a.decisions.length + a.proposals.length + planRows;
   const wrong = a.problems.length + a.incidents.length;
   return (
     <div className="page">
@@ -48,11 +58,65 @@ export default async function Attention({ searchParams }: { searchParams: Query 
               <AskRows needs={asks} />
             </section>
           )}
+          {w.askFirst !== null && (
+            <div className="card setting-row" id="ask-first">
+              <div className="grow">
+                <p className="row">
+                  <strong>Approve before publishing</strong> <Badge tone={w.askFirst ? "good" : "warn"}>{w.askFirst ? "On" : "Off"}</Badge>
+                </p>
+                <p className="small muted">
+                  {w.askFirst
+                    ? "Every new post, article and email waits here for a person before it goes out."
+                    : "New posts, articles and emails go out on the accounts you allowed without waiting here. Replies, changes to published content, speaking pitches and purchases still wait."}
+                </p>
+              </div>
+              {s.isOwner && (
+                <Form action={reviewControlAction} className="inline-form" label={`Approve before publishing: turn ${w.askFirst ? "off" : "on"}`} guard={false}>
+                  <input type="hidden" name="control" value="review_o" />
+                  <input type="hidden" name="enabled" value={w.askFirst ? "false" : "true"} />
+                  <input type="hidden" name="returnTo" value="/attention" />
+                  <Submit className={w.askFirst ? "btn" : "btn btn-primary"}>Turn {w.askFirst ? "off" : "on"}</Submit>
+                </Form>
+              )}
+            </div>
+          )}
+          {planRows > 0 && (
+            <section id="plan" className="stack" aria-labelledby="h-plan">
+              <h2 id="h-plan">The plan and its campaigns ({planRows})</h2>
+              <div className="card">
+                <ul className="divided">
+                  {w.plan && s.isOwner && (
+                    <li className="row row-between row-top">
+                      <div className="grow stack-sm">
+                        <p className="strong">A new plan is waiting for your approval</p>
+                        <p className="small muted">Version {w.plan.version}. Nothing changes until you approve it.</p>
+                      </div>
+                      <Link className="btn btn-primary" href="/strategy" prefetch={false}>
+                        Open the plan
+                      </Link>
+                    </li>
+                  )}
+                  {reviewer &&
+                    w.campaigns.map((k) => (
+                      <li key={k.key} className="stack-sm" id={`campaign-${k.key}`}>
+                        <p className="strong">
+                          <Link href={`/strategy/${k.key}`} prefetch={false}>
+                            {k.title}
+                          </Link>
+                        </p>
+                        {k.why && <p className="small muted">{k.why}</p>}
+                        <CampaignButtons k={{ key: k.key, state: "ready", decidedAt: null }} returnTo="/attention" may />
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            </section>
+          )}
           <section id="decisions" className="stack" aria-labelledby="h-decisions">
             <h2 id="h-decisions">Decisions waiting ({a.decisions.length})</h2>
             {a.decisions.length === 0 && (
               <div className="card">
-                <Empty title="No approvals waiting">Replies, changes to published content, speaking pitches and purchases appear here when one needs you.</Empty>
+                <Empty title="No approvals waiting">Posts, replies, changes to published content, speaking pitches and purchases appear here when one needs you.</Empty>
               </div>
             )}
             <PitchBatch pitches={pitches} />

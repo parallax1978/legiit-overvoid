@@ -64,12 +64,20 @@ test.describe("a strategy and its campaigns", () => {
     await expect(page.locator("h1")).toHaveCount(1);
     const main = page.locator("main");
     // Every part, in the order a person reads it.
-    const parts = ["In short", "What changed since the last version, and why", "Positioning", "Who it is for", "Themes", "What it is researching next", "What it needs from people", "Campaigns", "What it cites", "How this was written", "Earlier versions"];
+    const parts = ["The plan (version 2)", "Tell Overvoid what to change", "Campaigns", "What changed since the last version, and why", "Positioning", "Who it is for", "Themes", "What it is researching next", "What it needs from people", "What it cites", "How this was written", "Other versions"];
     await expect(main.locator(".card > .card-head h2")).toHaveText(parts);
     await expect(page.locator("#version")).toContainText("Version 2, written");
     await expect(page.locator("#version")).toContainText("by Second Choice 1");
 
-    await expect(page.locator("#summary")).toContainText(STRATEGY.summary);
+    // The plan in a few lines, where it stands, and nothing to press for a person who is not the owner.
+    const plan = page.locator("#plan");
+    await expect(plan).toContainText(STRATEGY.summary);
+    await expect(plan.locator(".badge").first()).toHaveText("In use");
+    await expect(plan).toContainText("Only the owner approves, edits or rejects the plan.");
+    await expect(plan.getByRole("button")).toHaveCount(0);
+    await expect(plan.getByRole("link", { name: "Edit" })).toHaveCount(0);
+    await expect(page.locator("#tell")).toContainText("The owner, or a person who may write shared instructions, tells Overvoid what to change.");
+    await expect(page.locator("#tell textarea")).toHaveCount(0);
     await expect(page.locator("#changed")).toContainText(STRATEGY.changed);
     await expect(page.locator("#changed")).toContainText("Why it was written now: 12 new buyer statements arrived since the last strategy.");
 
@@ -146,7 +154,8 @@ test.describe("a strategy and its campaigns", () => {
     await expect(campaigns.locator("li h3")).toHaveText(["Get your Friday back", "See the work before you pay", "The link audit", "Five subscriptions, one workspace"]);
     await expect(campaigns.locator("li .badge")).toHaveText(["Waiting for a decision", "Waiting for a decision", "Waiting for a decision", "Being planned"]);
     await expect(campaigns.getByRole("link", { name: "Get your Friday back" })).toHaveAttribute("href", "/strategy/cc-friday-reports");
-    await expect(campaigns).toContainText("Approving one publishes nothing by itself.");
+    await expect(campaigns).toContainText("Running one publishes nothing by itself");
+    await expect(campaigns.getByRole("button")).toHaveCount(0);
 
     // When, by which model and at what cost: a stand-in says whose place it took, and an unknown cost is not zero.
     const written = page.locator("#written");
@@ -163,39 +172,90 @@ test.describe("a strategy and its campaigns", () => {
     await expect(history).toContainText("Why it was written: First strategy: none existed yet.");
     await expect(history).toContainText("This is the first strategy. It rests on eleven statements from prospective customers and three verified facts.");
 
-    // Only the owner can ask for a fresh one.
-    await expect(page.getByRole("button", { name: "Refresh the strategy now" })).toHaveCount(0);
     expect(await fits(page)).toBe(true);
     await accessible(page);
     await shot(page, "strategy", info.project.name);
   });
 
-  test("the owner asks for a fresh strategy, and the page says so until a newer version exists", async ({ page }) => {
+  test("the owner tells Overvoid what to change, and the new plan waits until he rewords and approves it", async ({ page }, info) => {
     await openAs(page, app, "owner", "/strategy");
-    await page.getByRole("button", { name: "Refresh the strategy now" }).click();
-    await expect(answer(page)).toContainText("Asked for. Overvoid will write a fresh strategy from the current records.");
+    const plan = page.locator("#plan");
+    // The plan in use was put to work before plans waited: he can still approve, reword or reject it.
+    await expect(plan.locator(".badge").first()).toHaveText("In use");
+    await expect(plan).toContainText("It was put to work before plans needed your approval, so nobody has approved it yet.");
+    await expect(plan.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+    await expect(plan.getByRole("link", { name: "Edit", exact: true })).toBeVisible();
+    await expect(plan.getByRole("button", { name: "Reject", exact: true })).toBeVisible();
+    // Each campaign that waits has its two buttons on the card.
+    const friday = page.locator("#campaign-cc-friday-reports");
+    await expect(friday.getByRole("button", { name: "Run it" })).toBeVisible();
+    await expect(friday.getByRole("button", { name: "Leave it out" })).toBeVisible();
+
+    // In words: recorded, and one rewrite is asked for.
+    const tell = page.locator("#tell");
+    await tell.getByLabel("What should change?").fill("Put the agency campaign first.");
+    await tell.getByRole("button", { name: "Send and rewrite the plan" }).click();
+    await expect(answer(page)).toContainText("Recorded. Overvoid is rewriting the plan now.");
+    await expect(tell).toContainText("Put the agency campaign first.");
     const asked = page.locator("#asked");
-    await expect(asked).toContainText("A fresh strategy was asked for");
+    await expect(asked).toContainText("You asked for a rewritten plan");
     await expect(asked).toContainText("Overvoid has not started on it yet.");
-    // It is asked for once: the button is gone while the request waits.
-    await expect(page.getByRole("button", { name: "Refresh the strategy now" })).toHaveCount(0);
     const jobs = (await q(`select key, class, payload, state from ov.jobs where class = 'strategy'`)).rows;
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ class: "strategy", payload: { trigger: "owner" }, state: "queued" });
     expect(jobs[0].key).toMatch(/^strategy:owner:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
-    // The job looked and wrote nothing: the page gives the recorded reason and offers the button again.
+    // The job looked and wrote nothing: the page gives the recorded reason.
     await q(`update ov.jobs set state = 'succeeded', result = '{"skipped": "unchanged"}' where class = 'strategy'`);
     await page.reload();
-    await expect(asked).toContainText("Overvoid looked and wrote no new version: Nothing it reads has changed enough since the current version.");
-    await expect(page.getByRole("button", { name: "Refresh the strategy now" })).toBeVisible();
-    // A newer version answers the request.
+    await expect(asked).toContainText("Overvoid wrote no new plan: Nothing it reads has changed enough since the current version.");
+
+    // A newer version answers the request, and waits: the plan in use stays in use until he approves the new one.
     await q(`insert into ov.strategies (version, body, inputs, input_hash, reason) select 3, body, inputs, 'h3', 'the owner asked for a fresh one' from ov.strategies where version = 2`);
     await page.reload();
     await expect(page.locator("#version")).toContainText("Version 3, written");
     await expect(asked).toHaveCount(0);
+    await expect(page.locator("#plan h2")).toHaveText("The plan (version 3)");
+    await expect(plan.locator(".badge").first()).toHaveText("Waiting for your approval");
+    await expect(plan).toContainText("Nothing changes until you approve it. Overvoid keeps working from version 2 meanwhile.");
     await expect(page.locator("#history")).toContainText("Version 2");
-    await q(`delete from ov.strategies where version = 3`);
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    await shot(page, "plan-waiting", info.project.name);
+    // The Overview and Needs attention each say so in one line that leads here.
+    await page.goto(`${app.url}/attention`);
+    await expect(page.locator("#plan")).toContainText("A new plan is waiting for your approval");
+    await expect(page.locator("#ask-first")).toContainText("Approve before publishing");
+    await shot(page, "attention-plan", info.project.name);
+    await page.locator("#plan").getByRole("link", { name: "Open the plan" }).click();
+    await expect(page).toHaveURL(/\/strategy$/);
+
+    // He rewords it himself, free, and approves it.
+    await plan.getByRole("link", { name: "Edit", exact: true }).click();
+    await expect(page.locator("h1")).toHaveText("Edit the plan (version 3)");
+    await shot(page, "plan-edit", info.project.name);
+    const box = page.getByLabel("The plan in a few lines");
+    await box.fill(`Agencies first. ${await box.inputValue()}`);
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(answer(page)).toContainText("Saved. One part of the plan changed. No AI credit was used.");
+    await expect(page).toHaveURL(/\/strategy\?v=3/);
+    await expect(plan).toContainText("Agencies first.");
+    await expect(plan).toContainText("Wording changed by Owner");
+    await plan.getByRole("button", { name: "Approve", exact: true }).click();
+    await expect(answer(page)).toContainText("Plan approved. Overvoid works from it now.");
+    await expect(plan.locator(".badge").first()).toHaveText("In use");
+    await expect(plan).toContainText("Approved by Owner");
+    await expect(plan.getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
+    expect((await q(`select state, body->>'summary' like 'Agencies first. %' as reworded, original_body is not null as kept from ov.strategies where version = 3`)).rows[0]).toEqual({ state: "approved", reworded: true, kept: true });
+    expect((await q(`select count(*)::int as n from ov.jobs where class = 'strategy' and payload ? 'apply'`)).rows[0].n).toBe(1);
+    // Approving published nothing.
+    expect((await q(`select count(*)::int as n from ov.actions where state not in ('pending_review', 'voided')`)).rows[0].n).toBe(0);
+
+    // The old Direction page leads here.
+    await page.goto(`${app.url}/settings/direction`);
+    await expect(page).toHaveURL(/\/strategy#tell$/);
     await q(`delete from ov.jobs where class = 'strategy'`);
+    await q(`delete from ov.strategies where version = 3`);
+    await q(`delete from ov.cmo_directions where text = 'Put the agency campaign first.'`);
   });
 
   test("a campaign shows its eleven elements, its pieces, and the model that planned it", async ({ page }, info) => {
@@ -206,10 +266,10 @@ test.describe("a strategy and its campaigns", () => {
     const main = page.locator("main");
     await expect(main.locator(".card > .card-head h2")).toHaveText([
       "1. Market research", "2. The commercial opportunity", "3. The intended customer", "4. Their problem and motivation", "5. Strategic reasoning", "6. Competitive positioning", "7. The creative concept", "8. Recommended channels, and each one's job",
-      "9. The finished pieces", "10. Proposed measurement", "11. Permissions and help from people", "How this plan was written", "The decision",
+      "9. The finished pieces", "10. Proposed measurement", "11. Permissions and help from people", "How this plan was written",
     ]);
     await expect(main).toContainText("Waiting for a decision");
-    await expect(page.locator("#waiting")).toContainText("Approving it publishes nothing by itself.");
+    await expect(page.locator("#decision")).toContainText("This campaign waits for you. Running it publishes nothing by itself");
 
     const research = page.locator("#research");
     await expect(research).toContainText(PLAN.research.summary);
@@ -281,10 +341,9 @@ test.describe("a strategy and its campaigns", () => {
     await expect(planned).toContainText("Fallback for First Choice 1 because it has not passed its private test for this work.");
     await expect(planned.locator("dt", { hasText: "Cost" }).locator("xpath=following-sibling::dd[1]")).toHaveText("$0.31");
 
-    // The decision: what approval does and does not do. A viewer reads it and cannot decide.
+    // The decision sits at the top: what running it does and does not do. A viewer reads it and cannot decide.
     const decision = page.locator("#decision");
-    await expect(decision).toContainText("Approving this campaign publishes nothing.");
-    await expect(decision).toContainText("It lets Overvoid prepare the pieces for publishing where an account is allowed to publish them. Every piece still needs every approval that applies before it goes out.");
+    await expect(decision).toContainText("Running it publishes nothing by itself: each piece still waits for every approval that applies.");
     await expect(decision.getByRole("button")).toHaveCount(0);
     await expect(decision).toContainText("A reviewer or the owner decides this. You can read it.");
     expect(await fits(page)).toBe(true);
@@ -313,7 +372,7 @@ test.describe("a strategy and its campaigns", () => {
     await q(`update ov.campaigns set state = 'proposed' where key = 'cc-friday-reports'`);
     await page.reload();
     await expect(page.locator("main p.row .badge").first()).toHaveText("Pieces wait for AI credit");
-    await expect(page.locator("#decision")).toContainText("Nothing to decide yet. Its plan is written. A reviewer or the owner can approve or decline this campaign once its pieces are written as private drafts.");
+    await expect(page.locator("#decision")).toContainText("You can decide now or wait until its pieces are written.");
     await expect(page.locator("#decision").getByRole("button")).toHaveCount(0);
     await page.goto(`${app.url}/strategy`);
     const row = page.locator("#campaigns li").filter({ has: page.locator('a[href="/strategy/cc-friday-reports"]') }).first();
@@ -323,7 +382,7 @@ test.describe("a strategy and its campaigns", () => {
     await q(`update ov.work_orders set state = 'producing' where id = $1`, [waiting.rows[0].id]);
     await q(`update ov.campaigns set state = 'ready' where key = 'cc-friday-reports'`);
     await page.goto(`${app.url}/strategy/cc-friday-reports`);
-    await expect(page.locator("#decision")).toContainText("Approving this campaign publishes nothing.");
+    await expect(page.locator("#decision")).toContainText("This campaign waits for you.");
 
     // A campaign whose plan is not written yet says so, and an address that names no campaign is not a page.
     await page.goto(`${app.url}/strategy/cc-five-subscriptions`);
@@ -338,7 +397,7 @@ test.describe("a strategy and its campaigns", () => {
       await page.reload();
       await expect(page.locator("#plan h2")).toHaveText("This campaign was not planned");
       await expect(page.locator("#plan")).toContainText("Why: No statement from a prospective buyer stands behind it any more.");
-      await expect(page.locator("#decision")).toContainText("Overvoid closed it. Nothing more is written for it.");
+      await expect(page.locator("main p.row .badge").first()).toHaveText("Closed");
       await expect(page.locator("#decision").getByRole("button")).toHaveCount(0);
       await expect(page.locator("main").getByText("No statement from a prospective buyer stands behind it any more.")).toHaveCount(1);
       await accessible(page);
@@ -353,28 +412,31 @@ test.describe("a strategy and its campaigns", () => {
     await expect(page.getByRole("heading", { name: "Nothing here" })).toBeVisible();
   });
 
-  test("a reviewer approves one campaign and the owner declines another; nothing is published", async ({ page }) => {
+  test("a reviewer runs one campaign and the owner leaves another out; nothing is published", async ({ page }) => {
     const before = (await q(`select (select count(*)::int from ov.actions) as actions, (select count(*)::int from ov.work_orders) as work, (select count(*)::int from ov.opportunities) as opportunities`)).rows[0];
     await openAs(page, app, "reviewer", "/strategy/mp-proof-first");
     await expect(page.locator("h1")).toHaveText("See the work before you pay");
     const decision = page.locator("#decision");
-    await decision.getByLabel("Note").fill("Good. Start with the article.");
-    await decision.getByRole("button", { name: "Approve this campaign" }).click();
-    await expect(answer(page)).toContainText("Campaign approved. Nothing was published.");
-    await expect(decision).toContainText("Approved by Reviewer");
-    await expect(decision).toContainText("Good. Start with the article.");
-    await expect(decision).toContainText("Approval published nothing.");
-    await expect(decision.getByRole("button")).toHaveCount(0);
-    const approved = (await q(`select k.state, k.decision_note, u.email, k.proposal->>'title' as title from ov.campaigns k join ov.users u on u.id = k.decided_by where k.key = 'mp-proof-first'`)).rows[0];
-    expect(approved).toEqual({ state: "approved", decision_note: "Good. Start with the article.", email: "reviewer@example.test", title: "See the work before you pay" });
-    // Approving creates no work, no action and no job: the engine plans the pieces under every check that applies.
+    await decision.getByRole("button", { name: "Run it" }).click();
+    await expect(answer(page)).toContainText("This campaign runs now. Nothing was published");
+    await expect(decision).toContainText("Running. Approved by Reviewer");
+    // It runs: the only button left stops it.
+    await expect(decision.getByRole("button", { name: "Run it" })).toHaveCount(0);
+    await expect(decision.getByRole("button", { name: "Stop it" })).toBeVisible();
+    const approved = (await q(`select k.state, u.email, k.proposal->>'title' as title from ov.campaigns k join ov.users u on u.id = k.decided_by where k.key = 'mp-proof-first'`)).rows[0];
+    expect(approved).toEqual({ state: "approved", email: "reviewer@example.test", title: "See the work before you pay" });
+    // Running it creates no work, no action and no job: the engine plans the pieces under every check that applies.
     expect((await q(`select (select count(*)::int from ov.actions) as actions, (select count(*)::int from ov.work_orders) as work, (select count(*)::int from ov.opportunities) as opportunities`)).rows[0]).toEqual(before);
     expect((await q(`select count(*)::int as n from ov.jobs where class = 'campaign_plan'`)).rows[0].n).toBe(0);
 
+    // Leaving one out asks once, because it cannot be undone here.
     await openAs(page, app, "owner", "/strategy/mp-link-audit");
-    await page.locator("#decision").getByRole("button", { name: "Decline this campaign" }).click();
-    await expect(answer(page)).toContainText("Campaign declined.");
-    await expect(page.locator("#decision")).toContainText("Declined by Owner");
+    await page.locator("#decision").getByRole("button", { name: "Leave it out" }).click();
+    const sure = page.getByRole("dialog", { name: "Leave this campaign out?" });
+    await expect(sure).toContainText("This cannot be undone here.");
+    await sure.getByRole("button", { name: "Leave it out" }).click();
+    await expect(answer(page)).toContainText("This campaign is left out.");
+    await expect(page.locator("#decision")).toContainText("Left out by Owner");
     await expect(page.locator("#decision").getByRole("button")).toHaveCount(0);
     // Declining hands the campaign back to the engine once, so its unwritten pieces are set aside.
     const closing = (await q(`select key, payload, state from ov.jobs where class = 'campaign_plan'`)).rows;
@@ -390,6 +452,7 @@ test.describe("a strategy and its campaigns", () => {
     await expect(rows.filter({ hasText: "See the work before you pay" }).locator(".badge")).toHaveText("Approved");
     await expect(rows.filter({ hasText: "The link audit" }).locator(".badge")).toHaveText("Declined");
     await expect(rows.filter({ hasText: "See the work before you pay" })).toContainText("approved by Reviewer");
+    await expect(rows.filter({ hasText: "The link audit" })).toContainText("left out by Owner");
   });
 
   test("the AI screen shows which model does each kind of work, and Spending shows the cost by model", async ({ page }, info) => {

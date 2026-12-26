@@ -73,7 +73,7 @@ async function finding(quote: string, meta: Record<string, unknown> = {}, url?: 
 }
 async function campaign(state = "ready") {
   const strategy = await h!.su(
-    `insert into ov.strategies (version, body, input_hash, reason, evidence_class) values ((select coalesce(max(version), 0) + 1 from ov.strategies), '{"summary":"Win owners who pay retainers","themes":[]}', $1, 'first', 'simulated') returning id`,
+    `insert into ov.strategies (version, body, input_hash, reason, evidence_class, state) values ((select coalesce(max(version), 0) + 1 from ov.strategies), '{"summary":"Win owners who pay retainers","themes":[]}', $1, 'first', 'simulated', 'approved') returning id`,
     [`hash-${++n}`],
   );
   const rows = await h!.su(

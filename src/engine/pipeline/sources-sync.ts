@@ -52,7 +52,7 @@ export async function listeningQueries(c: pg.PoolClient): Promise<string[]> {
  */
 export async function strategyResearch(c: pg.PoolClient): Promise<Array<{ query: string; product: string | null }>> {
   const def = staffList("listening_queries")!;
-  const row = (await all(c, `select body->'research' as research from ov.strategies order by version desc limit 1`))[0];
+  const row = (await all(c, `select body->'research' as research from ov.strategies where state = 'approved' order by version desc limit 1`))[0];
   const out: Array<{ query: string; product: string | null }> = [];
   for (const r of Array.isArray(row?.research) ? (row!.research as Array<Record<string, unknown>>) : []) {
     const query = String(r?.query ?? "").replace(/\s+/g, " ").trim();
