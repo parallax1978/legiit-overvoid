@@ -5,6 +5,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { accessible, answer, fits, openAs } from "./person";
 import { FIRST, PLAN, seedStrategy, STRATEGY, type Seeded } from "./strategy-seed";
 import { startApp, type App } from "./support";
+import { openException, resolveException } from "../../src/engine/exceptions";
 
 /** With OV_SHOTS set to a folder, keeps a picture of the whole page as a person scrolling from the top sees it. */
 const shot = async (page: Page, name: string, project: string) => {
@@ -289,6 +290,40 @@ test.describe("a strategy and its campaigns", () => {
     expect(await fits(page)).toBe(true);
     await accessible(page);
     await shot(page, "campaign", info.project.name);
+
+    // A piece that waits to be written while the model for that work has not passed its test says so, with the way to
+    // the fix: it is not said to be written now. In this seed no model has passed for writing; the test stopped for
+    // credit, as the model check records it.
+    const waiting = await q(`update ov.work_orders set state = 'queued' where state = 'producing' returning id`);
+    expect(waiting.rowCount).toBe(1);
+    await app.t.db.tx("ov_app", (c) =>
+      openException(c, { kind: "model_gate_needs_credit", scope: "capability:write", summary: "Testing for writing is waiting for AI credit.", tried: [], ifNoAnswer: "The test resumes by itself once credit is added.", smallestFix: "Add AI credit at the provider." }),
+    );
+    await page.reload();
+    const held = page.locator("#pieces .piece").nth(2);
+    await expect(held.locator(".badge").first()).toHaveText("Waiting to be written");
+    await expect(held).toContainText("It is not being written yet. The model chosen for this work has to pass its test first, and that test stopped because AI credit ran short. Overvoid writes the piece by itself once credit is added and the test has passed.");
+    await expect(held).not.toContainText("Overvoid is writing it now.");
+    await expect(held.getByRole("link", { name: /Why, and what to do/ })).toHaveAttribute("href", "/team/blockers?open=credit%3Aai");
+    expect(await fits(page)).toBe(true);
+    await accessible(page);
+    await shot(page, "campaign-waiting", info.project.name);
+    // The campaign itself, while it is planned and its pieces are not all written, is not said to be "Being planned":
+    // its plan is on the page. It says what its pieces wait for, and that the decision comes once they are written.
+    await q(`update ov.campaigns set state = 'proposed' where key = 'cc-friday-reports'`);
+    await page.reload();
+    await expect(page.locator("main p.row .badge").first()).toHaveText("Pieces wait for AI credit");
+    await expect(page.locator("#decision")).toContainText("Nothing to decide yet. Its plan is written. A reviewer or the owner can approve or decline this campaign once its pieces are written as private drafts.");
+    await expect(page.locator("#decision").getByRole("button")).toHaveCount(0);
+    await page.goto(`${app.url}/strategy`);
+    const row = page.locator("#campaigns li").filter({ has: page.locator('a[href="/strategy/cc-friday-reports"]') }).first();
+    await expect(row.locator(".badge").first()).toHaveText("Pieces wait for AI credit");
+    await expect(row).toContainText("Its plan is written. Its pieces are not written yet: the model chosen for that work has to pass its test first, and the test stopped because AI credit ran short.");
+    await app.t.db.tx("ov_app", (c) => resolveException(c, "model_gate_needs_credit", "capability:write", new Date()));
+    await q(`update ov.work_orders set state = 'producing' where id = $1`, [waiting.rows[0].id]);
+    await q(`update ov.campaigns set state = 'ready' where key = 'cc-friday-reports'`);
+    await page.goto(`${app.url}/strategy/cc-friday-reports`);
+    await expect(page.locator("#decision")).toContainText("Approving this campaign publishes nothing.");
 
     // A campaign whose plan is not written yet says so, and an address that names no campaign is not a page.
     await page.goto(`${app.url}/strategy/cc-five-subscriptions`);

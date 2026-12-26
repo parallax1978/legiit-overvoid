@@ -24,6 +24,7 @@ import { plannedPage } from "./planned-page";
 import { campaignTasks, type BlockedPiece } from "./strategy-apply";
 import { CMO_FAMILY, evidenceItem, type CampaignRecords } from "./strategy-inputs";
 import type { CampaignInputs } from "./strategy-types";
+import { carriedCites, type CitedRefs } from "../../web/dashboard/cited";
 
 export interface CampaignRow {
   id: string;
@@ -56,13 +57,31 @@ export function seedContext(body: StrategyBody, k: Pick<CampaignRow, "seed" | "p
   return { theme, audience, positioning: body.positioning.find((p) => p.product === k.product)?.statement ?? "" };
 }
 
-export function plannerInput(now: Date, k: CampaignRow, x: NonNullable<ReturnType<typeof seedContext>["theme"]>, audience: NonNullable<ReturnType<typeof seedContext>["audience"]>, positioning: string, r: CampaignRecords, forms: RoleInput<"planner">["forms"]): RoleInput<"planner"> {
+/**
+ * What the planner is asked. The seed, theme, audience and positioning are the strategy's own sentences and cite the
+ * strategy's list ("e7"); the planner is given a list of its own, numbered on its own, in which the same statement may
+ * be e1 and e7 another one. With `cites` (what the strategy was given to cite) each id in those sentences is carried
+ * over to the planner's numbering, and an item the planner's list does not hold is named in words ("statement 7 in the
+ * strategy"), so a sentence and the list beside it always mean the same item (D-093).
+ */
+export function plannerInput(
+  now: Date,
+  k: CampaignRow,
+  x: NonNullable<ReturnType<typeof seedContext>["theme"]>,
+  audience: NonNullable<ReturnType<typeof seedContext>["audience"]>,
+  positioning: string,
+  r: CampaignRecords,
+  forms: RoleInput<"planner">["forms"],
+  cites: CitedRefs | null = null,
+): RoleInput<"planner"> {
+  const own: CitedRefs = { evidence: r.evidence, search: r.search, facts: r.facts };
+  const said = (text: string): string => (cites ? carriedCites(text, cites, own) : text);
   return {
     today: now.toISOString().slice(0, 10),
-    seed: { key: k.key, product: k.product, title: k.seed.title, whyNow: k.seed.whyNow },
-    theme: { title: x.title, insight: x.insight, why: x.why },
-    audience: { who: audience.who, problem: audience.problem, motivation: audience.motivation, objections: audience.objections },
-    positioning: positioning.slice(0, 600),
+    seed: { key: k.key, product: k.product, title: k.seed.title, whyNow: said(k.seed.whyNow) },
+    theme: { title: said(x.title), insight: said(x.insight), why: said(x.why) },
+    audience: { who: said(audience.who), problem: said(audience.problem), motivation: said(audience.motivation), objections: audience.objections.map(said) },
+    positioning: said(positioning).slice(0, 600),
     product: r.product,
     evidence: r.evidence.map(evidenceItem),
     search: r.searchInput,
@@ -85,7 +104,7 @@ const linksAnywhere = (form: string, channel: string) => !!campaignForm(form, ch
 export async function storeCampaignPlan(
   c: pg.PoolClient,
   k: CampaignRow,
-  x: { proposal: CampaignProposal; records: CampaignRecords; forms: RoleInput<"planner">["forms"]; blocked: BlockedPiece[]; repairs: string[]; roleRunId: string | null; checkAfterSeconds: number },
+  x: { proposal: CampaignProposal; records: CampaignRecords; forms: RoleInput<"planner">["forms"]; blocked: BlockedPiece[]; repairs: string[]; roleRunId: string | null; checkAfterSeconds: number; /** The strategy's reason as the planner was given it, in the plan's numbering. */ reason?: string },
   now: Date,
 ): Promise<{ stored: boolean; pieces: number; blocked: number; tasks: number; ready: boolean }> {
   const cur = await campaignRow(c, k.id, true);
@@ -134,6 +153,7 @@ export async function storeCampaignPlan(
   const inputs: CampaignInputs & { blocked: BlockedPiece[]; repairs?: string[] } = {
     evidence: x.records.evidence, facts: x.records.facts, search: x.records.search, channels: x.records.channels, forms: x.forms, measurable: x.records.measurable, blocked,
     ...(x.repairs.length ? { repairs: x.repairs } : {}),
+    ...(typeof x.reason === "string" ? { reason: x.reason } : {}),
   };
   // With no piece to write the proposal is complete as it stands.
   const ready = pieces === 0;

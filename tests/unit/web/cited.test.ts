@@ -3,7 +3,7 @@
  * The sentences below are the ones the first production strategy wrote (2026-12-25), ids as it wrote them.
  */
 import { describe, expect, it } from "vitest";
-import { citedIds, citedItem, citedItems, citedText, citedWording, citeParts, type CitedRefs } from "../../../src/web/dashboard/cited";
+import { campaignWording, carriedCites, citedIds, citedItem, citedItems, citedText, citedWording, citeParts, type CitedRefs } from "../../../src/web/dashboard/cited";
 
 const e = (n: number, over: Partial<CitedRefs["evidence"] extends ReadonlyArray<infer T> | null | undefined ? T : never> = {}) => ({
   id: `e${n}`, findingId: `finding-${n}`, product: "marketplace", signal: "buying_request", speaker: `buyer ${n}`, wants: `want ${n}`, quote: `The words of buyer ${n} about what they need.`, url: `https://forum.example.test/t/${n}`, observed: "2026-12-23T10:00:00.000Z", ...over,
@@ -136,5 +136,100 @@ describe("a stored document in a reader's words", () => {
     });
     // The stored record is not changed.
     expect(doc.summary).toBe("e7 asks for a niche and a place.");
+  });
+});
+
+/**
+ * A strategy and each campaign plan number what they cite on their own (D-093). The texts below are the ones production
+ * wrote on 2026-12-26: the strategy called the forum request e7; the planner was given it as e1, with another
+ * statement as its e7.
+ */
+describe("a sentence written against one list, read with another", () => {
+  // The planner's list: the theme's evidence first, then the product's other evidence, numbered from 1.
+  const plan: CitedRefs = {
+    evidence: [e(1, { findingId: "finding-7" }), e(2, { findingId: "finding-13" }), e(3, { findingId: "finding-14" }), e(4, { findingId: "finding-15" }), e(5, { findingId: "finding-16" }), e(6, { findingId: "finding-3" }), e(7, { findingId: "finding-99", quote: "Thumbnail for Store Category", speaker: "Gomar" })],
+    search: [
+      { id: "s1", query: "guest post marketplace", page: "https://legiit.com/b", impressions: 300, clicks: 9, position: 7, source: "Google Search Console, 2026-11-28 to 2026-12-25" },
+      { id: "s3", query: "buy backlinks", page: "https://legiit.com/categories/seo/backlinks", impressions: 5147, clicks: 71, position: 2.01, source: "Google Search Console, 2026-11-28 to 2026-12-25" },
+    ],
+    facts: [{ id: "f3", key: "cc.seo", product: "command_center", statement: "Command Center has built-in SEO, GEO, and AEO tools.", source: "https://cc.legiit.com/" }],
+  };
+  const whyNow = "e7 is an open buying request on Legiit's own forum observed 2026-12-23, and s5 shows 'buy backlinks' at position 2 with 5131 impressions and 69 clicks, so buyers already see the page.";
+
+  it("gives each id the id the same item has in the other list", () => {
+    expect(carriedCites(whyNow, refs, plan)).toBe("e1 is an open buying request on Legiit's own forum observed 2026-12-23, and s3 shows 'buy backlinks' at position 2 with 5131 impressions and 69 clicks, so buyers already see the page.");
+    expect(carriedCites("as in e7 (home improvement, New Jersey-focused). Search row s5 shows the same intent. f56 confirms tools.", refs, plan)).toBe("as in e1 (home improvement, New Jersey-focused). Search row s3 shows the same intent. f3 confirms tools.");
+    // Read with the plan's list, it is the plan's words.
+    expect(citedText(carriedCites(whyNow, refs, plan), plan)).toBe("Statement 1 is an open buying request on Legiit's own forum observed 2026-12-23, and search figure 3 shows 'buy backlinks' at position 2 with 5131 impressions and 69 clicks, so buyers already see the page.");
+  });
+
+  it("names an item the other list does not hold in words, with where it is numbered", () => {
+    expect(carriedCites("e5 is a provider's own pitch, so we do not build on e5 or on evidence e8.", refs, plan)).toBe("Statement 5 in the strategy is a provider's own pitch, so we do not build on statement 5 in the strategy or on statement 8 in the strategy.");
+    expect(carriedCites("Search row s2 shows a brand search. Only f61 is known.", refs, plan)).toBe("Search figure 2 in the strategy shows a brand search. Only fact 61 in the strategy is known.");
+    expect(carriedCites("supplier questions e8 and e20 that no fact covers, and statements e17 to e19", refs, plan)).toBe("supplier questions statements 8 and 20 in the strategy that no fact covers, and statements 17 to 19 in the strategy");
+    expect(carriedCites("e17-e19 show reluctance", refs, plan)).toBe("Statements 17\u201319 in the strategy show reluctance");
+    // Read with the plan's list afterwards, nothing in it is taken for the plan's own statement 5, 8 or 17.
+    expect(citedIds([carriedCites("e5 is a pitch; e8 and e20; e17 to e19", refs, plan)], plan)).toEqual([]);
+  });
+
+  it("writes a range out, because its items need not follow one another in the other list", () => {
+    expect(carriedCites("e13 to e16 show store operators asking which few AI tools to rely on, and e17 shows reluctance.", refs, plan)).toBe("e2, e3, e4 and e5 show store operators asking which few AI tools to rely on, and statement 17 in the strategy shows reluctance.");
+    expect(carriedCites("e3, e12 and e7 ask for small tasks; f56 and f59 confirm tools", refs, plan)).toBe("e6, statement 12 in the strategy and e1 ask for small tasks; f3 and fact 59 in the strategy confirm tools");
+    expect(carriedCites("the buyers in e12 to e14", refs, plan)).toBe("the buyers in statement 12 in the strategy, e2 and e3");
+  });
+
+  it("leaves a text with no id of the first list as it is", () => {
+    expect(carriedCites("Buyers ask where to buy niche placements, and an S3 bucket is not an id.", refs, plan)).toBe("Buyers ask where to buy niche placements, and an S3 bucket is not an id.");
+    expect(carriedCites(null, refs, plan)).toBe("");
+    expect(carriedCites("e7 asks", {}, plan)).toBe("e7 asks");
+  });
+});
+
+describe("a campaign's plan and the strategy's reason for it under one numbering", () => {
+  const plan: CitedRefs = {
+    evidence: [e(1, { findingId: "finding-7" }), e(6, { findingId: "finding-3" }), e(7, { findingId: "finding-99", quote: "Thumbnail for Store Category", speaker: "Gomar" })],
+    search: [{ id: "s5", query: "buy backlinks", page: "https://legiit.com/categories/seo/backlinks", impressions: 5147, clicks: 71, position: 2.01, source: "Google Search Console, 2026-11-28 to 2026-12-25" }],
+    facts: [],
+  };
+  const raw = "e7 is an open buying request on Legiit's own forum observed 2026-12-23, and s5 shows 'buy backlinks' at position 2 with 5131 impressions and 69 clicks.";
+  const proposal = {
+    research: { summary: "e1 is an open request on Legiit's own forum. e6 offers guest posts. The strategy text cites the forum request as e7 and slightly different s5 figures; the ids and figures in the supplied data are used here.", evidenceIds: ["e1", "e6"] },
+    reasoning: "e1 is an open request, and s5 shows 'buy backlinks' at position 2 with 5147 impressions and 71 clicks.",
+  };
+
+  it("reads a plan written before 2026-12-26 with the strategy's own id as the strategy's, and lists no unrelated statement", () => {
+    const w = campaignWording(proposal, plan, { raw, refs });
+    expect(w.reason).toBe("Statement 1 is an open buying request on Legiit's own forum observed 2026-12-23, and search figure 5 shows 'buy backlinks' at position 2 with 5131 impressions and 69 clicks.");
+    expect(w.plan!.research.summary).toBe(
+      "Statement 1 is an open request on Legiit's own forum. Statement 6 offers guest posts. The strategy text cites the forum request as statement 7 in the strategy and slightly different search figure 5 figures; the ids and figures in the supplied data are used here.",
+    );
+    expect(w.plan!.research.evidenceIds).toEqual(["e1", "e6"]);
+    expect(w.cited.map((x) => x.label)).toEqual(["Statement 1", "Statement 6", "Search figure 5"]);
+    // The stored plan is not changed.
+    expect(proposal.research.summary).toContain("as e7 and");
+  });
+
+  it("keeps an id the plan's own lists use, or that is the same item in both lists, as the plan's", () => {
+    const listed = { ...proposal, research: { ...proposal.research, evidenceIds: ["e1", "e7"] } };
+    expect(campaignWording(listed, plan, { raw, refs }).cited.map((x) => x.label)).toEqual(["Statement 1", "Statement 6", "Statement 7", "Search figure 5"]);
+    const same: CitedRefs = { ...plan, evidence: [e(1, { findingId: "finding-1" }), e(7, { findingId: "finding-7" })] };
+    const w = campaignWording({ research: { summary: "e7 is the forum request the strategy cites as e7.", evidenceIds: ["e1"] } }, same, { raw, refs });
+    expect(w.plan!.research.summary).toBe("Statement 7 is the forum request the strategy cites as statement 7.");
+    expect(w.reason).toMatch(/^Statement 7 is an open buying request/);
+    expect(w.cited.map((x) => x.label)).toEqual(["Statement 7"]);
+  });
+
+  it("reads a plan whose planner was given the reason in its own numbering as it stands", () => {
+    const given = "e1 is an open buying request on Legiit's own forum, and statement 12 in the strategy asks for tracking.";
+    const own = { research: { summary: "e1 is the request. e7 is a seller's question and is not built on.", evidenceIds: ["e1"] } };
+    const w = campaignWording(own, plan, { given, raw, refs });
+    expect(w.reason).toBe("Statement 1 is an open buying request on Legiit's own forum, and statement 12 in the strategy asks for tracking.");
+    expect(w.plan!.research.summary).toBe("Statement 1 is the request. Statement 7 is a seller's question and is not built on.");
+    expect(w.cited.map((x) => x.label)).toEqual(["Statement 1", "Statement 7"]);
+  });
+
+  it("reads the reason as the strategy wrote it while there is no plan to number anything", () => {
+    expect(campaignWording(null, {}, { raw, refs })).toEqual({ plan: null, cited: [], reason: "Statement 7 is an open buying request on Legiit's own forum observed 2026-12-23, and search figure 5 shows 'buy backlinks' at position 2 with 5131 impressions and 69 clicks." });
+    expect(campaignWording(null, {}, { raw: null, refs: null })).toEqual({ plan: null, cited: [], reason: "" });
   });
 });

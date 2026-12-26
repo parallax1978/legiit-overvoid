@@ -242,9 +242,9 @@ export async function strategy(db: Db, s: WebSession) {
     // The stored wording cites by short ids ("e7"). An answer uses the words the Strategy screen lists them under ("statement 7").
     const cites: CitedRefs = { evidence, search: inputs?.search ?? [], facts: inputs?.facts ?? [] };
     const body = current ? citedWording(current.body, cites) : undefined;
-    // A campaign's plan cites what the planner was given, stored beside the campaign.
-    const planInWords = (k: (typeof campaigns)[number]): (typeof campaigns)[number] =>
-      k.proposal ? { ...k, proposal: citedWording(k.proposal, { evidence: k.inputs?.evidence ?? [], search: k.inputs?.search ?? [], facts: k.inputs?.facts ?? [] }) } : k;
+    // A campaign's plan cites what the planner was given, stored beside the campaign; the strategy's reason for it
+    // is read in the same numbering (D-093).
+    const planInWords = (k: (typeof campaigns)[number]): (typeof campaigns)[number] => (k.proposal && k.wording.plan ? { ...k, proposal: k.wording.plan } : k);
     return plain({
       strategy: current && body
         ? {
@@ -280,7 +280,7 @@ export async function strategy(db: Db, s: WebSession) {
         title: k.title,
         product: k.product,
         state: CAMPAIGN_STATE[k.state] ?? k.state,
-        whyNow: k.seed?.whyNow ?? null,
+        whyNow: k.wording.reason || null,
         planWaitsFor: !k.proposal && planWaits.has(k.id) ? waitingFor(planWaits.get(k.id)) : null,
         fromStrategyVersion: k.strategyVersion,
         decidedBy: k.decidedBy,

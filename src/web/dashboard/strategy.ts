@@ -6,8 +6,8 @@ import type pg from "pg";
 import { all, one } from "../../db/pool";
 import type { CampaignProposal, StrategyBody } from "../../roles/specs";
 import type { CampaignInputs, StrategyInputs } from "../../engine/pipeline/strategy-types";
-import { citedText, type CitedRefs } from "./cited";
-import { creditRefused } from "./work-blockers";
+import { campaignWording, citedText, type CitedItem, type CitedRefs } from "./cited";
+import { creditRefused, pieceWait, type ModelWait } from "./work-blockers";
 
 export interface ModelUse {
   /** The model that was asked, and the one that answered when the provider reported it. */
@@ -58,6 +58,12 @@ export interface CampaignView {
   seed: { key: string; product: string; themeId: string; title: string; whyNow: string };
   proposal: CampaignProposal | null;
   inputs: CampaignInputs | null;
+  /**
+   * The campaign as a reader is shown it, under one numbering: the plan in words, what it cites, and why the strategy
+   * proposed it. A plan numbers what it cites on its own, so the strategy's reason is read in the plan's numbering here
+   * ("statement 1"), while `seed.whyNow` keeps the strategy's ("statement 7") for the Strategy screen.
+   */
+  wording: { plan: CampaignProposal | null; cited: CitedItem[]; reason: string };
   strategyVersion: number | null;
   decidedBy: string | null;
   decidedAt: string | null;
@@ -71,6 +77,12 @@ export interface CampaignView {
    * own clause, read after "It is waiting:". Null while the plan is being written, and once it is.
    */
   planWait: { credit: boolean; reason: string; nextTryAt: string | null } | null;
+  /**
+   * For a campaign whose plan is written and which is not yet up for a decision, because its pieces are not all
+   * written: `wait` is why they are not being written now, when a model's test stands in the way, and null while they
+   * are being written. Null for every other campaign.
+   */
+  pieces: { wait: ModelWait["why"] | null } | null;
 }
 
 const iso = (v: unknown) => new Date(v as string).toISOString();
@@ -120,10 +132,21 @@ export async function strategyRefs(c: pg.PoolClient, ids: ReadonlyArray<string |
  * A campaign as stored. Why the strategy proposed it is the strategy's own sentence and cites by the strategy's ids:
  * it is given in a reader's words ("statement 7"), from what was stored beside that strategy.
  */
-const campaignOf = async (c: pg.PoolClient, r: Record<string, any>, refs: Map<string, CitedRefs>, waits: Map<string, CampaignView["planWait"]> = new Map()): Promise<CampaignView> => ({
+/** A plan that can be shown: the same test the campaign's page makes. */
+const planned = (r: Record<string, any>): boolean => Boolean(r.proposal && typeof r.proposal === "object" && r.proposal.research && r.proposal.opportunity);
+/** Planned and still proposed: its pieces are being written, or wait to be. */
+const preparing = (r: Record<string, any>): boolean => r.state === "proposed" && planned(r);
+
+const campaignOf = async (c: pg.PoolClient, r: Record<string, any>, refs: Map<string, CitedRefs>, waits: Map<string, CampaignView["planWait"]> = new Map(), pieces: ModelWait | null = null): Promise<CampaignView> => ({
   planWait: waits.get(String(r.id)) ?? null,
+  pieces: preparing(r) ? { wait: pieces?.why ?? null } : null,
   id: String(r.id), key: String(r.key), product: String(r.product), title: String(r.title), state: r.state,
   seed: r.seed && typeof r.seed.whyNow === "string" ? { ...r.seed, whyNow: citedText(r.seed.whyNow, refs.get(String(r.strategy_id)) ?? {}) } : r.seed,
+  wording: campaignWording(
+    planned(r) ? (r.proposal as CampaignProposal) : null,
+    { evidence: r.inputs?.evidence ?? [], search: r.inputs?.search ?? [], facts: r.inputs?.facts ?? [] },
+    { given: typeof r.inputs?.reason === "string" ? r.inputs.reason : null, raw: typeof r.seed?.whyNow === "string" ? r.seed.whyNow : null, refs: refs.get(String(r.strategy_id)) ?? null },
+  ),
   proposal: (r.proposal ?? null) as CampaignProposal | null,
   inputs: (r.inputs ?? null) as CampaignInputs | null, strategyVersion: r.strategy_version === null || r.strategy_version === undefined ? null : Number(r.strategy_version),
   decidedBy: r.decided_by_name ?? null, decidedAt: r.decided_at ? iso(r.decided_at) : null, decisionNote: r.decision_note ?? null, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at), model: await modelUse(c, r.role_run_id),
@@ -135,7 +158,8 @@ export async function campaignList(c: pg.PoolClient): Promise<CampaignView[]> {
   const rows = await all(c, `${CAMPAIGN_SQL} order by (k.state in ('proposed', 'ready')) desc, k.created_at desc limit 50`);
   const refs = await strategyRefs(c, rows.map((r) => r.strategy_id as string | null));
   const waits = await planWaits(c, rows);
-  return Promise.all(rows.map((r) => campaignOf(c, r, refs, waits)));
+  const pieces = rows.some(preparing) ? await pieceWait(c) : null;
+  return Promise.all(rows.map((r) => campaignOf(c, r, refs, waits, pieces)));
 }
 
 /**
@@ -158,10 +182,20 @@ async function planWaits(c: pg.PoolClient, rows: ReadonlyArray<Record<string, an
 }
 
 /** One campaign with the pieces written for it, in the order its proposal lists them. */
-export async function campaignDetail(c: pg.PoolClient, key: string): Promise<{ campaign: CampaignView; assets: CampaignAsset[] } | null> {
+/**
+ * One campaign with its pieces. `writingWaits` says why a piece that waits to be written (its work order is queued and
+ * nothing is written) is not being written now, when that is so: a kind of model work on its way has no tested model
+ * (its test is under way, stopped for credit, or ended in a problem). Null when nothing stands in the way, or no piece
+ * is waiting: a piece a writing job has taken up is being written, and one that is written or set aside waits for
+ * nothing.
+ */
+export async function campaignDetail(c: pg.PoolClient, key: string): Promise<{ campaign: CampaignView; assets: CampaignAsset[]; writingWaits: ModelWait | null } | null> {
   const r = await one(c, `${CAMPAIGN_SQL} where k.key = $1`, [key]);
   if (!r) return null;
-  const campaign = await campaignOf(c, r, await strategyRefs(c, [r.strategy_id as string | null]), await planWaits(c, [r]));
+  // Why a piece cannot be written now, when a model's test stands in the way: read once, for the campaign's own state
+  // line and for each piece that waits.
+  const wait = await pieceWait(c);
+  const campaign = await campaignOf(c, r, await strategyRefs(c, [r.strategy_id as string | null]), await planWaits(c, [r]), wait);
   const rows = await all(
     c,
     `select o.id as opportunity_id, o.state as opportunity_state, o.meta->>'assetKey' as asset_key, o.decision->>'reason' as held,
@@ -182,5 +216,6 @@ export async function campaignDetail(c: pg.PoolClient, key: string): Promise<{ c
       title: (x.content?.title as string | null) ?? null, text: (x.content?.text as string | null) ?? null, editor: (x.quality?.editor as Record<string, unknown> | null) ?? null, versions: Number(x.versions ?? 0),
     }))
     .sort((a, b) => (order.get(a.assetKey) ?? 99) - (order.get(b.assetKey) ?? 99));
-  return { campaign, assets };
+  const waiting = assets.some((a) => a.workOrderState === "queued" && !a.held && !a.text?.trim());
+  return { campaign, assets, writingWaits: waiting ? wait : null };
 }

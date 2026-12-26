@@ -14,10 +14,7 @@ import { PERIODS, startOf, trackingOn, type Period } from "./overview";
 import { citedText, type CitedRefs } from "./cited";
 import { currentStrategy } from "./strategy";
 import { isToDo, taskForBlocker, taskHref, type TeamTask } from "./team";
-import { creditRefused, modelWaits, testingLine } from "./work-blockers";
-
-/** The kinds of model work a written piece passes through: while one has no tested model, no piece is finished. */
-const PIECE_WORK: ReadonlySet<string> = new Set(["strategy", "write", "classify", "review", "editorial"]);
+import { creditRefused, modelWaits, PIECE_WORK, testingLine } from "./work-blockers";
 
 /**
  * Minutes without opening the Overview after which the next opening counts as a new visit. Thirty is the length of

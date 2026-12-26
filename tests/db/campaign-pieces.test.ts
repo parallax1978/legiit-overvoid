@@ -17,6 +17,7 @@ import { createModelDouble } from "../../packages/emulators/src/model-double";
 import { oneDiscussion, planCampaignPiece, planPreview } from "../../src/families/kit";
 import { CAMPAIGN_FORMS, campaignForm } from "../../src/families/campaign-forms";
 import { familyById } from "../../src/families/registry";
+import { strategyFor } from "../../src/engine/pipeline/brief-context";
 import { insertOpportunity } from "../../src/engine/pipeline/discover";
 import { EVIDENCE_RULE } from "../../src/families/evidence";
 import { ADAPTERS } from "../../src/providers/registry";
@@ -169,6 +170,25 @@ describe("a campaign's pieces (D-074)", () => {
         facts: [],
       },
     ]);
+    // The strategy numbers what it cites on its own (D-093): the same forum request is its e7, the gardener's question
+    // its e9, which the plan was not given, and the same search its s2 with the figures of the day it was written.
+    await h!.su(`update ov.strategies set body = $2, inputs = $3 where id = (select strategy_id from ov.campaigns where id = $1)`, [
+      cid,
+      JSON.stringify({
+        summary: "Win site owners who buy placements",
+        positioning: [{ product: "marketplace", statement: "Placements with the price shown before ordering, which is what e7 asks for.", factIds: [] }],
+        audiences: [{ id: "au-1", product: "marketplace", who: "Site owners buying placements, as in e7 and e9", problem: "They ask in public where to buy (Search row s2)", motivation: "A placement that fits their niche", objections: [], evidenceIds: ["e7"] }],
+        themes: [{ id: "th-1", product: "marketplace", audienceId: "au-1", status: "pursue", title: "Niche placements", insight: "e7 is a direct request for one niche and one place.", why: "", evidenceIds: ["e7"] }],
+      }),
+      JSON.stringify({
+        evidence: [
+          { id: "e7", findingId: f, product: "marketplace", signal: "buying_request", speaker: "a site owner on a forum", wants: "guest posts for one niche and one place", quote, url: "https://forum.example/t/wtb-guest-posts/41", observed: "2026-12-23T10:00:00.000Z" },
+          { id: "e9", findingId: other, product: "marketplace", signal: "buying_request", speaker: "a gardener", wants: "blogs that take guest posts", quote: "Does anyone have a list of blogs that accept guest posts about gardening?", url: "https://forum.example/t/gardening-blogs/7", observed: "2026-12-22T10:00:00.000Z" },
+        ],
+        search: [{ id: "s2", query: "buy backlinks", impressions: 5131, clicks: 69, position: 2, page: "https://legiit.com/categories/seo/backlinks", source: "search console" }],
+        facts: [],
+      }),
+    ]);
     // The pieces as they were stored before the rule: with the product's own page, and the planner's ids as written.
     const stored = async (a: typeof article) => {
       const c = await h!.t.su.connect();
@@ -211,7 +231,18 @@ describe("a campaign's pieces (D-074)", () => {
         expect(prompt).not.toMatch(/\be1\b|\bs5\b/);
         expect(prompt).toContain("like the forum poster in statement 1");
         expect(prompt).toContain("Give the statement 1 buyer a checklist");
+        // Nothing of the strategy's own numbering reaches either of them: its e7, e9 and s2 mean nothing here.
+        expect(prompt).not.toMatch(/\be7\b|\be9\b|\bs2\b/);
       }
+    }
+    // The strategist is also given the strategy's own sentences, in the plan's numbering: the strategy's e7 is the
+    // plan's statement 1, its s2 the plan's search figure 5, and its e9, which the plan was not given, is named as the
+    // strategy's, so it cannot be taken for a line of the plan.
+    for (const prompt of given("strategist", "what to check before ordering")) {
+      expect(prompt).toContain("which is what statement 1 asks for");
+      expect(prompt).toContain("as in statement 1 and statement 9 in the strategy");
+      expect(prompt).toContain("where to buy (search figure 5)");
+      expect(prompt).toContain("Niche placements: statement 1 is a direct request for one niche and one place.");
     }
     // The writer reads the cited lines beside the text: the buyer's own words, and the search with its figures.
     for (const prompt of given("copywriter", "what to check before ordering")) {
@@ -239,6 +270,20 @@ describe("a campaign's pieces (D-074)", () => {
     const sentBack = (await h!.su(`select defects from ov.role_runs where role_id = 'copywriter' and status = 'defects'`)) as any[];
     expect(sentBack.length).toBeGreaterThan(0);
     expect(sentBack.every((r) => r.defects.some((d: any) => d.code === "reference_label" && d.detail === "statement 1"))).toBe(true);
+    // A piece that belongs to no campaign has no plan's numbering: it reads the strategy's sentences in the strategy's
+    // own words, and still no id.
+    const c = await h!.t.su.connect();
+    try {
+      const alone = await strategyFor(c, { products: ["marketplace"], evidence_class: "simulated", angle: null }, { meta: { themeId: "th-1" } });
+      expect(alone.campaign).toBeNull();
+      expect(alone.strategy).toEqual({
+        positioning: "Placements with the price shown before ordering, which is what statement 7 asks for.",
+        audience: "Site owners buying placements, as in statements 7 and 9. Their problem: They ask in public where to buy (search figure 2). What they want: A placement that fits their niche",
+        theme: "Niche placements: statement 7 is a direct request for one niche and one place.",
+      });
+    } finally {
+      c.release();
+    }
   }, 180_000);
 
   it("stay drafts on a granted account until a person approves the campaign, then go out as planned work in their own form", async () => {

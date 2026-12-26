@@ -51,6 +51,21 @@ export function planWaitWords(w: { credit: boolean; reason: string } | null): { 
   return { label: "Plan waiting", tone: "idle", means: `The strategy proposed it. Its plan is not written yet. It is waiting: ${sentence(w.reason)}` };
 }
 
+/**
+ * A campaign whose plan is written and whose pieces are not all written yet: the badge and the sentence, in place of
+ * "Being planned". When a model's test stands in the way of the pieces, the words say so.
+ */
+export function piecesWords(p: { wait: "credit" | "testing" | "problem" | null } | null): { label: string; tone: Tone; means: string } | null {
+  if (!p) return null;
+  if (p.wait === "credit")
+    return { label: "Pieces wait for AI credit", tone: "warn", means: "Its plan is written. Its pieces are not written yet: the model chosen for that work has to pass its test first, and the test stopped because AI credit ran short." };
+  if (p.wait === "problem")
+    return { label: "Pieces waiting", tone: "warn", means: "Its plan is written. Its pieces are not written yet: the test of the models chosen for that work ended in a problem, which is listed with its own fix." };
+  if (p.wait === "testing")
+    return { label: "Pieces waiting", tone: "idle", means: "Its plan is written. Its pieces are not written yet: the models chosen for that work are being tested, and Overvoid writes the pieces by itself once one has passed." };
+  return { label: "Writing its pieces", tone: "idle", means: "Its plan is written. Overvoid is writing its pieces as private drafts; a reviewer or the owner can decide once they are written." };
+}
+
 export const CHANNEL_STATE: Record<string, { label: string; tone: Tone }> = {
   ready: { label: "Ready", tone: "good" },
   needs_permission: { label: "Connected, not allowed to publish", tone: "warn" },

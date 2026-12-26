@@ -221,13 +221,16 @@ export const citedItems = (texts: ReadonlyArray<string | null | undefined>, refs
 /** Fields that hold an id, a key, an address or a search as typed: never wording. */
 const NOT_WORDING: ReadonlySet<string> = new Set(["id", "key", "audienceId", "themeId", "evidenceIds", "factIds", "url", "page", "source", "query", "channel", "form", "product", "status", "state"]);
 
-/** Every piece of wording in a stored document, in a reader's words. Ids, keys, addresses and searches are left as they are. */
-export function citedWording<T>(v: T, refs: CitedRefs): T {
-  if (typeof v === "string") return citedText(v, refs) as unknown as T;
-  if (Array.isArray(v)) return v.map((x) => citedWording(x, refs)) as unknown as T;
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, NOT_WORDING.has(k) ? x : citedWording(x, refs)])) as T;
+/** Every piece of wording in a stored document, changed by `f`. Ids, keys, addresses and searches are left as they are. */
+export function mapWording<T>(v: T, f: (text: string) => string): T {
+  if (typeof v === "string") return f(v) as unknown as T;
+  if (Array.isArray(v)) return v.map((x) => mapWording(x, f)) as unknown as T;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, NOT_WORDING.has(k) ? x : mapWording(x, f)])) as T;
   return v;
 }
+
+/** Every piece of wording in a stored document, in a reader's words. Ids, keys, addresses and searches are left as they are. */
+export const citedWording = <T>(v: T, refs: CitedRefs): T => mapWording(v, (text) => citedText(text, refs));
 
 /** Every string in a stored document, for finding what it cites. */
 export function wordingOf(v: unknown, out: string[] = []): string[] {
@@ -235,4 +238,130 @@ export function wordingOf(v: unknown, out: string[] = []): string[] {
   else if (Array.isArray(v)) for (const x of v) wordingOf(x, out);
   else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!NOT_WORDING.has(k)) wordingOf(x, out);
   return out;
+}
+
+/**
+ * The id the same item has in another document's list, or null when that list does not hold it: a statement by the
+ * finding it was read from, a search figure by its query and page, a fact by its key (else its statement).
+ */
+function counterpart(k: Known, from: CitedRefs, to: CitedRefs): string | null {
+  if (k.kind === "statement") {
+    const e = (from.evidence ?? []).find((x) => x.id === k.id);
+    return (e?.findingId ? (to.evidence ?? []).find((x) => x.findingId === e.findingId)?.id : null) ?? null;
+  }
+  if (k.kind === "search") {
+    const s = (from.search ?? []).find((x) => x.id === k.id);
+    return (s ? (to.search ?? []).find((x) => x.query === s.query && (x.page ?? null) === (s.page ?? null))?.id : null) ?? null;
+  }
+  const f = (from.facts ?? []).find((x) => x.id === k.id);
+  return (f ? (to.facts ?? []).find((x) => (f.key ? x.key === f.key : x.statement === f.statement))?.id : null) ?? null;
+}
+
+/** Where an item is numbered when a text names it outside its own document. */
+export const IN_STRATEGY = "in the strategy";
+
+/**
+ * A wording written against one document's list, carried over to another's.
+ *
+ * A strategy and each campaign plan are given their own lists, numbered on their own: the forum request the strategy
+ * knows as e7 is e1 to the planner. Text that moves from one to the other (the strategy's reason for a campaign, shown
+ * on the campaign's page or handed to the planner and the writers) keeps its ids, and read against the other list "e7"
+ * is another statement altogether. Here each id is replaced by the id the same item has in the other list, so the text
+ * can be read with that list. An item the other list does not hold is named in words with where it is numbered
+ * ("statement 7 in the strategy"), so it can never be taken for the other list's item of that number. A range
+ * ("e13 to e16") is written out, because its items need not follow one another in the other list.
+ */
+export function carriedCites(text: string | null | undefined, from: CitedRefs, to: CitedRefs, where: string = IN_STRATEGY): string {
+  const c = known(from);
+  const given = text ?? "";
+  if (!c.token || !given) return given;
+  const t = c.hyphen ? given.replace(c.hyphen, "$1\u2013") : given;
+  const capital = (s: string) => `${s[0]!.toUpperCase()}${s.slice(1)}`;
+  let out = "";
+  let at = 0;
+  for (const r of runsOf(t, c)) {
+    const kind = r.hits[0]!.k.kind;
+    const start = r.hits[0]!.at;
+    const ranged = r.gaps.some((g) => RANGE.test(g));
+    // Every item the run cites, in order; the items inside a range are written out.
+    const items: Known[] = [];
+    r.hits.forEach((h, i) => {
+      items.push(h.k);
+      const next = r.hits[i + 1];
+      if (!next || !RANGE.test(r.gaps[i]!)) return;
+      const [lo, hi] = [Math.min(h.k.n, next.k.n), Math.max(h.k.n, next.k.n)];
+      items.push(...[...c.ids.values()].filter((k) => k.kind === kind && k.n > lo && k.n < hi).sort((a, b) => a.n - b.n));
+    });
+    const there = items.map((k) => counterpart(k, from, to));
+    // Where words take the id's place, the role's own word for the item right before it is dropped, as on the screens.
+    const own = there[0] === null ? OWN_WORD[kind]?.exec(t.slice(at, start)) : null;
+    out += t.slice(at, own ? start - own[0].length : start);
+    const named = (n: string, plural: boolean) => {
+      const noun = NAMED[kind].test(out) ? "" : NOUN[kind][plural ? 1 : 0];
+      return `${noun ? `${startsSentence(out) ? capital(noun) : noun} ` : ""}${n} ${where}`;
+    };
+    if (there.every((x) => x === null)) {
+      // None of them is in the other list: the run is named once, as written, with where it is numbered.
+      out += named(r.hits.map((h, i) => `${i > 0 ? r.gaps[i - 1]! : ""}${h.k.n}`).join(""), r.hits.length > 1);
+    } else {
+      items.forEach((k, i) => {
+        if (i > 0) out += ranged ? (i === items.length - 1 ? " and " : ", ") : r.gaps[i - 1]!;
+        out += there[i] ?? named(String(k.n), false);
+      });
+    }
+    at = r.hits[r.hits.length - 1]!.end;
+  }
+  return out + t.slice(at);
+}
+
+/** The ids a stored plan lists as what a part of it rests on (evidenceIds, factIds), anywhere in it. */
+function listedIds(v: unknown, out: Set<string> = new Set()): Set<string> {
+  if (Array.isArray(v)) for (const x of v) listedIds(x, out);
+  else if (v && typeof v === "object") {
+    for (const [k, x] of Object.entries(v)) {
+      if ((k === "evidenceIds" || k === "factIds") && Array.isArray(x)) for (const id of x) out.add(String(id).toLowerCase());
+      else listedIds(x, out);
+    }
+  }
+  return out;
+}
+
+/** Why the strategy proposed a campaign: as the planner was given it, or as the strategy wrote it with what the strategy cited. */
+export interface CampaignReason {
+  /** The reason in the plan's own numbering, stored beside the plan when it was written. Absent on plans written before 2026-12-26. */
+  given?: string | null;
+  /** The strategy's own sentence, citing the strategy's list. */
+  raw?: string | null;
+  /** What that strategy was given to cite. */
+  refs?: CitedRefs | null;
+}
+
+/**
+ * A campaign's plan and the reason its strategy gave for it, read on one page under one numbering: the plan's.
+ *
+ * With no plan there is nothing to collide with, and the reason is read as the strategy wrote it. With a plan, the
+ * reason is read in the plan's numbering: as the planner was given it where that is on record, otherwise carried over
+ * here, so the forum request reads "statement 1" in the reason as it does in the plan.
+ *
+ * Until 2026-12-26 the planner was handed the reason with the strategy's ids in it, and such a plan may name one of
+ * them ("the strategy text cites the forum request as e7"). That id is the strategy's, not the plan's own e7: it is one
+ * the reason uses, that stands for another item in the plan's list, and that the plan's own lists of what it rests on
+ * never use. It is shown as the strategy's ("statement 7 in the strategy") and is not listed among what the plan
+ * cites. A plan has no such list for search figures, so a search id in a plan is always read as the plan's own. A plan
+ * whose planner was given the reason in its own numbering never saw a foreign id, and every id in it is its own.
+ */
+export function campaignWording<T>(plan: T | null, planRefs: CitedRefs, reason: CampaignReason, where: string = IN_STRATEGY): { plan: T | null; cited: CitedItem[]; reason: string } {
+  const from = reason.refs ?? {};
+  if (!plan) return { plan: null, cited: [], reason: citedText(reason.raw, from) };
+  if (typeof reason.given === "string") return { plan: citedWording(plan, planRefs), cited: citedItems(wordingOf(plan), planRefs), reason: citedText(reason.given, planRefs) };
+  const mine = known(planRefs);
+  const listed = listedIds(plan);
+  const quoted = citedIds([reason.raw], from).filter((id) => {
+    const k = known(from).ids.get(id.toLowerCase())!;
+    const own = mine.ids.get(id.toLowerCase());
+    return k.kind !== "search" && !!own && counterpart(k, from, planRefs) !== own.id && !listed.has(id.toLowerCase());
+  });
+  const theirs: CitedRefs = { evidence: (from.evidence ?? []).filter((x) => quoted.includes(x.id)), facts: (from.facts ?? []).filter((x) => quoted.includes(x.id)) };
+  const read = quoted.length ? mapWording(plan, (text) => carriedCites(text, theirs, {}, where)) : plan;
+  return { plan: citedWording(read, planRefs), cited: citedItems(wordingOf(read), planRefs), reason: citedText(carriedCites(reason.raw, from, planRefs, where), planRefs) };
 }

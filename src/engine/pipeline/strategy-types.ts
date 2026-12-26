@@ -63,6 +63,11 @@ export interface CampaignInputs {
   /** The forms offered to the planner. */
   forms: Array<{ form: string; channel: string; name: string; maxChars: number | null }>;
   measurable: Array<{ metric: string; available: boolean; note: string }>;
+  /**
+   * Why the strategy proposed the campaign, as the planner was given it: in the plan's own numbering (D-093). Absent on
+   * a plan written before 2026-12-26, whose planner was handed the strategy's sentence with the strategy's ids.
+   */
+  reason?: string;
 }
 
 /** What links a piece of work to its campaign: stored in the opportunity's and the work order's meta. */

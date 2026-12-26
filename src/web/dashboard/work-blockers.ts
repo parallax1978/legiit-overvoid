@@ -139,6 +139,20 @@ export async function modelWaits(c: pg.PoolClient): Promise<ModelWaits> {
   return { waits, answers: running.filter((r) => tested.has(r.capability)).reduce((a, r) => a + Number(r.answers), 0), unexplained: without.length - waits.length };
 }
 
+/** The kinds of model work a written piece passes through: while one has no tested model, no piece is finished. */
+export const PIECE_WORK: ReadonlySet<string> = new Set(["strategy", "write", "classify", "review", "editorial"]);
+
+/**
+ * Why a piece that is planned and not written yet is not being written now: a kind of model work on its way that has
+ * no tested model, with the reason. Where several kinds wait, the reason that needs someone to act comes first: a test
+ * that stopped for credit, then one that ended in a problem, then one that is simply under way. Null when each kind
+ * has a tested model, so the piece is in fact being written.
+ */
+export async function pieceWait(c: pg.PoolClient): Promise<ModelWait | null> {
+  const waits = (await modelWaits(c)).waits.filter((w) => PIECE_WORK.has(w.capability));
+  return waits.find((w) => w.why === "credit") ?? waits.find((w) => w.why === "problem") ?? waits[0] ?? null;
+}
+
 /** The same list of names the credit blocker uses: "strategy and campaigns" is said as "strategy" in a list of several. */
 const workNames = (xs: ModelWait[]) => list(xs.map((w) => (xs.length > 1 && w.capability === "strategy" ? "strategy" : w.work)));
 

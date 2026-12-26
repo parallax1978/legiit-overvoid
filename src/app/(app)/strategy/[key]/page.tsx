@@ -4,13 +4,13 @@ import { can, context, read } from "../../../_lib/data";
 import { waitingFor } from "../../../_lib/opportunity-words";
 import { channel as channelName, piece, product, reasonFor, WORK_STATE, words } from "../../../_lib/words";
 import { APPROACH_NAMES } from "../../../../roles/voice";
-import { citedItems, citedWording, wordingOf, type CitedRefs } from "../../../../web/dashboard/cited";
 import { campaignDetail, type CampaignAsset } from "../../../../web/dashboard/strategy";
+import { MODEL_WAIT_FIX, type ModelWait } from "../../../../web/dashboard/work-blockers";
 import { decideCampaignAction } from "../../../strategy-actions";
 import { CitedList } from "../../../_ui/cited";
 import { Form, Submit } from "../../../_ui/client";
 import { At, Badge, Card, count, Fold, More, PageHead, type Tone } from "../../../_ui/kit";
-import { CAMPAIGN_STATE, CHANNEL_STATE, CREDIT_BLOCKER_HREF, Evidence, Facts, PERSON, planWaitWords, sentence, WrittenBy } from "../parts";
+import { CAMPAIGN_STATE, CHANNEL_STATE, CREDIT_BLOCKER_HREF, Evidence, Facts, PERSON, piecesWords, planWaitWords, sentence, WrittenBy } from "../parts";
 
 const KEY = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 /** One read of the campaign for the page and for its title. */
@@ -42,8 +42,19 @@ function verdict(editor: Record<string, unknown> | null): { tone: Tone; label: s
   return null;
 }
 
+/**
+ * Why a piece with nothing written is not being written now. A model does a kind of work for Legiit only after it has
+ * passed its test with the current instructions; while the test for a kind of work a piece passes through is under
+ * way, stopped for credit or ended in a problem, the piece waits, and "Overvoid is writing it now" would not be true.
+ */
+const NOT_WRITING: Record<ModelWait["why"], string> = {
+  credit: "It is not being written yet. The model chosen for this work has to pass its test first, and that test stopped because AI credit ran short. Overvoid writes the piece by itself once credit is added and the test has passed.",
+  testing: "It is not being written yet. The models chosen for this work are being tested now. Overvoid writes the piece by itself once one has passed; nothing is needed from you.",
+  problem: "It is not being written yet. The test of the models chosen for this work ended in a problem, which is listed with its own fix. Overvoid writes the piece by itself once a model has passed.",
+};
+
 /** One piece of the campaign: what it is for, what was written, how it stands and what the editor made of it. */
-function Piece({ n, plan, made, formName, channelLabel, blocked }: { n: number; plan: { key: string; form: string; channel: string; purpose: string; angle: string; sell: string; approach: string } | null; made: CampaignAsset | null; formName: string; channelLabel: string; blocked: string | null }) {
+function Piece({ n, plan, made, formName, channelLabel, blocked, wait }: { n: number; plan: { key: string; form: string; channel: string; purpose: string; angle: string; sell: string; approach: string } | null; made: CampaignAsset | null; formName: string; channelLabel: string; blocked: string | null; wait: ModelWait | null }) {
   const wo = made?.workOrderState ? (WORK_STATE[made.workOrderState] ?? { label: words(made.workOrderState), tone: "idle" as const }) : null;
   const v = verdict(made?.editor ?? null);
   const text = made?.text?.trim() || "";
@@ -59,7 +70,9 @@ function Piece({ n, plan, made, formName, channelLabel, blocked }: { n: number; 
         ? "It is planned and waits to be written."
         : !text
           ? made.workOrderState === "queued" || made.workOrderState === "producing" || made.workOrderState === "checking" || made.workOrderState === "repairing"
-            ? "Overvoid is writing it now."
+            ? wait && made.workOrderState === "queued"
+              ? NOT_WRITING[wait.why]
+              : "Overvoid is writing it now."
             : "Nothing has been written for it yet."
           : null;
   const state: { label: string; tone: Tone } = !made ? { label: blocked ? "Not created" : "Not started", tone: "idle" } : made.held && !text ? { label: made.opportunityState === "retired" || made.workOrderState === "retired" ? "Set aside" : "Not written yet", tone: "idle" } : (wo ?? { label: "Not written yet", tone: "idle" });
@@ -105,7 +118,15 @@ function Piece({ n, plan, made, formName, channelLabel, blocked }: { n: number; 
           )}
         </div>
       ) : (
-        <p className="notice">{waiting}</p>
+        <p className="notice">
+          {waiting}
+          {waiting && wait && waiting === NOT_WRITING[wait.why] && (
+            <>
+              {" "}
+              <More href={MODEL_WAIT_FIX[wait.why].link.href}>{MODEL_WAIT_FIX[wait.why].link.label}</More>
+            </>
+          )}
+        </p>
       )}
       {text && waiting && <p className="small">{waiting}</p>}
       {text && made?.workOrderState === "preview" && <p className="small muted">A private draft. It can never be sent.</p>}
@@ -141,13 +162,14 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
   const facts = inputs?.facts ?? [];
   const search = inputs?.search ?? [];
   // The planner cites what it was given by short ids ("e3"). The plan is shown in a reader's words ("statement 3"),
-  // and what it cites is listed under those words at the end. The stored plan is not changed.
-  const refs: CitedRefs = { evidence, search, facts };
-  const p = stored ? citedWording(stored, refs) : null;
-  const cited = stored ? citedItems(wordingOf(stored), refs) : [];
+  // and what it cites is listed under those words at the end. The strategy's reason for the campaign is read in the
+  // same numbering, the plan's (D-093). The stored plan is not changed.
+  const p = stored ? k.wording.plan : null;
+  const cited = stored ? k.wording.cited : [];
+  const whyNow = k.wording.reason;
   const channels = new Map((inputs?.channels ?? []).map((c) => [c.channel, c]));
   const forms = inputs?.forms ?? [];
-  const st = planWaitWords(k.planWait) ?? CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" };
+  const st = planWaitWords(k.planWait) ?? piecesWords(k.pieces) ?? CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" };
   const reviewer = can(s, "reviewer");
   const nameOf = (c: string) => channels.get(c)?.name ?? channelName(c);
   const formOf = (form: string, c: string) => forms.find((f) => f.form === form && f.channel === c)?.name ?? forms.find((f) => f.form === form)?.name ?? (form ? words(form) : piece(c));
@@ -173,7 +195,7 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
   return (
     <div className="page page-narrow strategy">
       <PageHead back={{ href: "/strategy#campaigns", label: "Strategy" }} title={p?.title || k.title}>
-        {k.seed?.whyNow ? sentence(k.seed.whyNow) : undefined}
+        {whyNow ? sentence(whyNow) : undefined}
       </PageHead>
       <p className="row">
         <Badge tone={st.tone}>{st.label}</Badge>
@@ -194,7 +216,7 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
           <p>
             <strong>Why:</strong> {notPlanned ? sentence(notPlanned) : "No reason is on record."}
           </p>
-          {k.seed?.whyNow && <p className="small muted">Why the strategy proposed it: {sentence(k.seed.whyNow)}</p>}
+          {whyNow && <p className="small muted">Why the strategy proposed it: {sentence(whyNow)}</p>}
           <p className="small muted">
             A later version of the strategy can propose the theme again. <More href="/strategy#themes">See the strategy&apos;s themes</More>
           </p>
@@ -215,9 +237,9 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
           ) : k.planWait ? (
             <p>It is waiting: {sentence(k.planWait.reason)}</p>
           ) : null}
-          {k.seed?.whyNow && (
+          {whyNow && (
             <p>
-              <strong>Why now:</strong> {sentence(k.seed.whyNow)}
+              <strong>Why now:</strong> {sentence(whyNow)}
             </p>
           )}
           <p className="small muted">
@@ -349,10 +371,10 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
             </p>
             <ul className="divided pieces">
               {planned.map((a, n) => (
-                <Piece key={a.key} n={n} plan={a} made={d.assets.find((x) => x.assetKey === a.key) ?? null} formName={formOf(a.form, a.channel)} channelLabel={nameOf(a.channel)} blocked={blockedFor(a.key)} />
+                <Piece key={a.key} n={n} plan={a} made={d.assets.find((x) => x.assetKey === a.key) ?? null} formName={formOf(a.form, a.channel)} channelLabel={nameOf(a.channel)} blocked={blockedFor(a.key)} wait={d.writingWaits} />
               ))}
               {extra.map((a, n) => (
-                <Piece key={a.opportunityId} n={planned.length + n} plan={null} made={a} formName={a.form ? formOf(a.form, a.channel ?? "") : piece(a.channel)} channelLabel={a.channel ? nameOf(a.channel) : "No channel yet"} blocked={null} />
+                <Piece key={a.opportunityId} n={planned.length + n} plan={null} made={a} formName={a.form ? formOf(a.form, a.channel ?? "") : piece(a.channel)} channelLabel={a.channel ? nameOf(a.channel) : "No channel yet"} blocked={null} wait={d.writingWaits} />
               ))}
             </ul>
           </Card>
@@ -473,7 +495,11 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
             )}
           </>
         ) : k.state === "proposed" ? (
-          <p>Nothing to decide yet. A reviewer or the owner can approve or decline this campaign once its plan is written.</p>
+          <p>
+            {k.pieces
+              ? "Nothing to decide yet. Its plan is written. A reviewer or the owner can approve or decline this campaign once its pieces are written as private drafts."
+              : "Nothing to decide yet. A reviewer or the owner can approve or decline this campaign once its plan is written."}
+          </p>
         ) : (
           <>
             <p>

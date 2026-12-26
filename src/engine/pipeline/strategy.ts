@@ -488,7 +488,9 @@ export const campaignPlanHandler: Handler = closingWait(async (ctx) => {
     const s = await one<{ body: any; inputs: Partial<StrategyInputs> }>(c, `select body, inputs from ov.strategies where id = $1`, [k.strategy_id]);
     const seed = s ? seedContext(s.body, k) : null;
     const records = seed?.theme && seed.audience ? await gatherCampaign(c, now, numOrNull(choices, "search.compare_period_days", [], now, env), k.product, seed.theme, s!.inputs ?? {}) : null;
-    return { seed, records, pulse: num(choices, "scheduler.pulse_interval_seconds", [], now, env), reviewDays: num(choices, "strategy.review_days", [], now, env), seconds: callSeconds(choices, "planner", now, env), again: cutOff(ctx) || (await askedBefore(c, ctx, "planner")) };
+    // What that strategy was given to cite: its sentences are carried over to the planner's own numbering (D-093).
+    const cites = s ? { evidence: s.inputs?.evidence ?? [], search: s.inputs?.search ?? [], facts: s.inputs?.facts ?? [] } : null;
+    return { seed, records, cites, pulse: num(choices, "scheduler.pulse_interval_seconds", [], now, env), reviewDays: num(choices, "strategy.review_days", [], now, env), seconds: callSeconds(choices, "planner", now, env), again: cutOff(ctx) || (await askedBefore(c, ctx, "planner")) };
   });
   // A proposal that cannot be written or used closes the campaign with the reason on its record, where a person reads
   // it. It is not planned again; a later strategy can propose the theme under a new campaign.
@@ -518,7 +520,7 @@ export const campaignPlanHandler: Handler = closingWait(async (ctx) => {
   if (pre.again) return failed(ONCE);
   const records = pre.records!;
   const forms = plannerForms(ctx.deps);
-  const input = plannerInput(now, k, pre.seed!.theme!, pre.seed!.audience!, pre.seed!.positioning, records, forms);
+  const input = plannerInput(now, k, pre.seed!.theme!, pre.seed!.audience!, pre.seed!.positioning, records, forms, pre.cites);
   let run: Awaited<ReturnType<typeof runRole<"planner">>>;
   try {
     run = await runRole(ctx.deps, "planner", input, { purpose: "live", jobId: ctx.job.id, usage: ctx.usage, taskKey: `campaign:${k.id}`, timeLimitSeconds: pre.seconds });
@@ -534,7 +536,7 @@ export const campaignPlanHandler: Handler = closingWait(async (ctx) => {
     if (!fixed.proposal) return await refuse(fixed.refused ?? "The proposal could not be used.", { recruitment: fixed.recruitment, repairs: fixed.repairs });
     const proposal = fixed.proposal;
     const out = await ctx.tx("ov_app", async (c) => {
-      const o = await storeCampaignPlan(c, k, { proposal, records, forms, blocked: fixed.blocked, repairs: fixed.repairs, roleRunId: run.runId, checkAfterSeconds: pre.pulse * 4 }, now);
+      const o = await storeCampaignPlan(c, k, { proposal, records, forms, blocked: fixed.blocked, repairs: fixed.repairs, roleRunId: run.runId, checkAfterSeconds: pre.pulse * 4, reason: input.seed.whyNow }, now);
       if (o.stored) await resolveException(c, "campaign", scope, now);
       return o;
     });

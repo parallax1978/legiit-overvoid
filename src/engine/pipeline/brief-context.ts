@@ -10,7 +10,7 @@ import type pg from "pg";
 import { all, one } from "../../db/pool";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import type { Approach } from "../../core/editorial";
-import { citedItems, citedText, type CitedRefs } from "../../web/dashboard/cited";
+import { carriedCites, citedItems, citedText, type CitedRefs } from "../../web/dashboard/cited";
 import { plannedPage } from "./planned-page";
 
 export interface Taught {
@@ -88,19 +88,12 @@ export async function strategyFor(
   opp: { meta?: Record<string, any> | null } | null,
 ): Promise<Pick<BriefContext, "strategy" | "campaign" | "angle" | "statements" | "planned" | "refs">> {
   const product = (wo.products?.[0] as string | undefined) ?? null;
-  const s = await one(c, `select version, body from ov.strategies where evidence_class = $1 order by version desc limit 1`, [wo.evidence_class ?? "live"]);
+  const s = await one(c, `select version, body, inputs->'evidence' as evidence, inputs->'search' as search, inputs->'facts' as facts from ov.strategies where evidence_class = $1 order by version desc limit 1`, [wo.evidence_class ?? "live"]);
   const body = (s?.body ?? null) as null | { positioning?: any[]; audiences?: any[]; themes?: any[] };
   const themeId = typeof opp?.meta?.themeId === "string" ? opp.meta.themeId : null;
   const theme = body?.themes?.find((t) => (themeId ? t.id === themeId : t.product === product && t.status === "pursue")) ?? null;
   const audience = body?.audiences?.find((a) => (theme ? a.id === theme.audienceId : a.product === product)) ?? null;
   const positioning = body?.positioning?.find((p) => p.product === product) ?? null;
-  const strategy = positioning || audience || theme
-    ? {
-        positioning: clean(positioning?.statement, 600),
-        audience: clean(audience ? `${audience.who}. Their problem: ${audience.problem}. What they want: ${audience.motivation}` : "", 600),
-        theme: clean(theme ? `${theme.title}: ${theme.insight}` : "", 400),
-      }
-    : null;
   const campaignId = typeof opp?.meta?.campaignId === "string" ? opp.meta.campaignId : null;
   const assetKey = typeof opp?.meta?.assetKey === "string" ? opp.meta.assetKey : null;
   const row = campaignId ? await one(c, `select title, proposal, inputs from ov.campaigns where id = $1`, [campaignId]) : null;
@@ -108,6 +101,19 @@ export async function strategyFor(
   const asset = p?.assets?.find((a: any) => a.key === assetKey) ?? null;
   // What the plan was written from, stored beside it: the ids in its wording are read against these and no others.
   const cited: CitedRefs = { evidence: row?.inputs?.evidence ?? [], search: row?.inputs?.search ?? [], facts: row?.inputs?.facts ?? [] };
+  // The strategy's sentences cite the strategy's own list ("as in e7"). A writer is given no such list, and a
+  // campaign's piece is given the plan's, numbered on its own. So for a campaign's piece each id is carried over to
+  // the plan's numbering, the one its research lines carry; for any other piece it is put in the strategy's own
+  // words. Either way a writer reads "statement 1", never an id, and never a number that means another line (D-093).
+  const theirs: CitedRefs = { evidence: s?.evidence ?? [], search: s?.search ?? [], facts: s?.facts ?? [] };
+  const carried = (text: string): string => (p ? carriedCites(text, theirs, cited) : text);
+  const told = {
+    positioning: carried(String(positioning?.statement ?? "")),
+    audience: carried(audience ? `${audience.who}. Their problem: ${audience.problem}. What they want: ${audience.motivation}` : ""),
+    theme: carried(theme ? `${theme.title}: ${theme.insight}` : ""),
+  };
+  const inWords = (text: string): string => citedText(text, p ? cited : theirs);
+  const strategy = positioning || audience || theme ? { positioning: clean(inWords(told.positioning), 600), audience: clean(inWords(told.audience), 600), theme: clean(inWords(told.theme), 400) } : null;
   const said = p
     ? {
         title: String(row!.title ?? ""),
@@ -117,7 +123,9 @@ export async function strategyFor(
         positioning: String(p.positioning?.statement ?? ""),
       }
     : null;
-  const items = said ? citedItems([...Object.values(said), wo.angle], cited).slice(0, RESEARCH_LINES) : [];
+  // What the plan's own text cites comes first; what the strategy's sentences cite follows while there is room.
+  const planCites = said ? citedItems([...Object.values(said), wo.angle], cited) : [];
+  const items = said ? [...planCites, ...citedItems(Object.values(told), cited).filter((x) => !planCites.some((y) => y.id === x.id))].slice(0, RESEARCH_LINES) : [];
   const research = items.map((x) => clean(`${x.label}: ${x.line}`, 500));
   const statements: Record<string, string> = {};
   for (const x of items) {

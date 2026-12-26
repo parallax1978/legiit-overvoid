@@ -9,6 +9,7 @@ import { createModelDouble, RESPONDERS } from "@overvoid/emulators";
 import { harness, type Harness } from "../support/harness";
 import { runNow, runQueued, seedBuyers, seedKnowledge } from "../support/strategy-world";
 import { coreHandlers } from "../../src/engine/handlers";
+import { openException } from "../../src/engine/exceptions";
 import { campaignRow, plannerForms, plannerInput, seedContext, storeCampaignPlan } from "../../src/engine/pipeline/strategy-campaign";
 import { gatherCampaign } from "../../src/engine/pipeline/strategy-inputs";
 import { WAKE_PROVIDER } from "../../src/engine/pipeline/strategy-wake";
@@ -16,7 +17,8 @@ import { CAMPAIGN_FORMS, isCampaignPiece } from "../../src/families/campaign-for
 import { ModelUnavailable } from "../../src/roles/model";
 import { ROLE_SPECS, type CampaignProposal } from "../../src/roles/specs";
 import * as cmo from "../../src/cmo/service";
-import { campaignList } from "../../src/web/dashboard/strategy";
+import { wordingOf } from "../../src/web/dashboard/cited";
+import { campaignDetail, campaignList } from "../../src/web/dashboard/strategy";
 import { workBlockers } from "../../src/web/dashboard/work-blockers";
 
 let h: Harness | undefined;
@@ -153,6 +155,129 @@ describe("campaigns", () => {
     expect((await runNow(h!, "campaign_plan", { campaignId: k.id })).result).toMatchObject({ campaign: "command_center-buyers", pieces: 3, pending: 3, ready: false });
     expect(await pieces(k.id)).toHaveLength(3);
     expect(model.calls - before).toBe(2);
+  });
+
+  it("hands the strategy's sentences to the planner in the planner's own numbering, and the campaign is then read under that one numbering (D-093)", async () => {
+    const { seen } = await boot();
+    // The strategy numbers what it cites on its own: the Command Center buyers are not its first statements, and the
+    // planner is given them as its e1 and e2.
+    const s = (await h!.su<Record<string, any>>(`select id, body, inputs from ov.strategies order by version desc limit 1`))[0]!;
+    const theirs = s.inputs.evidence as Array<{ id: string; findingId: string; product: string }>;
+    const [a, b] = theirs.filter((e) => e.product === "command_center") as [(typeof theirs)[number], (typeof theirs)[number]];
+    const other = theirs.find((e) => e.product === "marketplace")!;
+    const whyNow = `${a.id} asks what to do next and ${b.id} wants a plan, unlike ${other.id}.`;
+    await h!.su(`update ov.campaigns set seed = jsonb_set(seed, '{whyNow}', to_jsonb($2::text)) where key = $1`, ["command_center-buyers", whyNow]);
+    const body = s.body as { themes: Array<Record<string, any>>; audiences: Array<Record<string, any>>; positioning: Array<Record<string, any>> };
+    const theme = body.themes.find((t) => t.id === "th-command_center")!;
+    theme.insight = `Owners want the next step, as ${a.id} and ${b.id} say.`;
+    theme.why = `Evidence ${other.id} is about another product.`;
+    const audience = body.audiences.find((x) => x.id === theme.audienceId)!;
+    audience.problem = `They do not know what to do next (${a.id}).`;
+    audience.objections = [`A retainer, as ${b.id} says.`];
+    body.positioning.find((x) => x.product === "command_center")!.statement = `The next step, named: what ${a.id} asks for.`;
+    await h!.su(`update ov.strategies set body = $2 where id = $1`, [s.id, JSON.stringify(body)]);
+
+    await runQueued(h!, "campaign_plan");
+    const given = seen.find((i) => i.seed.key === "command_center-buyers");
+    const k = await campaign("command_center-buyers");
+    const mine = k.inputs.evidence as Array<{ id: string; findingId: string }>;
+    const [a1, b1] = [mine.find((e) => e.findingId === a.findingId)!.id, mine.find((e) => e.findingId === b.findingId)!.id];
+    // The two lists number the same statements differently, which is what the planner was confused by.
+    expect([a1, b1].sort()).toEqual(["e1", "e2"]);
+    expect([a.id, b.id]).not.toEqual([a1, b1]);
+    const n = (id: string) => id.slice(1);
+    expect(given.seed.whyNow).toBe(`${a1} asks what to do next and ${b1} wants a plan, unlike statement ${n(other.id)} in the strategy.`);
+    expect(given.theme.insight).toBe(`Owners want the next step, as ${a1} and ${b1} say.`);
+    expect(given.theme.why).toBe(`Statement ${n(other.id)} in the strategy is about another product.`);
+    expect(given.audience.problem).toBe(`They do not know what to do next (${a1}).`);
+    expect(given.audience.objections).toEqual([`A retainer, as ${b1} says.`]);
+    expect(given.positioning).toBe(`The next step, named: what ${a1} asks for.`);
+    // Every id the planner reads in a sentence is one in the list beside it.
+    const listed = new Set(given.evidence.map((e: any) => e.id));
+    for (const text of [given.seed.whyNow, given.theme.insight, given.theme.why, given.audience.problem, ...given.audience.objections, given.positioning]) for (const id of String(text).match(/\be\d+\b/g) ?? []) expect(listed.has(id)).toBe(true);
+    expect(ROLE_SPECS.planner.input.safeParse(given).success).toBe(true);
+    // The reason is stored beside the plan as the planner was given it; the strategy's own sentence is not changed.
+    expect(k.inputs.reason).toBe(given.seed.whyNow);
+    expect(k.seed.whyNow).toBe(whyNow);
+
+    // On the campaign's page the reason is read in the plan's numbering; the Strategy screen keeps the strategy's.
+    const d = (await onScreen((c) => campaignDetail(c, "command_center-buyers")))!;
+    expect(d.campaign.wording.reason).toBe(`Statement ${n(a1)} asks what to do next and statement ${n(b1)} wants a plan, unlike statement ${n(other.id)} in the strategy.`);
+    expect(d.campaign.seed.whyNow).toBe(`Statement ${n(a.id)} asks what to do next and statement ${n(b.id)} wants a plan, unlike statement ${n(other.id)}.`);
+    expect(d.campaign.wording.plan).not.toBeNull();
+    expect(JSON.stringify(wordingOf(d.campaign.wording.plan))).not.toMatch(/\be\d+\b/);
+    // Ask Overvoid says the same words as the page.
+    const out = (await cmo.strategy(h!.deps.db, await viewer())) as any;
+    expect(out.campaigns.find((x: any) => x.key === "command_center-buyers").whyNow).toBe(d.campaign.wording.reason);
+
+    // A plan written before the reason was stored (2026-12-26) is carried over when it is read, to the same words.
+    await h!.su(`update ov.campaigns set inputs = inputs - 'reason' where key = $1`, ["command_center-buyers"]);
+    expect((await onScreen((c) => campaignDetail(c, "command_center-buyers")))!.campaign.wording.reason).toBe(d.campaign.wording.reason);
+    // A campaign with no plan yet has no numbering of its own: its reason is read as the strategy wrote it.
+    await h!.su(`update ov.campaigns set proposal = 'null'::jsonb, inputs = 'null'::jsonb where key = $1`, ["command_center-buyers"]);
+    expect((await onScreen((c) => campaignDetail(c, "command_center-buyers")))!.campaign.wording).toEqual({ plan: null, cited: [], reason: d.campaign.seed.whyNow });
+  });
+
+  it("says why a piece is not being written while the model for that work has not passed its test, instead of 'writing it now'", async () => {
+    await boot();
+    await runQueued(h!, "campaign_plan");
+    const k = await campaign("command_center-buyers");
+    const [first] = await pieces(k.id);
+    const wo = await draftFor(first!, "queued");
+    const waits = async () => (await onScreen((c) => campaignDetail(c, "command_center-buyers")))!.writingWaits;
+    // What the campaign itself is said to be doing, on its page and in the Strategy screen's list.
+    const state = async () => {
+      const page = (await onScreen((c) => campaignDetail(c, "command_center-buyers")))!.campaign.pieces;
+      const row = (await onScreen((c) => campaignList(c))).find((x) => x.key === "command_center-buyers")!.pieces;
+      expect(row).toEqual(page);
+      return page;
+    };
+    // Every kind of work a piece passes through has a tested model: the piece is in fact being written, and the
+    // campaign, whose plan is written, is said to be writing its pieces, not to be planned.
+    expect(await waits()).toBeNull();
+    expect(await state()).toEqual({ wait: null });
+    // As after a release that changed the writer's instructions: the model chosen for writing has to pass its test
+    // again, and until it has, production defers the piece. The test is under way.
+    await h!.su(`update ov.model_certificates set valid = false where capability = 'write'`);
+    const attempt = (await h!.su<{ id: string }>(`insert into ov.gate_attempts (capability, trigger, candidates, status) values ('write', '{}', $1, 'running') returning id`, [["test-model"]]))[0]!.id;
+    expect(await waits()).toEqual({ capability: "write", work: "writing", why: "testing" });
+    expect(await state()).toEqual({ wait: "testing" });
+    // The test stopped for credit, as the model check records it: that is what the piece waits for now.
+    await h!.deps.db.tx("ov_app", (c) =>
+      openException(c, { kind: "model_gate_needs_credit", scope: "capability:write", summary: "Testing for writing is waiting for AI credit.", tried: [], ifNoAnswer: "The test resumes by itself once credit is added.", smallestFix: "Add AI credit at the provider." }),
+    );
+    expect(await waits()).toEqual({ capability: "write", work: "writing", why: "credit" });
+    expect(await state()).toEqual({ wait: "credit" });
+    // Where several kinds of work wait, the reason that needs someone to act is the one given: the safety check comes
+    // before writing on a piece's way and is only being tested.
+    await h!.su(`update ov.model_certificates set valid = false where capability = 'classify'`);
+    expect(await waits()).toEqual({ capability: "write", work: "writing", why: "credit" });
+    await h!.su(`update ov.exceptions set state = 'resolved', resolved_at = now() where kind = 'model_gate_needs_credit'`);
+    expect(await waits()).toEqual({ capability: "classify", work: "the safety check", why: "testing" });
+    await h!.deps.db.tx("ov_app", (c) =>
+      openException(c, { kind: "model_gate_needs_credit", scope: "capability:write", summary: "Testing for writing is waiting for AI credit.", tried: [], ifNoAnswer: "The test resumes by itself once credit is added.", smallestFix: "Add AI credit at the provider." }),
+    );
+    await h!.su(`update ov.model_certificates set valid = true where capability = 'classify'`);
+    // The wait is said of pieces that are waiting to be written only: nothing is claimed once the piece is set aside,
+    // nor of a piece a writing job has taken up.
+    await h!.su(`update ov.work_orders set meta = meta || '{"retired":"its campaign was declined"}' where id = $1`, [wo]);
+    expect(await waits()).toBeNull();
+    await h!.su(`update ov.work_orders set meta = meta - 'retired', state = 'producing' where id = $1`, [wo]);
+    expect(await waits()).toBeNull();
+    await h!.su(`update ov.work_orders set state = 'queued' where id = $1`, [wo]);
+    expect(await waits()).toEqual({ capability: "write", work: "writing", why: "credit" });
+    // The model passes: the piece is being written again, and the page may say so.
+    await h!.su(`update ov.gate_attempts set status = 'passed', finished_at = now() where id = $1`, [attempt]);
+    await h!.su(`update ov.exceptions set state = 'resolved', resolved_at = now() where kind = 'model_gate_needs_credit'`);
+    await h!.su(`update ov.model_certificates set valid = true where capability = 'write'`);
+    expect(await waits()).toBeNull();
+    expect(await state()).toEqual({ wait: null });
+    // Only a campaign that is planned and not yet up for a decision is said to be writing its pieces: one that is
+    // ready is waiting for a person, and one with no plan is being planned.
+    await h!.su(`update ov.campaigns set state = 'ready' where key = 'command_center-buyers'`);
+    expect(await state()).toBeNull();
+    await h!.su(`update ov.campaigns set state = 'proposed', proposal = 'null'::jsonb, inputs = 'null'::jsonb where key = 'command_center-buyers'`);
+    expect(await state()).toBeNull();
   });
 
   it("a piece worded to recruit is not created and is recorded on the campaign; the rest of the plan stands", async () => {
