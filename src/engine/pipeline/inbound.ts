@@ -171,26 +171,35 @@ async function replyOperation(c: pg.PoolClient, deps: JobCtx["deps"], accountId:
 export const inboundPollHandler: Handler = async (ctx) => {
   const { deps } = ctx;
   const now = deps.clock.now();
-  const rows = await ctx.tx("ov_app", (c) => all(c, `select g.account_id, a.external_id, a.channel, op from ov.grants g join ov.accounts a on a.id = g.account_id cross join lateral unnest(g.operations) op join ov.capability_status s on s.operation = op and s.account_id = g.account_id where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1) and s.status = any($2)`, [now, USABLE_CAPABILITY]));
+  const rows = await ctx.tx("ov_app", (c) => all(c, `select g.account_id, a.external_id, a.channel, a.created_at as connected_at, op from ov.grants g join ov.accounts a on a.id = g.account_id cross join lateral unnest(g.operations) op join ov.capability_status s on s.operation = op and s.account_id = g.account_id where g.revoked_at is null and (g.expires_at is null or g.expires_at > $1) and s.status = any($2)`, [now, USABLE_CAPABILITY]));
   const evidenceClass = evidenceClassOfEnv(deps.env.name);
   const results: InboundOutcome[] = [];
+  let history = 0;
   for (const r of rows) {
     const reg = deps.providers.op(r.op);
     if (!reg?.adapter.read || reg.spec.readKind !== "inbound") continue;
+    // What was written before the account was connected is history, not new work (D-102): a first read is asked to
+    // start at the connection, and anything older that still comes back is neither stored nor classified.
+    const connectedAt = new Date(r.connected_at);
     const cursorRow = await ctx.tx("ov_app", (c) => one(c, `select value from ov.settings where key = $1`, [`inbound.cursor.${r.account_id}.${r.op}`]));
     ctx.usage.providerCalls++;
     let res;
     try {
-      res = await reg.adapter.read(deps.providerCtx, { operation: r.op, accountId: r.account_id, externalAccountId: r.external_id, cursor: cursorRow?.value ?? {}, params: {} });
+      res = await reg.adapter.read(deps.providerCtx, { operation: r.op, accountId: r.account_id, externalAccountId: r.external_id, cursor: cursorRow?.value ?? {}, params: { since: connectedAt.toISOString() } });
     } catch (e) {
       deps.log("inbound_read_failed", { op: r.op, error: (e as Error).message });
       continue;
     }
     for (const item of res.items as DiscoveryItem[]) {
+      const written = Date.parse(item.observedAt);
+      if (written > 0 && written < connectedAt.getTime()) {
+        history++;
+        continue;
+      }
       const o = await handleInbound(ctx, { accountId: r.account_id, channel: reg.spec.channel, item, evidenceClass });
       if (o) results.push(o);
     }
     await ctx.tx("ov_app", (c) => c.query(`insert into ov.settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value`, [`inbound.cursor.${r.account_id}.${r.op}`, res.cursor]));
   }
-  return { kind: "done", result: { handled: results.length, byClass: results.reduce<Record<string, number>>((a, r) => ({ ...a, [r.classification]: (a[r.classification] ?? 0) + 1 }), {}) } };
+  return { kind: "done", result: { handled: results.length, history, byClass: results.reduce<Record<string, number>>((a, r) => ({ ...a, [r.classification]: (a[r.classification] ?? 0) + 1 }), {}) } };
 };

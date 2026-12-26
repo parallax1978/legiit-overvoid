@@ -258,7 +258,11 @@ export const xAdapter: ProviderAdapter = {
     }
     if (input.operation === "x.mentions.read") {
       if (!input.externalAccountId) return { items: [], cursor, usage: { reads: 0 } };
-      const r = await paged(ctx, token, `/2/users/${encodeURIComponent(input.externalAccountId)}/mentions`, { max_results: 100, since_id: cursor.since_id, expansions: "author_id", "user.fields": "username,public_metrics" }, 500, "mention");
+      // A first read (no place saved yet) starts at the time the caller gives, so mentions written before it are
+      // neither returned nor billed (D-102). Once a place is saved the read goes on from there.
+      const from = !cursor.since_id && input.params.since ? new Date(String(input.params.since)) : null;
+      const startTime = from && from > new Date("2010-11-06T00:00:00Z") ? from.toISOString().replace(/\.\d{3}Z$/, "Z") : undefined;
+      const r = await paged(ctx, token, `/2/users/${encodeURIComponent(input.externalAccountId)}/mentions`, { max_results: 100, since_id: cursor.since_id, start_time: startTime, expansions: "author_id", "user.fields": "username,public_metrics" }, 500, "mention");
       if (r.error && !r.items.length) throw readFailure(ctx, r.error);
       return { items: r.items, cursor: { since_id: r.newestId ?? cursor.since_id }, usage: { reads: r.items.length } };
     }

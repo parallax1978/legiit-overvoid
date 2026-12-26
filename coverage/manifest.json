@@ -6461,6 +6461,7 @@
       "code": "src/providers/x",
       "tests": [
         "tests/browser/refused-check.spec.ts",
+        "tests/db/old-mentions.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",

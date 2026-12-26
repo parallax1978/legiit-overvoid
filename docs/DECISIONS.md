@@ -2046,3 +2046,16 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **What happened.** X was read for the first time at 12:18 UTC. Each mention that was a support request, a dispute or a question about selling was routed to support and opened its own notice, and every notice sent an alert: eight Slack messages in seven minutes, none of which needed the owner.
 
 **Decision.** `support_routing` is on record only (`ON_RECORD_ONLY`, `src/engine/exceptions.ts`): the notice is written and shown in the dashboard as before, the conversation is still stopped and routed to support, and no alert is sent. Every other kind alerts as before.
+
+**Proof.** `tests/db/alert-quiet-kinds.test.ts`.
+
+## D-102. A mention from before the account was connected is history (2026-12-26)
+
+**What happened.** The first read of X returned the 500 most recent mentions of the account, back to January 2024. The poll stored each as a new message and the reply classifier read each one, which was paid for. Fifteen threads were routed to support with a notice each, two old spam offers opened fee proposals, and two old complaints put their authors on the do-not-contact list. The owner was told that people were asking Legiit for help that day; nobody was. One of the 500 was written after the account was connected (23 December 2026).
+
+**Decisions.**
+1. The poll treats what was written before the account was connected (`ov.accounts.created_at`) as history: it is not stored, not classified and opens nothing (`inboundPollHandler`). An item with no usable date is kept. This holds for every inbound read on every channel. A webhook delivers only new events and is unchanged.
+2. A first read is asked to start at the connection (`params.since`). X sends it as `start_time` while no place is saved, so older mentions are neither returned nor billed.
+3. Migration 0062 removes the stored history: the messages, the threads that hold nothing else and the support notices for those threads; the two fee proposals lapse. The do-not-contact entries stay, because a cleanup never lifts a suppression. The model runs stay on record as spent.
+
+**Proof.** `tests/db/old-mentions.test.ts`: of an old and a new mention the poll stores and classifies only the new one; the cleanup, run twice, removes the history and what it opened and keeps what arrived since. `tests/unit/providers/x.test.ts`: a first mentions read with a start time returns only what was written from then on.

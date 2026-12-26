@@ -197,6 +197,14 @@ describe("X adapter: reads", () => {
     expect((r.items[0] as any).author).toBe("agencyowner");
   });
 
+  it("a first mentions read starts at the time it is given, so older mentions are not asked for (D-102)", async () => {
+    x.seedPost({ text: "@legiit a question from long ago", authorId: OTHER, mentions: [ME], createdAt: "2025-03-01T10:00:00.000Z" });
+    const fresh = x.seedPost({ text: "@legiit a question from today", authorId: OTHER, mentions: [ME] });
+    const r = await xAdapter.read!(ctx, { operation: "x.mentions.read", accountId: "acct-x", externalAccountId: ME, cursor: {}, params: { since: "2027-01-01T00:00:00.000Z" } });
+    expect(r.items.map((i) => (i as any).externalId)).toEqual([fresh.id]);
+    expect(r.cursor).toEqual({ since_id: fresh.id });
+  });
+
   it("history read uses the account's own posts without replies", async () => {
     x.seedPost({ text: "p1", authorId: ME, createdAt: "2026-12-20T00:00:00Z" });
     x.seedPost({ text: "reply", authorId: ME, inReplyToPostId: "1", inReplyToUserId: OTHER });
