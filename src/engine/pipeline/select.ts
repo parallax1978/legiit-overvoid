@@ -189,6 +189,7 @@ export const selectHandler: Handler = async (ctx) => {
       if (fam && !planned.length) {
         const draft = planPreview(fam.plan, fctx, o, connected);
         // The first email is written to be read, not to ask for a permission (D-106).
+        if (draft && o.work_kind === "cold_outreach") held.set(o.id, "written as a draft to read: it can be sent once a mailbox is allowed to send first emails");
         if (o.meta?.draftOnly === true) held.set(o.id, "written as a draft to read: it can be sent once a customer list is recorded and sending is allowed");
         // One person's request somewhere Overvoid cannot answer is not made into a broadcast post about them: it is
         // evidence, and the strategy reads it with the rest (D-074).
@@ -382,6 +383,9 @@ async function makePreviews(
   // written from the earlier reading: the opportunity may be previewed once more as it now stands. It still counts
   // toward the day it was made in.
   const made = await all(c, `select opportunity_id, created_at > $2 as recent, coalesce(meta->>'campaignPiece', '') = 'true' as piece, (state = 'retired' and meta->>'retired' like 'evidence read again%') as superseded from ov.work_orders where preview and (opportunity_id = any($1::uuid[]) or created_at > $2)`, [list.map((p) => p.o.id), new Date(x.now.getTime() - 24 * HOUR)]);
+  // Several families can raise a first email to the same page: one draft is written for it (D-107).
+  const pitched = new Set((await all(c, `select distinct o.mention_target from ov.work_orders w join ov.opportunities o on o.id = w.opportunity_id where w.preview and w.channel = 'outreach' and o.mention_target is not null`)).map((r) => String(r.mention_target)));
+  list = list.filter((p) => p.draft.channel !== "outreach" || !p.o.mention_target || !pitched.has(p.o.mention_target));
   const room = max - made.filter((m) => m.recent && !m.piece).length;
   const open = list.filter((p) => !made.some((m) => m.opportunity_id === p.o.id && !m.superseded));
   if (room <= 0 || !open.length) return pieces;
@@ -395,8 +399,10 @@ async function makePreviews(
   const topics = new Set<string>();
   for (const id of x.select(x.priorities, cands, { preview: room }).selected) {
     const p = open.find((y) => y.o.id === id)!;
-    if (topics.has(topicOf(p.o.angle))) continue;
+    const page = p.draft.channel === "outreach" ? p.o.mention_target : null;
+    if (topics.has(topicOf(p.o.angle)) || (page && pitched.has(page))) continue;
     topics.add(topicOf(p.o.angle));
+    if (page) pitched.add(page);
     n += await createWorkOrders(c, p.o, [p.draft], false, x.now, true);
   }
   return n + pieces;

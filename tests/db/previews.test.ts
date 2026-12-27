@@ -152,6 +152,53 @@ describe("private previews (D-055)", () => {
     expect(w.writes.filter((x) => x.op.startsWith("getresponse"))).toEqual([]);
   }, 120_000);
 
+  it("writes a first email to a site before any mailbox may send it, one per page, and sends nothing (D-107)", async () => {
+    const w = await start();
+    const page = "https://example-agency.com/freelance-platforms";
+    const raise = async (family: string, key: string) => {
+      const now = h!.clock.now();
+      const c = await h!.t.su.connect();
+      try {
+        expect(await insertOpportunity(c, { family, origin: "prospects", findingIds: [], products: ["marketplace"], objective: "buyer_acquisition", audienceIntents: ["buyers_of_services"], angle: "Freelance platforms compared mentions Legiit without a link", workKind: "cold_outreach", destinationUrl: DEST, mentionTarget: page, deadline: new Date(now.getTime() + 20 * 86400_000), nextCheckAt: now, ownerRole: "strategist", dedupeKey: key, components: { evidenceStrength: 0.8, audienceRelevance: 0.8, learningValue: 0.5, risk: 0.1, cost: 0.1 }, meta: { contact: "editor@example-agency.com", pageUrl: page, eligibility: { status: "eligible" }, sequenceKind: "cold_outreach" } } as never, "simulated", now)).toBe("inserted");
+      } finally {
+        c.release();
+      }
+    };
+    await raise("15-outreach", "o-1");
+    await raise("16-digital-pr", "o-2");
+    const drafts = () => h!.su(`select w.state, w.preview, w.account_id, w.form, w.meta->'recipients' as recipients, w.meta->'blocked' as blocked from ov.work_orders w where w.channel = 'outreach'`) as Promise<any[]>;
+    await run("select");
+    await pulses(20);
+    expect(await drafts()).toMatchObject([{ state: "preview", preview: true, account_id: null, form: "email", recipients: [] }]);
+    const seen = await h!.t.su.connect().then(async (c) => { try { return await previews(c); } finally { c.release(); } });
+    expect(seen.find((p) => p.channel === "outreach")).toMatchObject({ ready: true, sourceUrl: page });
+    await h!.su(`update ov.opportunities set next_check_at = $1`, [h!.clock.now()]);
+    await run("select");
+    await pulses(12);
+    expect((await drafts()).length).toBe(1);
+    expect(await h!.su(`select count(*)::int n from ov.actions where channel = 'outreach'`)).toEqual([{ n: 0 }]);
+    expect(w.writes.filter((x) => x.op.startsWith("gmail"))).toEqual([]);
+  }, 120_000);
+
+  it("builds the free calculator as a private page before the site may publish it (D-107)", async () => {
+    const w = await start();
+    for (const [k, label, unit, amount] of [["link_building", "Link building", "per link", 25], ["seo_audit", "SEO audit", "per audit", 150]] as const)
+      await h!.su(`insert into ov.facts (key, value, status, sources, verified_at) values ($1, $2, 'verified', $3, $4)`, [`price:seo:${k}`, { label, unit, amount, currency: "USD" }, JSON.stringify([{ url: DEST, readAt: "2026-12-19" }]), h!.clock.now()]);
+    const now = h!.clock.now();
+    const c = await h!.t.su.connect();
+    try {
+      expect(await insertOpportunity(c, { family: "07-free-tools", origin: "questions", findingIds: [], products: ["marketplace"], objective: "buyer_acquisition", audienceIntents: ["buyers_of_services"], angle: "SEO outsourcing cost calculator for buyers", workKind: "original", channel: "overvoid_site", destinationUrl: DEST, deadline: new Date(now.getTime() + 20 * 86400_000), nextCheckAt: now, ownerRole: "strategist", dedupeKey: "tool-1", components: { evidenceStrength: 0.8, audienceRelevance: 0.8, learningValue: 0.5, risk: 0.1, cost: 0.1 }, meta: {} } as never, "simulated", now)).toBe("inserted");
+    } finally {
+      c.release();
+    }
+    await run("select");
+    await pulses(20);
+    const made = (await h!.su(`select w.state, w.preview, w.account_id, w.form, w.meta->'request'->'site'->>'kind' as kind, w.meta->'blocked' as blocked from ov.work_orders w where w.channel = 'overvoid_site'`)) as any[];
+    expect(made).toMatchObject([{ state: "preview", preview: true, account_id: null, form: "landing_page", kind: "tool" }]);
+    expect(await h!.su(`select count(*)::int n from ov.actions where channel = 'overvoid_site'`)).toEqual([{ n: 0 }]);
+    expect(w.writes.filter((x) => x.op.startsWith("site."))).toEqual([]);
+  }, 120_000);
+
   it("previews only original Legiit work with a healthy page: never a reply, an outreach message, a change or a personal identity", () => {
     const ctx: FamilyContext = { now: new Date(), granted: [], destinations: [{ url: DEST, product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title: "SEO" }] };
     const opp = { id: "1", family: "02-research-listening", origin: "listening", products: ["marketplace"], objective: "buyer_acquisition", audience_intents: ["buyers_of_services"], angle: "a", channel: null, account_id: null, destination_url: DEST, mention_target: null, locale: null, deadline: null, work_kind: "original", meta: {}, evidence_class: "simulated" } as unknown as OpportunityRow;

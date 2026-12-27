@@ -34,6 +34,9 @@ const PREVIEW_OPERATIONS: Array<{ channel: ChannelId; operation: string }> = [
   { channel: "linkedin", operation: "linkedin.org.posts.create" },
 ];
 
+/** Last in the order: a page or free tool for Overvoid's own site, for work that is planned for nowhere else (D-107). */
+const SITE_PREVIEW: { channel: ChannelId; operation: string } = { channel: "overvoid_site", operation: "site.pages.publish" };
+
 /**
  * A campaign's piece, planned on exactly the operation its form and channel name (campaign-forms.ts), with the action
  * kind that operation carries (an email to the list is a newsletter, not a post). A form or channel outside that table
@@ -77,7 +80,8 @@ export function oneDiscussion(findings: ReadonlyArray<Pick<FindingRow, "url" | "
  */
 export function planPreview(plan: (ctx: FamilyContext, opp: OpportunityRow) => WorkOrderDraft[], ctx: FamilyContext, opp: OpportunityRow, connected: ReadonlyArray<ChannelId> = []): WorkOrderDraft | null {
   const email = opp.work_kind === "newsletter" || opp.work_kind === "return_campaign";
-  if ((opp.work_kind !== "original" && !email) || opp.account_id || opp.meta?.identity === "chris_personal") return null;
+  const pitch = opp.work_kind === "cold_outreach";
+  if ((opp.work_kind !== "original" && !email && !pitch) || opp.account_id || opp.meta?.identity === "chris_personal") return null;
   if (isCampaignPiece(opp.meta)) {
     const f = campaignForm(opp.meta?.form, opp.channel);
     if (!f) return null;
@@ -95,7 +99,14 @@ export function planPreview(plan: (ctx: FamilyContext, opp: OpportunityRow) => W
     const d = plan({ ...ctx, granted: pretend, poorFit: [] }, { ...opp, meta: { ...opp.meta, audienceAccount: null } }).filter((x) => x.operation === f.operation && !x.recipients?.length && !x.liveTarget && !x.audience.sellerOnly && x.destinationUrl)[0];
     return d ? { ...d, accountId: null, actionKind: "original", form: f.form } : null;
   }
-  const order = [...PREVIEW_OPERATIONS.filter((o) => connected.includes(o.channel)), ...PREVIEW_OPERATIONS.filter((o) => !connected.includes(o.channel))];
+  if (pitch) {
+    // A first email to a site, show or event is written before a mailbox may send it (D-107). The draft names no
+    // recipient: who it is for stays on the opportunity, and the real email is planned with its recipient afresh.
+    const pretend: GrantedOperation[] = [{ accountId: "preview:outreach", identity: "legiit", channel: "outreach", operation: "gmail.messages.send", status: "preview" }];
+    const d = plan({ ...ctx, granted: pretend, poorFit: [] }, opp).filter((x) => x.actionKind === "cold_outreach" && x.recipients?.length === 1 && !x.liveTarget && !x.audience.sellerOnly)[0];
+    return d ? { ...d, accountId: null, actionKind: "original", recipients: [] } : null;
+  }
+  const order = [...PREVIEW_OPERATIONS.filter((o) => connected.includes(o.channel)), ...PREVIEW_OPERATIONS.filter((o) => !connected.includes(o.channel)), SITE_PREVIEW];
   const pretend: GrantedOperation[] = order.map((o) => ({ accountId: `preview:${o.channel}`, identity: "legiit", channel: o.channel, operation: o.operation, status: "preview" }));
   const d = plan({ ...ctx, granted: pretend, poorFit: [] }, opp).filter((x) => x.actionKind === "original" && !x.recipients?.length && !x.liveTarget && !x.audience.sellerOnly);
   const first = order.map((o) => d.find((x) => x.operation === o.operation)).find(Boolean);

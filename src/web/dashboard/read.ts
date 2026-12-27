@@ -220,7 +220,7 @@ export const CHANNEL_NAMES: Record<string, string> = { bluesky: "Bluesky", x: "X
 export async function previews(c: pg.PoolClient, limit = 12) {
   const rows = await all(
     c,
-    `select w.id, w.channel, w.state, w.angle, w.destination_url, w.created_at, w.meta->'blocked'->>'reason' as blocked, w.meta->>'retired' as retired, o.score_value, o.products, o.meta->>'sourceUrl' as source_url, o.family,
+    `select w.id, w.channel, w.state, w.angle, w.destination_url, w.created_at, w.meta->'blocked'->>'reason' as blocked, w.meta->>'retired' as retired, o.score_value, o.products, coalesce(o.meta->>'sourceUrl', case when w.channel = 'outreach' then o.mention_target end) as source_url, o.family,
             f.quote, f.observed_at, f.summary, f.meta->'dates' as dates, f.meta->>'freshness' as freshness, f.meta->'speaker' as speaker, f.meta->>'evidenceRule' as evidence_rule,
             case when f.meta ? 'dates' then null else f.meta->>'publishedAt' end as search_date_only,
             v.content, v.quality_passed

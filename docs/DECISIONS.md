@@ -2118,3 +2118,18 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Not changed.** What may be sent, to whom and with whose approval.
 
 **Proof.** `tests/db/previews.test.ts`: with no list and no permission the email is written once, can be read, asks for nothing and sends nothing.
+
+## D-107. Nothing waits for a permission before it is drafted (2026-12-27)
+
+**What happened.** After D-106 the owner asked why it took his word for Overvoid to write an email. It should not have: no rule of his asks for permission to write, only to send. The same fault held 21 first emails to sites, shows and events, and the free cost calculator, in production: each was "not ready" and unwritten because no mailbox may send and no site may publish.
+
+**Decisions.**
+1. A first email to an outside contact is written as a private draft (`planPreview`). It names no recipient; the page it is for is shown with it. One draft per page, whichever families raised it.
+2. A page or free tool for Overvoid's own site is built as a private page, where the work is planned for nowhere else (`SITE_PREVIEW`).
+3. The day's limit on private drafts (`preview.max_per_day`) is unchanged, so this adds no spending above that limit.
+
+**Not changed.** Sending, publishing, reviews A and B, rule C and every purchase approval. A pitch that proposes the owner as a guest is only a draft until he approves the pitch and its recipients.
+
+**Not covered.** Replies are still drafted only where an account can read the conversation.
+
+**Proof.** `tests/db/previews.test.ts`: one email per page is written with no mailbox, and the calculator page is built with no site permission; neither creates anything that can be sent.
