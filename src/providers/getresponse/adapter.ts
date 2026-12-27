@@ -187,6 +187,33 @@ export async function newsletterName(actionKey: string): Promise<string> {
   return `ov-${(await sha256Hex(actionKey)).slice(0, 40)}`;
 }
 
+/**
+ * The account's own default 'From' address, used where none is recorded for the account (D-108): nothing in the
+ * dashboard could record one, so every issue would have failed. GET /from-fields, FromField.isDefault and isActive
+ * (open-api.json, read 2026-12-27).
+ */
+async function defaultFrom(ctx: ProviderContext, a: Auth): Promise<string | FailureInfo> {
+  const r = await get(ctx, a, "/from-fields", { "query[isActive]": "true", perPage: 1000 });
+  const ok = okResponse(r);
+  if (!ok) return grFailure(ctx, r);
+  const active = ((Array.isArray(ok.body) ? ok.body : []) as Array<{ fromFieldId?: string; isActive?: string | boolean; isDefault?: string | boolean }>).filter((f) => f.fromFieldId && String(f.isActive) === "true");
+  const chosen = active.find((f) => String(f.isDefault) === "true") ?? (active.length === 1 ? active[0] : undefined);
+  return chosen ? String(chosen.fromFieldId) : { class: "setup_required", message: "GetResponse has no default From address: choose one in GetResponse under Email addresses, and the next send uses it" };
+}
+
+/** The account's own lists by name, so a person picks one instead of typing its id. Names only: no contact is read. */
+export async function emailLists(ctx: ProviderContext, accountId: string): Promise<Array<{ id: string; name: string }>> {
+  const a = await auth(ctx, accountId);
+  if (!a) throw Object.assign(new Error("getresponse read: no credential"), { failure: missingCredential(accountId) });
+  const r = await get(ctx, a, "/campaigns", { perPage: 1000 });
+  const ok = okResponse(r);
+  if (!ok) throw readFailure(ctx, r);
+  return ((Array.isArray(ok.body) ? ok.body : []) as Array<{ campaignId?: string; name?: string }>)
+    .filter((c) => typeof c.campaignId === "string" && /^[A-Za-z0-9_-]{1,57}$/.test(c.campaignId))
+    .map((c) => ({ id: c.campaignId!, name: String(c.name ?? c.campaignId) }))
+    .sort((x, y) => x.name.localeCompare(y.name));
+}
+
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined || v === "") return null;
   const n = Number(v);
@@ -501,8 +528,9 @@ async function sendNewsletter(ctx: ProviderContext, accountId: string, actionKey
   // address in its footer; the API reference does not say that API-created content receives that footer on its own.
   const html = typeof payload.html === "string" && payload.html.trim() ? payload.html : textToHtml(text);
   if (text.length > 524_288 || html.length > 524_288) return fail("content_defect", "content exceeds 524,288 characters");
-  const fromFieldId = String(payload.fromFieldId ?? "").trim();
-  if (!fromFieldId) return fail("setup_required", "no GetResponse 'From' address id (fromFieldId) is configured for this account");
+  const from = String(payload.fromFieldId ?? "").trim() || (await defaultFrom(ctx, a));
+  if (typeof from !== "string") return { outcome: "failed", failure: from };
+  const fromFieldId = from;
   const targets = await resolveTargets(ctx, a, payload);
   if ("class" in targets) return { outcome: "failed", failure: targets };
   const campaignId = String(payload.campaignId ?? targets.campaignIds[0] ?? "").trim();

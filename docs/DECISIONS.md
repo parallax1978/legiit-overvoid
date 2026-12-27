@@ -2133,3 +2133,17 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Not covered.** Replies are still drafted only where an account can read the conversation.
 
 **Proof.** `tests/db/previews.test.ts`: one email per page is written with no mailbox, and the calculator page is built with no site permission; neither creates anything that can be sent.
+
+## D-108. Four hold-ups of our own making removed (2026-12-27)
+
+**What happened.** The owner asked whether there was more like D-107. Production was read for everything found and not acted on. Four causes were the application's own.
+
+**Decisions.**
+1. **Email lists are chosen by name.** The GetResponse page reads the account's lists and offers a choice for each: not emailed, past customers, interested but not customers yet, or only existing sellers. Before, a person had to type a coded line with the list's hidden id. Only names are read to fill the page; no contact is. Nothing is sent until the person presses Allow. The coded field stays for other providers, where the lists cannot be read, and where a recorded audience says more than the choice can.
+2. **Web searches go on when credit returns.** A search refused for want of credit waited for its next interval, up to a day. Now the first pulse that sees credit makes it due.
+3. **A new calculator page links to the whole SEO category.** It had taken the first SEO page in the list, press release distribution.
+4. **An issue is sent from the account's default From address** in GetResponse where none is recorded for the account. The send needed that address's hidden id, and no screen could record one, so every issue would have failed.
+
+**Not changed.** Every permission, review and purchase approval, the two posts a day on X, and the three private drafts a day (measured on 2026-12-27: about $0.22 of model work each). The calculator draft that already exists is left as it is: the owner's instruction is to leave existing content alone.
+
+**Proof.** `tests/db/web-search.test.ts`, `src/core/email-audience.test.ts`, `tests/unit/providers/getresponse.test.ts`, `tests/browser/email-lists.spec.ts`.

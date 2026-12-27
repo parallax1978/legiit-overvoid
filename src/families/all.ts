@@ -166,7 +166,9 @@ const liveSiteTarget = (slug: string, stateHash: string) => ({ assetId: assetIdF
  */
 function calculatorDestination(ctx: FamilyContext): string | null {
   const ok = ctx.destinations.filter((d) => d.status === "healthy" && (d.destinationClass === "buyer" || d.destinationClass === "neutral") && d.product === "marketplace" && d.group === "legiit_com" && !isToolsPage(d.url));
-  return (ok.find((d) => /\bseo\b/i.test(`${d.url} ${d.title ?? ""}`)) ?? ok[0])?.url ?? null;
+  // The whole SEO category first: any other page named for SEO (press release distribution was one) is one service only.
+  const whole = ok.find((d) => /\/categories\/seo\/?$/i.test(d.url));
+  return (whole ?? ok.find((d) => /\bseo\b/i.test(`${d.url} ${d.title ?? ""}`)) ?? ok[0])?.url ?? null;
 }
 
 /** Plans on one site write operation of the opportunity's account (a page change and a redirect are different ops). */

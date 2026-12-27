@@ -148,6 +148,33 @@ describe("from a search to an opportunity", () => {
     expect(await open()).toEqual([]);
   }, 120_000);
 
+  it("goes on searching within minutes of the credit coming back, not at the next interval (D-108)", async () => {
+    let empty = true;
+    let balanceMinor = 0;
+    const w = world(() => {
+      if (empty) throw Object.assign(new Error("web.search.query failed: credits_exhausted: AI Gateway has no credit left for web searches"), { failure: { class: "credits_exhausted", message: "AI Gateway has no credit left for web searches" } });
+      return [];
+    });
+    const model = Object.assign(createModelDouble(), { credits: async () => ({ amountMinor: balanceMinor, currency: "USD", detail: "test" }) });
+    await start(w, model);
+    await h!.su(`insert into ov.jobs (key, class, payload, due_at) values ('sync-now', 'sources_sync', '{}', $1)`, [h!.clock.now()]);
+    const held = async () => (await h!.su(`select id from ov.sources where kind = 'web.search' and last_outcome = 'held' and last_outcome_detail like '%credits_exhausted%' order by id`)).map((r) => String(r.id));
+    for (let i = 0; i < 80 && (await held()).length < 3; i++) await pulses(1);
+    await pulses(5);
+    const waiting = await held();
+    expect(waiting.length).toBeGreaterThan(2);
+    // No credit: nothing is asked again before its own time.
+    const before = w.asked.length;
+    await pulses(4);
+    expect(w.asked.length).toBe(before);
+    empty = false;
+    balanceMinor = 2000;
+    await pulses(8);
+    expect(await held()).toEqual([]);
+    const jobs = await h!.su(`select payload->>'sourceId' as id, count(*)::int n from ov.jobs where class = 'discover' and state = 'queued' and payload->>'sourceId' = any($1::text[]) group by 1`, [waiting]);
+    expect(jobs.every((j) => Number(j.n) <= 1)).toBe(true);
+  }, 120_000);
+
   it("asks a question that was never asked before the round, and the round keeps its place", async () => {
     const w = world(() => []);
     await start(w);

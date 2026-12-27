@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import type { Handler } from "../runner";
-import { all } from "../../db/pool";
+import { all, one } from "../../db/pool";
 import { allFamilies } from "../../families/registry";
 import { USABLE_CAPABILITY } from "./context";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
@@ -189,6 +189,27 @@ export async function wakeHeld(c: pg.PoolClient, now: Date): Promise<number> {
         and exists (select 1 from ov.facts f where f.key like 'category:%' and f.status = 'verified') limit 1`,
   );
   if (lacking.length) await enqueue(c, { key: `sources_sync:categories:${Math.floor(now.getTime() / 3600_000)}`, class: "sources_sync", payload: { reason: "categories verified" }, dueAt: now, fairnessKey: "sources_sync" });
+  return woken.length;
+}
+
+/** A web search the gateway refused for want of credit (src/runtime/web-search.ts), as its source records it. */
+const UNPAID_SEARCH = "s.active and s.last_outcome = 'held' and s.last_outcome_detail like 'web.search.query failed: credits_exhausted%'";
+
+export async function searchesUnpaid(c: pg.PoolClient): Promise<boolean> {
+  return !!(await one(c, `select 1 from ov.sources s where ${UNPAID_SEARCH} limit 1`));
+}
+
+/**
+ * Searches refused for want of credit are due as soon as the account has credit again, not at their next interval,
+ * which is up to a day later (D-108). One refused again within `againSeconds` waits that long before it asks once more.
+ */
+export async function wakeUnpaidSearches(c: pg.PoolClient, now: Date, againSeconds: number): Promise<number> {
+  const r = await c.query(
+    `update ov.sources s set next_run_at = $1 where ${UNPAID_SEARCH} and s.next_run_at > $1 and (s.last_run_at is null or s.last_run_at <= $1::timestamptz - make_interval(secs => $2)) returning s.id`,
+    [now, againSeconds],
+  );
+  const woken = r.rows.map((x) => String(x.id));
+  if (woken.length) await c.query(`update ov.jobs set state = 'cancelled' where class = 'discover' and state = 'queued' and due_at > $2 and payload->>'sourceId' = any($1::text[])`, [woken, now]);
   return woken.length;
 }
 

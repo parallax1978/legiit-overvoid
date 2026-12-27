@@ -18,7 +18,7 @@ import { CredentialRefused, applyApiKey, applyAppKey, applySettings, clearSettin
 import { SettingRefused, forgetIntegrationSettings } from "../connections/settings";
 import { integration, integrationFor } from "../connections/integrations";
 import { parseExclusionLines } from "../core/policy/exclusions";
-import { parseAudienceLines } from "../core/email-audience";
+import { audienceOfList, LIST_USES, parseAudienceLines, type ListUse } from "../core/email-audience";
 import { ANSWER_SURFACES, parsePanelModelLines } from "../core/setup-settings";
 import { brandKitFrom } from "../media/brand";
 
@@ -304,7 +304,12 @@ export async function grantAction(form: FormData) {
     const ex = parseExclusionLines(str(form, "exclusions"));
     if (ex.errors.length) throw new w.InvalidInput(`Exclusions not recorded: ${ex.errors.join("; ")}`);
     // Email accounts carry their audiences (lists, intents, first-party records); other accounts have no such field.
-    const au = form.has("audiences") ? parseAudienceLines(str(form, "audiences")) : null;
+    // Where the provider's lists could be read, the person chose from them by name (D-108).
+    const chosen = list(form, "listId").flatMap((id) => {
+      const use = str(form, `listUse:${id}`);
+      return use in LIST_USES ? [audienceOfList({ id, name: str(form, `listName:${id}`) }, use as ListUse)] : [];
+    });
+    const au = form.has("listId") ? { list: chosen, errors: [] } : form.has("audiences") ? parseAudienceLines(str(form, "audiences")) : null;
     if (au?.errors.length) throw new w.InvalidInput(`Audiences not recorded: ${au.errors.join("; ")}`);
     await w.grantAccount(db, s, { accountId, operations, expiresAt: str(form, "expiresAt") ? new Date(str(form, "expiresAt")).toISOString() : undefined, exclusions: ex.list, ...(au ? { audiences: au.list } : {}) }, now);
     return { notice: "Permission saved. Work starts once each check passes; your reviews still apply.", anchor: "permissions" };

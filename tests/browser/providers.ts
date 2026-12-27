@@ -7,7 +7,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { createDiscourseEmulator, createMatomoEmulator, createRouter, type MatomoEmulator } from "../../packages/emulators/src";
+import { createDiscourseEmulator, createGetResponseEmulator, createMatomoEmulator, createRouter, type GetResponseEmulator, type MatomoEmulator } from "../../packages/emulators/src";
 import { FakeOAuth } from "../support/fake-oauth";
 
 export const FORUM = "forum.example.test";
@@ -19,11 +19,17 @@ export const MATOMO = "matomo.example.test";
 /** A made-up value the stand-in Matomo is told to accept. It is not a credential for anything. */
 export const MATOMO_TOKEN = "made-up-matomo-token-0001";
 
+/** The stand-in for the email provider: a test that connects it starts the app with OV_HOST_GETRESPONSE set to this. */
+export const MAIL = "getresponse.example.test";
+export const MAIL_KEY = "made-up-getresponse-key-0001";
+
 export interface Providers {
   oauth: FakeOAuth;
   forum: ReturnType<typeof createDiscourseEmulator>;
   /** Legiit's site as Matomo holds it: site 1, New York time, US dollars, ecommerce on. */
   matomo: MatomoEmulator;
+  /** The email provider with three lists and no contacts. */
+  mail: GetResponseEmulator;
   /** Every request, in order: method, host and path. */
   seen: string[];
   /** Bodies posted to the alert webhook. */
@@ -44,7 +50,11 @@ export async function startProviders(): Promise<Providers> {
   const matomo = createMatomoEmulator({ now: () => new Date(), host: MATOMO });
   matomo.addSite({ idSite: "1", name: "Legiit", mainUrl: "https://legiit.com", timezone: "America/New_York", currency: "USD", ecommerce: true });
   matomo.addToken(MATOMO_TOKEN, ["1"]);
+  const mail = createGetResponseEmulator({ now: () => new Date(), host: MAIL });
+  mail.apiKeys.set(MAIL_KEY, "mail-account");
+  for (const [name, campaignId] of [["Legiit customers", "CUST1"], ["Blog sign-ups", "BLOG2"], ["Old test list", "OLD3"]] as const) mail.addCampaign(name, { campaignId });
   const router = createRouter();
+  router.register(MAIL, mail.handle);
   router.register(FORUM, forum.handle);
   router.register(MATOMO, matomo.handle);
   const seen: string[] = [];
@@ -74,7 +84,7 @@ export async function startProviders(): Promise<Providers> {
         const ok = req.url === "/services/T000/B000/goodhook";
         if (ok) alerts.push(JSON.parse(body));
         out = new Response(ok ? "ok" : "no_service", { status: ok ? 200 : 404 });
-      } else out = host === FORUM || host === MATOMO ? await router.fetch(url, init) : await oauth.fetch(url, init);
+      } else out = [FORUM, MATOMO, MAIL].includes(host) ? await router.fetch(url, init) : await oauth.fetch(url, init);
       res.writeHead(out.status, Object.fromEntries(out.headers));
       res.end(Buffer.from(await out.arrayBuffer()));
     });
@@ -82,7 +92,7 @@ export async function startProviders(): Promise<Providers> {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as AddressInfo).port;
   return {
-    oauth, forum, matomo, seen, alerts, xApp,
+    oauth, forum, matomo, mail, seen, alerts, xApp,
     env: {
       OV_TEST_PROVIDER_PORT: String(port),
       NODE_OPTIONS: `--require=${fileURLToPath(new URL("./provider-network.cjs", import.meta.url))}`,

@@ -216,6 +216,12 @@ export function createGetResponseEmulator(opts: { now: () => Date; host?: string
       const rows = [...emu.campaigns.values()].filter((c) => !nameQ || c.name.includes(nameQ)).map((c) => ({ campaignId: c.campaignId, name: c.name, isDefault: String(c.isDefault) }));
       return page(req, rows, h);
     }
+    // FromField.isActive and isDefault are the strings "true" and "false"; the first address added is the default.
+    if (req.method === "GET" && path === "/from-fields") {
+      const active = req.url.searchParams.get("query[isActive]");
+      const rows = [...emu.fromFields.values()].map((f, i) => ({ ...f, isActive: "true", isDefault: String(i === 0) })).filter((f) => !active || f.isActive === active);
+      return page(req, rows, h);
+    }
     if (req.method === "GET" && path === "/search-contacts") {
       const rows = [...emu.segments.values()].filter((s) => !nameQ || s.name.includes(nameQ)).map((s) => ({ searchContactId: s.searchContactId, name: s.name }));
       return page(req, rows, h);

@@ -5,6 +5,8 @@ import { bindAction, stepAction } from "../../../actions";
 import { scopesFor, SIGN_INS } from "../../../../connections/catalog";
 import { GROUPS, integration, type SetupStep } from "../../../../connections/integrations";
 import { MANAGED_SETTINGS } from "../../../../connections/settings";
+import { emailLists } from "../../../../providers/getresponse/adapter";
+import { runtime } from "../../../../runtime/wiring";
 import { STATUS, type IntegrationView } from "../../../../web/dashboard/integrations";
 import { Copy, Form, OpenTarget, Submit } from "../../../_ui/client";
 import { AccountKeyForm, APP_NAME, AppKeyForm, appNames, BUTTON, CheckNow, ConnectButtons, ConnectionRow, ContactImport, PermissionForm, SettingsForm, StatusBadge, who } from "../../../_ui/integration";
@@ -44,6 +46,12 @@ export default async function IntegrationPage({ params }: { params: Promise<{ in
   const owner = s.isOwner;
   const live = v.connections.filter((k) => k.status === "connected");
   const granted = v.accounts.filter((a) => a.grant);
+  // GetResponse's own lists, to pick from by name. Where they cannot be read, the page still opens without them.
+  const lists = new Map<string, Array<{ id: string; name: string }>>();
+  if (i.id === "getresponse" && operator && live.length) {
+    const deps = await runtime();
+    await Promise.all(v.accounts.map((a) => Promise.race([emailLists(deps.providerCtx, a.id), new Promise<null>((r) => setTimeout(() => r(null), 8_000))]).then((l) => void (l && lists.set(a.id, l)), (e: unknown) => deps.log("email_lists.unread", { accountId: a.id, failure: (e as { failure?: { class?: string } }).failure?.class ?? (e instanceof Error ? e.name : "unknown") }))));
+  }
   const needsAccount = !!(i.signIn || i.keyProvider);
   const values: Record<string, { label: string; value: string }> = {
     callback: { label: "callback address", value: `${base}/api/connect/${i.signIn}/callback` },
@@ -278,7 +286,7 @@ export default async function IntegrationPage({ params }: { params: Promise<{ in
               <p className="muted">What Overvoid may do on {v.accounts.length === 1 ? "this account" : "each account"}, and which of it still waits for you.</p>
               {v.accounts.map((a) =>
                 mayChange(s, a.identity) ? (
-                  v.accounts.length === 1 ? <PermissionForm key={a.id} a={a} i={i} now={now} zone={zone} /> : <Fold key={a.id} summary={`${a.name}${a.grant ? "" : ": not allowed yet"}`} open={!a.grant}><PermissionForm a={a} i={i} now={now} zone={zone} /></Fold>
+                  v.accounts.length === 1 ? <PermissionForm key={a.id} a={a} i={i} now={now} zone={zone} lists={lists.get(a.id)} /> : <Fold key={a.id} summary={`${a.name}${a.grant ? "" : ": not allowed yet"}`} open={!a.grant}><PermissionForm a={a} i={i} now={now} zone={zone} lists={lists.get(a.id)} /></Fold>
                 ) : (
                   <p key={a.id} className="notice">
                     {a.identity === "chris_personal" ? "Only Chris can change permissions on his own accounts." : "Changing permissions needs the operator role. Ask the owner."} {a.grant ? `${a.name} is allowed ${a.grant.operations.length} kinds of work.` : `${a.name} has no permission yet.`}

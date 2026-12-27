@@ -91,6 +91,35 @@ export function audienceLine(a: AudienceDef): string {
   return `${a.id}: name ${a.name}; lists ${a.lists.join(", ")}; intents ${a.intents.join(", ")}; record ${rec}${a.complete ? "; complete yes" : ""}`;
 }
 
+/** What a person says about one of the account's own lists when choosing it by name (D-108). */
+export const LIST_USES = { customers: "Past customers", prospects: "Interested, but not customers yet", sellers: "Only people who already sell on Legiit" } as const;
+export type ListUse = keyof typeof LIST_USES;
+
+/** One audience for each list a person chose, known by the list's own id at the provider. */
+export function audienceOfList(list: { id: string; name: string }, use: ListUse): AudienceDef {
+  return AudienceDefZ.parse({
+    id: `list-${list.id.toLowerCase()}`,
+    name: list.name.replace(/[;\s]+/g, " ").trim().slice(0, 200) || list.id,
+    lists: [`campaign:${list.id}`],
+    intents: [use === "customers" ? "existing_customers" : use === "sellers" ? "existing_sellers" : "buyers_of_services"],
+    record: use === "customers" ? "first_party_customer_record" : use === "sellers" ? "first_party_seller_record" : null,
+  });
+}
+
+/** What each list was last chosen for; null when a recorded audience is more than a choice by list can say. */
+export function usesOfLists(lines: readonly string[]): Map<string, ListUse> | null {
+  const out = new Map<string, ListUse>();
+  const recorded = parseAudienceLines(lines.join("\n"));
+  if (recorded.errors.length) return null;
+  for (const a of recorded.list) {
+    const id = a.lists.length === 1 && a.lists[0]!.startsWith("campaign:") ? a.lists[0]!.slice("campaign:".length) : null;
+    const use = (Object.keys(LIST_USES) as ListUse[]).find((u) => id && audienceLine({ ...audienceOfList({ id, name: a.name }, u), id: a.id }) === audienceLine(a));
+    if (!id || !use) return null;
+    out.set(id, use);
+  }
+  return out;
+}
+
 export const normEmail = (s: string) => s.trim().toLowerCase();
 
 export interface Member {

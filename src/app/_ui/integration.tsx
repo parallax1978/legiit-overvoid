@@ -7,6 +7,7 @@ import { signInSettings } from "../../connections/manage";
 import { MANAGED_SETTINGS, type SettingState } from "../../connections/settings";
 import { GRANT_GROUPS, grantOptions, type GrantGroup } from "../../web/dashboard/grant-options";
 import { STATUS, type AccountView, type Facts, type IntegrationView } from "../../web/dashboard/integrations";
+import { LIST_USES, usesOfLists } from "../../core/email-audience";
 import { Dialog, Form, Submit } from "./client";
 import { Icon, ProviderIcon } from "./icons";
 import { At, Badge, Fold, More } from "./kit";
@@ -316,7 +317,8 @@ export function ConnectButtons({ i, owner, reconnect, primary = true }: { i: Int
 const OPERATIONS: Record<GrantGroup, string> = GRANT_GROUPS;
 
 /** Everything one account may be allowed to do, with the effect of each choice, under the reviews that stay in force. */
-export function PermissionForm({ a, i, now, zone }: { a: AccountView; i: Integration; now: Date; zone: string }) {
+export function PermissionForm({ a, i, now, zone, lists = null }: { a: AccountView; i: Integration; now: Date; zone: string; lists?: Array<{ id: string; name: string }> | null }) {
+  const uses = lists?.length ? usesOfLists(a.grant?.audiences ?? []) : null;
   const options = grantOptions(a);
   const granted = a.grant?.operations ?? null;
   const gone = (granted ?? []).filter((id) => !options.some((o) => o.id === id));
@@ -364,7 +366,29 @@ export function PermissionForm({ a, i, now, zone }: { a: AccountView; i: Integra
           );
         })}
         {gone.length > 0 && <p className="hint">{gone.length} earlier permission{gone.length === 1 ? " is" : "s are"} no longer offered here and run nothing. Saving removes {gone.length === 1 ? "it" : "them"}.</p>}
-        {a.channel === "email" && (
+        {a.channel === "email" && lists && uses && (
+          <fieldset className="group">
+            <legend>Your lists: who may Overvoid email?</legend>
+            {lists.map((l) => (
+              <div key={l.id} className="field">
+                <input type="hidden" name="listId" value={l.id} />
+                <input type="hidden" name={`listName:${l.id}`} value={l.name} />
+                <label className="label" htmlFor={`use-${l.id}`}>
+                  {l.name}
+                </label>
+                <select id={`use-${l.id}`} name={`listUse:${l.id}`} defaultValue={uses.get(l.id) ?? ""}>
+                  <option value="">Do not email this list</option>
+                  {Object.entries(LIST_USES).map(([k, t]) => (
+                    <option key={k} value={k}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </fieldset>
+        )}
+        {a.channel === "email" && !(lists && uses) && (
           <div className="field">
             <label className="label" htmlFor={`aud-${a.id}`}>
               Who may receive email from this account

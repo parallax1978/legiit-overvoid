@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createRouter, type Router } from "../../../packages/emulators/src/router";
 import { createGetResponseEmulator, type GetResponseEmulator } from "../../../packages/emulators/src/getresponse";
 import { getresponseAdapter, GETRESPONSE_OPERATIONS, HOSTS, PLAN_CHANGE_MESSAGE } from "@/providers/getresponse";
+import { emailLists } from "@/providers/getresponse/adapter";
 import type { DiscoveryItem, ProviderContext } from "@/providers/types";
 
 const HOST = "getresponse.emulator.local";
@@ -153,14 +154,22 @@ describe("GetResponse adapter: newsletters", () => {
     expect(router.effects(HOST, "POST")).toHaveLength(before);
   });
 
-  it("refuses without a from-field id, a valid subject or text, before any call", async () => {
+  it("sends from the account's default From address where none is recorded (D-108)", async () => {
+    gr.addFromField("other@example.test", "Other");
+    const r = await exec("getresponse.newsletters.send", { ...PAYLOAD(), fromFieldId: undefined });
+    expect(r.outcome).toBe("submitted");
+    expect(router.effects(HOST, "POST", "/newsletters")[0]!.body.fromField).toEqual({ fromFieldId: fromId });
+  });
+
+  it("refuses without any From address, a valid subject or text, and creates nothing", async () => {
+    gr.fromFields.clear();
     const a = await exec("getresponse.newsletters.send", { ...PAYLOAD(), fromFieldId: undefined });
     expect(a.outcome === "failed" && a.failure.class).toBe("setup_required");
     const b = await exec("getresponse.newsletters.send", { ...PAYLOAD(), subject: "x" });
     expect(b.outcome === "failed" && b.failure.class).toBe("content_defect");
     const c = await exec("getresponse.newsletters.send", { ...PAYLOAD(), text: "  " });
     expect(c.outcome === "failed" && c.failure.class).toBe("content_defect");
-    expect(router.ledger).toHaveLength(0);
+    expect(router.ledger.filter((e) => e.method !== "GET")).toEqual([]);
   });
 
   it("a missing credential fails before any call", async () => {
@@ -359,5 +368,14 @@ describe("GetResponse adapter: probe", () => {
     const b = await getresponseAdapter.probe!(ctx, { operation: "getresponse.contacts.import", accountId: "acct-gr", externalAccountId: "acct-1" });
     expect(a.ok && b.ok).toBe(true);
     expect(router.ledger.every((e) => e.method === "GET")).toBe(true);
+  });
+});
+
+describe("GetResponse adapter: the account's lists", () => {
+  it("gives each list's id and name, reads no contact and says when the key is missing", async () => {
+    gr.addCampaign("Agencies");
+    expect((await emailLists(ctx, "acct-gr")).map((l) => l.name).filter((n) => ["Agencies", "Legiit buyers"].includes(n))).toEqual(["Agencies", "Legiit buyers"]);
+    expect(router.ledger.every((e) => e.method === "GET" && !e.path.includes("contacts"))).toBe(true);
+    await expect(emailLists(ctx, "nobody")).rejects.toThrow(/no credential/);
   });
 });
