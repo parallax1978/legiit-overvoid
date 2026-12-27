@@ -76,7 +76,8 @@ export function oneDiscussion(findings: ReadonlyArray<Pick<FindingRow, "url" | "
  * Legiit has an account on, which come first.
  */
 export function planPreview(plan: (ctx: FamilyContext, opp: OpportunityRow) => WorkOrderDraft[], ctx: FamilyContext, opp: OpportunityRow, connected: ReadonlyArray<ChannelId> = []): WorkOrderDraft | null {
-  if (opp.work_kind !== "original" || opp.account_id || opp.meta?.identity === "chris_personal") return null;
+  const email = opp.work_kind === "newsletter" || opp.work_kind === "return_campaign";
+  if ((opp.work_kind !== "original" && !email) || opp.account_id || opp.meta?.identity === "chris_personal") return null;
   if (isCampaignPiece(opp.meta)) {
     const f = campaignForm(opp.meta?.form, opp.channel);
     if (!f) return null;
@@ -85,6 +86,14 @@ export function planPreview(plan: (ctx: FamilyContext, opp: OpportunityRow) => W
     // A preview is never sendable work, so it is stored as original writing whatever its form (the database allows a
     // preview no other kind); its form says what it is, and on a granted account the piece is planned afresh.
     return d ? { ...d, accountId: null, actionKind: "original" } : null;
+  }
+  if (email) {
+    // An email to Legiit's own list is written before anyone allows it to be sent, so there is something to read when
+    // that permission is asked for (D-106). Stored as original writing, like a campaign's email.
+    const f = campaignForm("newsletter", "email")!;
+    const pretend: GrantedOperation[] = [{ accountId: "preview:email", identity: "legiit", channel: f.channel, operation: f.operation, status: "preview" }];
+    const d = plan({ ...ctx, granted: pretend, poorFit: [] }, { ...opp, meta: { ...opp.meta, audienceAccount: null } }).filter((x) => x.operation === f.operation && !x.recipients?.length && !x.liveTarget && !x.audience.sellerOnly && x.destinationUrl)[0];
+    return d ? { ...d, accountId: null, actionKind: "original", form: f.form } : null;
   }
   const order = [...PREVIEW_OPERATIONS.filter((o) => connected.includes(o.channel)), ...PREVIEW_OPERATIONS.filter((o) => !connected.includes(o.channel))];
   const pretend: GrantedOperation[] = order.map((o) => ({ accountId: `preview:${o.channel}`, identity: "legiit", channel: o.channel, operation: o.operation, status: "preview" }));

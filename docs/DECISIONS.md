@@ -2105,3 +2105,16 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Not changed.** Plans already stored, the waiting version 2 included: rejecting it is the owner's. The instructions the model is given, so no model test is needed.
 
 **Proof.** `tests/db/strategy.test.ts` (nothing but the owner's request writes a second plan; the answer production received is refused and the plan in use stays), `src/engine/pipeline/strategy-apply.test.ts` (what counts as unfinished and what does not), `tests/db/team-tasks.test.ts` (an old Bing reading makes no task; the current Google reading is told).
+
+## D-106. The first email is drafted before there is a list or a permission (2026-12-27)
+
+**What happened.** Overvoid asked the owner for permission to send email while it had never written one. Both email sources opened work only for a recorded mailing list, and private drafts covered only original posts, articles and pages. The owner asked whether anything had been created to send, then: "Draft the first email".
+
+**Decisions.**
+1. While no list of existing customers is recorded, `return.due` raises one finding for a first email to past customers, about Command Center (`draftOnly`, once).
+2. `planPreview` writes email work as a private draft in the newsletter form, where it has a healthy page to link to. It names no account and the database refuses to send it, as with every private draft.
+3. The draft asks for no permission (`held` in `select.ts`). Once a list is recorded, the existing return campaign is planned for that list as before.
+
+**Not changed.** What may be sent, to whom and with whose approval.
+
+**Proof.** `tests/db/previews.test.ts`: with no list and no permission the email is written once, can be read, asks for nothing and sends nothing.

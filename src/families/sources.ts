@@ -837,6 +837,9 @@ export const RETURN_DUE: SourceKindDef = {
   compute: async (c: C, src, now) => {
     const segs = (await c.query(`select id, name, account_id from ov.audiences where 'existing_customers' = any(intents) and not seller_only and cardinality(lists) > 0 order by id`)).rows;
     const out: FindingDraft[] = [];
+    // No customer list is recorded yet: the first email is still written, once, as a private draft to read (D-106).
+    // It needs no list and no permission, and a draft can never be sent.
+    if (!segs.length) out.push(f({ kind: "return_due", summary: "Bring past Legiit buyers back: they know they can find someone to do the work, and the open question is what to do next. Command Center suggests the next step", quote: "No email to existing customers has been written yet", url: "", observedAt: now, products: ["command_center"], evidenceStrength: 0.7, freshHours: 24 * 7, meta: { segment: "existing customers", audienceAccount: null, lastReturn: null, buyerIntent: "buyer", draftOnly: true }, dedupeKey: `${src.id}:first-draft` }));
     for (const s of segs) {
       const pending = (await c.query(`select 1 from ov.actions where kind = 'return_campaign' and payload->>'segment' = $1 and state in ('eligible', 'scheduled', 'deferred', 'pending_review', 'dispatching') limit 1`, [s.id])).rows.length;
       if (pending) continue;

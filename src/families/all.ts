@@ -405,7 +405,7 @@ const F14 = fam({
   successEvent: "provider message id, sent status, complaints inside the provider's threshold",
   fromFindings: (ctx, fs) => [
     ...by(fs, "newsletter_material").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "14-email", origin: "newsletter", workKind: "newsletter", windowHours: 24 * 7, angle: (x) => x.summary }), meta: { segment: f.meta?.segment, audienceAccount: f.meta?.audienceAccount ?? null, items: f.meta?.items } })),
-    ...by(fs, "return_due").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "14-email", origin: "return", workKind: "return_campaign", windowHours: 24 * 7, objective: "buyer_return", intents: ["existing_customers"], angle: (x) => x.summary }), meta: { segment: f.meta?.segment, audienceAccount: f.meta?.audienceAccount ?? null } })),
+    ...by(fs, "return_due").map((f) => ({ ...opportunityFromFinding(ctx, f, { family: "14-email", origin: "return", workKind: "return_campaign", windowHours: 24 * 7, objective: "buyer_return", intents: ["existing_customers"], angle: (x) => x.summary }), meta: { segment: f.meta?.segment, audienceAccount: f.meta?.audienceAccount ?? null, ...(f.meta?.draftOnly === true ? { draftOnly: true } : {}) } })),
   ],
   // A return campaign is judged first on the returning visits it brings (classed per visit from evidence); where no
   // visit's status is known, on qualified visits.
@@ -418,6 +418,8 @@ const F14 = fam({
   // holds the placement grant and the work has a buyer destination; seller-only work gets none (Legiit's placement
   // audience cannot be checked against the first-party seller record).
   plan: (ctx, opp) => {
+    // An email written before any customer list is recorded is a draft to read, never an issue to send (D-106).
+    if (opp.meta?.draftOnly === true && !ctx.granted.every((g) => g.status === "preview")) return [];
     const sellerOnly = ((opp.products ?? []) as Product[]).some((p) => SELLER_ONLY_PRODUCTS.has(p)) || opp.objective === "existing_seller_monetization";
     const isReturn = opp.work_kind === "return_campaign";
     const audienceAccount = typeof opp.meta?.audienceAccount === "string" && opp.meta.audienceAccount ? opp.meta.audienceAccount : null;

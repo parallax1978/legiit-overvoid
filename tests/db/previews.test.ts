@@ -131,6 +131,27 @@ describe("private previews (D-055)", () => {
     expect((await h!.su(`select count(*)::int n from ov.work_orders`))[0].n).toBe(0);
   }, 120_000);
 
+  it("writes the first email to past customers with no mailing list and no permission, once, and sends nothing (D-106)", async () => {
+    const w = await start();
+    const start_ = "https://legiit.com/command-center/start";
+    await h!.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ($1, $1, 'buyer', 'legiit_com', 'command_center', 'healthy', 'Command Center', 'Command Center free trial', $2)`, [start_, h!.clock.now()]);
+    const emails = () => h!.su(`select w.id, w.state, w.preview, w.account_id, w.form, w.destination_url from ov.work_orders w where w.channel = 'email'`) as Promise<any[]>;
+    await pulses(60, async () => (await emails()).some((x) => x.state === "preview"));
+    expect(await emails()).toMatchObject([{ state: "preview", preview: true, account_id: null, form: "newsletter", destination_url: start_ }]);
+    const seen = await h!.t.su.connect().then(async (c) => { try { return await previews(c); } finally { c.release(); } });
+    expect(seen.find((p) => p.channel === "email")!.text!.length).toBeGreaterThan(20);
+    // It is something to read, not a request for a permission, and it is written once.
+    const opp = (await h!.su(`select state, decision from ov.opportunities where family = '14-email'`)) as any[];
+    expect(opp.length).toBe(1);
+    expect(opp[0].decision.needs).toBeUndefined();
+    expect(opp[0].decision.reason).toMatch(/draft to read/);
+    h!.clock.advance(10 * 86400);
+    await pulses(30);
+    expect((await emails()).length).toBe(1);
+    expect(await h!.su(`select count(*)::int n from ov.actions where channel = 'email'`)).toEqual([{ n: 0 }]);
+    expect(w.writes.filter((x) => x.op.startsWith("getresponse"))).toEqual([]);
+  }, 120_000);
+
   it("previews only original Legiit work with a healthy page: never a reply, an outreach message, a change or a personal identity", () => {
     const ctx: FamilyContext = { now: new Date(), granted: [], destinations: [{ url: DEST, product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title: "SEO" }] };
     const opp = { id: "1", family: "02-research-listening", origin: "listening", products: ["marketplace"], objective: "buyer_acquisition", audience_intents: ["buyers_of_services"], angle: "a", channel: null, account_id: null, destination_url: DEST, mention_target: null, locale: null, deadline: null, work_kind: "original", meta: {}, evidence_class: "simulated" } as unknown as OpportunityRow;

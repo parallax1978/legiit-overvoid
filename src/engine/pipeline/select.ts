@@ -188,6 +188,8 @@ export const selectHandler: Handler = async (ctx) => {
       // planned twice; only work that gave its slot to time-sensitive work is planned again.
       if (fam && !planned.length) {
         const draft = planPreview(fam.plan, fctx, o, connected);
+        // The first email is written to be read, not to ask for a permission (D-106).
+        if (o.meta?.draftOnly === true) held.set(o.id, "written as a draft to read: it can be sent once a customer list is recorded and sending is allowed");
         // One person's request somewhere Overvoid cannot answer is not made into a broadcast post about them: it is
         // evidence, and the strategy reads it with the rest (D-074).
         if (draft && !piece && draft.form === "post" && oneDiscussion(evidenceOf(o))) held.set(o.id, `kept as evidence: one person's request on ${hostOf(evidenceOf(o)[0]!.url)}, which Overvoid cannot answer there; a broadcast post about one person's thread is not made, and the strategy reads the request with the rest of the evidence`);
