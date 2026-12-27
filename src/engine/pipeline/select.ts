@@ -4,6 +4,7 @@
  * with reasons, turns expired viable opportunities into missed-window records, and creates work orders through
  * the work-order seller gate. "Nothing qualifies" is a recorded outcome, never a reason to post filler.
  */
+import { saveEmailDrafts } from "./email-drafts";
 import { spacingScopes } from "./newsletter-spacing";
 import { evidenceStateSql } from "./exploration";
 import type pg from "pg";
@@ -28,7 +29,7 @@ import { countryTrialGate } from "./country-trials";
 import { poolKey, poolParts } from "./capacity-pools";
 import { oneDiscussion, planPreview, WRITE_OPS } from "../../families/kit";
 import { isCampaignPiece } from "../../families/campaign-forms";
-import type { ChannelId, Product } from "../../core/types";
+import { evidenceClassOfEnv, type ChannelId, type Product } from "../../core/types";
 
 const HOUR = 3600_000;
 
@@ -48,6 +49,8 @@ export const selectHandler: Handler = async (ctx) => {
     const recheck = numOrNull(choices, "schedule.cadence_seconds", ["schedule:calendar_roll"], now, env) ?? num(choices, "scheduler.pulse_interval_seconds", [], now, env);
 
     await expireOpportunities(c, now);
+    // Finished email drafts are saved in GetResponse for a person to check and send, where that is allowed (D-113).
+    await saveEmailDrafts(c, now, evidenceClassOfEnv(deps.env.name));
 
     // Locked for this run: a concurrent selection skips them, so no opportunity is planned twice.
     const opps = await all<OpportunityRow & { state: string; components: Record<string, number>; finding_ids: string[] }>(c, `select * from ov.opportunities where state in ('detected', 'scored') and (state = 'detected' or next_check_at <= $1) order by created_at limit 500 for update skip locked`, [now]);

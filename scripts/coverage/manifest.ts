@@ -148,9 +148,10 @@ const METRICS_NOTE_BY_FAMILY: Partial<Record<string, string>> = {
  * Work the shared engine plans for a family beyond its own plan(): a reply on a social network with no sequence is
  * family 09's (src/engine/pipeline/inbound.ts); every family that sends cold outreach also sends follow-ups to
  * non-responders (src/engine/pipeline/sequences.ts) and drafts replies and requested items (inbound.ts); the paid
- * monitor reduces or pauses waste on managed campaigns (src/engine/pipeline/paid.ts).
+ * monitor reduces or pauses waste on managed campaigns (src/engine/pipeline/paid.ts); an email is saved in GetResponse as
+ * a draft for a person to send (src/engine/pipeline/email-drafts.ts).
  */
-const ENGINE_KINDS: Partial<Record<string, string[]>> = { "13-paid": ["paid_reduce", "paid_pause"] };
+const ENGINE_KINDS: Partial<Record<string, string[]>> = { "13-paid": ["paid_reduce", "paid_pause"], "14-email": ["internal"] };
 /** Family 09 answers (under review A) on every network whose inbound replies no other family owns. */
 const repliesOwnedBy09 = (spec: OperationSpec) =>
   !spec.isRead && spec.actionKinds.includes("reply") && !(spec.channel in FAMILY_BY_CHANNEL) && spec.channel !== "outreach";

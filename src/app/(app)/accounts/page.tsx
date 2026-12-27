@@ -52,7 +52,8 @@ function Ready({ r }: { r: Readiness }) {
 export default async function Accounts({ searchParams }: { searchParams: Query }) {
   const q = await searchParams;
   await context();
-  const { views } = await integrationsNow();
+  // Overvoid has no public pages of its own (D-113): that card shows only where one was already set up.
+  const views = (await integrationsNow()).views.filter((v) => v.spec.id !== "site" || v.accounts.length > 0);
   const account = one(q.account);
   if (account) {
     const v = views.find((x) => x.accounts.some((a) => a.id === account));

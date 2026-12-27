@@ -81,6 +81,7 @@ const PAYLOAD: Record<string, Record<string, unknown>> = {
   "tiktok.video.publish": { privacyLevel: "PUBLIC_TO_EVERYONE", privacy_level: "PUBLIC_TO_EVERYONE" },
   "pinterest.pins.create": { chosenBy: "staff reviewer", boardId: "549755885175", board_id: "549755885175" },
   "getresponse.newsletters.send": { fromFieldId: "V", campaignId: "Zx", campaignIds: ["Zx"], contactIds: ["c1"] },
+  "getresponse.drafts.save": { campaignIds: ["Zx"] },
   "getresponse.contacts.import": { campaignId: "Zx", contacts: [{ email: "buyer@example.test", name: "Buyer" }] },
   "push.campaigns.send": { segmentIds: ["seg-buyers"] },
   "placements.create": { intents: ["hire_seo"], endsAt: "2027-01-19T00:00:00.000Z" },

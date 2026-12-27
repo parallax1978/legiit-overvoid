@@ -3,7 +3,7 @@ import { can, context, frame, integrationsNow, read } from "../../../_lib/data";
 import { ACTION_KIND, ACTION_STATE, channel, host, piece, products, reasonFor, WORK_STATE, words } from "../../../_lib/words";
 import { opportunityDetail, trackingOn } from "../../../../web/dashboard/overview";
 import { publishingAccounts } from "../../../../web/dashboard/integrations";
-import { workOrder } from "../../../../web/dashboard/read";
+import { savedDraft, workOrder } from "../../../../web/dashboard/read";
 import { pieceStory } from "../../../../web/dashboard/teach";
 import { OpenTarget } from "../../../_ui/client";
 import { PostPreview } from "../../../_ui/content";
@@ -31,10 +31,10 @@ export default async function Work({ params }: { params: Promise<{ id: string }>
   const { views } = await integrationsNow();
   const d = await read(async (c) => {
     const w = await workOrder(c, id);
-    return w && { w, o: w.opportunity ? await opportunityDetail(c, String(w.opportunity.id)) : null, tracked: await trackingOn(c), story: await pieceStory(c, id, now) };
+    return w && { w, o: w.opportunity ? await opportunityDetail(c, String(w.opportunity.id)) : null, tracked: await trackingOn(c), story: await pieceStory(c, id, now), saved: await savedDraft(c, id) };
   });
   if (!d) notFound();
-  const { w, o, story } = d;
+  const { w, o, story, saved } = d;
   const mayTeach = can(s, "instruction_editor");
   const wo = w.workOrder;
   const isPreview = wo.preview === true;
@@ -88,6 +88,11 @@ export default async function Work({ params }: { params: Promise<{ id: string }>
 
       {isPreview ? (
         <Card title="Why hasn't this been sent?" id="not-sent">
+          {saved && (
+            <p>
+              <strong>{saved.saved ? "Saved in GetResponse as a draft." : "Being saved in GetResponse as a draft."}</strong> A person opens it there, checks it and presses send. Overvoid cannot send it. Changes you make here are saved there as a new draft.
+            </p>
+          )}
           <p>This private preview can never be sent. {allowed ? "The same need is planned again on the account you allowed, and checked from the start." : "You can allow a publishing account for future work."} Your existing review rules will still apply.</p>
           {!allowed && (
             <a className="btn btn-primary btn-block" href="/accounts?show=publishing">

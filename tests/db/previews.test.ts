@@ -153,6 +153,31 @@ describe("private previews (D-055)", () => {
     expect(w.writes.filter((x) => x.op.startsWith("getresponse"))).toEqual([]);
   }, 120_000);
 
+  it("saves the finished email in GetResponse as a draft with a segment, once, and sends nothing (D-113)", async () => {
+    const w = await start();
+    await h!.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ('https://legiit.com/command-center/start', 'https://legiit.com/command-center/start', 'buyer', 'legiit_com', 'command_center', 'healthy', 'Command Center', 'Start a free trial', ov.now()) on conflict do nothing`);
+    await run("discovery_reconcile");
+    const ready = async () => ((await h!.su(`select count(*)::int n from ov.work_orders where channel = 'email' and state = 'preview'`)) as any[])[0].n > 0;
+    await pulses(60, ready);
+    expect(await ready()).toBe(true);
+    // The permission alone saves nothing: no list is named yet.
+    await fixtureAccount(h!.t.su, "gr", "legiit", "email", "getresponse", ["getresponse.drafts.save"]);
+    await run("select");
+    await pulses(2);
+    expect(await h!.su(`select count(*)::int n from ov.actions where channel = 'email'`)).toEqual([{ n: 0 }]);
+    await h!.su(`insert into ov.audiences (id, name, kind, intents, seller_only, account_id, lists) values ('sellers', 'Sellers', 'list', '{existing_sellers}', true, 'gr', '{campaign:sell}'), ('customers', 'Customers', 'list', '{existing_customers}', false, 'gr', '{campaign:cust}')`);
+    for (let i = 0; i < 3; i++) {
+      await run("select");
+      await pulses(3);
+    }
+    const acts = (await h!.su(`select a.operation, a.kind, a.state, a.payload->'request' as request, a.work_order_id from ov.actions a where a.channel = 'email' order by a.created_at`)) as any[];
+    const first = acts[0];
+    expect(first).toMatchObject({ operation: "getresponse.drafts.save", kind: "internal", state: "verified", work_order_id: null, request: { campaignIds: ["cust"], segment: { name: expect.stringContaining("Customers, no click since ") } } });
+    expect(new Set(acts.map((a) => a.operation))).toEqual(new Set(["getresponse.drafts.save"]));
+    expect(new Set(acts.map((a) => a.request.text)).size).toBe(acts.length);
+    expect(w.writes.map((x) => x.op)).toEqual(acts.map(() => "getresponse.drafts.save"));
+  }, 120_000);
+
   it("writes a first email to a site before any mailbox may send it, one per page, and sends nothing (D-107)", async () => {
     const w = await start();
     const page = "https://example-agency.com/freelance-platforms";
@@ -181,7 +206,7 @@ describe("private previews (D-055)", () => {
     expect(w.writes.filter((x) => x.op.startsWith("gmail"))).toEqual([]);
   }, 120_000);
 
-  it("builds the free calculator as a private page before the site may publish it (D-107)", async () => {
+  it("writes no page or free tool of Overvoid's own, whose owner does not want public pages (D-113)", async () => {
     const w = await start();
     for (const [k, label, unit, amount] of [["link_building", "Link building", "per link", 25], ["seo_audit", "SEO audit", "per audit", 150]] as const)
       await h!.su(`insert into ov.facts (key, value, status, sources, verified_at) values ($1, $2, 'verified', $3, $4)`, [`price:seo:${k}`, { label, unit, amount, currency: "USD" }, JSON.stringify([{ url: DEST, readAt: "2026-12-19" }]), h!.clock.now()]);
@@ -194,8 +219,9 @@ describe("private previews (D-055)", () => {
     }
     await run("select");
     await pulses(20);
-    const made = (await h!.su(`select w.state, w.preview, w.account_id, w.form, w.meta->'request'->'site'->>'kind' as kind, w.meta->'blocked' as blocked from ov.work_orders w where w.channel = 'overvoid_site'`)) as any[];
-    expect(made).toMatchObject([{ state: "preview", preview: true, account_id: null, form: "landing_page", kind: "tool" }]);
+    // It was considered and stays an idea: nothing is written, and nothing takes one of the day's places.
+    expect(await h!.su(`select state from ov.opportunities where family = '07-free-tools'`)).toEqual([{ state: "scored" }]);
+    expect(await h!.su(`select count(*)::int n from ov.work_orders`)).toEqual([{ n: 0 }]);
     expect(await h!.su(`select count(*)::int n from ov.actions where channel = 'overvoid_site'`)).toEqual([{ n: 0 }]);
     expect(w.writes.filter((x) => x.op.startsWith("site."))).toEqual([]);
   }, 120_000);

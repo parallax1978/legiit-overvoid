@@ -227,6 +227,20 @@ export function createGetResponseEmulator(opts: { now: () => Date; host?: string
       return page(req, rows, h);
     }
 
+    // A segment's name is unique in the account (409, code 1008).
+    if (req.method === "POST" && path === "/search-contacts") {
+      const b = req.body ?? {};
+      for (const k of ["name", "sectionLogicOperator", "section"]) if (b[k] === undefined) return err(400, 1000, `Property ${k} is required`, { property: k }, h);
+      for (const s of b.section as Array<Record<string, any>>) {
+        for (const k of ["campaignIdsList", "logicOperator", "subscriberCycle", "subscriptionDate"]) if (s[k] === undefined) return err(400, 1000, `Property ${k} is required`, { property: k }, h);
+        for (const l of s.campaignIdsList as string[]) if (!emu.campaigns.has(String(l))) return err(400, 1001, "Related resource not found", { property: "campaignIdsList" }, h);
+      }
+      if ([...emu.segments.values()].some((s) => s.name === b.name)) return err(409, 1008, "Property value is already taken", { value: b.name }, h);
+      const searchContactId = id("S");
+      emu.segments.set(searchContactId, { searchContactId, name: String(b.name), emails: new Set() });
+      return json(201, { searchContactId, name: b.name }, h);
+    }
+
     if (req.method === "POST" && path === "/newsletters") {
       const b = req.body ?? {};
       for (const k of ["subject", "fromField", "campaign", "content", "sendSettings"]) if (b[k] === undefined) return err(400, 1000, `Property ${k} is required`, { property: k }, h);

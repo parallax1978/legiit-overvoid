@@ -259,8 +259,8 @@ export interface ProposalRepair {
   recruitment: boolean;
 }
 
-const NOT_ASKED = new RegExp(`\\b(${NOT_ASKED_CHANNELS.map((c) => c[0]!.toUpperCase() + c.slice(1)).filter((c) => c !== "Threads").join("|")})\\b|\\b(on|to|for|a|an|the|connect|Connect) Threads\\b|\\bMeta(’s|'s)? (networks?|accounts?|platforms?|apps?)\\b`);
-/** An ask to connect or use a channel the owner has said is not wanted (Bluesky, Meta's networks). */
+const NOT_ASKED = new RegExp(`\\b(${NOT_ASKED_CHANNELS.map((c) => c[0]!.toUpperCase() + c.slice(1)).filter((c) => c !== "Threads" && c !== "Overvoid_site").join("|")})\\b|\\b(on|to|for|a|an|the|connect|Connect) Threads\\b|\\bMeta(’s|'s)? (networks?|accounts?|platforms?|apps?)\\b|\\bDNS record\\b`);
+/** An ask to connect or use a channel the owner has said is not wanted (Bluesky, Meta's networks, an address for pages of Overvoid's own). */
 export const asksForUnwantedChannel = (text: string): boolean => NOT_ASKED.test(text);
 
 /**

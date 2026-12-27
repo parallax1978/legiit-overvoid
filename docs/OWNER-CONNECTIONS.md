@@ -565,6 +565,10 @@ Open **Accounts → GetResponse**, then:
   - Every message carries an unsubscribe link, which must not be removed or hidden, and the account's physical postal address, which GetResponse includes in each message footer (Anti-Spam Policy V and VI). The account's postal address must be kept current in GetResponse.
   - Create-newsletter is limited to 256 calls per day, inside the account-wide limits of 30,000 calls per 10 minutes and 80 per second.
   - Create calls are not idempotent: the adapter embeds a unique name from the action key and never creates the same newsletter twice.
+- **getresponse.drafts.save** (write; allowed): Saving a newsletter as a draft and making a segment through the official API are allowed; nobody is emailed until a person sends the draft in GetResponse.
+  - Every request says type "draft"; the calls that send a draft (POST /newsletters/send-draft) are not in this adapter.
+  - Create-newsletter is limited to 256 calls per day, inside the account-wide limits.
+  - Create calls are not idempotent: the draft and its segment each carry a unique name and are looked up by it first.
 - **getresponse.contacts.import** (write; allowed with conditions): Contact imports through the official API are allowed for contacts who consented; an import that takes the account over its plan's list size brings an upgrade or a list extension fee, so the adapter blocks it.
   - Only contacts who gave their consent; no rented, leased or purchased addresses (Anti-Spam Policy III).
   - Up to 20 imports per 24 hours; one active import per list and two in total; a request may be at most 20 MB (create-import case study).

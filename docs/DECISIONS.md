@@ -2203,3 +2203,15 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Not changed.** Conversation review and "Approve before publishing" are on, so each topic and each reply still waits for a person. No other account's permission is touched. This is no standing leave to change permissions this way: each one needs his own word.
 
 **Proof.** `tests/db/forum-posting.test.ts`.
+
+## D-113. Emails become drafts a person sends; no public pages of Overvoid's own (2026-12-27)
+
+**Decision (the owner's).** "I don't want overvoid sending email yet. it can make segments and save emails as draft but I want a human to review them." and "I don't want overvoid having public pages?"
+
+**Email.** A new GetResponse permission, `getresponse.drafts.save`, saves each finished private email draft in GetResponse as a draft (`NewNewsletter.type` "draft"). For an email to past customers it first makes a segment (`POST /search-contacts`): subscribed people on the lists he names whose last click is two months old or older. Two months is the widest rolling period GetResponse itself offers for last click (`last_2_months`); it is a starting point the reviewer can change on the draft. The request always says "draft", and the adapter has no call that sends one. Both calls were read in GetResponse's own API reference on 2026-12-27 and tested against the test double only; neither has run on the live account. A rewritten or edited draft is saved again as a new one. The separate permission to send stays unticked, and is his.
+
+**Pages.** Overvoid writes and plans no landing page, comparison page or free tool of its own: the form is gone from campaign planning, private drafts no longer fall back to it, its setup card and its developer request are no longer put forward. Work already written is left as it is. The provider code stays, unused, and nothing public ever existed.
+
+**Not changed.** The private draft inside Overvoid still can never be sent, and the database still refuses it as an action's content. Reviews, other permissions and the blog, which his team runs.
+
+**Proof.** `tests/unit/providers/getresponse.test.ts`, `tests/db/previews.test.ts`, `tests/db/campaign-pieces.test.ts`.

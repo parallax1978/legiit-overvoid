@@ -212,6 +212,12 @@ const isoOrNull = (x: unknown): string | null => (typeof x === "string" && Numbe
 /** Words a reader sees instead of a channel id. */
 export const CHANNEL_NAMES: Record<string, string> = { bluesky: "Bluesky", x: "X", linkedin: "LinkedIn", facebook: "Facebook", threads: "Threads", instagram: "Instagram", tiktok: "TikTok", pinterest: "Pinterest", youtube: "YouTube", legiit_blog: "the Legiit blog" };
 
+/** Whether an email draft was also saved in GetResponse for a person to send (D-113); null when it was not. */
+export async function savedDraft(c: pg.PoolClient, workOrderId: string): Promise<{ saved: boolean } | null> {
+  const r = await all(c, `select x.state from ov.actions x where x.operation = 'getresponse.drafts.save' and x.action_key in (select 'email-draft:' || v.id from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = $1) and x.state not in ('failed', 'retired', 'voided') order by x.created_at desc limit 1`, [workOrderId]);
+  return r[0] ? { saved: r[0].state === "verified" } : null;
+}
+
 /**
  * Private previews (D-055): finished work that nobody outside the team has seen, each with the buyer's own words, the
  * page they were read on and what is missing before work like it can go out. Never a delivery and never in a count of

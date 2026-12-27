@@ -48,6 +48,7 @@ export function simAdapters(w: SimWorld): ProviderAdapter[] {
   ];
   const mail: OperationSpec[] = [
     { id: "gmail.messages.send", provider: "simmail", channel: "outreach", title: "send", spendEffect: "none", actionKinds: ["cold_outreach", "follow_up", "reply", "requested_item"], verification: "private_evidence", isRead: false, restriction: R, endpoint: { method: "POST", url: "https://simmail/send", docs: "test double" } },
+    { id: "getresponse.drafts.save", provider: "simmail", channel: "email", title: "save a draft", spendEffect: "none", actionKinds: ["internal"], verification: "provider_read", isRead: false, restriction: R, endpoint: { method: "POST", url: "https://simmail/send", docs: "test double" } },
     { id: "gmail.inbox.read", provider: "simmail", channel: "outreach", title: "inbox", spendEffect: "none", actionKinds: [], verification: "none", isRead: true, readKind: "inbound", restriction: R, endpoint: EP("https://simmail/inbox") },
   ];
   const analytics: OperationSpec[] = [

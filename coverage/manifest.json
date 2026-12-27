@@ -1306,6 +1306,7 @@
       "writes": [
         "activecampaign.campaigns.send",
         "getresponse.contacts.import",
+        "getresponse.drafts.save",
         "getresponse.newsletters.send",
         "gmail.messages.send",
         "placements.create",
@@ -2289,6 +2290,7 @@
         "activecampaign.campaigns.send",
         "getresponse.contacts.import",
         "getresponse.contacts.read",
+        "getresponse.drafts.save",
         "getresponse.newsletters.send",
         "getresponse.segments.read"
       ],
@@ -3739,6 +3741,57 @@
       ]
     },
     {
+      "id": "getresponse.drafts.save",
+      "provider": "getresponse",
+      "kind": "write",
+      "readKind": null,
+      "title": "Save an email as a draft, with a segment for it, for a person to send",
+      "endpoint": {
+        "method": "POST",
+        "url": "https://api.getresponse.com/v3/newsletters",
+        "docs": "https://apireference.getresponse.com/#operation/createNewsletter"
+      },
+      "spendEffect": "none",
+      "actionKinds": [
+        "internal"
+      ],
+      "receipt": {
+        "verification": "provider_read",
+        "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
+      },
+      "restriction": {
+        "automated": "allowed",
+        "summary": "Saving a newsletter as a draft and making a segment through the official API are allowed; nobody is emailed until a person sends the draft in GetResponse.",
+        "alternative": null,
+        "sources": [
+          {
+            "url": "https://apireference.getresponse.com/#operation/createNewsletter",
+            "readAt": "2026-12-27"
+          },
+          {
+            "url": "https://apireference.getresponse.com/#operation/newSearchContacts",
+            "readAt": "2026-12-27"
+          },
+          {
+            "url": "https://apidocs.getresponse.com/v3/case-study/segments-manual",
+            "readAt": "2026-12-27"
+          }
+        ]
+      },
+      "status": {
+        "coded": true,
+        "provenOnFixtures": true,
+        "acceptedBySandbox": false,
+        "verifiedLive": false
+      },
+      "code": "src/providers/getresponse",
+      "tests": [
+        "tests/db/grant-operations.test.ts",
+        "tests/db/previews.test.ts",
+        "tests/unit/providers/getresponse.test.ts"
+      ]
+    },
+    {
       "id": "getresponse.newsletters.send",
       "provider": "getresponse",
       "kind": "write",
@@ -3788,6 +3841,7 @@
         "tests/db/campaign-pieces.test.ts",
         "tests/db/channels.test.ts",
         "tests/db/frequency-steps.test.ts",
+        "tests/db/grant-operations.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/opportunity-groups.test.ts",
         "tests/families/14-email.test.ts",
@@ -7274,11 +7328,11 @@
     "networks": 35,
     "networksWithOwnOperations": 28,
     "operations": {
-      "write": 37,
+      "write": 38,
       "read": 56
     },
-    "coded": 93,
-    "provenOnFixtures": 93,
+    "coded": 94,
+    "provenOnFixtures": 94,
     "acceptedBySandbox": 0,
     "verifiedLive": 0
   }

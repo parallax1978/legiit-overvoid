@@ -23,11 +23,12 @@ import { USABLE_CAPABILITY } from "./pipeline/context";
 const PUBLISHES: ReadonlySet<ActionKind> = new Set<ActionKind>(["original", "newsletter", "return_campaign", "cold_outreach", "follow_up"]);
 
 /**
- * The owner has no Bluesky account and has asked that Meta's networks are left alone.
+ * The owner has no Bluesky account, has asked that Meta's networks are left alone, and does not want Overvoid to have
+ * public pages of its own (D-113).
  * They are reported like any other channel; while none is connected the note says so in these words, and nothing asks
  * for them to be connected (strategy needs and campaign assignments naming them are dropped in code).
  */
-export const NOT_ASKED_CHANNELS: readonly string[] = ["bluesky", "facebook", "instagram", "threads"];
+export const NOT_ASKED_CHANNELS: readonly string[] = ["bluesky", "facebook", "instagram", "threads", "overvoid_site"];
 export const NOT_ASKED_NOTE = "not connected; the owner has not asked for this channel";
 
 const NAMES: Record<string, string> = {

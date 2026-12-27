@@ -117,19 +117,20 @@ describe("a campaign's pieces (D-074)", () => {
     const post = await piece(cid, "post", "linkedin", [f], "An agency retainer pays for activity");
     const topic = await piece(cid, "topic", "forum", [f], "What did your last retainer actually deliver?");
     await run("select");
-    await pulses(40, async () => (await h!.su(`select count(*)::int n from ov.work_orders where state = 'preview'`))[0].n >= 5);
+    await pulses(40, async () => (await h!.su(`select count(*)::int n from ov.work_orders where state = 'preview'`))[0].n >= 4);
     const made = await orders();
-    // Five pieces, although the recorded daily limit for other previews is three.
-    expect(made.length).toBe(5);
+    // Four pieces, although the recorded daily limit for other previews is three. The page of Overvoid's own, planned
+    // before the owner said he wants none (D-113), is not written.
+    expect(made.length).toBe(4);
     const by = (id: string) => made.find((m) => m.opportunity_id === id);
     expect(by(article)).toMatchObject({ preview: true, state: "preview", account_id: null, channel: "legiit_blog", form: "article", operation: "blog.posts.create" });
     expect(by(email)).toMatchObject({ preview: true, state: "preview", account_id: null, channel: "email", form: "newsletter", operation: "getresponse.newsletters.send", action_kind: "original" });
-    expect(by(page)).toMatchObject({ preview: true, state: "preview", channel: "overvoid_site", form: "landing_page", operation: "site.pages.publish" });
+    expect(by(page)).toBeUndefined();
     expect(by(post)).toMatchObject({ preview: true, state: "preview", channel: "linkedin", form: "post" });
     expect(by(topic)).toMatchObject({ preview: true, state: "preview", channel: "forum", form: "topic" });
     // Every piece is finished work: a checked version, with a title where its form carries one (an email's subject line).
     const versions = (await h!.su(`select w.form, v.content, v.quality_passed from ov.asset_versions v join ov.assets a on a.id = v.asset_id join ov.work_orders w on w.id = a.work_order_id order by v.created_at`)) as any[];
-    for (const form of ["article", "newsletter", "landing_page", "topic"]) {
+    for (const form of ["article", "newsletter", "topic"]) {
       const v = versions.filter((x) => x.form === form).at(-1);
       expect(v?.quality_passed).toBe(true);
       expect(String(v.content.title ?? "").length).toBeGreaterThan(3);
@@ -144,7 +145,7 @@ describe("a campaign's pieces (D-074)", () => {
     await h!.su(`update ov.opportunities set next_check_at = $1`, [h!.clock.now()]);
     await run("select");
     await pulses(8);
-    expect((await orders()).length).toBe(5);
+    expect((await orders()).length).toBe(4);
   }, 180_000);
 
   it("link to the verified page their plan names, and their writers read the plan's research in words, never its ids (D-092)", async () => {
@@ -160,7 +161,7 @@ describe("a campaign's pieces (D-074)", () => {
     const cid = await campaign("ready");
     const article = { key: "placement-article", form: "article", channel: "legiit_blog", sell: "soft", approach: "teach", angle: "How to buy a guest post for one niche and one place: what to write in your brief and what to check before ordering.", purpose: "Give the e1 buyer a checklist and send them to https://legiit.com/categories/seo." };
     // A piece whose own angle cites an id, and whose purpose names no page: the plan as a whole names one.
-    const page = { key: "placement-page", form: "landing_page", channel: "overvoid_site", sell: "direct", approach: "plain", angle: "Write your brief in a few lines, using the e1 request (home improvement, New Jersey) as the worked example.", purpose: "Convert buyers who already know what placement they want." };
+    const page = { key: "placement-email", form: "newsletter", channel: "email", sell: "direct", approach: "plain", angle: "Write your brief in a few lines, using the e1 request (home improvement, New Jersey) as the worked example.", purpose: "Convert buyers who already know what placement they want." };
     await h!.su(`update ov.campaigns set proposal = proposal || $2::jsonb, inputs = $3 where id = $1`, [
       cid,
       JSON.stringify({ customer: "Site owners buying placements, like the forum poster in e1", problem: "They cannot see price or fit before they ask (s5)", assets: [article, page] }),
@@ -216,7 +217,7 @@ describe("a campaign's pieces (D-074)", () => {
     const wo = (form: string) => made.find((m) => m.form === form);
     // Each piece and its record carry the page the plan names; the stored angle stays as the planner wrote it.
     expect(wo("article")).toMatchObject({ state: "preview", destination_url: DEST, opportunity_page: DEST, angle: article.angle });
-    expect(wo("landing_page")).toMatchObject({ destination_url: DEST, opportunity_page: DEST, angle: page.angle });
+    expect(wo("newsletter")).toMatchObject({ destination_url: DEST, opportunity_page: DEST, angle: page.angle });
     const versions = (await h!.su(`select a.work_order_id, v.quality_passed, v.content from ov.asset_versions v join ov.assets a on a.id = v.asset_id order by v.created_at`)) as any[];
     const written = versions.filter((v) => v.work_order_id === wo("article").id).at(-1);
     expect(written.quality_passed).toBe(true);
@@ -265,8 +266,8 @@ describe("a campaign's pieces (D-074)", () => {
     expect(second.length).toBeGreaterThan(0);
     expect(second[0]).toContain("using the statement 1 request (home improvement, New Jersey) as the worked example");
     expect(second[0]).not.toMatch(/\be1\b/);
-    expect(wo("landing_page").state).toBe("blocked");
-    expect(versions.filter((v) => v.work_order_id === wo("landing_page").id).every((v) => v.quality_passed === false)).toBe(true);
+    expect(wo("newsletter").state).toBe("blocked");
+    expect(versions.filter((v) => v.work_order_id === wo("newsletter").id).every((v) => v.quality_passed === false)).toBe(true);
     const sentBack = (await h!.su(`select defects from ov.role_runs where role_id = 'copywriter' and status = 'defects'`)) as any[];
     expect(sentBack.length).toBeGreaterThan(0);
     expect(sentBack.every((r) => r.defects.some((d: any) => d.code === "reference_label" && d.detail === "statement 1"))).toBe(true);

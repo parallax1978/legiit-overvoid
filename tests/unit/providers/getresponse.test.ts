@@ -38,12 +38,12 @@ const reconcile = (operation: string, externalId: string | null, payload: Record
 
 describe("GetResponse adapter: operation declarations", () => {
   it("tags every operation with spend effect, action kinds, restriction sources and documented endpoint", () => {
-    expect(GETRESPONSE_OPERATIONS.map((o) => o.id).sort()).toEqual(["getresponse.contacts.import", "getresponse.contacts.read", "getresponse.newsletters.send", "getresponse.segments.read"]);
+    expect(GETRESPONSE_OPERATIONS.map((o) => o.id).sort()).toEqual(["getresponse.contacts.import", "getresponse.contacts.read", "getresponse.drafts.save", "getresponse.newsletters.send", "getresponse.segments.read"]);
     for (const op of GETRESPONSE_OPERATIONS) {
       expect(op.spendEffect).toBe("none");
       expect(op.channel).toBe("email");
       expect(op.restriction.sources.length).toBeGreaterThan(0);
-      for (const s of op.restriction.sources) expect(s.readAt).toBe("2026-12-19");
+      for (const s of op.restriction.sources) expect(s.readAt).toBe(op.id === "getresponse.drafts.save" ? "2026-12-27" : "2026-12-19");
       expect(op.endpoint.docs).toMatch(/^https:\/\/(apireference|apidocs)\.getresponse\.com\//);
       expect(op.endpoint.url).toMatch(/^https:\/\/api\.getresponse\.com\/v3\//);
       if (op.isRead) expect(op.readKind).toBe(op.id === "getresponse.contacts.read" ? "contacts" : "history");
@@ -55,6 +55,41 @@ describe("GetResponse adapter: operation declarations", () => {
     expect(send.limits?.perDay).toBe(256);
     expect(GETRESPONSE_OPERATIONS.find((o) => o.id === "getresponse.contacts.import")!.actionKinds).toEqual(["internal"]);
     expect(HOSTS.getresponse).toBe("https://api.getresponse.com/v3");
+  });
+});
+
+describe("GetResponse adapter: drafts for a person to send (D-113)", () => {
+  const DRAFT = () => ({ subject: "What should you order next?", text: "Hello,\n\nhttps://legiit.com/command-center/start?ov_c=1", campaignIds: [listId], segment: { name: "Overvoid: Legiit buyers, no click since 2026-11-04", lastClickTo: "2026-11-04" } });
+  it("makes the segment, saves the email as a draft on it and sends nothing", async () => {
+    // Whatever the payload claims, the request says draft.
+    const r = await exec("getresponse.drafts.save", { ...DRAFT(), type: "broadcast", sendOn: "2027-01-04T13:00:00Z" });
+    expect(r.outcome).toBe("submitted");
+    const seg = router.effects(HOST, "POST", "/search-contacts");
+    expect(seg).toHaveLength(1);
+    expect(seg[0]!.body).toMatchObject({ name: "Overvoid: Legiit buyers, no click since 2026-11-04", subscribersType: ["subscribed"], section: [{ campaignIdsList: [listId], conditions: [{ conditionType: "last_click_date", operatorType: "date_operator", operator: "date_to", value: "2026-11-04" }] }] });
+    const posts = router.effects(HOST, "POST", "/newsletters");
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body).toMatchObject({ type: "draft", subject: "What should you order next?", campaign: { campaignId: listId }, fromField: { fromFieldId: fromId } });
+    expect(posts[0]!.body.name).toMatch(/^Overvoid: What should you order next\? \([0-9a-f]{10}\)$/);
+    expect(posts[0]!.body.sendSettings).toEqual({ timeTravel: "false", perfectTiming: "false", selectedSegments: [[...gr.segments.keys()][0]] });
+    const n = [...gr.newsletters.values()][0]!;
+    expect([n.type, n.stats.sent, n.sendMetrics.sent]).toEqual(["draft", 0, "0"]);
+    expect(await reconcile("getresponse.drafts.save", r.outcome === "submitted" ? r.externalId : null, DRAFT())).toMatchObject({ state: "verified", evidence: { type: "draft" } });
+  });
+  it("never makes the same draft or segment twice, and finds a draft whose answer was lost", async () => {
+    await exec("getresponse.drafts.save", DRAFT());
+    await exec("getresponse.drafts.save", DRAFT());
+    await exec("getresponse.drafts.save", { ...DRAFT(), subject: "Another email" }, "act-2");
+    expect(router.effects(HOST, "POST", "/search-contacts")).toHaveLength(1);
+    expect(router.effects(HOST, "POST", "/newsletters")).toHaveLength(2);
+    expect((await reconcile("getresponse.drafts.save", null, DRAFT())).state).toBe("verified");
+    expect((await reconcile("getresponse.drafts.save", null, DRAFT(), "act-9")).state).toBe("not_found");
+  });
+  it("uses the lists where no segment is asked for, and saves nothing without a list", async () => {
+    const { segment: _s, ...plain } = DRAFT();
+    await exec("getresponse.drafts.save", plain);
+    expect(router.effects(HOST, "POST", "/newsletters")[0]!.body.sendSettings).toMatchObject({ selectedCampaigns: [listId] });
+    expect(await exec("getresponse.drafts.save", { ...plain, campaignIds: [] }, "act-3")).toMatchObject({ outcome: "failed", failure: { class: "setup_required" } });
   });
 });
 

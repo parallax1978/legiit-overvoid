@@ -68,6 +68,7 @@ const NAMES: Record<string, string> = {
   "reddit.comments.reply": "Reply to a post or comment",
   "reddit.inbox.read": "See replies and messages",
   "getresponse.newsletters.send": "Send a newsletter or return campaign",
+  "getresponse.drafts.save": "Save emails as drafts, with a segment to send them to",
   "getresponse.contacts.import": "Add contacts to a list, never past your plan's size",
   "getresponse.contacts.read": "Read who is on each list",
   "getresponse.segments.read": "Study past newsletters and their results",

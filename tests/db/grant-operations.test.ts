@@ -51,8 +51,13 @@ describe("operations named in a grant", () => {
     expect(mail.note).toMatch(/people who have never written to us, and follow-ups/);
     expect(mail.note).toMatch(/Replies still wait/);
     for (const [channel, provider] of [["email", "getresponse"], ["google_ads", "googleads"], ["meta_ads", "metaads"], ["tiktok", "tiktok"], ["legiit_blog", "blog"]] as const) {
-      for (const o of of(channel, provider)) if (o.group !== "read") expect(o.suggested, o.id).toBe(false);
+      for (const o of of(channel, provider)) if (o.group !== "read" && o.id !== "getresponse.drafts.save") expect(o.suggested, o.id).toBe(false);
     }
+    // Saving a draft emails nobody: it is ticked to start with, and says who sends it (D-113). Sending stays unticked.
+    const drafts = by(of("email", "getresponse"), "getresponse.drafts.save");
+    expect(drafts).toMatchObject({ group: "review", suggested: true });
+    expect(drafts.note).toMatch(/Overvoid cannot send these/);
+    expect(by(of("email", "getresponse"), "getresponse.newsletters.send")).toMatchObject({ group: "automatic", suggested: false });
     expect(by(of("google_ads", "googleads"), "googleads.campaigns.create").group).toBe("purchase");
     expect(by(of("legiit_blog", "blog"), "blog.posts.update").group).toBe("review");
     // Every operation of every provider is offered on its own channel.

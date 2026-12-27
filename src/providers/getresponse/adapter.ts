@@ -28,6 +28,8 @@ export const SOURCES = {
   openApi: "https://apireference.getresponse.com/open-api.json",
   createNewsletter: "https://apireference.getresponse.com/#operation/createNewsletter",
   newsletterList: "https://apireference.getresponse.com/#operation/getNewsletterList",
+  newSegment: "https://apireference.getresponse.com/#operation/newSearchContacts",
+  segmentsManual: "https://apidocs.getresponse.com/v3/case-study/segments-manual",
   newsletter: "https://apireference.getresponse.com/#operation/getNewsletter",
   newsletterStatistics: "https://apireference.getresponse.com/#operation/getSingleNewsletterStatistics",
   campaignList: "https://apireference.getresponse.com/#operation/getCampaignList",
@@ -57,6 +59,17 @@ const R_SEND: Restriction = {
   ],
   sources: [src(SOURCES.antiSpam), src(SOURCES.createNewsletter), src(SOURCES.limits)],
 };
+/** Saving a draft emails nobody: NewNewsletter.type "draft" (open-api.json, read 2026-12-27). A person sends it (D-113). */
+const R_DRAFT: Restriction = {
+  summary: "Saving a newsletter as a draft and making a segment through the official API are allowed; nobody is emailed until a person sends the draft in GetResponse.",
+  automated: "allowed",
+  conditions: [
+    "Every request says type \"draft\"; the calls that send a draft (POST /newsletters/send-draft) are not in this adapter.",
+    "Create-newsletter is limited to 256 calls per day, inside the account-wide limits.",
+    "Create calls are not idempotent: the draft and its segment each carry a unique name and are looked up by it first.",
+  ],
+  sources: [{ url: SOURCES.createNewsletter, readAt: "2026-12-27" }, { url: SOURCES.newSegment, readAt: "2026-12-27" }, { url: SOURCES.segmentsManual, readAt: "2026-12-27" }],
+};
 const R_IMPORT: Restriction = {
   summary: "Contact imports through the official API are allowed for contacts who consented; an import that takes the account over its plan's list size brings an upgrade or a list extension fee, so the adapter blocks it.",
   automated: "allowed_with_conditions",
@@ -76,6 +89,13 @@ export const GETRESPONSE_OPERATIONS: OperationSpec[] = [
     endpoint: { method: "POST", url: "https://api.getresponse.com/v3/newsletters", docs: SOURCES.createNewsletter },
     limits: { perDay: 256, note: `Create newsletter: 256 calls per day. ${RATE_NOTE}`, source: src(SOURCES.createNewsletter) },
     textLimit: { maxChars: 524_288, source: src(SOURCES.createNewsletter) },
+  },
+  {
+    id: "getresponse.drafts.save", provider: "getresponse", channel: "email", title: "Save an email as a draft, with a segment for it, for a person to send", spendEffect: "none", actionKinds: ["internal"], verification: "provider_read", isRead: false,
+    restriction: R_DRAFT,
+    endpoint: { method: "POST", url: "https://api.getresponse.com/v3/newsletters", docs: SOURCES.createNewsletter },
+    limits: { perDay: 256, note: `Create newsletter: 256 calls per day. ${RATE_NOTE}`, source: { url: SOURCES.createNewsletter, readAt: "2026-12-27" } },
+    textLimit: { maxChars: 524_288, source: { url: SOURCES.createNewsletter, readAt: "2026-12-27" } },
   },
   {
     id: "getresponse.contacts.import", provider: "getresponse", channel: "email", title: "Import contacts to a list (refused when it would cross the plan's list size)", spendEffect: "none", actionKinds: ["internal"], verification: "provider_read", isRead: false,
@@ -389,6 +409,7 @@ export const getresponseAdapter: ProviderAdapter = {
   async execute(ctx, input): Promise<ExecuteResult> {
     if (input.operation === "getresponse.newsletters.send") return sendNewsletter(ctx, input.accountId, input.actionKey, input.payload);
     if (input.operation === "getresponse.contacts.import") return importContacts(ctx, input.accountId, input.payload);
+    if (input.operation === "getresponse.drafts.save") return saveDraft(ctx, input.accountId, input.actionKey, input.payload);
     return fail("policy_denial", `unknown write operation ${input.operation}`);
   },
 
@@ -396,6 +417,7 @@ export const getresponseAdapter: ProviderAdapter = {
     const a = await auth(ctx, input.accountId);
     if (!a) return { state: "unknown", evidence: { reason: "no credential to read the account" } };
     if (input.operation === "getresponse.contacts.import") return reconcileImport(ctx, a, input.externalId, input.payload);
+    if (input.operation === "getresponse.drafts.save") return reconcileDraft(ctx, a, input.externalId, input.actionKey, input.payload);
     if (input.operation !== "getresponse.newsletters.send") return { state: "unknown", evidence: { reason: `unknown operation ${input.operation}` } };
     if (input.externalId) {
       const r = await get(ctx, a, `/newsletters/${encodeURIComponent(input.externalId)}`);
@@ -571,6 +593,92 @@ async function sendNewsletter(ctx: ProviderContext, accountId: string, actionKey
   if (payload.replyToFieldId) body.replyTo = { fromFieldId: String(payload.replyToFieldId) };
   const r = await request(ctx, { hostKey: HOST, path: "/newsletters", method: "POST", headers: a.headers, json: body });
   return grOutcome(ctx, r, (b) => (b?.newsletterId ? String(b.newsletterId) : null));
+}
+
+/** The draft's name in GetResponse: words a person recognises, and an ending from the action key that makes it unique. */
+async function draftName(actionKey: string, payload: Record<string, any>): Promise<string> {
+  const words = `Overvoid: ${String(payload.subject ?? "email").replace(/\s+/g, " ").trim()}`.slice(0, 110);
+  return `${words} (${(await sha256Hex(actionKey)).slice(0, 10)})`;
+}
+
+/**
+ * Save an email as a GetResponse draft (D-113). It emails nobody: the request always says type "draft", whatever the
+ * payload holds, and this adapter has no call that sends a draft. Where the work asks for a segment (people on the
+ * lists whose last click is on or before a date), it is made first and chosen on the draft; else the lists are.
+ */
+async function saveDraft(ctx: ProviderContext, accountId: string, actionKey: string, payload: Record<string, any>): Promise<ExecuteResult> {
+  const a = await auth(ctx, accountId);
+  if (!a) return { outcome: "failed", failure: missingCredential(accountId) };
+  const subject = String(payload.subject ?? "").trim();
+  if (subject.length < 2 || subject.length > 128) return fail("content_defect", "subject must be 2 to 128 characters");
+  const text = String(payload.text ?? "").trim();
+  if (!text) return fail("content_defect", "empty email text");
+  const lists = (Array.isArray(payload.campaignIds) ? payload.campaignIds : []).map((x: unknown) => String(x).trim()).filter(Boolean);
+  if (!lists.length) return fail("setup_required", "a GetResponse draft belongs to a list: choose the lists Overvoid may write for");
+  const name = await draftName(actionKey, payload);
+  const prior = await findNewsletterByName(ctx, a, name);
+  if ("error" in prior) return { outcome: "failed", failure: grFailure(ctx, prior.error) };
+  if (prior.found) return { outcome: "submitted", externalId: prior.found.newsletterId, publicUrl: null, raw: { reused: true, name } };
+  const fromFieldId = await defaultFrom(ctx, a);
+  if (typeof fromFieldId !== "string") return { outcome: "failed", failure: fromFieldId };
+  const sendSettings: Record<string, unknown> = { timeTravel: "false", perfectTiming: "false" };
+  const ask = payload.segment as { name?: string; lastClickTo?: string } | undefined;
+  if (ask?.name && /^\d{4}-\d{2}-\d{2}$/.test(String(ask.lastClickTo))) {
+    const seg = await ensureSegment(ctx, a, lists, String(ask.name).slice(0, 120), String(ask.lastClickTo));
+    if (typeof seg !== "string") return { outcome: "failed", failure: seg };
+    sendSettings.selectedSegments = [seg];
+  } else sendSettings.selectedCampaigns = lists;
+  const html = textToHtml(text);
+  if (html.length > 524_288) return fail("content_defect", "content exceeds 524,288 characters");
+  const r = await request(ctx, {
+    hostKey: HOST, path: "/newsletters", method: "POST", headers: a.headers,
+    json: { name, type: "draft", subject, fromField: { fromFieldId }, campaign: { campaignId: lists[0] }, content: { html, plain: text }, flags: ["clicktrack"], trackOpens: "true", sendSettings },
+  });
+  return grOutcome(ctx, r, (b) => (b?.newsletterId ? String(b.newsletterId) : null));
+}
+
+/** The id of the segment (saved search) with this exact name, made if it is not there: subscribed contacts on the lists whose last click is on or before the date. */
+async function ensureSegment(ctx: ProviderContext, a: Auth, lists: string[], name: string, lastClickTo: string): Promise<string | FailureInfo> {
+  const find = async (): Promise<string | null | FailureInfo> => {
+    const r = await get(ctx, a, "/search-contacts", { "query[name]": name, perPage: 1000 });
+    const ok = okResponse(r);
+    if (!ok) return grFailure(ctx, r);
+    const hit = ((Array.isArray(ok.body) ? ok.body : []) as Array<{ searchContactId?: string; name?: string }>).find((s) => s.name === name && s.searchContactId);
+    return hit ? String(hit.searchContactId) : null;
+  };
+  const there = await find();
+  if (there !== null) return there;
+  const r = await request(ctx, {
+    hostKey: HOST, path: "/search-contacts", method: "POST", headers: a.headers,
+    json: {
+      name, subscribersType: ["subscribed"], sectionLogicOperator: "or",
+      section: [{
+        campaignIdsList: lists, logicOperator: "and", subscriberCycle: ["receiving_autoresponder", "not_receiving_autoresponder"], subscriptionDate: "all_time",
+        conditions: [{ conditionType: "last_click_date", operatorType: "date_operator", operator: "date_to", value: lastClickTo }],
+      }],
+    },
+  });
+  const made = okResponse(r)?.body?.searchContactId;
+  if (made) return String(made);
+  // Its answer was lost, or another run made it first (409, code 1008): the name is unique, so it is found by it.
+  const again = await find();
+  return again ?? grFailure(ctx, r);
+}
+
+/** A draft is saved once GetResponse shows it; what a person does with it afterwards is theirs. */
+async function reconcileDraft(ctx: ProviderContext, a: Auth, externalId: string | null, actionKey: string, payload: Record<string, any>): Promise<ReconcileResult> {
+  if (externalId) {
+    const r = await get(ctx, a, `/newsletters/${encodeURIComponent(externalId)}`);
+    if (r.kind === "response" && r.status === 404) return { state: "not_found", evidence: { externalId, lookup: 404 } };
+    const ok = okResponse(r);
+    if (!ok?.body?.newsletterId) return { state: "unknown", evidence: { externalId, lookup: statusOf(r) } };
+    return { state: "verified", externalId, publicUrl: null, evidence: { newsletterId: externalId, type: ok.body.type ?? null, method: "GetResponse newsletter record" } };
+  }
+  const name = await draftName(actionKey, payload);
+  const f = await findNewsletterByName(ctx, a, name);
+  if ("error" in f) return { state: "unknown", evidence: { reason: "newsletter list read failed", status: statusOf(f.error) } };
+  if (!f.found) return { state: "not_found", evidence: { searched: "newsletters by name", name } };
+  return { state: "verified", externalId: f.found.newsletterId, publicUrl: null, evidence: { newsletterId: f.found.newsletterId, type: f.found.type ?? null, method: "GetResponse newsletter record" } };
 }
 
 async function importContacts(ctx: ProviderContext, accountId: string, payload: Record<string, any>): Promise<ExecuteResult> {

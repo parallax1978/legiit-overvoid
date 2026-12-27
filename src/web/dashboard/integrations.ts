@@ -274,7 +274,7 @@ const CAPABILITIES: Array<{ id: string; title: string; from: string[]; offer: st
   { id: "search", title: "Search insight", from: ["gsc", "bing"], offer: ["gsc", "bing"], unlocks: "Shows which searches lead to Legiit and which pages lose clicks.", off: "No search account is connected." },
   { id: "alerts", title: "Alerts when something stops", from: ["alerts"], offer: ["alerts"], unlocks: "You hear about a problem without opening the dashboard.", off: "Overvoid has nowhere to send an alert." },
   { id: "ads", title: "Advertising", from: ["googleads", "metaads", "microsoftads", "linkedinads", "xads", "pinterestads"], offer: ["googleads", "metaads"], unlocks: "Prepares campaigns for your approval and reports what they bring.", off: "No ad account is connected. Everything else works without ads." },
-  { id: "legiit", title: "Publishing on Legiit's own pages", from: ["blog", "site", "placements", "catalog"], offer: ["blog", "site"], unlocks: "New articles, free tools and on-site messages.", off: "Legiit's developers have to build the interfaces first." },
+  { id: "legiit", title: "Publishing on Legiit's own pages", from: ["blog", "placements", "catalog"], offer: ["blog"], unlocks: "New articles and on-site messages.", off: "Legiit's developers have to build the interfaces first." },
 ];
 
 export function readiness(views: IntegrationView[]): Readiness[] {

@@ -24,10 +24,14 @@ export interface GrantOption {
   suggested: boolean;
 }
 
+/** Work left inside the provider for a person to check and send (D-113): Overvoid cannot send it. */
+const LEFT_FOR_A_PERSON: ReadonlySet<string> = new Set(["getresponse.drafts.save"]);
+
 const has = (o: OperationSpec, ...kinds: string[]) => o.actionKinds.some((k) => kinds.includes(k));
 
 function groupOf(o: OperationSpec): GrantGroup {
   if (o.isRead) return "read";
+  if (LEFT_FOR_A_PERSON.has(o.id)) return "review";
   if (o.spendEffect === "may_commit_or_increase" || o.spendEffect === "provider_plan_or_billing") return "purchase";
   // An operation that only carries replies or changes to published work never sends without a review (OD-14, OD-15).
   return o.actionKinds.length > 0 && o.actionKinds.every((k) => k === "reply" || k === "requested_item" || k === "modify_published") ? "review" : "automatic";
@@ -35,6 +39,7 @@ function groupOf(o: OperationSpec): GrantGroup {
 
 function noteOf(o: OperationSpec): string | null {
   const notes: string[] = [];
+  if (LEFT_FOR_A_PERSON.has(o.id)) notes.push("Overvoid cannot send these. A person opens the draft in GetResponse, checks it and presses send.");
   if (has(o, "cold_outreach")) notes.push("Includes first emails to people who have never written to us, and follow-ups when they do not answer.");
   if (has(o, "newsletter")) notes.push("Goes to the audiences recorded below, and only to people who agreed to receive email.");
   if (has(o, "paid_reduce", "paid_pause")) notes.push("Only on campaigns Overvoid manages, and only downwards.");
