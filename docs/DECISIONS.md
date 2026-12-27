@@ -2215,3 +2215,11 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Not changed.** The private draft inside Overvoid still can never be sent, and the database still refuses it as an action's content. Reviews, other permissions and the blog, which his team runs.
 
 **Proof.** `tests/unit/providers/getresponse.test.ts`, `tests/db/previews.test.ts`, `tests/db/campaign-pieces.test.ts`.
+
+## D-114. Overvoid's own pages are back on (2026-12-27)
+
+**Decision (the owner's).** "I am ok with overvoid creating them I just thought you meant they'd be part of overvoid". This replaces the "Pages" part of D-113, which had read his question as a refusal. Landing pages, comparison pages and free tools are planned and drafted again as before D-113, and its email part stays.
+
+**What they are.** Public pages at a Legiit web address, separate from the private dashboard. They stay private drafts until that address exists (one DNS record) and he permits publishing there.
+
+**Proof.** `tests/db/previews.test.ts`, `tests/db/campaign-pieces.test.ts`, `tests/db/channel-states.test.ts`.

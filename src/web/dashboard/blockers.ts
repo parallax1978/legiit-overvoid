@@ -31,12 +31,11 @@ import { operationName } from "./operations";
 import { familyName } from "./watching";
 
 /**
- * Integrations Overvoid never recommends connecting or allowing. The owner has no Bluesky account, does not want
- * Overvoid to have public pages of its own ("site", 2026-12-27, D-113), and asked that
+ * Integrations Overvoid never recommends connecting or allowing. The owner has no Bluesky account, and asked that
  * Meta's networks (Facebook, Instagram, Threads and Meta Ads) not be touched (Chris, 2026-12-25). An account of one
  * of them that is already connected keeps working exactly as it does; it is only never put forward as the next step.
  */
-export const NEVER_RECOMMENDED: ReadonlySet<string> = new Set(["bluesky", "facebook", "threads", "metaads", "site"]);
+export const NEVER_RECOMMENDED: ReadonlySet<string> = new Set(["bluesky", "facebook", "threads", "metaads"]);
 
 export type BlockerKind = "developer" | "permission" | "connection" | "provider" | "check" | "page" | "parked" | "unavailable" | "other";
 export type Resolver = "owner" | "developer" | "overvoid" | "provider" | "nobody";

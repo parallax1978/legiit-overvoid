@@ -206,7 +206,7 @@ describe("private previews (D-055)", () => {
     expect(w.writes.filter((x) => x.op.startsWith("gmail"))).toEqual([]);
   }, 120_000);
 
-  it("writes no page or free tool of Overvoid's own, whose owner does not want public pages (D-113)", async () => {
+  it("builds the free calculator as a private page before the site may publish it (D-107)", async () => {
     const w = await start();
     for (const [k, label, unit, amount] of [["link_building", "Link building", "per link", 25], ["seo_audit", "SEO audit", "per audit", 150]] as const)
       await h!.su(`insert into ov.facts (key, value, status, sources, verified_at) values ($1, $2, 'verified', $3, $4)`, [`price:seo:${k}`, { label, unit, amount, currency: "USD" }, JSON.stringify([{ url: DEST, readAt: "2026-12-19" }]), h!.clock.now()]);
@@ -219,9 +219,8 @@ describe("private previews (D-055)", () => {
     }
     await run("select");
     await pulses(20);
-    // It was considered and stays an idea: nothing is written, and nothing takes one of the day's places.
-    expect(await h!.su(`select state from ov.opportunities where family = '07-free-tools'`)).toEqual([{ state: "scored" }]);
-    expect(await h!.su(`select count(*)::int n from ov.work_orders`)).toEqual([{ n: 0 }]);
+    const made = (await h!.su(`select w.state, w.preview, w.account_id, w.form, w.meta->'request'->'site'->>'kind' as kind, w.meta->'blocked' as blocked from ov.work_orders w where w.channel = 'overvoid_site'`)) as any[];
+    expect(made).toMatchObject([{ state: "preview", preview: true, account_id: null, form: "landing_page", kind: "tool" }]);
     expect(await h!.su(`select count(*)::int n from ov.actions where channel = 'overvoid_site'`)).toEqual([{ n: 0 }]);
     expect(w.writes.filter((x) => x.op.startsWith("site."))).toEqual([]);
   }, 120_000);

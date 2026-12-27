@@ -6,8 +6,7 @@
  *
  * Left out on purpose: forms that need material a campaign plan does not hold (a recipient list for a first email, a
  * rendered video, an image), and networks the owner has not asked for (Bluesky, and Meta's Facebook, Instagram and
- * Threads). Work for those is proposed to people as an assignment instead. Pages of Overvoid's own are left out too:
- * the owner does not want Overvoid to have public pages (Chris, 2026-12-27, D-113).
+ * Threads). Work for those is proposed to people as an assignment instead.
  */
 import type { ActionKind, ChannelId } from "../core/types";
 
@@ -26,6 +25,7 @@ export interface CampaignForm {
 
 export const CAMPAIGN_FORMS: readonly CampaignForm[] = [
   { form: "article", channel: "legiit_blog", operation: "blog.posts.create", kind: "original", name: "Article on the Legiit blog", use: "answers a question people search for, at length, and keeps working after it is published", metrics: ["qualified_visits", "clicks"] },
+  { form: "landing_page", channel: "overvoid_site", operation: "site.pages.publish", kind: "original", name: "Landing or comparison page", use: "one offer or one comparison for a reader who is close to deciding", metrics: ["qualified_visits", "clicks"] },
   { form: "newsletter", channel: "email", operation: "getresponse.newsletters.send", kind: "newsletter", name: "Email to Legiit's existing list", use: "reaches people who already know Legiit: brings customers back and introduces a product they have not tried", metrics: ["clicks", "qualified_visits", "complaints", "unsubscribes"] },
   { form: "post", channel: "linkedin", operation: "linkedin.org.posts.create", kind: "original", name: "Post on LinkedIn", use: "a short idea for business owners and marketers where they already read", metrics: ["engagements", "qualified_visits"] },
   { form: "post", channel: "x", operation: "x.posts.create", kind: "original", name: "Post on X", use: "a short, timely line for marketers and SEO people; weak for anything that needs explaining", metrics: ["engagements", "qualified_visits"] },
