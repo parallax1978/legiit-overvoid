@@ -54,6 +54,7 @@ export async function startProviders(): Promise<Providers> {
   mail.apiKeys.set(MAIL_KEY, "mail-account");
   for (const [name, campaignId] of [["Legiit customers", "CUST1"], ["Blog sign-ups", "BLOG2"], ["Old test list", "OLD3"]] as const) mail.addCampaign(name, { campaignId });
   const router = createRouter();
+  for (const [name, sid] of [["Lapsed customers", "LAPSED"], ["Opened last month", "OPEN30"]] as const) mail.addSegment(name, [], sid, ["CUST1"]);
   router.register(MAIL, mail.handle);
   router.register(FORUM, forum.handle);
   router.register(MATOMO, matomo.handle);

@@ -439,11 +439,11 @@ export async function grantAccount(db: Db, s0: WebSession | null, input: unknown
     if (!acct) throw new InvalidInput("no such account");
     if (acct.identity === "chris_personal") requireOwner(s);
     if (v.audiences?.length) {
-      // An email account's audiences are its email lists; the push interface's are Legiit's push segments.
-      const prefix = LIST_PREFIX_BY_CHANNEL[acct.channel];
-      if (!prefix) throw new InvalidInput(`audiences are recorded on an email or push account, not on a ${acct.channel} account`);
-      const wrong = v.audiences.flatMap((a) => a.lists.filter((l) => !l.startsWith(prefix)));
-      if (wrong.length) throw new InvalidInput(`a ${acct.channel} audience's lists are written ${prefix}<id>: ${wrong.join(", ")}`);
+      // An email account's audiences are its email lists and segments; the push interface's are Legiit's push segments.
+      const prefixes = LIST_PREFIX_BY_CHANNEL[acct.channel];
+      if (!prefixes) throw new InvalidInput(`audiences are recorded on an email or push account, not on a ${acct.channel} account`);
+      const wrong = v.audiences.flatMap((a) => a.lists.filter((l) => !prefixes.some((p) => l.startsWith(p))));
+      if (wrong.length) throw new InvalidInput(`a ${acct.channel} audience's lists are written ${prefixes.map((p) => `${p}<id>`).join(" or ")}: ${wrong.join(", ")}`);
     }
     await c.query(`update ov.grants set revoked_at = $2 where account_id = $1 and revoked_at is null`, [v.accountId, now]);
     // Exclusions are the restrictions the person granting configures for this account (OD-21): planning and the send

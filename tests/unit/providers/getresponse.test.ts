@@ -85,6 +85,18 @@ describe("GetResponse adapter: drafts for a person to send (D-113)", () => {
     expect((await reconcile("getresponse.drafts.save", null, DRAFT())).state).toBe("verified");
     expect((await reconcile("getresponse.drafts.save", null, DRAFT(), "act-9")).state).toBe("not_found");
   });
+  it("saves the draft on the segment the person chose, as it is, and makes no other (D-115)", async () => {
+    const own = gr.addSegment("Lapsed customers", ["a@example.test"], "LAPSED", [listId]);
+    const mine = { subject: "What should you order next?", text: "Hello", segmentId: own };
+    const r = await exec("getresponse.drafts.save", mine);
+    expect(r.outcome).toBe("submitted");
+    expect(router.effects(HOST, "POST", "/search-contacts")).toHaveLength(0);
+    const body = router.effects(HOST, "POST", "/newsletters")[0]!.body;
+    expect(body).toMatchObject({ type: "draft", campaign: { campaignId: listId } });
+    expect(body.sendSettings).toEqual({ timeTravel: "false", perfectTiming: "false", selectedSegments: ["LAPSED"] });
+    expect([...gr.newsletters.values()][0]!.stats.sent).toBe(0);
+    expect(await exec("getresponse.drafts.save", { ...mine, segmentId: "GONE" }, "act-4")).toMatchObject({ outcome: "failed", failure: { class: "setup_required", message: expect.stringContaining("choose another") } });
+  });
   it("uses the lists where no segment is asked for, and saves nothing without a list", async () => {
     const { segment: _s, ...plain } = DRAFT();
     await exec("getresponse.drafts.save", plain);

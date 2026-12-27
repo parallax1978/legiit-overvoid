@@ -3,7 +3,7 @@
  * list records only, and the per-issue selection (suppression, one copy per address, seller-only rules).
  */
 import { describe, expect, it } from "vitest";
-import { AudienceDefZ, audienceLine, audienceOfList, isSellerOnlyContact, parseAudienceLines, selectRecipients, statusFromRecords, usesOfLists, type Member } from "./email-audience";
+import { AudienceDefZ, audienceLine, audienceOfList, audienceOfSegment, isSellerOnlyContact, parseAudienceLines, segmentOfLines, selectRecipients, statusFromRecords, usesOfLists, type Member } from "./email-audience";
 import { offerDefects, offerExpired } from "../families/claims";
 
 const m = (externalId: string, listRef: string, emailNorm: string, joined = 0): Member & { joinedAt: Date } => ({ externalId, listRef, emailNorm, joinedAt: new Date(Date.UTC(2026, 0, 1) + joined * 60_000) });
@@ -104,6 +104,14 @@ describe("lists chosen by name (D-108)", () => {
     expect(a).toMatchObject({ lists: ["campaign:Abc1"], intents: ["existing_customers"], record: "first_party_customer_record", complete: false });
     const lines = [a, audienceOfList({ id: "p2", name: "Newsletter sign-ups" }, "prospects"), audienceOfList({ id: "s3", name: "Sellers" }, "sellers")].map(audienceLine);
     expect([...usesOfLists(lines)!]).toEqual([["Abc1", "customers"], ["p2", "prospects"], ["s3", "sellers"]]);
+  });
+  it("records the person's own segment of past customers beside the lists, and shows the same choice again (D-115)", () => {
+    const seg = audienceOfSegment({ id: "Lx9", name: "Lapsed customers; 90 days" });
+    expect(seg).toMatchObject({ id: "segment-lx9", lists: ["segment:Lx9"], intents: ["existing_customers"], record: null });
+    const lines = [audienceOfList({ id: "p2", name: "Newsletter sign-ups" }, "prospects"), seg].map(audienceLine);
+    expect(segmentOfLines(lines)).toEqual({ id: "Lx9", name: "Lapsed customers 90 days" });
+    expect([...usesOfLists(lines)!]).toEqual([["p2", "prospects"]]);
+    expect(segmentOfLines(lines.slice(0, 1))).toBeNull();
   });
   it("leaves an audience the choice cannot express to the written form", () => {
     expect(usesOfLists(["c: name C; lists campaign:a, campaign:b; intents existing_customers; record customer"])).toBeNull();

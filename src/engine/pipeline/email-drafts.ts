@@ -41,19 +41,22 @@ export async function saveEmailDrafts(c: pg.PoolClient, now: Date, evidenceClass
       `select id, name, intents, lists from ov.audiences where account_id = $1 and not seller_only and cardinality(lists) > 0 order by id`,
       [account_id],
     );
+    const customers = audiences.filter((a) => a.intents?.includes("existing_customers"));
     for (const d of drafts) {
       const subject = String(d.content?.title ?? "").trim();
       const text = String(d.content?.text ?? "").trim();
       if (!subject || !text || findRecruitmentWording({ subject, text }).length) continue;
       const back = d.work_kind === "return_campaign";
-      const to = back ? audiences.find((a) => a.id === d.segment) ?? audiences.find((a) => a.intents?.includes("existing_customers")) : audiences.find((a) => a.id === d.segment) ?? audiences[0];
+      const to = back ? audiences.find((a) => a.id === d.segment) ?? customers.find((a) => a.lists.some((l) => l.startsWith("segment:"))) ?? customers[0] : audiences.find((a) => a.id === d.segment) ?? audiences[0];
+      // The person's own segment is used as it is; no other is made (D-115).
+      const own = to?.lists.find((l) => l.startsWith("segment:"))?.slice("segment:".length);
       const lists = (to?.lists ?? []).filter((l) => l.startsWith("campaign:")).map((l) => l.slice("campaign:".length));
-      if (!to || !lists.length) continue;
+      if (!to || !(own || lists.length)) continue;
       const since = twoMonthsBefore(now).toISOString().slice(0, 10);
       const segment = back ? { name: `Overvoid: ${to.name}, no click since ${since}`, lastClickTo: since } : undefined;
       const r = await createAction(c, {
         actionKey: draftKey(d.version_id), workOrderId: null, assetVersionId: null, channel: "email", operation: DRAFT_OPERATION, spendEffect: "none", accountId: account_id, kind: "internal",
-        payload: { draftOf: d.version_id, audience: to.id, request: { subject, text, campaignIds: lists, ...(segment ? { segment } : {}) } },
+        payload: { draftOf: d.version_id, audience: to.id, request: { subject, text, ...(own ? { segmentId: own } : { campaignIds: lists, ...(segment ? { segment } : {}) }) } },
         sendAt: now, evidenceClass: evidenceClass as never,
       });
       if (r.created) n++;

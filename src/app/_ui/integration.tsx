@@ -7,7 +7,7 @@ import { signInSettings } from "../../connections/manage";
 import { MANAGED_SETTINGS, type SettingState } from "../../connections/settings";
 import { GRANT_GROUPS, grantOptions, type GrantGroup } from "../../web/dashboard/grant-options";
 import { STATUS, type AccountView, type Facts, type IntegrationView } from "../../web/dashboard/integrations";
-import { LIST_USES, usesOfLists } from "../../core/email-audience";
+import { LIST_USES, segmentOfLines, usesOfLists } from "../../core/email-audience";
 import { Dialog, Form, Submit } from "./client";
 import { Icon, ProviderIcon } from "./icons";
 import { At, Badge, Fold, More } from "./kit";
@@ -317,7 +317,11 @@ export function ConnectButtons({ i, owner, reconnect, primary = true }: { i: Int
 const OPERATIONS: Record<GrantGroup, string> = GRANT_GROUPS;
 
 /** Everything one account may be allowed to do, with the effect of each choice, under the reviews that stay in force. */
-export function PermissionForm({ a, i, now, zone, lists = null }: { a: AccountView; i: Integration; now: Date; zone: string; lists?: Array<{ id: string; name: string }> | null }) {
+export function PermissionForm({ a, i, now, zone, lists = null, segments = null }: { a: AccountView; i: Integration; now: Date; zone: string; lists?: Array<{ id: string; name: string }> | null; segments?: Array<{ id: string; name: string }> | null }) {
+  const picked = segmentOfLines(a.grant?.audiences ?? []);
+  // One chosen earlier stays on offer even when the provider's list of segments could not be read just now.
+  const offered = [...(picked && !segments?.some((x) => x.id === picked.id) ? [picked] : []), ...(segments ?? [])];
+  const chosenSegment = offered.find((x) => x.id === picked?.id);
   const uses = lists?.length ? usesOfLists(a.grant?.audiences ?? []) : null;
   const options = grantOptions(a);
   const granted = a.grant?.operations ?? null;
@@ -368,7 +372,23 @@ export function PermissionForm({ a, i, now, zone, lists = null }: { a: AccountVi
         {gone.length > 0 && <p className="hint">{gone.length} earlier permission{gone.length === 1 ? " is" : "s are"} no longer offered here and run nothing. Saving removes {gone.length === 1 ? "it" : "them"}.</p>}
         {a.channel === "email" && lists && uses && (
           <fieldset className="group">
-            <legend>Your lists: who may Overvoid email?</legend>
+            <legend>Who may Overvoid write emails for?</legend>
+            {offered.length > 0 && (
+              <div className="field">
+                <label className="label" htmlFor={`seg-${a.id}`}>
+                  Your segment of past or lapsed customers
+                </label>
+                <select id={`seg-${a.id}`} name="customerSegment" defaultValue={chosenSegment ? `${chosenSegment.id} ${chosenSegment.name}` : ""}>
+                  <option value="">None</option>
+                  {offered.map((x) => (
+                    <option key={x.id} value={`${x.id} ${x.name}`}>
+                      {x.name}
+                    </option>
+                  ))}
+                </select>
+                <span className="hint">Emails to win customers back are saved as drafts for these people.</span>
+              </div>
+            )}
             {lists.map((l) => (
               <div key={l.id} className="field">
                 <input type="hidden" name="listId" value={l.id} />

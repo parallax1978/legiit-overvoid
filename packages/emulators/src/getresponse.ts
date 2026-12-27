@@ -50,7 +50,7 @@ export interface GetResponseEmulator {
   /** API key -> account id. */
   apiKeys: Map<string, string>;
   campaigns: Map<string, { campaignId: string; name: string; isDefault: boolean }>;
-  segments: Map<string, { searchContactId: string; name: string; emails: Set<string> }>;
+  segments: Map<string, { searchContactId: string; name: string; emails: Set<string>; lists?: string[] }>;
   fromFields: Map<string, { fromFieldId: string; email: string; name: string }>;
   contacts: Array<{ contactId: string; email: string; campaignId: string; createdOn: string }>;
   newsletters: Map<string, GrNewsletterRecord>;
@@ -64,7 +64,7 @@ export interface GetResponseEmulator {
   importMode: "instant" | "queued";
   rateLimit: { perWindow: number; windowSeconds: number };
   addCampaign(name: string, opts?: { campaignId?: string; isDefault?: boolean }): string;
-  addSegment(name: string, emails: string[], id?: string): string;
+  addSegment(name: string, emails: string[], id?: string, lists?: string[]): string;
   addFromField(email: string, name?: string, id?: string): string;
   addContacts(campaignId: string, emails: string[]): void;
   finishSending(newsletterId: string, opts?: { delivered?: number }): void;
@@ -109,9 +109,9 @@ export function createGetResponseEmulator(opts: { now: () => Date; host?: string
       emu.campaigns.set(campaignId, { campaignId, name, isDefault: o.isDefault ?? false });
       return campaignId;
     },
-    addSegment(name, emails, sid) {
+    addSegment(name, emails, sid, lists) {
       const searchContactId = sid ?? id("S");
-      emu.segments.set(searchContactId, { searchContactId, name, emails: new Set(emails.map((e) => e.toLowerCase())) });
+      emu.segments.set(searchContactId, { searchContactId, name, emails: new Set(emails.map((e) => e.toLowerCase())), lists });
       return searchContactId;
     },
     addFromField(email, name = "Sender", fid) {
@@ -227,6 +227,12 @@ export function createGetResponseEmulator(opts: { now: () => Date; host?: string
       return page(req, rows, h);
     }
 
+    const segOf = /^\/search-contacts\/([^/]+)$/.exec(path);
+    if (req.method === "GET" && segOf) {
+      const s = emu.segments.get(segOf[1]!);
+      return s ? json(200, { searchContactId: s.searchContactId, name: s.name, subscribersType: ["subscribed"], sectionLogicOperator: "or", section: [{ campaignIdsList: s.lists ?? [], logicOperator: "and" }] }, h) : err(404, 1013, "Resource not found", {}, h);
+    }
+
     // A segment's name is unique in the account (409, code 1008).
     if (req.method === "POST" && path === "/search-contacts") {
       const b = req.body ?? {};
@@ -237,7 +243,7 @@ export function createGetResponseEmulator(opts: { now: () => Date; host?: string
       }
       if ([...emu.segments.values()].some((s) => s.name === b.name)) return err(409, 1008, "Property value is already taken", { value: b.name }, h);
       const searchContactId = id("S");
-      emu.segments.set(searchContactId, { searchContactId, name: String(b.name), emails: new Set() });
+      emu.segments.set(searchContactId, { searchContactId, name: String(b.name), emails: new Set(), lists: (b.section as Array<{ campaignIdsList: string[] }>).flatMap((s) => s.campaignIdsList) });
       return json(201, { searchContactId, name: b.name }, h);
     }
 

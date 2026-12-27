@@ -18,7 +18,7 @@ import { CredentialRefused, applyApiKey, applyAppKey, applySettings, clearSettin
 import { SettingRefused, forgetIntegrationSettings } from "../connections/settings";
 import { integration, integrationFor } from "../connections/integrations";
 import { parseExclusionLines } from "../core/policy/exclusions";
-import { audienceOfList, LIST_USES, parseAudienceLines, type ListUse } from "../core/email-audience";
+import { audienceOfList, audienceOfSegment, LIST_USES, parseAudienceLines, type ListUse } from "../core/email-audience";
 import { ANSWER_SURFACES, parsePanelModelLines } from "../core/setup-settings";
 import { brandKitFrom } from "../media/brand";
 
@@ -309,6 +309,9 @@ export async function grantAction(form: FormData) {
       const use = str(form, `listUse:${id}`);
       return use in LIST_USES ? [audienceOfList({ id, name: str(form, `listName:${id}`) }, use as ListUse)] : [];
     });
+    // Their own segment of past or lapsed customers (D-115): one choice, written "<id> <name>".
+    const seg = /^([A-Za-z0-9_-]{1,57}) (.+)$/s.exec(str(form, "customerSegment"));
+    if (seg) chosen.push(audienceOfSegment({ id: seg[1]!, name: seg[2]! }));
     const au = form.has("listId") ? { list: chosen, errors: [] } : form.has("audiences") ? parseAudienceLines(str(form, "audiences")) : null;
     if (au?.errors.length) throw new w.InvalidInput(`Audiences not recorded: ${au.errors.join("; ")}`);
     await w.grantAccount(db, s, { accountId, operations, expiresAt: str(form, "expiresAt") ? new Date(str(form, "expiresAt")).toISOString() : undefined, exclusions: ex.list, ...(au ? { audiences: au.list } : {}) }, now);

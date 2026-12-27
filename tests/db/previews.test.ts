@@ -153,7 +153,7 @@ describe("private previews (D-055)", () => {
     expect(w.writes.filter((x) => x.op.startsWith("getresponse"))).toEqual([]);
   }, 120_000);
 
-  it("saves the finished email in GetResponse as a draft with a segment, once, and sends nothing (D-113)", async () => {
+  it.each([[false], [true]])("saves the finished email in GetResponse as a draft for past customers, once, and sends nothing; their own segment is used where one is chosen: %s (D-113, D-115)", async (own) => {
     const w = await start();
     await h!.su(`insert into ov.destinations (url, final_url, destination_class, destination_group, product, status, title, main_offer, last_rendered_at) values ('https://legiit.com/command-center/start', 'https://legiit.com/command-center/start', 'buyer', 'legiit_com', 'command_center', 'healthy', 'Command Center', 'Start a free trial', ov.now()) on conflict do nothing`);
     await run("discovery_reconcile");
@@ -166,13 +166,15 @@ describe("private previews (D-055)", () => {
     await pulses(2);
     expect(await h!.su(`select count(*)::int n from ov.actions where channel = 'email'`)).toEqual([{ n: 0 }]);
     await h!.su(`insert into ov.audiences (id, name, kind, intents, seller_only, account_id, lists) values ('sellers', 'Sellers', 'list', '{existing_sellers}', true, 'gr', '{campaign:sell}'), ('customers', 'Customers', 'list', '{existing_customers}', false, 'gr', '{campaign:cust}')`);
+    if (own) await h!.su(`insert into ov.audiences (id, name, kind, intents, seller_only, account_id, lists) values ('segment-lapsed', 'Lapsed customers', 'list', '{existing_customers}', false, 'gr', '{segment:LAPSED}')`);
     for (let i = 0; i < 3; i++) {
       await run("select");
       await pulses(3);
     }
     const acts = (await h!.su(`select a.operation, a.kind, a.state, a.payload->'request' as request, a.work_order_id from ov.actions a where a.channel = 'email' order by a.created_at`)) as any[];
     const first = acts[0];
-    expect(first).toMatchObject({ operation: "getresponse.drafts.save", kind: "internal", state: "verified", work_order_id: null, request: { campaignIds: ["cust"], segment: { name: expect.stringContaining("Customers, no click since ") } } });
+    expect(first).toMatchObject({ operation: "getresponse.drafts.save", kind: "internal", state: "verified", work_order_id: null, request: own ? { segmentId: "LAPSED" } : { campaignIds: ["cust"], segment: { name: expect.stringContaining("Customers, no click since ") } } });
+    if (own) expect(Object.keys(first.request).sort()).toEqual(["segmentId", "subject", "text"]);
     expect(new Set(acts.map((a) => a.operation))).toEqual(new Set(["getresponse.drafts.save"]));
     expect(new Set(acts.map((a) => a.request.text)).size).toBe(acts.length);
     expect(w.writes.map((x) => x.op)).toEqual(acts.map(() => "getresponse.drafts.save"));

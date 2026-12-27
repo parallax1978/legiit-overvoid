@@ -2223,3 +2223,11 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **What they are.** Public pages at a Legiit web address, separate from the private dashboard. They stay private drafts until that address exists (one DNS record) and he permits publishing there.
 
 **Proof.** `tests/db/previews.test.ts`, `tests/db/campaign-pieces.test.ts`, `tests/db/channel-states.test.ts`.
+
+## D-115. Past customers can be a GetResponse segment (2026-12-27)
+
+**Decision (from the owner's correction, "i dont have a list that is specifically past customers we have segments for lapsed customers").** The GetResponse permission screen now shows the account's own segments by name, and one can be chosen as the past or lapsed customers. Drafts to win customers back are saved on that segment exactly as it is, and Overvoid makes no segment of its own then. The draft belongs to the segment's first list, as GetResponse requires every message to belong to one. Where no segment is chosen, D-113 stands.
+
+**Not changed.** Overvoid reads the segments' names and the lists they draw on, never who is on them. A segment therefore serves drafts only: a newsletter Overvoid would send itself still needs a list. Nothing is sent.
+
+**Proof.** `src/core/email-audience.test.ts`, `tests/unit/providers/getresponse.test.ts`, `tests/db/previews.test.ts`, `tests/browser/email-lists.spec.ts`. Tested against the test double; not yet run on the live account.

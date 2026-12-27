@@ -23,10 +23,14 @@ import { AUDIENCE_INTENTS } from "./policy/seller-rule";
 export const AUDIENCE_RECORDS = ["first_party_seller_record", "first_party_customer_record"] as const;
 export type AudienceRecord = (typeof AUDIENCE_RECORDS)[number];
 
-const ListRef = z.string().trim().regex(/^(campaign|segment):[A-Za-z0-9_-]{1,64}$/, "a list is written campaign:<list id> (an email list) or segment:<segment id> (a Legiit push segment)");
+const ListRef = z.string().trim().regex(/^(campaign|segment):[A-Za-z0-9_-]{1,64}$/, "a list is written campaign:<list id> (an email list) or segment:<segment id> (a segment)");
 
-/** The kind of list each account channel sends to: an email provider's lists, or Legiit's push segments. */
-export const LIST_PREFIX_BY_CHANNEL: Record<string, string> = { email: "campaign:", push: "segment:" };
+/**
+ * The kind of list each account channel sends to: an email provider's lists and saved segments (D-115), or Legiit's
+ * push segments. An email segment's members are never read here, so it can hold drafts for a person to send and no
+ * newsletter of Overvoid's own: selection finds no member on it.
+ */
+export const LIST_PREFIX_BY_CHANNEL: Record<string, readonly string[]> = { email: ["campaign:", "segment:"], push: ["segment:"] };
 
 export const AudienceDefZ = z
   .object({
@@ -106,12 +110,34 @@ export function audienceOfList(list: { id: string; name: string }, use: ListUse)
   });
 }
 
-/** What each list was last chosen for; null when a recorded audience is more than a choice by list can say. */
+/** The provider's own segment of past or lapsed customers a person chose by name (D-115). */
+export function audienceOfSegment(seg: { id: string; name: string }): AudienceDef {
+  return AudienceDefZ.parse({ id: `segment-${seg.id.toLowerCase()}`.slice(0, 63), name: seg.name.replace(/[;\s]+/g, " ").trim().slice(0, 200) || seg.id, lists: [`segment:${seg.id}`], intents: ["existing_customers"], record: null });
+}
+
+const segmentIdOf = (a: AudienceDef): string | null => {
+  const id = a.lists.length === 1 && a.lists[0]!.startsWith("segment:") ? a.lists[0]!.slice("segment:".length) : null;
+  return id && audienceLine(audienceOfSegment({ id, name: a.name })) === audienceLine(a) ? id : null;
+};
+
+/** The segment recorded that way, to show the same choice again; null when none is. */
+export function segmentOfLines(lines: readonly string[]): { id: string; name: string } | null {
+  for (const a of parseAudienceLines(lines.join("\n")).list) {
+    const id = segmentIdOf(a);
+    if (id) return { id, name: a.name };
+  }
+  return null;
+}
+
+/** What each list was last chosen for; null when a recorded audience is more than a choice by name can say. */
 export function usesOfLists(lines: readonly string[]): Map<string, ListUse> | null {
   const out = new Map<string, ListUse>();
   const recorded = parseAudienceLines(lines.join("\n"));
   if (recorded.errors.length) return null;
+  const segments = recorded.list.filter((a) => segmentIdOf(a) !== null);
+  if (segments.length > 1) return null;
   for (const a of recorded.list) {
+    if (segments.includes(a)) continue;
     const id = a.lists.length === 1 && a.lists[0]!.startsWith("campaign:") ? a.lists[0]!.slice("campaign:".length) : null;
     const use = (Object.keys(LIST_USES) as ListUse[]).find((u) => id && audienceLine({ ...audienceOfList({ id, name: a.name }, u), id: a.id }) === audienceLine(a));
     if (!id || !use) return null;

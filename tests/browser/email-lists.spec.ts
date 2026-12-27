@@ -39,6 +39,7 @@ test("the email lists are chosen by name, and the choice is kept", async ({ page
   await expect(form.getByPlaceholder(/campaign:/)).toHaveCount(0);
   await form.getByLabel("Legiit customers").selectOption({ label: "Past customers" });
   await form.getByLabel("Blog sign-ups").selectOption({ label: "Interested, but not customers yet" });
+  await form.getByLabel("Your segment of past or lapsed customers").selectOption({ label: "Lapsed customers" });
   await accessible(page);
   await fits(page);
   if (process.env.OV_SHOTS) await form.screenshot({ path: `${process.env.OV_SHOTS}/lists-${info.project.name}.png` });
@@ -47,10 +48,12 @@ test("the email lists are chosen by name, and the choice is kept", async ({ page
   const saved = (await app.t.su.query(`select name, lists, intents, verification->>'source' as record from ov.audiences where cardinality(lists) > 0 order by name`)).rows;
   expect(saved).toEqual([
     { name: "Blog sign-ups", lists: ["campaign:BLOG2"], intents: ["buyers_of_services"], record: null },
+    { name: "Lapsed customers", lists: ["segment:LAPSED"], intents: ["existing_customers"], record: null },
     { name: "Legiit customers", lists: ["campaign:CUST1"], intents: ["existing_customers"], record: "first_party_customer_record" },
   ]);
   await page.goto(`${app.url}/accounts/getresponse`);
   await expect(form.getByLabel("Legiit customers")).toHaveValue("customers");
   await expect(form.getByLabel("Old test list")).toHaveValue("");
+  await expect(form.getByLabel("Your segment of past or lapsed customers")).toHaveValue("LAPSED Lapsed customers");
   expect(p.seen.filter((x) => x.includes(MAIL) && (!x.startsWith("GET") || x.includes("/contacts")))).toEqual([]);
 });

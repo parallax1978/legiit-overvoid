@@ -234,6 +234,19 @@ export async function emailLists(ctx: ProviderContext, accountId: string): Promi
     .sort((x, y) => x.name.localeCompare(y.name));
 }
 
+/** The account's own segments (saved searches) by name, for the same choice (D-115). No contact is read. */
+export async function emailSegments(ctx: ProviderContext, accountId: string): Promise<Array<{ id: string; name: string }>> {
+  const a = await auth(ctx, accountId);
+  if (!a) throw Object.assign(new Error("getresponse read: no credential"), { failure: missingCredential(accountId) });
+  const r = await get(ctx, a, "/search-contacts", { perPage: 1000 });
+  const ok = okResponse(r);
+  if (!ok) throw readFailure(ctx, r);
+  return ((Array.isArray(ok.body) ? ok.body : []) as Array<{ searchContactId?: string; name?: string }>)
+    .filter((s) => typeof s.searchContactId === "string" && /^[A-Za-z0-9_-]{1,55}$/.test(s.searchContactId))
+    .map((s) => ({ id: s.searchContactId!, name: String(s.name ?? s.searchContactId) }))
+    .sort((x, y) => x.name.localeCompare(y.name));
+}
+
 const num = (v: unknown): number | null => {
   if (v === null || v === undefined || v === "") return null;
   const n = Number(v);
@@ -614,6 +627,21 @@ async function saveDraft(ctx: ProviderContext, accountId: string, actionKey: str
   const text = String(payload.text ?? "").trim();
   if (!text) return fail("content_defect", "empty email text");
   const lists = (Array.isArray(payload.campaignIds) ? payload.campaignIds : []).map((x: unknown) => String(x).trim()).filter(Boolean);
+  // A segment the person chose is used as it is (D-115). A draft belongs to a list, so it takes the segment's first one.
+  const own = String(payload.segmentId ?? "").trim();
+  if (own) {
+    const r = await get(ctx, a, `/search-contacts/${encodeURIComponent(own)}`);
+    if (r.kind === "response" && r.status === 404) return fail("setup_required", "the chosen GetResponse segment is gone: choose another one for past customers");
+    const ok = okResponse(r);
+    if (!ok) return { outcome: "failed", failure: grFailure(ctx, r) };
+    const of = ((Array.isArray(ok.body?.section) ? ok.body.section : []) as Array<{ campaignIdsList?: string[] }>).flatMap((s) => s.campaignIdsList ?? []);
+    if (!of.length) {
+      const all = okResponse(await get(ctx, a, "/campaigns", { perPage: 1000 }));
+      const main = ((Array.isArray(all?.body) ? all.body : []) as Array<{ campaignId?: string; isDefault?: string | boolean }>).find((c) => c.campaignId && String(c.isDefault) === "true");
+      if (main) of.push(main.campaignId!);
+    }
+    lists.splice(0, lists.length, ...of.map(String).slice(0, 1));
+  }
   if (!lists.length) return fail("setup_required", "a GetResponse draft belongs to a list: choose the lists Overvoid may write for");
   const name = await draftName(actionKey, payload);
   const prior = await findNewsletterByName(ctx, a, name);
@@ -623,7 +651,8 @@ async function saveDraft(ctx: ProviderContext, accountId: string, actionKey: str
   if (typeof fromFieldId !== "string") return { outcome: "failed", failure: fromFieldId };
   const sendSettings: Record<string, unknown> = { timeTravel: "false", perfectTiming: "false" };
   const ask = payload.segment as { name?: string; lastClickTo?: string } | undefined;
-  if (ask?.name && /^\d{4}-\d{2}-\d{2}$/.test(String(ask.lastClickTo))) {
+  if (own) sendSettings.selectedSegments = [own];
+  else if (ask?.name && /^\d{4}-\d{2}-\d{2}$/.test(String(ask.lastClickTo))) {
     const seg = await ensureSegment(ctx, a, lists, String(ask.name).slice(0, 120), String(ask.lastClickTo));
     if (typeof seg !== "string") return { outcome: "failed", failure: seg };
     sendSettings.selectedSegments = [seg];
