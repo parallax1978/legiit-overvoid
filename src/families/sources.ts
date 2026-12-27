@@ -13,6 +13,7 @@ import { PRODUCTS, type Product } from "../core/types";
 import type { DiscoveryItem } from "../providers/types";
 import type { FindingDraft, FindingRow, SourceKindDef } from "./types";
 import { productsFrom } from "./kit";
+import { matchService, serviceWords, type ServicePage } from "./service-match";
 import { eventSummary } from "./claims";
 import { LANES, productOfNeed, type SearchLane } from "./search-plan";
 import { EVIDENCE_RULE, currentSql, demandRejection, offersOwnServices, readDemand, standsSql } from "./evidence";
@@ -261,8 +262,10 @@ const UNKNOWN_COUNTRY = new Set(["unknown", "zzz", "ZZZ"]);
 
 export const GSC_PAGES: SourceKindDef = {
   id: "gsc.pages", operation: "gsc.searchanalytics.query", needsAccount: true, extraction: "code",
-  params: (s) => ({ periodDays: s.choice("search.compare_period_days") }),
-  toFindings: (items, src) => {
+  params: (s) => ({ periodDays: s.choice("search.compare_period_days"), searchDemand: true }),
+  toFindings: (all, src) => {
+    // Searches Legiit does not win are read by the editorial source (searchGaps), which knows the services and the blog.
+    const items = all.filter((it) => it.kind !== "search_demand");
     // The property's own dominant country (most impressions in this reading) is its home market; demand from any
     // other country is an international signal. No country is assumed to be home.
     const byCountry = new Map<string, number>();
@@ -1011,6 +1014,63 @@ export const INTERNATIONAL_SIGNALS: SourceKindDef = {
   },
 };
 
+/** Words of somebody who wants the work done for them. */
+const WANTS_TO_BUY = /\b(?:buy(?:ing)?|hir(?:e|ing)|order|purchas(?:e|ing)|pric(?:e|es|ing)|costs?|rates?|quotes?|services?|agenc(?:y|ies)|compan(?:y|ies)|freelancers?|experts?|specialists?|consultants?|affordable|cheap(?:est)?|outsourc\w*|packages?|providers?|best)\b/i;
+/** Words of somebody who wants work, wants to learn, or wants something for nothing: not a buyer. */
+const NOT_BUYING = /\b(?:jobs?|careers?|salar(?:y|ies)|earn\w*|money|become|courses?|training|certificat\w*|free|log ?in|sign ?(?:in|up)|templates?|generators?|tools?|apps?|software|sell(?:ing|ers?)?|reddit)\b/i;
+/** Legiit's own name and the ways people misspell it. */
+const OWN_NAME = /\bl[aei]g+[il]*t+\b/i;
+
+export interface SearchSeen { query: string; impressions: number; position: number; page: string; observedAt: string }
+
+/**
+ * Articles worth writing, from what buyers type into Google where Legiit is shown past the first page (D-109): one per
+ * service Legiit has a category for, the most shown first. Left out: searches by people who are not buying, searches
+ * for Legiit itself, and any service search an existing post already answers (the post is the page Google shows for it,
+ * or its title is on the same service and on buying it). Existing posts are never touched by this.
+ */
+export function searchGaps(seen: SearchSeen[], services: ServicePage[], posts: Array<{ title: string; url: string }>): Array<{ service: ServicePage; searches: SearchSeen[]; impressions: number }> {
+  const out = new Map<string, { service: ServicePage; searches: SearchSeen[]; impressions: number }>();
+  if (!services.length) return [];
+  const titles = posts.filter((p) => WANTS_TO_BUY.test(p.title)).map((p) => new Set(serviceWords(p.title)));
+  for (const s of seen) {
+    if (!WANTS_TO_BUY.test(s.query) || NOT_BUYING.test(s.query) || OWN_NAME.test(s.query) || findRecruitmentWording({ query: s.query }).length) continue;
+    if (/\/blog\//.test(s.page)) continue;
+    const m = matchService(services, s.query);
+    if (m.basis !== "category" || !m.category || /\/categories\/freelancing\b/.test(m.category.url)) continue;
+    const words = serviceWords(s.query);
+    if (!words.length || titles.some((t) => words.every((w) => t.has(w)))) continue;
+    const g = out.get(m.category.url) ?? { service: m.category, searches: [], impressions: 0 };
+    g.searches.push(s);
+    g.impressions += s.impressions;
+    out.set(m.category.url, g);
+  }
+  return [...out.values()].map((g) => ({ ...g, searches: g.searches.sort((a, b) => b.impressions - a.impressions) })).sort((a, b) => b.impressions - a.impressions);
+}
+
+/** The searches of the last reading as article gaps. The most shown service has the strongest evidence. */
+async function searchGapFindings(c: C, srcId: string, existing: Array<{ title: string | null; url: string | null }>, now: Date): Promise<FindingDraft[]> {
+  const seen = (await c.query(
+    `select distinct on (s.payload->>'text') s.payload->>'text' as query, (s.payload->'metrics'->>'impressions')::float as impressions, (s.payload->'metrics'->>'position')::float as position, s.payload->>'url' as page, s.observed_at
+       from ov.signals s join ov.sources so on so.id = s.source_id
+      where so.kind = 'gsc.pages' and s.payload->>'kind' = 'search_demand' and s.observed_at > $1 order by s.payload->>'text', s.observed_at desc`, [new Date(now.getTime() - 35 * DAY)],
+  )).rows.map((r) => ({ query: String(r.query), impressions: Number(r.impressions), position: Number(r.position), page: String(r.page), observedAt: new Date(r.observed_at).toISOString() }));
+  if (!seen.length) return [];
+  const services = (await c.query(`select value from ov.facts where status = 'verified' and key like 'category:%' and value->>'url' is not null and value->>'name' is not null order by key`)).rows
+    .map((r) => ({ name: String(r.value.name), url: String(r.value.url), level: String(r.value.level ?? "category") }));
+  const gaps = searchGaps(seen, services, existing.filter((e) => e.title && e.url).map((e) => ({ title: String(e.title), url: String(e.url) })));
+  return gaps.map((g, i) => {
+    const lead = g.searches[0]!;
+    const list = g.searches.slice(0, 5).map((s) => `"${s.query}" (shown ${Math.round(s.impressions)} times, around position ${Math.round(s.position)})`).join("; ");
+    return f({
+      kind: "content_gap", summary: `Buyers search Google for "${lead.query}" and Legiit is not on the first page`, quote: list.slice(0, 300), url: g.service.url, observedAt: lead.observedAt, products: ["marketplace"],
+      evidenceStrength: Math.round((0.9 - (0.3 * i) / gaps.length) * 100) / 100, freshHours: 24 * 30,
+      meta: { topic: lead.query, searches: g.searches.slice(0, 10).map(({ query, impressions, position }) => ({ query, impressions, position })), impressions: g.impressions, existingUrl: null, existingTitle: null, buyerIntent: "buyer", service: g.service.name },
+      dedupeKey: `${srcId}:search:${new URL(g.service.url).pathname}`,
+    });
+  });
+}
+
 export const EDITORIAL_GAPS: SourceKindDef = {
   id: "editorial.gaps", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, src, now) => {
@@ -1027,9 +1087,9 @@ export const EDITORIAL_GAPS: SourceKindDef = {
     // Until the published blog has been read once, a question an existing post already answers cannot be told from
     // a gap: wait for that read rather than open a duplicate article.
     const unread = (await c.query(`select 1 from ov.sources where kind = 'blog.inventory' and active and last_run_at is null limit 1`)).rows.length > 0;
-    if (unread && rows.length) return [];
+    if (unread) return [];
     const existing = (await c.query(`select payload->>'text' as title, payload->>'url' as url from ov.signals s join ov.sources so on so.id = s.source_id where so.kind = 'blog.inventory'`)).rows;
-    return rows.map((r) => {
+    const asked = rows.map((r) => {
       const words = String(r.topic).split(/\s+/).filter((w) => w.length > 3);
       const match = existing.find((e) => words.filter((w) => String(e.title ?? "").toLowerCase().includes(w)).length >= Math.max(2, Math.ceil(words.length * 0.6)));
       // Audience fit comes from the people asking, as their findings classed them: buyers, not buyers, or (mixed or
@@ -1042,6 +1102,7 @@ export const EDITORIAL_GAPS: SourceKindDef = {
       const service = services.length === 1 ? services[0] : null;
       return f({ kind: match ? "refresh_candidate" : "content_gap", summary: match ? `Recurring question already covered by ${match.url}: ${r.topic}` : `Recurring question with no article: ${r.topic}`, quote: String(r.quote).slice(0, 300), url: match?.url ?? r.url, observedAt: now, products: (r.prods ?? []) as string[], evidenceStrength: Math.min(0.9, 0.5 + r.sources * 0.1), freshHours: 24 * 30, meta: { topic: r.topic, sources: r.sources, existingUrl: match?.url ?? null, existingTitle: match?.title ?? null, buyerIntent, service }, dedupeKey: `${src.id}:${r.topic.slice(0, 120)}` });
     });
+    return [...asked, ...(await searchGapFindings(c, src.id, existing, now))];
   },
 };
 

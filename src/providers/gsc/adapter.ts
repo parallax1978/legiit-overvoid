@@ -14,6 +14,9 @@
  *    and country, paging with startRow in batches of the documented maximum of 25,000 rows until a page comes back
  *    empty (the documented end condition).
  * 3. Emits one DiscoveryItem per (page, query, country) of the recent period.
+ * 4. With params.searchDemand: also one item per search where Legiit's best page is not on the first page of results
+ *    (D-109). The rows come sorted by clicks and are cut at maxItems, so without this the searches people make and
+ *    Legiit does not win were read and thrown away.
  * The period length is an operating choice, not a provider fact: the read refuses to run without params.periodDays.
  */
 import type { FailureInfo } from "../../core/recovery";
@@ -123,6 +126,31 @@ async function allRows(ctx: ProviderContext, token: string, site: string, startD
   }
 }
 
+/** Google shows ten results on a page, so a best position past 10 is not on the first one. */
+const FIRST_PAGE = 10;
+/** How many of these searches one reading keeps, most shown first. */
+const DEMAND_KEPT = 1000;
+
+/** Each search of two words or more whose best page is past the first page of results, over every country, most shown first. */
+export function searchDemand(rows: GscRow[]): Array<{ query: string; impressions: number; clicks: number; position: number; page: string }> {
+  const queries = new Map<string, Map<string, { impressions: number; clicks: number; weighted: number }>>();
+  for (const r of rows) {
+    const [page = "", q = ""] = r.keys ?? [];
+    const i = num(r.impressions);
+    const pos = num(r.position);
+    if (!page || !q.trim().includes(" ") || !i || pos === null) continue;
+    const pages = queries.get(q) ?? new Map();
+    const p = pages.get(page) ?? { impressions: 0, clicks: 0, weighted: 0 };
+    pages.set(page, { impressions: p.impressions + i, clicks: p.clicks + (num(r.clicks) ?? 0), weighted: p.weighted + pos * i });
+    queries.set(q, pages);
+  }
+  return [...queries].map(([search, pages]) => {
+    const all = [...pages].map(([page, p]) => ({ page, impressions: p.impressions, clicks: p.clicks, position: p.weighted / p.impressions }));
+    const best = all.reduce((a, b) => (b.position < a.position ? b : a));
+    return { query: search, impressions: all.reduce((n, p) => n + p.impressions, 0), clicks: all.reduce((n, p) => n + p.clicks, 0), position: best.position, page: best.page };
+  }).filter((d) => d.position > FIRST_PAGE).sort((a, b) => b.impressions - a.impressions || a.query.localeCompare(b.query)).slice(0, DEMAND_KEPT);
+}
+
 const num = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const keyOf = (k: string[] | undefined) => JSON.stringify([k?.[0] ?? "", k?.[1] ?? "", k?.[2] ?? ""]);
 
@@ -149,7 +177,8 @@ export const gscAdapter: ProviderAdapter = {
     const token = input.accountId ? await ctx.credential(input.accountId) : null;
     if (!token) throw fail(missingCredential(input.accountId));
     const counter = { calls: 0 };
-    const cursor = input.cursor as { lastEndDate?: string };
+    const cursor = input.cursor as { lastEndDate?: string; demand?: boolean };
+    const demand = input.params.searchDemand === true;
 
     // 1. The latest day with final data (documented availability check).
     const today = dateIn(PROPERTY_DATE_TZ, ctx.now());
@@ -161,7 +190,8 @@ export const gscAdapter: ProviderAdapter = {
     const latest = dates.at(-1);
     if (!latest) return { items: [], cursor, usage: { reads: counter.calls } };
     // Already read the period ending on this day: do not query the same data again (limits page).
-    if (isYmd(cursor.lastEndDate) && latest <= cursor.lastEndDate) return { items: [], cursor, usage: { reads: counter.calls } };
+    // Except once, when that reading was made before the searches of step 4 were kept.
+    if (isYmd(cursor.lastEndDate) && latest <= cursor.lastEndDate && (!demand || cursor.demand)) return { items: [], cursor, usage: { reads: counter.calls } };
 
     // 2. Recent period and the previous period of equal length.
     const recent = { start: addDays(latest, -(periodDays - 1)), end: latest };
@@ -220,7 +250,18 @@ export const gscAdapter: ProviderAdapter = {
         },
       });
     }
-    return { items, cursor: { lastEndDate: latest }, usage: { reads: counter.calls } };
+    // One item per search and month: a search seen every day is stored once, not daily.
+    if (demand) {
+      for (const d of searchDemand(recentRows)) {
+        items.push({
+          externalId: `gsc-demand:${latest.slice(0, 7)}:${(await sha256Hex(JSON.stringify([site, d.query]))).slice(0, 40)}`,
+          observedAt, url: d.page, text: d.query, kind: "search_demand", author: null,
+          metrics: { clicks: d.clicks, impressions: d.impressions, position: d.position },
+          meta: { query: d.query, page: d.page, period: recent, searchType: "web", dataState: "final", property: site },
+        });
+      }
+    }
+    return { items, cursor: { lastEndDate: latest, ...(demand ? { demand: true } : {}) }, usage: { reads: counter.calls } };
   },
 
   async probe(ctx, input) {

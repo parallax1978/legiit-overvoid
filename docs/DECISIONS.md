@@ -2147,3 +2147,20 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Not changed.** Every permission, review and purchase approval, the two posts a day on X, and the three private drafts a day (measured on 2026-12-27: about $0.22 of model work each). The calculator draft that already exists is left as it is: the owner's instruction is to leave existing content alone.
 
 **Proof.** `tests/db/web-search.test.ts`, `src/core/email-audience.test.ts`, `tests/unit/providers/getresponse.test.ts`, `tests/browser/email-lists.spec.ts`.
+
+## D-109. Articles from what buyers search for (2026-12-27)
+
+**What happened.** The owner said the app only writes a few emails and X posts. Production had no article idea at all. The editorial source needed two sources to use the same words, which had not happened. The Search Console read kept the rows with the most clicks and dropped the searches Legiit does not win. What search data did produce was only changes to existing posts, all parked.
+
+**Decisions.**
+1. The Search Console read also keeps each search of two words or more whose best Legiit page is past the first ten results: at most 1,000 a reading, most shown first, stored once a month. It reads the current period once more to collect them.
+2. The editorial source turns them into article ideas: one per service Legiit has a category for, most shown first. Left out: searches with no buying word, searches for jobs, free things, courses or software, recruitment wording, Legiit's own name, and searches a post already answers.
+3. The articles are private drafts for the blog, which people manage. Existing posts are not touched.
+
+**Not changed.** The three private drafts a day, every permission, review and purchase approval.
+
+**Known limits.** The word lists are a labelled starting choice. The blog is published by people, so an article reaches readers only when someone posts it.
+
+**Trigger to revisit.** The first production reading, and what the articles bring.
+
+**Proof.** `tests/unit/providers/gsc.test.ts`, `src/families/sources.test.ts`, `tests/db/previews.test.ts`.

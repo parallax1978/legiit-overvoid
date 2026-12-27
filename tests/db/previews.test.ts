@@ -199,6 +199,20 @@ describe("private previews (D-055)", () => {
     expect(w.writes.filter((x) => x.op.startsWith("site."))).toEqual([]);
   }, 120_000);
 
+  it("writes an article from a search buyers make and Legiit does not win (D-109)", async () => {
+    await start();
+    await h!.su(`insert into ov.facts (key, value, status, sources) values ('category:guest-posts', $1, 'verified', '[]')`, [{ name: "guest posts", url: "https://legiit.com/categories/seo/guest-posts", level: "subcategory" }]);
+    await h!.su(`insert into ov.sources (id, family, kind, config, active) values ('04-seo:gsc.pages:t', '04-seo', 'gsc.pages', '{}', false)`);
+    for (const [i, [q, shown]] of ([["guest post service", 900], ["buy guest posts", 400], ["guest post jobs", 5000]] as const).entries())
+      await h!.su(`insert into ov.signals (source_id, external_id, observed_at, payload, hash, evidence_class, extraction) values ('04-seo:gsc.pages:t', $1, $2, $3, $1, 'simulated', 'done')`, [`d${i}`, h!.clock.now(), { kind: "search_demand", text: q, url: "https://legiit.com/", metrics: { impressions: shown, clicks: 0, position: 24 } }]);
+    await h!.su(`insert into ov.sources (id, family, kind, config, active, next_run_at) values ('06-editorial:editorial.gaps', '06-editorial', 'editorial.gaps', '{}', true, $1) on conflict (id) do update set active = true, next_run_at = $1`, [h!.clock.now()]);
+    const made = () => h!.su(`select w.channel, w.form, w.state, w.preview, w.account_id, o.angle, o.family from ov.work_orders w join ov.opportunities o on o.id = w.opportunity_id where o.family = '06-editorial'`);
+    await pulses(60, async () => (await made())[0]?.state === "preview");
+    const rows = await made();
+    expect(rows).toEqual([{ channel: "legiit_blog", form: "article", state: "preview", preview: true, account_id: null, angle: "Article: guest post service", family: "06-editorial" }]);
+    expect(await h!.su(`select 1 from ov.actions`)).toEqual([]);
+  }, 60_000);
+
   it("previews only original Legiit work with a healthy page: never a reply, an outreach message, a change or a personal identity", () => {
     const ctx: FamilyContext = { now: new Date(), granted: [], destinations: [{ url: DEST, product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title: "SEO" }] };
     const opp = { id: "1", family: "02-research-listening", origin: "listening", products: ["marketplace"], objective: "buyer_acquisition", audience_intents: ["buyers_of_services"], angle: "a", channel: null, account_id: null, destination_url: DEST, mention_target: null, locale: null, deadline: null, work_kind: "original", meta: {}, evidence_class: "simulated" } as unknown as OpportunityRow;

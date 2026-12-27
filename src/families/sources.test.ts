@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AI_PANEL, audienceOverlap, EVENT_SPEAKING, foundPageRelevance, judgeCreator, LEGIIT_CATALOG, PODCAST_SHOWS, sellerLinkFor, WEB_PROSPECTS, YOUTUBE_CREATORS, YOUTUBE_OWN, youtubeQuery } from "./sources";
+import { searchGaps, AI_PANEL, audienceOverlap, EVENT_SPEAKING, foundPageRelevance, judgeCreator, LEGIIT_CATALOG, PODCAST_SHOWS, sellerLinkFor, WEB_PROSPECTS, YOUTUBE_CREATORS, YOUTUBE_OWN, youtubeQuery } from "./sources";
 import { retentionNoise, retentionPeaks } from "@/providers/youtube/adapter";
 import type { DiscoveryItem } from "@/providers/types";
 
@@ -192,5 +192,26 @@ describe("YouTube creators (family 19)", () => {
   });
   it("writes listening queries in YouTube's own OR syntax", () => {
     expect(youtubeQuery('"hire seo" OR "need seo" OR "seo recommendations"')).toBe('"hire seo"|"need seo"|"seo recommendations"');
+  });
+});
+
+describe("articles from the searches Legiit does not win (D-109)", () => {
+  const page = (name: string, path: string) => ({ name, url: `https://legiit.com/categories/${path}`, level: "subcategory" });
+  const services = [page("guest posts", "seo/guest-posts"), page("logo design", "graphics-design/logo-design"), page("backlinks", "seo/backlinks"), page("make money online", "freelancing/make-money-online")];
+  const seen = (query: string, impressions: number, at = "https://legiit.com/") => ({ query, impressions, position: 24, page: at, observedAt: "2026-12-27T00:00:00Z" });
+  const gaps = (list: ReturnType<typeof seen>[], posts: Array<{ title: string; url: string }> = []) => searchGaps(list, services, posts).map((g) => [g.service.name, g.searches.map((s) => s.query)]);
+
+  it("makes one per service, most searched first", () => {
+    expect(gaps([seen("logo design services", 50), seen("buy guest posts", 100), seen("guest post service", 300)])).toEqual([["guest posts", ["guest post service", "buy guest posts"]], ["logo design", ["logo design services"]]]);
+  });
+
+  it("leaves out people who are not buying, Legiit's own name and services it does not have", () => {
+    for (const q of ["logo design jobs", "free logo design services", "how to sell guest posts", "logo design course price", "best logo design software", "legiit guest post service", "legit guest post service", "best make money online", "guest posts", "hire a plumber"]) expect(gaps([seen(q, 100)]), q).toEqual([]);
+  });
+
+  it("writes nothing where a post already answers the search, and a post that only shares the word is no answer", () => {
+    expect(gaps([seen("buy backlinks", 100)], [{ title: "How to Buy Backlinks Without Getting Burned", url: "https://legiit.com/blog/x" }])).toEqual([]);
+    expect(gaps([seen("buy backlinks", 100, "https://legiit.com/blog/x")])).toEqual([]);
+    expect(gaps([seen("buy backlinks", 100)], [{ title: "What Backlinks Are", url: "https://legiit.com/blog/x" }])).toEqual([["backlinks", ["buy backlinks"]]]);
   });
 });

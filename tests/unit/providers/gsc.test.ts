@@ -113,6 +113,24 @@ describe("Search Console adapter: search analytics read", () => {
     expect(items.map((i) => i.text)).toEqual(["seo audit cost", "logo design", "hire writer"]);
   });
 
+  it("keeps the searches Legiit is shown for past the first page, once each, and reads once more to get them (D-109)", async () => {
+    day("2026-12-30", "https://example.com/a", "buy guest posts", "usa", 0, 300, 24);
+    day("2026-12-30", "https://example.com/b", "buy guest posts", "gbr", 1, 100, 14);
+    day("2026-12-30", "https://example.com/a", "guestposts", "usa", 0, 900, 30); // one word: a name, not a request
+    const before = await read();
+    expect((before.items as DiscoveryItem[]).some((i) => i.kind === "search_demand")).toBe(false);
+    const r = await read({ periodDays: 7, searchDemand: true, maxItems: 1 }, before.cursor);
+    const demand = (r.items as DiscoveryItem[]).filter((i) => i.kind === "search_demand");
+    const guest = demand.filter((i) => i.text === "buy guest posts");
+    expect(guest).toHaveLength(1);
+    expect(guest[0]!.metrics).toEqual({ clicks: 1, impressions: 400, position: 14 });
+    expect(guest[0]!.url).toBe("https://example.com/b");
+    expect(demand.some((i) => i.text === "guestposts" || i.text === "seo audit cost")).toBe(false);
+    router.ledger.length = 0;
+    expect((await read({ periodDays: 7, searchDemand: true }, r.cursor)).items).toHaveLength(0);
+    expect(router.ledger).toHaveLength(1);
+  });
+
   it("does not query the same period again; a newly final day starts a new reading", async () => {
     const first = await read();
     router.ledger.length = 0;

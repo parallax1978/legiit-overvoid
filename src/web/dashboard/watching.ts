@@ -14,7 +14,7 @@ const SOURCE_TITLE: Record<string, string> = {
   "bluesky.search": "Buyer questions on Bluesky",
   derivatives: "Published work worth reusing",
   "discourse.topics": "Legiit forum topics",
-  "editorial.gaps": "Questions buyers ask that no article answers",
+  "editorial.gaps": "What buyers search for and ask that no article answers",
   "events.speaking": "Events and speaking openings",
   "events.verified": "Verified events",
   "gsc.pages": "Google search results for Legiit",
