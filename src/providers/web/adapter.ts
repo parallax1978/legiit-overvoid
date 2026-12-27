@@ -16,7 +16,7 @@
 import { createHash } from "node:crypto";
 import type { FailureInfo } from "../../core/recovery";
 import type { DiscoveryItem, ExecuteResult, OperationSpec, ProviderAdapter, ProviderContext, ReadResult, Restriction, WebSearchQuery } from "../types";
-import { countryOf } from "../../core/policy/contact-eligibility";
+import { countryOf, refusalIn } from "../../core/policy/contact-eligibility";
 import { namesExcludedBrand } from "../../core/policy/exclusions";
 import { Crawler, crawlerUserAgent, crawlFailure, LIMITS } from "../../legiit/crawl";
 import { extractPage, type PageExtract } from "../../legiit/html";
@@ -132,6 +132,27 @@ function resourceListOf(page: PageExtract, finalUrl: string): { isResourceList: 
  */
 const HOSTS_OTHERS = /(^|\.)(apple|spotify|youtube|google|facebook|instagram|linkedin|x|twitter|reddit|quora|medium|substack|github|eventbrite|meetup|sessionize|papercall|lu|luma|podstatus|listennotes|podchaser|podbean|buzzsprout|libsyn|goodpods|rephonic|podmatch|matchmaker|typeform|jotform|airtable|notion|slideshare|issuu|wikipedia)\.[a-z.]{2,6}$/i;
 
+/** The page where a site's owner says who and where they are: its terms, then its privacy notice, then its about page. */
+const OWNER_PAGES = [/\bterms\b/i, /\bprivacy\b/i, /\b(?:about|imprint|legal)\b/i];
+async function readOwnerPage(crawler: Crawler, from: PageExtract, pageUrl: string): Promise<{ url: string; country: string | null; refusal: string | null } | null> {
+  const host = new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, "");
+  if (HOSTS_OTHERS.test(host)) return null;
+  const own = from.anchors.filter((x) => {
+    try {
+      const u = new URL(x.href);
+      return u.hostname.toLowerCase().replace(/^www\./, "") === host && u.pathname !== new URL(pageUrl).pathname;
+    } catch {
+      return false;
+    }
+  });
+  const link = OWNER_PAGES.map((re) => own.find((x) => re.test(x.text) || re.test(new URL(x.href).pathname.replace(/[-_/]+/g, " ")))).find(Boolean);
+  if (!link) return null;
+  const r = await crawler.get(link.href, { maxBytes: LIMITS.htmlBytes.value, accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1" });
+  if (r.kind === "skipped" || r.kind === "transport" || r.status < 200 || r.status >= 300 || !/^(?:text\/html|application\/xhtml\+xml)\b/i.test(r.contentType)) return null;
+  const text = extractPage(r.text, r.finalUrl, { maxText: 60_000 }).text;
+  return { url: r.finalUrl, country: countryOf(r.finalUrl, text).country, refusal: refusalIn(text) };
+}
+
 /** A site's own contact page: one more page of the same site, its words, and an address on the site's own domain if it gives one. */
 async function readContactPage(crawler: Crawler, contactUrl: string, pageUrl: string): Promise<{ contact: string | null; url: string; text: string } | null> {
   const host = new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, "");
@@ -200,6 +221,10 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
     const link = worthWriting && (published?.contactType !== "email" || countryOf(r.finalUrl, page.text).country === null) ? contactLinkOf(page, r.finalUrl) : null;
     const via = link ? await readContactPage(crawler, link, r.finalUrl) : null;
     const contact = published?.contactType !== "email" && via?.contact ? { contact: via.contact, contactType: "email" as const } : published;
+    // Which rules a first message falls under depends on where the owner is. An address neither page places is looked up
+    // once more on the site's own terms, privacy or about page, where owners give their postal address (D-110).
+    const placed = countryOf(r.finalUrl, `${page.text}\n${via?.text ?? ""}`);
+    const home = worthWriting && contact?.contactType === "email" && !placed.country && !/several countries/.test(placed.basis) ? await readOwnerPage(crawler, page, r.finalUrl) : null;
     items.push({
       externalId: `${url}#${createHash("sha256").update(r.text).digest("hex").slice(0, 16)}`,
       observedAt,
@@ -223,7 +248,8 @@ async function fetchPages(ctx: ProviderContext, input: { cursor: Record<string, 
         contact: contact?.contact ?? null,
         contactType: contact?.contactType ?? null,
         contactBasis: contact && contact === published ? "published on the page" : contact ? "published on the site's own contact page" : null,
-        ...(via ? { contactPageUrl: via.url, contactPageText: via.text } : {}),
+        ...(via || home?.refusal ? { contactPageUrl: via?.url ?? home!.url, contactPageText: [via?.text, home?.refusal].filter(Boolean).join("\n") } : {}),
+        ...(home?.country ? { siteCountry: { country: home.country, basis: `a ${home.country} postal address on the site's own page ${home.url}` } } : {}),
         isResourceList: list.isResourceList,
         listExcerpt: list.listExcerpt,
         acceptsContributions: !!inv,

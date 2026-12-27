@@ -132,6 +132,9 @@ const BODY_CORPORATE = /\b(Ltd\.?|Limited|PLC|plc|LLP|Company (No\.?|number|regi
 const REFUSES_UNSOLICITED = /\b(no|do not|don't|we do not want|not accept)\b[^.]{0,40}\b(unsolicited|cold|marketing|promotional|commercial|sales)\b[^.]{0,30}\b(e-?mails?|messages?|pitches?|solicitations?|enquiries)\b|\bno (unsolicited|solicitations|cold (e-?mails?|pitches))\b/i;
 const NO_TRANSFER_NOTICE = /\b(will not|won't|do not|don't|never)\b[^.]{0,30}\b(give|sell|share|transfer|rent|disclose)\b[^.]{0,40}\b(e-?mail )?(address(es)?|contact details)\b/i;
 
+/** The words by which a page refuses unsolicited messages or says its addresses are not given out, or null. */
+export const refusalIn = (text: string): string | null => (NO_TRANSFER_NOTICE.exec(text) ?? REFUSES_UNSOLICITED.exec(text))?.[0] ?? null;
+
 export interface ContactEvidence {
   address: string;
   /** The page the address was published on (final URL after redirects). */

@@ -10,6 +10,18 @@ import { chooseVariant } from "../../../src/engine/pipeline/variants";
 import { planOn } from "../../../src/families/kit";
 import type { FamilyContext, OpportunityRow } from "../../../src/families/types";
 
+describe("a post's link before any result (D-110)", () => {
+  it("goes without one only for the exploration share, and as before when no share is recorded", () => {
+    let i = 0;
+    const even = () => ((i++ * 0.6180339887) % 1);
+    const linked = (share: number) => Array.from({ length: 2000 }, () => chooseVariant("x", "post", [], even, share, new Map(), 4).variant.link).filter(Boolean).length / 2000;
+    expect(linked(0.2)).toBeGreaterThan(0.75);
+    expect(linked(0.2)).toBeLessThan(0.85);
+    expect(linked(0)).toBeGreaterThan(0.4);
+    expect(linked(0)).toBeLessThan(0.6);
+  });
+});
+
 const lesson = { id: "L1", dimension: "hook", prefer: { arm: "question" }, baseline: { rolloutShare: 1 } };
 
 /**

@@ -280,6 +280,7 @@ describe("a change of access is acted on the same day", () => {
     // Expired: the very next run is held, with the reason, and reads nothing.
     await h.su(`update ov.grants set expires_at = $1 where account_id = 'x-legiit'`, [new Date(h.clock.now().getTime() - 1000)]);
     const before = search.reads.length;
+    await h.su(`update ov.sources set next_run_at = $1 where account_id = 'x-legiit'`, [h.clock.now()]); // X is searched once a day
     await pulses(26);
     expect(search.reads.length).toBe(before);
     const s = (await h.su(`select last_outcome, last_outcome_detail from ov.sources where account_id = 'x-legiit'`))[0];

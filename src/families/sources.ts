@@ -83,7 +83,15 @@ const heardPost: NonNullable<SourceKindDef["refine"]> = (d, item) => {
   if (d.meta?.buyerIntent === "buyer" && offersOwnServices(item.text)) return null;
   return { ...d, meta: { ...d.meta, evidenceRule: EVIDENCE_RULE } };
 };
-export const X_SEARCH: SourceKindDef = { id: "x.search", operation: "x.search.recent", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }), refine: heardPost };
+/**
+ * A listening query as X takes it (D-110): posts a person started. Reposts repeat somebody else's words, and
+ * replies to a request are other sellers offering themselves; both were most of what this search read in production.
+ */
+export const xQuery = (q: unknown): string => {
+  const own = String(q ?? "").trim();
+  return own ? `(${own}) -is:retweet -is:reply` : "";
+};
+export const X_SEARCH: SourceKindDef = { id: "x.search", operation: "x.search.recent", needsAccount: true, extraction: "model", params: (s) => ({ query: xQuery(s.config.query) }), refine: heardPost };
 export const BLUESKY_SEARCH: SourceKindDef = { id: "bluesky.search", operation: "bluesky.search.posts", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }), refine: heardPost };
 export const REDDIT_SEARCH: SourceKindDef = { id: "reddit.search", operation: "reddit.search.read", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query, subreddits: s.config.subreddits }), refine: heardPost };
 export const DISCOURSE_TOPICS: SourceKindDef = { id: "discourse.topics", operation: "discourse.latest.read", needsAccount: true, extraction: "model", params: (s) => ({ noPromotionCategories: s.config.noPromotionCategories ?? [] }), refine: heardPost };
@@ -419,7 +427,7 @@ function publishedContact(it: DiscoveryItem) {
   const contact = it.meta?.contactType === "email" && typeof it.meta?.contact === "string" ? String(it.meta.contact).replace(/^mailto:/i, "") : null;
   // The page's own content, the rest of the page (a footer's address or refusal counts here) and its contact page.
   const other = `${typeof it.meta?.pageRest === "string" ? `\n${it.meta.pageRest}` : ""}${typeof it.meta?.contactPageText === "string" ? `\n${it.meta.contactPageText}` : ""}`;
-  const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: `${it.text}${other}`, relevantToRecipientsWork: true }) : null;
+  const eligibility = contact ? evaluateContact({ address: contact, pageUrl: String(it.meta?.finalUrl ?? it.url), pageText: `${it.text}${other}`, relevantToRecipientsWork: true, declaredCountry: (it.meta?.siteCountry as { country: string; basis: string } | undefined) ?? null }) : null;
   return { contact, eligibility };
 }
 
@@ -797,11 +805,40 @@ export const PAID_ANGLES: SourceKindDef = {
   },
 };
 
+/** The start of an article in plain words, for the writer of a post about it. */
+const openingOf = (html: unknown): string => String(html ?? "").replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/g, " ").replace(/&amp;/g, "&").replace(/&(?:#39|rsquo|lsquo);/g, "'").replace(/&(?:quot|ldquo|rdquo);/g, "\"").replace(/\s+/g, " ").trim();
+
+/**
+ * Articles Legiit's team published on its blog after `since`, from the public feed (D-110). People run the blog, so an
+ * article reaches it with no action of Overvoid's behind it; it is promoted all the same. The date is the feed's own
+ * publishing date: an old article somebody edited is not new. One worded to find sellers is left out (OD-09), and so is
+ * one Overvoid published itself, which its own record already covers.
+ */
+export async function blogPostsSince(c: C, since: Date, now: Date): Promise<Array<{ url: string; title: string; opening: string; published: Date }>> {
+  const rows = (await c.query(
+    `select distinct on (s.payload->>'url') s.payload->>'url' as url, s.payload->>'text' as title, s.payload->'meta'->>'published' as published, left(s.payload->'meta'->>'body', 4000) as body
+       from ov.signals s join ov.sources src on src.id = s.source_id and src.kind = 'blog.inventory'
+      where s.payload->>'kind' = 'post' and s.payload->'meta'->>'published' > $1
+        and not exists (select 1 from ov.actions a where a.state = 'verified' and a.public_url = s.payload->>'url')
+      order by s.payload->>'url', s.observed_at desc, s.id desc`,
+    [since.toISOString()],
+  )).rows;
+  return rows
+    .map((r) => ({ url: String(r.url), title: String(r.title ?? "").trim(), opening: openingOf(r.body).slice(0, 300), published: new Date(r.published) }))
+    .filter((r) => r.title && r.published > since && r.published <= now && findRecruitmentWording({ title: r.title, opening: r.opening }).length === 0)
+    .sort((a, b) => b.published.getTime() - a.published.getTime() || a.url.localeCompare(b.url));
+}
+
+const articleProducts = (text: string): Product[] => (/\bcommand center\b/i.test(text) ? ["command_center"] : ["marketplace"]);
+
 export const DERIVATIVES: SourceKindDef = {
   id: "derivatives", operation: null, needsAccount: false, extraction: "code",
   compute: async (c: C, src, now) => {
     const rows = (await c.query(`select a.id, a.channel, a.public_url, a.payload->>'title' as title, a.payload->>'text' as text, w.products, w.destination_url from ov.actions a join ov.work_orders w on w.id = a.work_order_id where a.state = 'verified' and a.kind = 'original' and a.channel in ('legiit_blog', 'youtube', 'overvoid_site') and a.verified_at > $1`, [new Date(now.getTime() - 7 * DAY)])).rows;
-    return rows.map((r) => f({ kind: "new_long_form", summary: `New ${r.channel === "youtube" ? "video" : "article"}: ${r.title ?? String(r.text).slice(0, 80)}`, quote: String(r.title ?? r.text ?? "").slice(0, 300), url: r.public_url ?? "", observedAt: now, products: r.products ?? [], evidenceStrength: 0.8, freshHours: 24 * 7, meta: { actionId: r.id, longFormUrl: r.public_url, destinationUrl: r.destination_url ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.id}` }));
+const own = rows.map((r) => f({ kind: "new_long_form", summary: `New ${r.channel === "youtube" ? "video" : "article"}: ${r.title ?? String(r.text).slice(0, 80)}`, quote: String(r.title ?? r.text ?? "").slice(0, 300), url: r.public_url ?? "", observedAt: now, products: r.products ?? [], evidenceStrength: 0.8, freshHours: 24 * 7, meta: { actionId: r.id, longFormUrl: r.public_url, destinationUrl: r.destination_url ?? null, buyerIntent: "buyer" }, dedupeKey: `${src.id}:${r.id}` }));
+    // The team's own new articles: the post sends people to the article itself.
+    const team = (await blogPostsSince(c, new Date(now.getTime() - 7 * DAY), now)).map((p) => f({ kind: "new_long_form", summary: `New article on Legiit's blog: ${p.title}`, quote: (p.opening || p.title).slice(0, 300), url: p.url, observedAt: p.published, products: articleProducts(`${p.title} ${p.opening}`), evidenceStrength: 0.9, freshHours: 24 * 7, meta: { actionId: null, longFormUrl: p.url, article: p.url, title: p.title, buyerIntent: "unknown" }, dedupeKey: `${src.id}:article:${p.url}` }));
+    return [...own, ...team];
   },
 };
 
@@ -823,6 +860,9 @@ export const NEWSLETTER_MATERIAL: SourceKindDef = {
       if (pending) continue;
       const last = (await c.query(`select max(created_at) at from ov.actions where kind = 'newsletter' and payload->>'segment' = $1 and state not in ('voided', 'retired', 'declined', 'skipped')`, [segment])).rows[0]?.at;
       const items = (await c.query(`select a.id, a.public_url, coalesce(a.payload->>'title', left(a.payload->>'text', 100)) as title, w.products from ov.actions a join ov.work_orders w on w.id = a.work_order_id where a.state = 'verified' and a.kind = 'original' and a.channel in ('legiit_blog', 'youtube', 'overvoid_site') and ($1::timestamptz is null or a.verified_at > $1) order by a.verified_at`, [last ?? null])).rows;
+      // Articles the team published since the last issue (for a first issue, in the last month) are material too (D-110).
+      const from = new Date(Math.max(last ? new Date(last).getTime() : 0, now.getTime() - 30 * DAY));
+      for (const p of await blogPostsSince(c, from, now)) items.push({ id: p.url, public_url: p.url, title: p.title, products: articleProducts(`${p.title} ${p.opening}`) });
       if (!items.length) continue;
       out.push(f({ kind: "newsletter_material", summary: `${items.length} verified new item(s) for the ${segment} segment since the last issue`, quote: items.map((i) => i.title).join(" | ").slice(0, 300), url: items[0].public_url ?? "", observedAt: now, products: [...new Set(items.flatMap((i) => i.products ?? []))] as string[], evidenceStrength: 0.8, freshHours: 24 * 7, meta: { segment, audienceAccount, items: items.map((i) => ({ id: i.id, url: i.public_url, title: i.title })), buyerIntent: "buyer" }, dedupeKey: `${src.id}:${segment}:${items.map((i) => i.id).join(",").slice(0, 200)}` }));
     }
@@ -1212,7 +1252,12 @@ export const OPS_HEALTH: SourceKindDef = {
       const last = r?.last ? new Date(r.last) : null;
       const spanHours = last && r?.first ? (last.getTime() - new Date(r.first).getTime()) / HOUR : 0;
       const hourly = spanHours > 0 ? Number(r.n) / spanHours : 0;
-      const silentHours = last ? (now.getTime() - last.getTime()) / HOUR : 0;
+      // Analytics read in batches brings its visits only when it is read: silence counts up to the start of the last
+      // good reading (which stamps its visits then), not up to now, or every gap between two readings looks like a loss (D-110). A tag reports as it happens.
+      const live = (await c.query(`select 1 from ov.capability_status where status in ('tested_in_sandbox', 'verified_live') and operation like 'tag.%' limit 1`)).rows.length > 0;
+      const read = (await c.query(`select max(due_at) as at from ov.jobs where class = 'visits_collect' and state = 'succeeded'`)).rows[0]?.at;
+      const until = !live && read ? new Date(read) : now;
+      const silentHours = last ? Math.max(0, until.getTime() - last.getTime()) / HOUR : 0;
       if (last && hourly > 0 && significantDrop(0, hourly * silentHours)) out.push(f({ kind: "tracking_loss", summary: `No visit events for ${Math.round(silentHours)} hours while a visit source is connected`, quote: `last event ${last.toISOString()}; about ${hourly.toFixed(2)} events an hour before`, url: "", observedAt: now, products: [], evidenceStrength: 0.9, freshHours: null, meta: { silentHours, hourlyRate: hourly }, dedupeKey: `${src.id}:tracking:${last.toISOString()}` }));
     }
     return out;

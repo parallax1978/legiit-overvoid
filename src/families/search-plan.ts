@@ -56,6 +56,36 @@ export function servicePhrase(name: string): string | null {
   return /\bservices?$/.test(n) ? n.replace(/\s+services?$/, "") : n;
 }
 
+/** Who does the work of each of Legiit's service categories, as somebody asking for one would name them. */
+const PROVIDERS: Record<string, readonly string[]> = {
+  "seo": ["an SEO", "an SEO agency", "an SEO expert"],
+  "graphics design": ["a graphic designer", "a logo designer"],
+  "internet marketing": ["a marketing agency", "a digital marketer"],
+  "video": ["a video editor", "a YouTube editor"],
+  "audio services": ["a voice over artist", "a podcast editor"],
+  "programming technology": ["a web developer", "a WordPress developer"],
+  "virtual assistant": ["a virtual assistant"],
+  "writing": ["a copywriter", "a content writer"],
+  "ecommerce": ["a Shopify expert", "a Shopify developer"],
+  "ai marketplace": ["an AI automation agency", "an AI automation expert"],
+  "tiktok marketing": ["a TikTok agency", "a TikTok editor"],
+  "linkedin marketing": ["a LinkedIn ghostwriter", "a LinkedIn marketing agency"],
+  "consulting": ["a business consultant", "a marketing consultant"],
+};
+
+/**
+ * A category as the exact phrases people write when they want somebody to do that work (D-110), for searches of posts.
+ * "need video" read 197 posts in production, nearly all about something else; "need a video editor" is a buyer. A
+ * category with no known name for the person is asked for by its own name; one that names no service is not searched.
+ */
+export function buyerAsks(category: string): string | null {
+  const name = category.toLowerCase().trim();
+  const who = PROVIDERS[name];
+  if (who) return who.flatMap((w) => [`"need ${w}"`, `"recommend ${w}"`, `"know ${w.replace(/^an? /, "a good ")}"`, `"hire ${w}"`]).join(" OR ");
+  const phrase = servicePhrase(category);
+  return phrase ? `"need help with ${phrase}" OR "someone for ${phrase}" OR "hire someone for ${phrase}"` : null;
+}
+
 /**
  * The problems Command Center answers, as an owner would put them in a forum. What the product is comes from Legiit's
  * own pages as the brief for this work quotes them (https://cc.legiit.com/): it reads a business's website, gives a

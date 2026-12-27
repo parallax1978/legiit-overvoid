@@ -61,6 +61,12 @@ export function chooseVariant(
   for (const [dim, def] of Object.entries(DIMENSIONS)) {
     if (!def.applies(channel, form)) continue;
     const lesson = lessons.find((l) => l.dimension === dim && l.prefer && def.arms.some((a) => JSON.stringify(a) === JSON.stringify(l.prefer.arm)));
+    // People reach the site through a link, so a post goes without one only for the recorded exploration share until the
+    // account's own results say otherwise (D-110): enough to learn from, and no longer half of all posts.
+    if (!lesson && dim === "link" && share > 0) {
+      variant[dim] = random() < 1 - share;
+      continue;
+    }
     if (!lesson) {
       variant[dim] = def.arms[Math.floor(random() * def.arms.length) % def.arms.length]!;
       continue;

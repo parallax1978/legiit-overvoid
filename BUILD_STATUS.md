@@ -4,6 +4,10 @@ Updated: 2026-12-26, with the marketing-intelligence release (D-070 to D-092).
 
 **Resume here.** Read "Marketing-intelligence release" below first: it is the live state. The text after it describes the releases before it and is kept as history.
 
+## Latest release (2026-12-27): every channel in one pass (D-110)
+
+Chris asked for all channels to be fixed in one pass. What changed and what did not is in D-110 of docs/DECISIONS.md. Tests that failed before it and still do: 17 in tests/families, and 4 in scenarios 4 and 6, of which "runs out of attempts" and "corrupt feed" fail only on some runs. The 30-day simulation was not finished on this revision. Next: nothing without a new request; the points only Chris can settle are in the last message to him.
+
 ## Marketing-intelligence release
 
 Chris's assignment of 2026-12-25 ("Updated and final implementation instructions"; what it decided is recorded in D-070 to D-092 of docs/DECISIONS.md): make Overvoid work like a marketing department, with Claude Fable 5.2 for strategy, campaigns, copy and editorial judgement.

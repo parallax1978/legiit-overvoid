@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { searchGaps, AI_PANEL, audienceOverlap, EVENT_SPEAKING, foundPageRelevance, judgeCreator, LEGIIT_CATALOG, PODCAST_SHOWS, sellerLinkFor, WEB_PROSPECTS, YOUTUBE_CREATORS, YOUTUBE_OWN, youtubeQuery } from "./sources";
+import { searchGaps, AI_PANEL, audienceOverlap, EVENT_SPEAKING, foundPageRelevance, judgeCreator, LEGIIT_CATALOG, PODCAST_SHOWS, sellerLinkFor, WEB_PROSPECTS, YOUTUBE_CREATORS, YOUTUBE_OWN, xQuery, youtubeQuery } from "./sources";
+import { buyerAsks } from "./search-plan";
 import { retentionNoise, retentionPeaks } from "@/providers/youtube/adapter";
 import type { DiscoveryItem } from "@/providers/types";
 
@@ -213,5 +214,21 @@ describe("articles from the searches Legiit does not win (D-109)", () => {
     expect(gaps([seen("buy backlinks", 100)], [{ title: "How to Buy Backlinks Without Getting Burned", url: "https://legiit.com/blog/x" }])).toEqual([]);
     expect(gaps([seen("buy backlinks", 100, "https://legiit.com/blog/x")])).toEqual([]);
     expect(gaps([seen("buy backlinks", 100)], [{ title: "What Backlinks Are", url: "https://legiit.com/blog/x" }])).toEqual([["backlinks", ["buy backlinks"]]]);
+  });
+});
+
+describe("what is searched on X (D-110)", () => {
+  it("asks for the person who does the work, in words people write, and only posts a person started", () => {
+    expect(buyerAsks("video")).toContain(`"need a video editor"`);
+    expect(buyerAsks("SEO")).toContain(`"know a good SEO agency"`);
+    expect(buyerAsks("translation")).toBe(`"need help with translation" OR "someone for translation" OR "hire someone for translation"`);
+    for (const none of ["other", "by us for us"]) expect(buyerAsks(none)).toBeNull();
+    // X takes 512 characters, and a cut query would end inside a phrase.
+    for (const c of ["seo", "graphics design", "internet marketing", "video", "audio services", "programming technology", "virtual assistant", "writing", "ecommerce", "ai marketplace", "tiktok marketing", "linkedin marketing", "consulting"]) {
+      const q = xQuery(buyerAsks(c));
+      expect(q.length, c).toBeLessThanOrEqual(512);
+      expect(q).toMatch(/^\(".*"\) -is:retweet -is:reply$/);
+    }
+    expect(xQuery("")).toBe("");
   });
 });

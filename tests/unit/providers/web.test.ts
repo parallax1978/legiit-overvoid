@@ -136,6 +136,27 @@ describe("web.page.fetch", () => {
     expect(PODCAST_SHOWS.toFindings!([show], { id: "podcast.shows", config: {} }, new Date())[0]!.meta).toMatchObject({ contact: "book@show.example.net", country: "US", eligibility: { status: "eligible" } });
   });
 
+  it("looks on the site's own terms, privacy or about page for where its owner is, once, when nothing else says (D-110)", async () => {
+    const page = (host: string, path: string, html: string) => {
+      web.site(host);
+      router.register(host, web.handle);
+      web.page(`https://${host}${path}`, `<!doctype html><html><head><title>t</title></head><body>${html}</body></html>`);
+    };
+    const invite = (host: string) => `<h1>The Ops Podcast</h1><p>The podcast is now booking guests.</p><p>Mail <a href="mailto:book@${host}">us</a></p><a href="/about">About</a> <a href="/privacy-policy">Privacy</a>`;
+    page("ops.example.net", "/guests", invite("ops.example.net"));
+    page("ops.example.net", "/privacy-policy", `<p>Ops Media LLC, 1 Main St, Austin, TX 78701</p>`);
+    page("shy.example.net", "/guests", invite("shy.example.net"));
+    page("shy.example.net", "/privacy-policy", `<p>Shy Media LLC, 1 Main St, Austin, TX 78701. We do not accept unsolicited marketing emails.</p>`);
+    page("nowhere.example.net", "/guests", invite("nowhere.example.net"));
+    page("nowhere.example.net", "/privacy-policy", `<p>We like privacy.</p>`);
+    const r = await read({ urls: ["ops", "shy", "nowhere"].map((x) => `https://${x}.example.net/guests`) });
+    const status = r.items.map((x) => (PODCAST_SHOWS.toFindings!([x], { id: "podcast.shows", config: {} }, new Date())[0]!.meta as any).eligibility);
+    expect(status[0]).toMatchObject({ status: "eligible", country: "US", countryBasis: expect.stringContaining("https://ops.example.net/privacy-policy") });
+    expect(status[1].status).toBe("ineligible");
+    expect(status[2]).toMatchObject({ status: "unknown", country: null });
+    expect(router.ledger.filter((e) => e.host === "ops.example.net").map((e) => e.path)).toEqual(["/robots.txt", "/guests", "/privacy-policy"]);
+  });
+
   it("finds contribution invitations and published e-mail contacts", async () => {
     const r = await read({ urls: [`https://${BLOG}/write-for-us`] });
     expect(r.items[0]!.meta).toMatchObject({ acceptsContributions: true, contact: "editor@growthblog.example.net", contactType: "email", contactBasis: "published on the page", isResourceList: false });

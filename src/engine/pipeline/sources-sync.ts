@@ -16,7 +16,7 @@ import { USABLE_CAPABILITY } from "./context";
 import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import { namesExcludedBrand } from "../../core/policy/exclusions";
 import { PRODUCTS, SELLER_ONLY_PRODUCTS, type Product } from "../../core/types";
-import { LANES, searchesFor, type SearchLane } from "../../families/search-plan";
+import { buyerAsks, LANES, searchesFor, type SearchLane } from "../../families/search-plan";
 import { STAFF_LISTS, staffList, type StaffListKey } from "../../core/staff-lists";
 import { ANSWER_SURFACES, PANEL_PATH, recordedPanelModels } from "../../core/setup-settings";
 import { openException } from "../exceptions";
@@ -39,7 +39,7 @@ export async function listeningQueries(c: pg.PoolClient): Promise<string[]> {
   const names = cats.map((r) => String(r.value?.name ?? r.value?.statement ?? "").trim()).filter((n) => n && n.length <= 60);
   const added = await listItems(c, "listening_queries");
   // Buyer phrasing only: people looking to hire or buy, never people looking for freelance work (OD-09).
-  const derived = names.map((n) => `"hire ${n.toLowerCase()}" OR "need ${n.toLowerCase()}" OR "${n.toLowerCase()} recommendations"`);
+  const derived = names.map(buyerAsks).filter((q): q is string => !!q);
   // A query worded to find people seeking freelance or seller work is never listened for, whoever added it.
   return [...new Set([...added, ...derived])].filter((q) => findRecruitmentWording({ query: q }).length === 0);
 }
@@ -117,6 +117,8 @@ async function panelModelNotices(c: pg.PoolClient, now: Date): Promise<void> {
 
 /** The reason recorded on a source that is off only because no interval is recorded for it. Nothing else sets it. */
 export const NO_CADENCE = "no recorded cadence for this source";
+/** The reason recorded on a listening source whose query is no longer asked. */
+export const NOT_ASKED = "this query is no longer asked";
 
 /**
  * Ask calibration to record an interval and a read limit for every source that has none: public and computed sources
@@ -249,6 +251,16 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
       }
     }
   }
+  // A listening source this sync made for a query it no longer asks (the wording changed, or the category went) stops;
+  // it keeps what it read, and starts again if the query returns (D-110). Sources staff set up themselves are not touched.
+  const listeners = await all(c, `select id, family, kind, account_id, active, config->>'query' as query from ov.sources where kind = any($1::text[]) and account_id is not null and (active or last_error = $2)`, [[...QUERY_KINDS], NOT_ASKED]);
+  const unasked = listeners.filter((s) => s.active && !wanted.has(s.id) && s.id === `${s.family}:${s.kind}:${s.account_id}:${slug(String(s.query ?? ""))}` && grants.some((g) => g.account_id === s.account_id)).map((s) => String(s.id));
+  if (unasked.length) {
+    await c.query(`update ov.sources set active = false, last_error = $2 where id = any($1::text[])`, [unasked, NOT_ASKED]);
+    await c.query(`update ov.jobs set state = 'cancelled' where class = 'discover' and state = 'queued' and payload->>'sourceId' = any($1::text[])`, [unasked]);
+  }
+  const again = listeners.filter((s) => !s.active && wanted.has(s.id)).map((s) => String(s.id));
+  if (again.length) await c.query(`update ov.sources set active = true, last_error = null, next_run_at = $2 where id = any($1::text[])`, [again, now]);
   let created = 0;
   for (const [id, w] of wanted) {
     const r = await c.query(`insert into ov.sources (id, family, kind, channel, account_id, config, next_run_at) values ($1, $2, $3, $4, $5, $6, $7) on conflict (id) do nothing`, [id, w.family, w.kind, w.channel, w.account, w.config, now]);

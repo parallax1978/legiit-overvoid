@@ -397,13 +397,26 @@ async function makePreviews(
   }
   let n = 0;
   const topics = new Set<string>();
-  for (const id of x.select(x.priorities, cands, { preview: room }).selected) {
-    const p = open.find((y) => y.o.id === id)!;
+  // Channels take turns (D-110): one kind of draft must not use every place each day while the others are never written.
+  // Within a channel the best-ranked goes first; the channel that has waited longest goes first, and one with work for a
+  // primary product goes before one without (OD-01, OD-02).
+  const ranked = x.select(x.priorities, cands, { preview: cands.length }).selected.map((id) => open.find((y) => y.o.id === id)!);
+  const lastOf = new Map((await all(c, `select channel, max(created_at) as at from ov.work_orders where preview and coalesce(meta->>'campaignPiece', '') <> 'true' group by channel`)).map((r) => [String(r.channel), new Date(r.at).getTime()]));
+  const lines = new Map<string, typeof ranked>();
+  for (const p of ranked) lines.set(p.draft.channel, [...(lines.get(p.draft.channel) ?? []), p]);
+  const primary = (p: (typeof ranked)[number]) => (priorityClass(x.priorities, p.o.products as Product[]) === "primary" ? 0 : 1);
+  const turns = [...lines.entries()].sort(([a, xs], [b, ys]) => primary(xs[0]!) - primary(ys[0]!) || (lastOf.get(a) ?? 0) - (lastOf.get(b) ?? 0) || ranked.indexOf(xs[0]!) - ranked.indexOf(ys[0]!)).map(([, xs]) => xs);
+  const inTurn: typeof ranked = [];
+  for (let i = 0; inTurn.length < ranked.length; i++) for (const line of turns) if (line[i]) inTurn.push(line[i]!);
+  let left = room;
+  for (const p of inTurn) {
+    if (left <= 0) break;
     const page = p.draft.channel === "outreach" ? p.o.mention_target : null;
     if (topics.has(topicOf(p.o.angle)) || (page && pitched.has(page))) continue;
     topics.add(topicOf(p.o.angle));
     if (page) pitched.add(page);
     n += await createWorkOrders(c, p.o, [p.draft], false, x.now, true);
+    left--;
   }
   return n + pieces;
 }

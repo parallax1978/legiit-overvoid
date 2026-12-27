@@ -12,6 +12,7 @@ import { recordUnattendedProof } from "./operating-proof";
 import { requestRecheck } from "./content-clearance";
 import { requestEvidenceRecheck } from "./evidence-rule";
 import { requestSchedules, searchesUnpaid, wakeHeld, wakeUnpaidSearches } from "./pipeline/sources-sync";
+import { lowNoticeDue, watchBalances } from "./pipeline/balances";
 import { creditBalanceUsd } from "./pipeline/strategy-wake";
 import { closeProviderWait, PROVIDER_WAIT, SPEAKS_OF_CREDIT, WAKE_PROVIDER } from "./provider-wait";
 
@@ -39,7 +40,10 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
   // read, or a refusal for another reason, changes nothing: such work asks again at its own time.
   const refused = await deps.db.tx("ov_app", (c) => one<{ summary: string }>(c, `select summary from ov.exceptions where kind = $1 and scope = $2 and state = 'open'`, [PROVIDER_WAIT.kind, PROVIDER_WAIT.scope]));
   const unpaidSearches = await deps.db.tx("ov_app", (c) => searchesUnpaid(c));
-  const credit = unpaidSearches || (refused && SPEAKS_OF_CREDIT.test(refused.summary)) ? await creditBalanceUsd(deps) : null;
+  // An open low-credit notice is checked again hourly, so it goes once credit was added and does not stand until the next
+  // daily cost reading (D-110).
+  const lowNotice = await deps.db.tx("ov_app", (c) => lowNoticeDue(c, now));
+  const credit = unpaidSearches || lowNotice || (refused && SPEAKS_OF_CREDIT.test(refused.summary)) ? await creditBalanceUsd(deps) : null;
   const claimed = await deps.db.tx("ov_app", async (c) => {
     await c.query(`insert into ov.heartbeats (name, at, detail) values ($1, $2, $3) on conflict (name) do update set at = excluded.at, detail = excluded.detail`, [via === "recovery" ? "recovery" : "tick", now, { via }]);
     if (via === "recovery") {
@@ -57,6 +61,7 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
       return claim(c, now, num(choices, "scheduler.claim_batch_size", [], now, env), num(choices, "jobs.lease_seconds", [], now, env));
     }
     const choices = await loadChoices(c);
+    if (lowNotice && credit !== null) await watchBalances(c, deps, [{ provider: "model", amountMinor: Math.round(credit * 100), currency: "USD", detail: "AI Gateway Credits (GET /v1/credits, balance)" }], choices, now, env);
     if (credit !== null && credit > 0) {
       const woken = await c.query(`update ov.jobs set due_at = $1 where state = 'deferred' and wake_condition = $2 and due_at > $1`, [now, WAKE_PROVIDER]);
       if ((woken.rowCount ?? 0) > 0) deps.log("provider_waits_resumed", { jobs: woken.rowCount, creditUsd: credit });

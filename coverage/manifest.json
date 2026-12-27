@@ -3092,6 +3092,7 @@
       },
       "code": "src/providers/clicky",
       "tests": [
+        "tests/db/channels.test.ts",
         "tests/db/grant-operations.test.ts",
         "tests/db/matomo.test.ts",
         "tests/unit/measurement/visit-sources.test.ts",
@@ -3782,6 +3783,7 @@
       "code": "src/providers/getresponse",
       "tests": [
         "tests/db/campaign-pieces.test.ts",
+        "tests/db/channels.test.ts",
         "tests/db/frequency-steps.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/opportunity-groups.test.ts",

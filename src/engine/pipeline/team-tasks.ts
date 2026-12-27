@@ -37,7 +37,7 @@ import { recordVerification, upsertTeamTask, type Department, type TaskState, ty
  */
 export const BRIEFS_AT_ONCE = 5;
 /** The source kinds this job writes and closes. Tasks other jobs write (strategy, campaigns) are theirs. */
-const MINE = ["blocker", "handoff", "ticket_group", "editorial_brief", "measurement_gap"];
+const MINE = ["blocker", "handoff", "ticket_group", "editorial_brief", "measurement_gap", "article"];
 const EXAMPLES = 8;
 
 type Verification = { at?: string; ok?: boolean; detail?: string; pending?: boolean; withdrawn?: boolean };
@@ -374,7 +374,7 @@ async function ticketTasks(c: pg.PoolClient, existing: Existing[], evidenceClass
     const since = finished.get(kind) ?? null;
     const xs = since ? every.filter((x) => new Date(x.created_at) > since) : every;
     if (!xs.length) continue;
-    const n = xs.length;
+    const n = kind === "destination_failing" ? new Set(xs.map((x) => x.url)).size : xs.length;
     const said = (x: (typeof xs)[number]): string | null => google.get(`${kind}:${x.url}`) ?? (x.detail?.quote ? seen(kind, String(x.detail.quote)) : null);
     const shown = (x: (typeof xs)[number]) => Number(/shown ([\d,]+) times/.exec(said(x) ?? "")?.[1]?.replace(/,/g, "") ?? 0);
     const sorted = SEARCH_TICKETS[kind] ? [...xs].sort((a, b) => shown(b) - shown(a)) : xs;
@@ -446,7 +446,87 @@ async function settleTickets(c: pg.PoolClient, now: Date): Promise<{ closed: num
      select (select count(*) from closed)::int as closed, (select count(*) from reopened)::int as reopened`,
     [now],
   );
-  return { closed: r?.closed ?? 0, reopened: r?.reopened ?? 0 };
+  // An alarm about missing visits is over once visits arrived after it, and one about a page once that page opens again
+  // (D-110): both were filed once and nothing ever closed them.
+  const over = await c.query(
+    `update ov.tickets t set state = 'resolved', resolved_at = $1
+      where t.state = 'open' and (
+        (t.kind = 'tracking_loss' and exists (select 1 from ov.events_raw e where e.received_at > greatest(t.created_at, coalesce((select max(f.created_at) from ov.findings f where f.kind = 'tracking_loss'), t.created_at))))
+        or (t.kind = 'destination_failing' and exists (select 1 from ov.destinations d where d.url = t.url and d.status = 'healthy' and d.last_rendered_at > t.created_at)))`,
+    [now],
+  );
+  return { closed: (r?.closed ?? 0) + (over.rowCount ?? 0), reopened: r?.reopened ?? 0 };
+}
+
+// --- New articles the team posts --------------------------------------------------------------------------------------
+
+const wordsOf = (s: string) => new Set(s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length > 2));
+
+/** The blog post a written article became, found by its title: nearly the same words, posted after it was written. */
+async function liveArticle(c: pg.PoolClient, workOrderId: string): Promise<{ url: string } | null> {
+  const a = await one<{ title: string | null; created_at: Date }>(
+    c,
+    `select w.created_at, (select v.content->>'title' from ov.asset_versions v join ov.assets s on s.id = v.asset_id where s.work_order_id = w.id order by v.created_at desc, v.id desc limit 1) as title from ov.work_orders w where w.id = $1`,
+    [workOrderId],
+  );
+  const mine = wordsOf(a?.title ?? "");
+  if (!a || !mine.size) return null;
+  const posts = await all<{ url: string; title: string }>(
+    c,
+    `select distinct on (s.payload->>'url') s.payload->>'url' as url, s.payload->>'text' as title from ov.signals s join ov.sources src on src.id = s.source_id and src.kind = 'blog.inventory'
+      where s.payload->>'kind' = 'post' and s.payload->'meta'->>'published' >= $1 order by s.payload->>'url', s.observed_at desc`,
+    [new Date(new Date(a.created_at).getTime() - 86_400_000).toISOString()],
+  );
+  return posts.find((p) => {
+    const theirs = wordsOf(p.title ?? "");
+    const shared = [...mine].filter((w) => theirs.has(w)).length;
+    return shared / Math.max(1, new Set([...mine, ...theirs]).size) >= 0.7;
+  }) ?? null;
+}
+
+/**
+ * One assignment per article Overvoid wrote for the blog, which people run (D-110). Without it a finished article stayed
+ * a private draft nobody was told about. It closes by itself once the article is on the blog. A campaign's articles wait
+ * for the campaign's own decision; one a person turned down is no longer a draft.
+ */
+async function articleTasks(c: pg.PoolClient, evidenceClass: EvidenceClass): Promise<TeamTaskInput[]> {
+  const rows = await all<{ id: string; title: string | null; angle: string | null; summary: string | null; quote: string | null; impressions: string | null }>(
+    c,
+    `select w.id, w.angle, v.content->>'title' as title, f.summary, f.quote, f.meta->>'impressions' as impressions
+       from ov.work_orders w
+       join ov.opportunities o on o.id = w.opportunity_id
+       join lateral (select v.content from ov.asset_versions v join ov.assets s on s.id = v.asset_id where s.work_order_id = w.id order by v.created_at desc, v.id desc limit 1) v on true
+       left join lateral (select summary, quote, meta from ov.findings where id = any(o.finding_ids) order by evidence_strength desc limit 1) f on true
+      where w.preview and w.state = 'preview' and w.channel = 'legiit_blog' and w.form = 'article' and coalesce(w.meta->>'campaignPiece', '') <> 'true'
+      order by w.created_at, w.id`,
+  );
+  const out: TeamTaskInput[] = [];
+  for (const r of rows) {
+    if (!r.title || (await liveArticle(c, r.id))) continue;
+    const seenBy = Number(r.impressions ?? 0) || null;
+    out.push({
+      key: `article:${r.id}`,
+      title: clip(`Post this article on the Legiit blog: ${r.title}`, 200),
+      department: "writer",
+      value: seenBy,
+      valueBasis: seenBy ? `${num(seenBy)} searches a month showed Legiit too far down for this subject` : "A buyer question Legiit's blog does not answer yet",
+      body: {
+        problem: "Overvoid wrote this article. Your team runs the blog, so someone has to post it.",
+        evidence: [...(r.summary ? [{ text: clip(r.summary, 300) }] : []), ...(r.quote ? [{ text: clip(r.quote, 300) }] : [])],
+        importance: "People search for this and do not find Legiit. Nobody can visit the article until it is on the blog.",
+        instructions: ["Open the article in Overvoid and copy it.", "Read it and change what you like. Keep the title close to this one, so Overvoid can find it.", "Post it on the Legiit blog as you normally do."],
+        urls: [{ label: "The article, ready to copy", url: `/work/${r.id}` }],
+        expected: "The article is live on legiit.com/blog.",
+        criteria: ["The article opens on legiit.com/blog."],
+        unlocks: "Overvoid finds it on the blog, posts about it where it may, adds it to the next newsletter and counts its visits.",
+        meanwhile: "Overvoid keeps writing the next articles.",
+      },
+      source: { kind: "article", ref: r.id },
+      verify: { kind: "article", workOrderId: r.id },
+      evidenceClass,
+    });
+  }
+  return out;
 }
 
 // --- The blog backlog: editorial briefs for the most valuable prepared improvements ----------------------------------
@@ -658,6 +738,12 @@ async function check(c: pg.PoolClient, views: IntegrationView[], verify: Record<
     const works = v.capabilities.find((k) => k.id === verify.operation)?.state === "ready";
     return { ok: true, detail: `"${what}" is allowed on ${list(on.map((a) => `"${a.name}"`))}. ${works ? "Overvoid has confirmed that it works." : "Overvoid's own check of it is still running."}` };
   }
+  if (verify.kind === "article") {
+    const live = await liveArticle(c, String(verify.workOrderId));
+    if (!live) return { ok: false, pending: true, detail: "Not on the blog yet as far as Overvoid can read. It looks at the blog every hour and finds the article by its title." };
+    const visits = Number((await one<{ n: number }>(c, `select count(*)::int as n from ov.visits where counted and split_part(split_part(landing_url, '?', 1), '#', 1) = $1`, [live.url]))?.n ?? 0);
+    return { ok: true, detail: `Live at ${live.url}. ${visits ? `${count(visits, "visit")} so far.` : "Visits are counted from now on."} Overvoid promotes it on the accounts it may post from.` };
+  }
   if (verify.kind === "measurement_gap") {
     const st = await matomoState(c);
     if (!st.connected) return null;
@@ -714,7 +800,7 @@ export async function syncTeamTasks(c: pg.PoolClient, now: Date, o: { env: Recor
   const views = integrationViews(await integrationFacts(c, o.env, []));
   const b = await blockers(c, now, views);
   const existing = await all<Existing>(c, `select id, key, state, source, verify, verification, completed_at from ov.team_tasks where source->>'kind' = any($1::text[]) order by created_at, id`, [MINE]);
-  const wanted: Wanted[] = [...blockerTasks(b, o.evidenceClass), ...(await ticketTasks(c, existing, o.evidenceClass, now)), ...(await editorialBriefs(c, b, existing, o.evidenceClass)), ...(await measurementTasks(c, o.evidenceClass))];
+  const wanted: Wanted[] = [...blockerTasks(b, o.evidenceClass), ...(await ticketTasks(c, existing, o.evidenceClass, now)), ...(await articleTasks(c, o.evidenceClass)), ...(await editorialBriefs(c, b, existing, o.evidenceClass)), ...(await measurementTasks(c, o.evidenceClass))];
 
   // The newest task for each need. One that Overvoid closed itself (checked, or withdrawn) is finished business: the
   // same need coming back is a new task. One a person finished or dismissed keeps its key, so it is never asked twice.

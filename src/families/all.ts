@@ -289,6 +289,20 @@ const F09 = fam({
     ...by(fs, "recurring_need", "unanswered_question").map((f) => opportunityFromFinding(ctx, f, { family: "09-organic-social", origin: "buyer_need", windowHours: 24 * 14, meta: (x) => ({ service: x.meta?.service ?? null, sources: x.meta?.sources ?? null }) })),
     ...by(fs, "new_long_form").map((f) => {
       const o = opportunityFromFinding(ctx, f, { family: "09-organic-social", origin: "derivative", windowHours: 24 * 7, angle: (x) => x.summary });
+      // An article on Legiit's blog is its own destination: it enters the directory and is rendered first, and the post
+      // waits for that check rather than pointing somewhere else. Reading it is a visit to Legiit.com, so it is judged as
+      // work for Legiit's own audience (a labelled starting assumption, D-110); who reads it stays unknown.
+      const article = typeof f.meta?.article === "string" ? f.meta.article : null;
+      if (article) {
+        const ready = ctx.destinations.some((d) => d.url === article);
+        return {
+          ...o,
+          destinationUrl: ready ? article : null,
+          registerDestinations: ready ? [] : [{ url: article, product: null, destinationClass: "buyer" as const }],
+          components: { ...o.components, audienceRelevance: Math.max(0.8, Number(o.components.audienceRelevance ?? 0)) },
+          meta: { ...o.meta, longFormUrl: article, exactDestination: article, awaitingDestination: ready ? undefined : o.products },
+        };
+      }
       const own = typeof f.meta?.destinationUrl === "string" && ctx.destinations.some((d) => d.url === f.meta?.destinationUrl) ? (f.meta.destinationUrl as string) : null;
       return { ...o, destinationUrl: own ?? o.destinationUrl, meta: { ...o.meta, derivedFrom: [f.meta?.actionId], longFormUrl: f.meta?.longFormUrl ?? null } };
     }),

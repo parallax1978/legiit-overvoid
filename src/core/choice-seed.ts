@@ -38,6 +38,7 @@ export function seedChoices(host: HostFacts, evidenceClass: EvidenceClass, creat
   const fetchSeconds = FETCH_TIMEOUT_MS / 1000;
   const foundPagesPerRun = Math.max(1, Math.floor(host.maxFunctionSeconds / (2 * fetchSeconds)) - 1);
   const webSearchPrice: SourceRef = { url: "https://vercel.com/docs/ai-gateway/models-and-providers/web-search", title: "AI Gateway: Web Search (Perplexity search, $5 per 1,000 requests)", readAt: "2026-12-22", applicability: "searches billed through Vercel AI Gateway" };
+  const xReadPrice: SourceRef = { url: "https://docs.x.com/x-api/getting-started/pricing.md", title: "X API pricing: $0.005 per post read", readAt: "2026-12-19", applicability: "recent search on pay-per-use credits; at least 10 results per request" };
   const seeds: Seed[] = [
     {
       key: "scheduler.pulse_interval_seconds", scope: "global", value: pulse.seconds, unit: "seconds", status: "labelled_assumption",
@@ -150,6 +151,13 @@ export function seedChoices(host: HostFacts, evidenceClass: EvidenceClass, creat
       "The buyer-demand search runs once per interval.", "Usable buyer needs per search in its read record, and the share already answered or closed when read.", "high: no first-party data yet", [webSearchPrice]),
     la("listening.max_reads_per_cycle", "source:02-research-listening:web.search", 5, "items",
       "Twenty searches a day go through every top-level category and every Command Center question in under two days and every subcategory in about a week, for about $0.12 a day.", "How many buyer-demand queries are asked per run.", "Usable buyer needs per search in its read record.", "high: no first-party data yet", [webSearchPrice]),
+    // Listening on X (D-110). A post read costs $0.005; in production 112 were read on the busiest day (2026-12-26).
+    la("schedule.cadence_seconds", "source_kind:x.search", 86400, "seconds",
+      "X bills every post read. What people ask for there informs original posts, two a day at most, and nothing answers a request directly, so once a day is soon enough. A labelled starting assumption.",
+      "Every X search source asks its query once per interval.", "Buyer needs per post read in the source's own read record: read more often where most posts are real requests.", "high: no first-party data yet on the new phrases", [xReadPrice]),
+    la("listening.max_reads_per_cycle", "source_kind:x.search", 10, "items",
+      "Ten is the fewest posts X returns per request. One request a day for each of about 14 service categories reads at most about 140 posts, $0.70, close to what was read before the phrases changed, so better phrases do not raise the bill.",
+      "The newest posts first, at most this many per run; older ones are passed over.", "Buyer needs per post read in the source's own read record.", "high: no first-party data yet on the new phrases", [xReadPrice]),
     la("schedule.cadence_seconds", "source_kind:legiit.render", 21600, "seconds",
       "This source looks for faults on Legiit's own category pages, which change over weeks. Every page a post or email links to is rendered separately before each send, so this round can be slow, and it stays gentle on legiit.com: about 60 requests to load one page (measured 2026-12-22).",
       "The category pages are rendered a few at a time, in turn.", "Faults found per round in the source's own read record: shorten where faults turn out to be common or short-lived, lengthen where rounds find nothing new.", "high: how often these pages break has not been measured"),

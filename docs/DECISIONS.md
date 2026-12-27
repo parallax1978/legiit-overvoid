@@ -2164,3 +2164,26 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Trigger to revisit.** The first production reading, and what the articles bring.
 
 **Proof.** `tests/unit/providers/gsc.test.ts`, `src/families/sources.test.ts`, `tests/db/previews.test.ts`.
+
+## D-110. Every channel in one pass (2026-12-27)
+
+**What happened.** The owner asked for all channels to be fixed in one pass. Each was read in production from finding to counting visits.
+
+**Decisions.**
+1. **A finished article goes to the people who run the blog.** Each article draft becomes one to-do for the writers, with the draft ready to copy. It closes by itself when the blog feed shows an article with nearly the same title, and names its address.
+2. **Legiit's own new articles are promoted.** Posts and newsletters used only what Overvoid had published itself. They now also use articles the team published: the last seven days for posts, and since the last issue for newsletters. A post leads to the article, once that page was checked. An old article somebody edited is not new, and one worded to find sellers is left out.
+3. **X is searched in words people use.** "need video" became "need a video editor", per service category. Reposts and replies are left out. Searches no longer asked are switched off, never those a person added.
+4. **What X reads cost stays where it was.** Better words find more posts and X bills each one ($0.005). Each search reads at most ten posts, once a day: at most about 140 posts, $0.70 a day. The busiest day before was 112.
+5. **A post carries a link unless it is part of the recorded test share.** Before any result, half of all posts went without one.
+6. **Channels take turns for the day's private drafts.** The limit stays three. Before, one channel could use all three.
+7. **The missing-visits alarm** counts silence up to the start of the last analytics reading, not up to now. It closes once visits arrive again, and a failing-page ticket closes once the page opens.
+8. **The low-credit notice** is checked hourly while it is open, so it goes after credit is added.
+9. **Where a site's owner is.** When neither the page nor its contact page says, one more page is read: terms, privacy or about. Most of the contacts found were skipped only for this. The contact rules are unchanged, and a refusal of unsolicited mail on that page counts.
+
+**Assumption.** An article on Legiit's blog is judged as work for Legiit's own audience (relevance 0.8), a labelled starting choice until visits show otherwise. Who reads it stays unknown.
+
+**Not changed.** Every permission, review and purchase approval, the two posts a day on X, the three private drafts a day, and all existing content.
+
+**Trigger to revisit.** Buyer needs found per X post read, and visits per post with and without a link.
+
+**Proof.** `tests/db/channels.test.ts`, `tests/db/sources.test.ts`, `tests/db/previews.test.ts`, `tests/db/balances.test.ts`, `tests/unit/providers/web.test.ts`, `tests/unit/engine/exploration-size.test.ts`, `src/families/sources.test.ts`.

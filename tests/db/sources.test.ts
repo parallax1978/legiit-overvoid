@@ -37,7 +37,7 @@ describe("the category directory follows Legiit's sitemaps (task 19)", () => {
 
     // Listening and the panel take top-level categories; staff add narrower queries themselves.
     const qs = await h.deps.db.tx("ov_app", (c) => listeningQueries(c));
-    expect(qs).toEqual([`"hire seo" OR "need seo" OR "seo recommendations"`, `"hire web development" OR "need web development" OR "web development recommendations"`]);
+    expect(qs).toEqual([expect.stringMatching(/^"need an SEO" OR "recommend an SEO" OR "know a good SEO"/), `"need help with web development" OR "someone for web development" OR "hire someone for web development"`]);
     const panel = await h.deps.db.tx("ov_app", (c) => panelConfig(c));
     expect(panel.questions.map((q) => q.text)).toContain("Where can I hire someone for web development?");
 
@@ -48,7 +48,7 @@ describe("the category directory follows Legiit's sitemaps (task 19)", () => {
     const after = await h.su(`select key, status, note from ov.facts where key like 'category:%' order by key`);
     expect(after.map((f) => [f.key, f.status])).toEqual([["category:seo", "verified"], ["category:seo/backlinks", "verified"], ["category:seo/link-building", "verified"], ["category:web-development", "unverified"], ["category:writing", "blocked"]]);
     expect(after.find((f) => f.key === "category:web-development").note).toMatch(/^no longer listed in https:\/\/legiit\.com\/categories\.xml at /);
-    expect(await h.deps.db.tx("ov_app", (c) => listeningQueries(c))).toEqual([`"hire seo" OR "need seo" OR "seo recommendations"`]);
+    expect(await h.deps.db.tx("ov_app", (c) => listeningQueries(c))).toEqual([expect.stringMatching(/^"need an SEO"/)]);
   });
 });
 
@@ -92,7 +92,7 @@ describe("discovery sources follow grants", () => {
     await h.su(`insert into ov.staff_lists (key, items) values ('listening_queries', $1)`, [JSON.stringify(["agency link building help", "become a seller and earn money freelancing"])]);
     const qs = await h.deps.db.tx("ov_app", (c) => listeningQueries(c));
     expect(qs).toContain("agency link building help");
-    expect(qs.some((q) => /hire seo/.test(q))).toBe(true);
+    expect(qs.some((q) => /hire an seo/i.test(q))).toBe(true);
     expect(qs.some((q) => /become a seller/i.test(q))).toBe(false);
 
     await fixtureAccount(h.t.su, "x-legiit", "legiit", "x", "simx", ["x.search.recent"]);
@@ -119,6 +119,30 @@ describe("discovery sources follow grants", () => {
     const on = await sync();
     expect(on.activated).toBe(qs.length + 1);
     expect(await h.su(`select count(*)::int n from ov.sources where kind = 'x.search' and active`)).toEqual([{ n: qs.length + 1 }]);
+  });
+
+  it("stops a query it no longer asks, keeps what it read, and starts it again if it returns (D-110)", async () => {
+    h = await harness({ adapters: [], handlers: coreHandlers, model: null });
+    await h.su(`insert into ov.facts (key, value, status, verified_at) values ('category:seo', '{"name":"seo"}', 'verified', $1), ('category:video', '{"name":"video"}', 'verified', $1)`, [h.clock.now()]);
+    await fixtureAccount(h.t.su, "x-legiit", "legiit", "x", "simx", ["x.search.recent"]);
+    await sync();
+    // One this sync made under the old wording, and one a person set up.
+    const old = `"hire video" OR "need video" OR "video recommendations"`;
+    await h.su(`insert into ov.sources (id, family, kind, channel, account_id, config, cursor, next_run_at) values ('02-research-listening:x.search:x-legiit:hire-video-or-need-video-or-video-recommendations', '02-research-listening', 'x.search', 'x', 'x-legiit', $1, '{"since_id":"7"}', $2), ('staff-x', '02-research-listening', 'x.search', 'x', 'x-legiit', '{"query":"outsource seo audits"}', '{}', $2)`, [JSON.stringify({ query: old }), h.clock.now()]);
+    const active = async () => (await h!.su(`select id from ov.sources where kind = 'x.search' and active order by id`)).map((r) => String(r.id));
+    await sync();
+    const now = await active();
+    expect(now).toHaveLength(3);
+    expect(now).toContain("staff-x");
+    expect(now.some((id) => id.includes("hire-video"))).toBe(false);
+    expect(await h.su(`select cursor, last_error from ov.sources where id like '%hire-video%'`)).toEqual([{ cursor: { since_id: "7" }, last_error: "this query is no longer asked" }]);
+    // A category that goes and comes back.
+    await h.su(`update ov.facts set status = 'unverified' where key = 'category:video'`);
+    await sync();
+    expect(await active()).toHaveLength(2);
+    await h.su(`update ov.facts set status = 'verified' where key = 'category:video'`);
+    await sync();
+    expect(await active()).toEqual(now);
   });
 
   it("does not create listening for a granted operation whose capability is not usable", async () => {

@@ -213,6 +213,23 @@ describe("private previews (D-055)", () => {
     expect(await h!.su(`select 1 from ov.actions`)).toEqual([]);
   }, 60_000);
 
+  it("gives every channel its turn at the day's places before one channel gets a second (D-110)", async () => {
+    await start();
+    for (const s of ["wordpress speed", "link building", "logo design", "video editing", "email copy"]) await scored(`A buyer needs ${s} from a dependable provider`);
+    // One article idea that ranks below all five posts.
+    await h!.su(`insert into ov.findings (signal_ids, family, kind, summary, quote, url, observed_at, products, evidence_strength, meta, dedupe_key) values ('{}', '06-editorial', 'content_gap', 'Buyers search Google for "guest post service"', 'q', 'https://legiit.com/categories/seo', $1, '{marketplace}', 0.6, $2, 'gap-1')`, [h!.clock.now(), { topic: "guest post service", buyerIntent: "buyer" }]);
+    const fam = familyById("06-editorial")!;
+    const row = (await h!.su(`select * from ov.findings where dedupe_key = 'gap-1'`))[0] as any;
+    const [d] = fam.fromFindings({ now: h!.clock.now(), granted: [], destinations: [{ url: DEST, product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title: "SEO" }] } as FamilyContext, [row]);
+    await h!.deps.db.tx("ov_app", (c) => insertOpportunity(c, d!, "simulated", h!.clock.now()));
+    await run("score");
+    await pulses(4);
+    await run("select");
+    await pulses(20);
+    const channels = ((await h!.su(`select channel from ov.work_orders where preview`)) as any[]).map((r) => r.channel).sort();
+    expect(channels).toEqual(["legiit_blog", "x", "x"]);
+  }, 120_000);
+
   it("previews only original Legiit work with a healthy page: never a reply, an outreach message, a change or a personal identity", () => {
     const ctx: FamilyContext = { now: new Date(), granted: [], destinations: [{ url: DEST, product: "marketplace", group: "legiit_com", status: "healthy", destinationClass: "buyer", title: "SEO" }] };
     const opp = { id: "1", family: "02-research-listening", origin: "listening", products: ["marketplace"], objective: "buyer_acquisition", audience_intents: ["buyers_of_services"], angle: "a", channel: null, account_id: null, destination_url: DEST, mention_target: null, locale: null, deadline: null, work_kind: "original", meta: {}, evidence_class: "simulated" } as unknown as OpportunityRow;

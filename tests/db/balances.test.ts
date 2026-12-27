@@ -84,16 +84,22 @@ describe("low-balance warning", () => {
     expect(await open()).toHaveLength(1);
     balance.xFails = false;
 
+    // The model provider's own notice goes within the hour after credit was added, not at the next daily reading (D-110).
+    await h.su(`insert into ov.exceptions (kind, scope, summary, tried, if_no_answer, smallest_fix) values ('low_balance', 'provider:model', 'AI Gateway Credits (double): $2.08 left', '[]', 'x', 'x')`);
+    h.clock.advance(3700);
+    await h.tick();
+    expect((await open()).map((x) => x.scope)).toEqual(["provider:x"]);
+
     // The owner tops up at X (outside Overvoid): the rise starts a new measurement and the warning resolves itself.
     h.clock.advance(DAY);
     balance.x = 50_000;
     await collect("d9");
     expect(await open()).toEqual([]);
-    expect((await h.su(`select state from ov.exceptions where kind = 'low_balance'`)).map((r) => r.state)).toEqual(["resolved"]);
+    expect((await h.su(`select state from ov.exceptions where kind = 'low_balance'`)).map((r) => r.state)).toEqual(["resolved", "resolved"]);
     // Readings are kept with their provider, detail and evidence class (one per collection day; the daily schedule
     // and this test both enqueue a collection); the model credits never warned.
     const readings = await h.su(`select provider, count(distinct observed_at)::int n, min(evidence_class) ec from ov.provider_balances group by provider order by provider`);
-    expect(readings).toEqual([{ provider: "model", n: 10, ec: "simulated" }, { provider: "x", n: 9, ec: "simulated" }]);
+    expect(readings).toEqual([{ provider: "model", n: 11, ec: "simulated" }, { provider: "x", n: 10, ec: "simulated" }]);
     // Nothing was paused or deferred because of a balance.
     expect(await h.su(`select count(*)::int n from ov.pause_controls where paused`)).toEqual([{ n: 0 }]);
   }, 120_000);

@@ -12,7 +12,7 @@
 import type pg from "pg";
 import type { Deps } from "../deps";
 import type { CreditBalance } from "../../providers/types";
-import { all } from "../../db/pool";
+import { all, one } from "../../db/pool";
 import { evidenceClassOfEnv } from "../../core/types";
 import { numOrNull } from "../choices";
 import type { ChoiceReader } from "../../core/operating-choices";
@@ -73,6 +73,16 @@ const NAMES: Record<string, { name: string; fix: string }> = {
 };
 
 const usd = (minor: number) => `$${(minor / 100).toFixed(2)}`;
+
+/** Whether a low-credit notice for the model provider is open and its balance was last read an hour or more ago. */
+export async function lowNoticeDue(c: pg.PoolClient, now: Date): Promise<boolean> {
+  return !!(await one(
+    c,
+    `select 1 from ov.exceptions e where e.kind = 'low_balance' and e.scope = 'provider:model' and e.state = 'open'
+        and not exists (select 1 from ov.provider_balances b where b.provider = 'model' and b.observed_at > $1)`,
+    [new Date(now.getTime() - 3_600_000)],
+  ));
+}
 
 /** Record the readings and open or resolve one exception per provider. Runs in the cost collection's transaction. */
 export async function watchBalances(c: pg.PoolClient, deps: Deps, readings: BalanceReading[], choices: ChoiceReader, now: Date, env: "production" | "other"): Promise<Array<{ provider: string; runwayHours: number | null; warned: boolean }>> {
