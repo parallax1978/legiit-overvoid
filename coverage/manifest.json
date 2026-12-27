@@ -3141,6 +3141,7 @@
       "tests": [
         "tests/db/blockers.test.ts",
         "tests/db/channel-states.test.ts",
+        "tests/db/forum-posting.test.ts",
         "tests/db/integration-ranking.test.ts",
         "tests/unit/providers/discourse.test.ts"
       ]
@@ -3240,6 +3241,7 @@
       "code": "src/providers/discourse",
       "tests": [
         "tests/db/campaign-pieces.test.ts",
+        "tests/db/forum-posting.test.ts",
         "tests/families/12-community.test.ts",
         "tests/unit/providers/discourse.test.ts",
         "tests/unit/providers/link-delivery.test.ts"
@@ -3298,6 +3300,7 @@
         "tests/db/blockers.test.ts",
         "tests/db/campaign-pieces.test.ts",
         "tests/db/channel-states.test.ts",
+        "tests/db/forum-posting.test.ts",
         "tests/db/strategy.test.ts",
         "tests/families/12-community.test.ts",
         "tests/unit/providers/discourse.test.ts",
@@ -6703,6 +6706,7 @@
         "tests/db/blockers.test.ts",
         "tests/db/briefing.test.ts",
         "tests/db/continuous-discovery.test.ts",
+        "tests/db/forum-posting.test.ts",
         "tests/db/integration-ranking.test.ts",
         "tests/db/operating-stages.test.ts",
         "tests/db/pipeline.test.ts",

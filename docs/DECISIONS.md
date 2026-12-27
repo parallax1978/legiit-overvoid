@@ -2195,3 +2195,11 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Not changed.** The two posts a day on X, and every permission, review and approval.
 
 **Proof.** `tests/db/previews.test.ts`.
+
+## D-112. Forum posting on (2026-12-27)
+
+**Decision (the owner's, "Forum posting on").** The Legiit forum account may start topics and reply in them. Its saved permission of 2026-12-23 held only reading. He was told the change would be made directly in the live database, since the development session cannot sign in as him, and chose it. Migration 0066 adds the two operations, keeps the rest of the permission, and says in the audit record how it was made.
+
+**Not changed.** Conversation review and "Approve before publishing" are on, so each topic and each reply still waits for a person. No other account's permission is touched. This is no standing leave to change permissions this way: each one needs his own word.
+
+**Proof.** `tests/db/forum-posting.test.ts`.
