@@ -83,6 +83,20 @@ const RENDER_ISSUES = ["soft_404", "login_gated", "app_shell_empty", "relative_o
 export async function seedTicket(su: pg.Pool, t: { kind: string; url: string; family?: string; detail?: Record<string, unknown>; at?: Date }): Promise<void> {
   const finding = RENDER_ISSUES.includes(t.kind) ? `site_issue:${t.kind}` : t.kind.replace(/^seo_/, "");
   await su.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key, created_at) values ($1, $2, $3, $4, $5, coalesce($6, ov.now())) on conflict (dedupe_key) do nothing`, [t.family ?? "04-seo", t.url, t.kind, t.detail ?? {}, `${t.kind}:${t.url}:${finding}`, t.at ?? null]);
+  // A search ticket stands on what Google's current reading shows for the page.
+  if (t.kind.startsWith("seo_") && typeof t.detail?.quote === "string") await seedSearchFinding(su, { kind: finding, url: t.url, quote: t.detail.quote, at: t.at });
+}
+
+/** A finding from a reading of Search Console (or of Bing), current for two weeks from when it was read. */
+export async function seedSearchFinding(su: pg.Pool, f: { kind: string; url: string; quote: string; at?: Date; engine?: "gsc.pages" | "bing.queries"; query?: string; country?: string }): Promise<void> {
+  const kind = f.engine ?? "gsc.pages";
+  const source = `seed:${kind}`;
+  await su.query(`insert into ov.sources (id, family, kind, config, active, next_run_at) values ($1, '04-seo', $2, '{}', false, 'infinity') on conflict (id) do nothing`, [source, kind]);
+  await su.query(
+    `insert into ov.findings (family, signal_ids, kind, summary, quote, url, observed_at, products, evidence_strength, fresh_until, meta, source_id, dedupe_key)
+     values ('04-seo', '{}', $1, 'a page in search', $2, $3, coalesce($4, ov.now()), '{}', 0.8, coalesce($4, ov.now()) + interval '14 days', $5, $6, $7) on conflict do nothing`,
+    [f.kind, f.quote, f.url, f.at ?? null, { query: f.query ?? null, country: f.country ?? null, page: f.url }, source, `${source}:${f.kind}:${f.url}:${f.quote}:${f.query ?? ""}`],
+  );
 }
 
 /** What Overvoid recorded when it opened a Legiit page as a visitor does: the problems it saw there, if any. */

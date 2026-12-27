@@ -313,7 +313,8 @@ export async function briefing(
   }
   const strat = await currentStrategy(c);
   // A due time that has passed means the next run of the scheduler: no time is shown for it.
-  const strategyDue = w.strategy_due && new Date(w.strategy_due).getTime() > now.getTime() ? iso(w.strategy_due) : null;
+  // Only the first strategy is written without being asked for (D-105), so once there is one no time is shown.
+  const strategyDue = !strat && w.strategy_due && new Date(w.strategy_due).getTime() > now.getTime() ? iso(w.strategy_due) : null;
   const next: Line[] = [];
   if (o.orgPaused) next.push({ key: "paused", label: "Paused", text: "Nothing is planned while everything is paused.", link: { href: "/settings/controls", label: "Open the controls" } });
   else {
@@ -324,7 +325,7 @@ export async function briefing(
     );
     if (b.queued) next.push({ key: "queue", label: "In line", text: `${count(b.queued, "piece")} ${b.queued === 1 ? "waits" : "wait"} only for ${b.queued === 1 ? "its" : "their"} turn.`, link: { href: "/opportunities", label: "See them" } });
     if (w.next_read) next.push({ key: "read", label: "Reading", text: "Its sources are read again", at: iso(w.next_read), link: null });
-    if (w.strategy_due) next.push({ key: "strategy", label: "Strategy", text: `${strat ? "The marketing strategy is reviewed" : "The first marketing strategy is written"}${strategyDue ? "" : " at the next run."}`, at: strategyDue, link: { href: "/strategy", label: "Open the strategy" } });
+    if (w.strategy_due && !strat) next.push({ key: "strategy", label: "Strategy", text: `The first marketing strategy is written${strategyDue ? "" : " at the next run."}`, at: strategyDue, link: { href: "/strategy", label: "Open the strategy" } });
     if (b.blocked) next.push({ key: "recheck", label: "After a fix", text: "When something blocked is resolved, each waiting piece is checked again for relevance, quality and permission before anything goes out.", link: { href: "/team/blockers", label: "See what is blocked" } });
   }
 

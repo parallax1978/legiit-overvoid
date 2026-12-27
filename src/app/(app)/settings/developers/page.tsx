@@ -25,8 +25,8 @@ const ISSUES: Record<string, { title: string; ask: string }> = {
   soft_404: { title: "Missing pages that answer as if they were fine", ask: "Answer with status 404, or redirect to the page that replaced it." },
   login_gated: { title: "Pages that ask a visitor to sign in", ask: "Let a signed-out visitor see the page, or point links elsewhere." },
   app_shell_empty: { title: "Pages that stay blank", ask: "Check why the main part of the page never fills in." },
-  seo_page_losing_clicks: { title: "Pages losing visits from Google", ask: "Compare the page with what now ranks for its searches." },
-  seo_low_ctr: { title: "Pages people see in Google but do not open", ask: "Rewrite the title and description to match what people search for." },
+  seo_page_losing_clicks: { title: "Pages losing visits from search", ask: "Compare the page with what now ranks for its searches." },
+  seo_low_ctr: { title: "Pages people see in search but rarely open", ask: "Rewrite the title and description to match what people search for." },
 };
 const WAITING = "unverified_destination";
 const SHOWN = 5;

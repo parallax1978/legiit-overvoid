@@ -267,9 +267,9 @@ describe("the marketing strategy", () => {
     expect(shown.sort()).toEqual([...ids.marketplace, ...ids.command_center].sort());
     expect(shown).not.toContain(waitingOne);
     expect(seen[0].evidence.some((e: any) => /client portal/.test(e.quote))).toBe(false);
-    // The scheduled run after it waits for the reading and asks nobody, whatever else changed.
+    // With a strategy on record the scheduled run has none to write: it waits for nothing and asks nobody.
     h!.clock.advance(8 * 86400);
-    expect(await runNow(h!, "strategy")).toMatchObject({ state: "deferred", defer_reason: expect.stringMatching(/^1 earlier finding is still to be read again/) });
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
     expect(calls(model)).toBe(1);
   });
 
@@ -313,17 +313,17 @@ describe("the marketing strategy", () => {
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
     expect(calls(model)).toBe(1);
 
-    // New buyer statements alone start no new strategy between reviews (D-095). Nine arrive, the page then loads at
-    // a later try and its finding is kept, the tenth: the scheduled run still asks nothing.
+    // New buyer statements start no new strategy, and neither does time (D-105). Nine arrive, the page then loads at a
+    // later try and its finding is kept, the tenth: the scheduled run still asks nothing, a week later too.
     for (let i = 0; i < 9; i++) await buyerSays(h!, "marketplace", `We want to hire an illustrator for book ${"abcdefghi"[i]}.`);
-    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
     await h!.su(`update ov.findings set meta = (meta - 'evidenceRecheck') || $2 where id = $1`, [failed, { evidenceRule: EVIDENCE_RULE, signal: "question", rereadAt: h!.clock.now().toISOString() }]);
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
-    expect(calls(model)).toBe(1);
-    // The review takes them up: a week after the first strategy, one is written from everything that stands then.
     h!.clock.advance(8 * 86400);
-    const second = await runNow(h!, "strategy");
-    expect(second.result).toMatchObject({ version: 2, trigger: "weekly" });
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    expect(calls(model)).toBe(1);
+    // The next strategy the owner asks for takes them up.
+    const second = await runNow(h!, "strategy", { trigger: "owner" });
+    expect(second.result).toMatchObject({ version: 2, trigger: "owner" });
     expect((await strategies())[1]!.inputs.evidence.map((e: any) => e.findingId)).toContain(failed);
     expect(calls(model)).toBe(2);
   });
@@ -490,25 +490,24 @@ describe("the marketing strategy", () => {
     expect(seen).toHaveLength(1);
   });
 
-  it("pages nobody is reading are not waited for, the owner's own request runs at once, and the wait ends by itself after one strategy interval", async () => {
+  it("pages nobody is reading are not waited for", async () => {
     const { model } = await boot();
     await world();
     // Pages wait, but no run of the reader is going through them (nothing can be fetched, or its run died).
     await researchFound(2, false);
     expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 1, trigger: "first" });
     expect(calls(model)).toBe(1);
+  });
 
-    // The reader is going through them now: the next scheduled run waits.
+  it("the wait for the reader ends by itself after one strategy interval, and the owner's own request runs at once", async () => {
+    const { model } = await boot();
+    await world();
+    await researchFound(2, false);
+    // The reader is going through them now: the first strategy waits.
     await h!.su(`insert into ov.jobs (key, class, payload, state, due_at, fairness_key) values ('discover:reader:found:test', 'discover', $1, 'queued', $2, 'discover')`, [{ sourceId: READER, foundOnly: true }, h!.clock.now()]);
     const waiting = await runNow(h!, "strategy");
     expect(waiting).toMatchObject({ state: "deferred", defer_reason: READING(2) });
-    expect(calls(model)).toBe(1);
-    // The owner asks: that run goes on at once and writes a fresh version from what has been read.
-    const asked = await runNow(h!, "strategy", { trigger: "owner" });
-    expect(asked).toMatchObject({ state: "succeeded", defer_reason: null });
-    expect(asked.result).toMatchObject({ version: 2, trigger: "owner" });
-    expect(calls(model)).toBe(2);
-
+    expect(calls(model)).toBe(0);
     // Nothing was read for a whole strategy interval (the reader keeps failing): the waiting run goes on all the same.
     const interval = Number((await h!.su<{ v: string }>(`select value::text as v from ov.operating_choices where key = 'schedule.cadence_seconds' and scope = 'schedule:strategy'`))[0]!.v);
     await untilDue(waiting.id);
@@ -516,60 +515,68 @@ describe("the marketing strategy", () => {
     h!.clock.advance(interval);
     const late = await runQueued(h!, "strategy");
     expect(late.map((r) => [r.id, r.state])).toEqual([[waiting.id, "succeeded"]]);
-    expect(late[0]!.result).toEqual({ skipped: "unchanged" });
+    expect(late[0]!.result).toMatchObject({ version: 1, trigger: "first" });
+    expect(calls(model)).toBe(1);
+    // The owner asks while the reader is still going: that run writes a fresh version at once from what has been read.
+    const asked = await runNow(h!, "strategy", { trigger: "owner" });
+    expect(asked).toMatchObject({ state: "succeeded", defer_reason: null });
+    expect(asked.result).toMatchObject({ version: 2, trigger: "owner" });
     expect(calls(model)).toBe(2);
   });
 
-  it("an unchanged run calls no model; a new direction, enough new evidence, the weekly review and the owner each cause a new version", async () => {
+  it("once there is a strategy, only the owner's request writes another: not a direction, new evidence, a changed account or time (D-105)", async () => {
     const { model, seen } = await boot();
     await world();
-    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 1 });
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 1, trigger: "first" });
+    const quiet = async () => {
+      expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+      expect(calls(model)).toBe(1);
+    };
     h!.clock.advance(6 * 3600);
-    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
-    expect(calls(model)).toBe(1);
-
-    // A direction from the owner.
+    await quiet();
+    // A direction on record that nobody asked a new plan for.
     const owner = (await h!.su<{ id: string }>(`insert into ov.users (email, display_name, is_owner) values ('owner@example.test', 'Owner', true) returning id`))[0]!.id;
     await h!.su(`insert into ov.cmo_directions (text, structured, created_by, created_at) values ('Lead with Command Center for owners who do their own marketing.', '{}', $1, $2)`, [owner, h!.clock.now()]);
-    const second = await runNow(h!, "strategy");
-    expect(second.result).toMatchObject({ version: 2, trigger: "direction", campaigns: [] });
+    await quiet();
+    // New buyer statements, an account that may publish now, and a week, then another.
+    for (let i = 0; i < 12; i++) await buyerSays(h!, "marketplace", `We want to hire a video editor for series ${"abcdefghijkl"[i]}.`);
+    await quiet();
+    await fixtureAccount(h!.t.su, "discourse:forum", "legiit", "forum", "discourse", ["discourse.topics.create"]);
+    await quiet();
+    h!.clock.advance(8 * 86400);
+    await quiet();
+    h!.clock.advance(8 * 86400);
+    await quiet();
+
+    // The owner asks: one new version, written from all of it.
+    expect((await runNow(h!, "strategy", { trigger: "owner" })).result).toMatchObject({ version: 2, trigger: "owner" });
+    expect(calls(model)).toBe(2);
     expect(seen[1].directions).toEqual(["Lead with Command Center for owners who do their own marketing."]);
     expect(seen[1].previous).toMatchObject({ version: 1 });
     expect(seen[1].campaigns.map((k: any) => k.key).sort()).toEqual(["command_center-buyers", "marketplace-buyers"]);
-    expect((await strategies())[1]).toMatchObject({ version: 2, reason: "The owner's directions or the team's guidance changed." });
-    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
-
-    // New buyer statements alone start no new strategy between reviews, however many arrive (D-095).
-    h!.clock.advance(3600);
-    for (let i = 0; i < 9; i++) await buyerSays(h!, "marketplace", `We want to hire a video editor for series ${"abcdefghi"[i]}.`);
-    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
-    await buyerSays(h!, "command_center", "I need someone to tell me what my shop should do this month.", { signal: "problem" });
+    expect(seen[1].evidence.some((e: any) => /video editor for series/.test(e.quote))).toBe(true);
+    expect((await strategies())[1]).toMatchObject({ version: 2, reason: "The owner asked for a fresh strategy." });
     expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
     expect(calls(model)).toBe(2);
-
-    // The weekly review takes them up: a week on, one strategy is written from what stands then. A further week with
-    // nothing new writes nothing.
-    h!.clock.advance(8 * 86400);
-    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 3, trigger: "weekly" });
-    expect((await strategies())[2]!.reason).toBe("Weekly review: what the strategy rests on changed since the last one.");
-    h!.clock.advance(8 * 86400);
-    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
-    expect(calls(model)).toBe(3);
-
-    // The owner asks: written again although nothing changed.
-    h!.clock.advance(60);
-    expect((await runNow(h!, "strategy", { trigger: "owner" })).result).toMatchObject({ version: 4, trigger: "owner" });
-    expect((await strategies())[3]!.reason).toBe("The owner asked for a fresh strategy.");
-    expect(calls(model)).toBe(4);
   });
 
-  it("a channel that changed state causes a new version that says which", async () => {
-    await boot();
+  it("an unfinished answer is not stored: the plan in use stays, and the request says what was missing (D-105)", async () => {
+    let n = 0;
+    // As production received it on 27 December: a stand-in where the change belongs, nothing to find out, no needs.
+    const cmo: Answer = (i) => (n++ === 0 ? (RESPONDERS.cmo!(i) as any) : { ...(RESPONDERS.cmo!(i) as any), research: [], needs: [], campaigns: [], changed: "placeholder" });
+    const { model } = await boot({ cmo });
     await world();
-    await runNow(h!, "strategy");
-    await fixtureAccount(h!.t.su, "discourse:forum", "legiit", "forum", "discourse", ["discourse.topics.create"]);
-    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 2, trigger: "channels" });
-    expect((await strategies())[1]!.reason).toBe("Where Overvoid may publish changed: Legiit forum is ready.");
+    expect((await runNow(h!, "strategy")).result).toMatchObject({ version: 1 });
+    const asked = await runNow(h!, "strategy", { trigger: "owner" });
+    expect(asked.result).toMatchObject({ stored: false, trigger: "owner", reason: 'The answer was not a finished plan: it still holds stand-in wording ("placeholder"); it names nothing to find out next and nothing it needs from people.' });
+    expect((await strategies()).map((x) => x.version)).toEqual([1]);
+    expect(calls(model)).toBe(2);
+    const [problem] = await h!.su<{ if_no_answer: string }>(`select if_no_answer from ov.exceptions where kind = 'strategy' and state = 'open'`);
+    expect(problem!.if_no_answer).toBe("Nothing was stored and the strategy in force stays as it is. Overvoid writes another one only when the owner asks.");
+    // No scheduled run pays for another try.
+    h!.clock.advance(8 * 86400);
+    expect((await runNow(h!, "strategy")).result).toEqual({ skipped: "unchanged" });
+    expect(calls(model)).toBe(2);
   });
 
   it("reads search demand from the rows Search Console and Bing returned", async () => {
@@ -934,12 +941,12 @@ describe("the marketing strategy", () => {
     expect(await result(older)).toMatchObject({ version: 1, trigger: "first" });
     expect(calls(model)).toBe(1);
 
-    // A scheduled run and the owner's request claimed together: the scheduled one gives way, although it is older.
+    // A scheduled run and the owner's request claimed together: only the owner's asks the model.
     h!.clock.advance(3600);
     const scheduled = await claimed("test:together:scheduled", {}, 120);
     const owner = await claimed("test:together:owner", { trigger: "owner" }, 0);
     await runJob(h!.deps, coreHandlers, scheduled, 1);
-    expect(await result(scheduled)).toEqual({ skipped: "another strategy run is under way" });
+    expect(await result(scheduled)).toEqual({ skipped: "unchanged" });
     await runJob(h!.deps, coreHandlers, owner, 1);
     expect(await result(owner)).toMatchObject({ version: 2, trigger: "owner" });
     expect(calls(model)).toBe(2);

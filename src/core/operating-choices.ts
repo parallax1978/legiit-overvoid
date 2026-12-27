@@ -38,8 +38,8 @@ export const CHOICE_KEYS = [
   "timing.quiet_hours_utc",
   "experiment.share",
   "preview.max_per_day", // global: private previews made in a day while no granted account can carry the work
-  "strategy.review_days", // global: days after which the marketing strategy is rebuilt when its inputs changed at all
-  "strategy.material_new_evidence", // global: new qualified evidence items that make the strategy worth rebuilding sooner
+  "strategy.review_days", // global: days after which a strategy attempt that stored nothing, or a stopped campaign plan, is tried again (D-105)
+  "strategy.material_new_evidence", // global: new qualified evidence items after which a first strategy that stored nothing is tried again sooner
   "attribution.window_hours", // per channel
   "measurement.evaluate_after_hours", // per channel+format
   "measurement.fast_check_minutes",

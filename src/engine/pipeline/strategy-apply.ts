@@ -114,11 +114,37 @@ export interface StrategyRepair {
   recruitment: boolean;
 }
 
+/** Wording a model leaves where a real sentence belongs: the whole text is a stand-in, not a sentence that mentions one. */
+const STAND_IN = /^\W*(?:(?:this is )?(?:just )?(?:a )?placeholder(?: (?:text|value|summary|content|here|for\b.{0,60}))?|tbd|tba|to-?do|string|text|test|example|x{3,}|lorem ipsum\b.*|to be (?:written|determined|decided|added|confirmed|completed|filled in))\W*$/i;
+
+/**
+ * What makes an answer unfinished, in plain words; none when it is a whole plan (D-105). A plan has no stand-in wording
+ * and says what to find out next or what it needs from people. One that would take the place of a plan also has a
+ * theme to pursue, a campaign (its own, or one already on record that goes on) and says what changed. A first plan may
+ * do without those three: where the evidence is thin, its research is what brings more.
+ */
+export function unfinished(answer: StrategyBody, input: Pick<RoleInput<"cmo">, "previous" | "campaigns">): string[] {
+  const out: string[] = [];
+  const left = new Set<string>();
+  mapWording(answer, (t) => {
+    if (STAND_IN.test(t)) left.add(t.trim().slice(0, 60));
+    return t;
+  });
+  if (left.size) out.push(`it still holds stand-in wording (${[...left].slice(0, 3).map((t) => `"${t}"`).join(", ")})`);
+  if (!answer.research.length && !answer.needs.length) out.push("it names nothing to find out next and nothing it needs from people");
+  if (input.previous) {
+    if (!answer.themes.some((t) => t.status === "pursue")) out.push("it has no theme to pursue");
+    if (!answer.campaigns.length && !input.campaigns.length) out.push("it has no campaign");
+    if (!answer.changed.trim()) out.push("it does not say what changed");
+  }
+  return out;
+}
+
 /**
  * The marketing lead's answer, made to rest only on what it was given. Recruitment wording anywhere refuses the whole
  * answer. An id it was not given is dropped from its list; a theme marked pursue that is left with no evidence is
  * dropped with its campaigns; a sentence stating a figure it was not given is removed. When the summary or every
- * theme goes that way, nothing is stored.
+ * theme goes that way, nothing is stored. An answer that is not a finished plan is never stored (`unfinished`).
  */
 export function repairStrategy(answer: StrategyBody, input: RoleInput<"cmo">): StrategyRepair {
   const validate = ROLE_SPECS.cmo.validate;
@@ -210,6 +236,8 @@ export function repairStrategy(answer: StrategyBody, input: RoleInput<"cmo">): S
   }
   if (defects.length && (defects = check(b)).length) return { body: null, repairs, recruitment: defects.some((d) => d.code === "recruitment"), refused: `The answer could not be made to rest on what it was given (${[...new Set(defects.map((d) => d.code))].join(", ")}).` };
   if (answer.themes.length && !b.themes.length) return { body: null, repairs, recruitment: false, refused: "Every theme in the answer rested on evidence it was not given, so no strategy was left to store." };
+  const missing = unfinished({ ...b, changed: answer.changed }, input);
+  if (missing.length) return { body: null, repairs, recruitment: false, refused: `The answer was not a finished plan: ${missing.join("; ")}.` };
   return { body: b, repairs, refused: null, recruitment: false };
 }
 

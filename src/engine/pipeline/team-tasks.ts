@@ -266,7 +266,7 @@ const TICKET_TASKS: Record<string, TicketTask> = {
   },
   seo_low_ctr: {
     department: "marketer",
-    title: (n) => `Rewrite the search ${n === 1 ? "title" : "titles"} of ${count(n, "page")} people see in Google but do not open`,
+    title: (n) => `Rewrite the search ${n === 1 ? "title" : "titles"} of ${count(n, "page")} people see in Google but rarely open`,
     problem: "These Legiit pages appear in search results, and fewer people open them than open other Legiit pages at the same position.",
     importance: "The searchers are already there. A title and description that answer what they searched for turn the same position into more visits, at no cost.",
     steps: ["For each page, read the searches it appears for and what the title and description promise today.", "Rewrite the title and the description so they answer those searches in the searcher's own words.", "Keep the promise the page keeps. Do not add a claim the page does not support."],
@@ -306,23 +306,58 @@ const TICKET_TASKS: Record<string, TicketTask> = {
   },
 };
 
+/** How often a page was shown in search, from the line a finding records. */
+const timesShown = (quote: string): number => Number(/(\d+) impressions|impressions (\d+)/.exec(quote)?.slice(1).find(Boolean) ?? 0);
+
 /** What Overvoid saw, in a person's words, from the line recorded on the ticket. */
 function seen(kind: string, quote: string): string {
   const own = new RegExp(`(?:^|; )${kind}: ([^;]+)`).exec(quote)?.[1];
   if (own) return own.trim();
   const ctr = /CTR ([\d.]+)% vs ([\d.]+)% expected; (\d+) impressions/.exec(quote);
-  if (ctr) return `${num(Number(ctr[3]))} searchers saw it and ${ctr[1]}% opened it. Legiit pages at the same position get ${ctr[2]}%.`;
+  if (ctr) return `shown ${num(Number(ctr[3]))} times in search and opened ${ctr[1]}% of the time. Legiit pages at the same position get ${ctr[2]}%.`;
   const drop = /clicks (\d+) → (\d+); impressions (\d+)/.exec(quote);
-  if (drop) return `search clicks fell from ${num(Number(drop[1]))} to ${num(Number(drop[2]))}. ${num(Number(drop[3]))} searchers saw it.`;
+  if (drop) return `search clicks fell from ${num(Number(drop[1]))} to ${num(Number(drop[2]))}. It was shown ${num(Number(drop[3]))} times in search.`;
   return clip(quote.replace(/\s+/g, " ").trim(), 200);
 }
 
-async function ticketTasks(c: pg.PoolClient, existing: Existing[], evidenceClass: EvidenceClass): Promise<Wanted[]> {
-  const rows = await all<{ kind: string; url: string; detail: Record<string, any> | null; rendered: boolean; created_at: Date }>(
+/** The tickets about a page in search, each with the kind of finding it rests on. */
+const SEARCH_TICKETS: Record<string, string> = { seo_low_ctr: "low_ctr", seo_page_losing_clicks: "page_losing_clicks" };
+
+/**
+ * What Google's latest reading says about each page these tickets name, keyed by ticket kind and page. A ticket keeps
+ * the words of the reading that opened it, which may be Bing's or long past (Bing's first reading goes back more than
+ * a year); a task about Google must rest on what Google shows now (D-105). Of one reading's searches, the one the page
+ * was shown for most often is told.
+ */
+async function googleNow(c: pg.PoolClient, now: Date): Promise<Map<string, string>> {
+  const rows = await all<{ kind: string; url: string; quote: string; query: string | null; country: string | null; observed_at: Date }>(
+    c,
+    `select f.kind, f.url, f.quote, f.meta->>'query' as query, f.meta->>'country' as country, f.observed_at from ov.findings f join ov.sources s on s.id = f.source_id
+      where f.kind = any($1::text[]) and s.kind = 'gsc.pages' and f.fresh_until > $2 order by f.observed_at desc`,
+    [Object.values(SEARCH_TICKETS), now],
+  );
+  const out = new Map<string, { at: number; shown: number; text: string }>();
+  for (const r of rows) {
+    const key = `seo_${r.kind}:${r.url}`;
+    const at = new Date(r.observed_at).getTime();
+    const shown = timesShown(r.quote);
+    const had = out.get(key);
+    if (had && (had.at > at || had.shown >= shown)) continue;
+    const search = r.query ? `for "${clip(r.query, 80)}"${r.country && !["unknown", "zzz"].includes(r.country.toLowerCase()) ? ` (${r.country.toUpperCase()})` : ""}, ` : "";
+    out.set(key, { at, shown, text: `${search}${seen(r.kind, r.quote)}` });
+  }
+  return new Map([...out].map(([k, v]) => [k, v.text]));
+}
+
+async function ticketTasks(c: pg.PoolClient, existing: Existing[], evidenceClass: EvidenceClass, now: Date): Promise<Wanted[]> {
+  const google = await googleNow(c, now);
+  const open = await all<{ kind: string; url: string; detail: Record<string, any> | null; rendered: boolean; created_at: Date }>(
     c,
     `select kind, url, detail, created_at, dedupe_key = kind || ':' || url || ':site_issue:' || kind as rendered from ov.tickets where state = 'open' and not (kind = any($1::text[])) order by kind, created_at, url`,
     [[...NO_TASK]],
   );
+  // A search ticket Google's current reading does not bear out is no task.
+  const rows = open.filter((r) => !SEARCH_TICKETS[r.kind] || google.has(`${r.kind}:${r.url}`));
   const kinds = new Map<string, typeof rows>();
   for (const r of rows) kinds.set(r.kind, [...(kinds.get(r.kind) ?? []), r]);
   // A task only a person can judge ends when they mark it done: nothing closes its tickets. Problems of the same kind
@@ -340,8 +375,9 @@ async function ticketTasks(c: pg.PoolClient, existing: Existing[], evidenceClass
     const xs = since ? every.filter((x) => new Date(x.created_at) > since) : every;
     if (!xs.length) continue;
     const n = xs.length;
-    const searchers = (x: (typeof xs)[number]) => Number(/(\d+) impressions|impressions (\d+)/.exec(String(x.detail?.quote ?? ""))?.slice(1).find(Boolean) ?? 0);
-    const sorted = kind.startsWith("seo_") ? [...xs].sort((a, b) => searchers(b) - searchers(a)) : xs;
+    const said = (x: (typeof xs)[number]): string | null => google.get(`${kind}:${x.url}`) ?? (x.detail?.quote ? seen(kind, String(x.detail.quote)) : null);
+    const shown = (x: (typeof xs)[number]) => Number(/shown ([\d,]+) times/.exec(said(x) ?? "")?.[1]?.replace(/,/g, "") ?? 0);
+    const sorted = SEARCH_TICKETS[kind] ? [...xs].sort((a, b) => shown(b) - shown(a)) : xs;
     const t: TicketTask = TICKET_TASKS[kind] ?? {
       department: "developer",
       title: (k) => `${cap(kind.replace(/_/g, " "))}: ${count(k, "page")}`,
@@ -353,7 +389,7 @@ async function ticketTasks(c: pg.PoolClient, existing: Existing[], evidenceClass
       unlocks: "Overvoid can rely on these pages.",
     };
     const rendered = xs.every((x) => x.rendered);
-    const from = `${rendered ? "Overvoid found each one by opening the page as a visitor does." : kind.startsWith("seo_") ? "From Legiit's own search data." : "From Overvoid's own readings."}${since ? ` All found after the earlier task of this kind was marked done on ${since.toISOString().slice(0, 10)}.` : ""}`;
+    const from = `${rendered ? "Overvoid found each one by opening the page as a visitor does." : SEARCH_TICKETS[kind] ? "From Google's latest reading of Legiit's pages." : "From Overvoid's own readings."}${since ? ` All found after the earlier task of this kind was marked done on ${since.toISOString().slice(0, 10)}.` : ""}`;
     out.push({
       key: `ticket:${kind}`,
       title: clip(t.title(n), 200),
@@ -364,7 +400,7 @@ async function ticketTasks(c: pg.PoolClient, existing: Existing[], evidenceClass
         problem: t.problem,
         evidence: [
           { text: `${count(n, kind === "support_routing" ? "request" : kind === "ai_wrong_fact" ? "fact" : "page")}. ${from}` },
-          ...sorted.slice(0, EXAMPLES).map((x) => ({ text: `${pathOf(x.url)}${x.detail?.quote ? `: ${seen(kind, String(x.detail.quote))}` : ""}`, url: /^https?:\/\//.test(x.url) ? x.url : null })),
+          ...sorted.slice(0, EXAMPLES).map((x) => ({ text: `${pathOf(x.url)}${said(x) ? `: ${said(x)}` : ""}`, url: /^https?:\/\//.test(x.url) ? x.url : null })),
           ...(n > EXAMPLES ? [{ text: `And ${num(n - EXAMPLES)} more. The full list is in Overvoid under Settings, For developers.`, url: "/settings/developers" }] : []),
         ],
         importance: t.importance,
@@ -471,7 +507,7 @@ const REASON: Record<string, { step: (f: { summary: string; quote: string; meta:
     checkable: true,
   },
   low_ctr: {
-    step: (f) => `People see it in search and do not open it (${seen("low_ctr", f.quote)}) Rewrite the title and the description so they answer the searches listed under evidence. Promise only what the article delivers.`,
+    step: (f) => `People see it in search and rarely open it (${seen("low_ctr", f.quote)}) Rewrite the title and the description so they answer the searches listed under evidence. Promise only what the article delivers.`,
     done: "The title and the description answer the searches the article appears for.",
     still: "few searchers open it",
     checkable: false,
@@ -678,7 +714,7 @@ export async function syncTeamTasks(c: pg.PoolClient, now: Date, o: { env: Recor
   const views = integrationViews(await integrationFacts(c, o.env, []));
   const b = await blockers(c, now, views);
   const existing = await all<Existing>(c, `select id, key, state, source, verify, verification, completed_at from ov.team_tasks where source->>'kind' = any($1::text[]) order by created_at, id`, [MINE]);
-  const wanted: Wanted[] = [...blockerTasks(b, o.evidenceClass), ...(await ticketTasks(c, existing, o.evidenceClass)), ...(await editorialBriefs(c, b, existing, o.evidenceClass)), ...(await measurementTasks(c, o.evidenceClass))];
+  const wanted: Wanted[] = [...blockerTasks(b, o.evidenceClass), ...(await ticketTasks(c, existing, o.evidenceClass, now)), ...(await editorialBriefs(c, b, existing, o.evidenceClass)), ...(await measurementTasks(c, o.evidenceClass))];
 
   // The newest task for each need. One that Overvoid closed itself (checked, or withdrawn) is finished business: the
   // same need coming back is a new task. One a person finished or dismissed keeps its key, so it is never asked twice.

@@ -9,7 +9,7 @@ import { freshDb, type TestDb } from "../support/db";
 import { bootstrap } from "../../src/db/bootstrap";
 import { TEST_HOST } from "../support/harness";
 import { BRIEFS_AT_ONCE, syncTeamTasks, type TeamTasksResult } from "../../src/engine/pipeline/team-tasks";
-import { seedAccount, seedArticleReading, seedBlogImprovement, seedOpportunity, seedPageReading, seedTicket } from "../support/briefing-seed";
+import { seedAccount, seedArticleReading, seedBlogImprovement, seedOpportunity, seedPageReading, seedSearchFinding, seedTicket } from "../support/briefing-seed";
 import { familyWorld } from "../families/kit";
 
 const NOW = new Date("2027-01-04T12:00:00Z");
@@ -105,7 +105,7 @@ describe("what becomes a task", () => {
     const ctr = await task("ticket:seo_low_ctr");
     expect(ctr).toMatchObject({ department: "marketer", value: 3, verify: { kind: "none" } });
     // The page most searchers see comes first, in words a marketer reads.
-    expect(ctr.body.evidence[1].text).toBe("legiit.com/categories/ctr-1: 2,400 searchers saw it and 0.5% opened it. Legiit pages at the same position get 3.1%.");
+    expect(ctr.body.evidence[1].text).toBe("legiit.com/categories/ctr-1: shown 2,400 times in search and opened 0.5% of the time. Legiit pages at the same position get 3.1%.");
   });
 
   it("permissions: one task for the owner per permission real pieces wait for, with the exact clicks", async () => {
@@ -285,6 +285,31 @@ describe("a need that goes away, and one that comes back", () => {
   });
 });
 
+describe("a search task rests on what Google shows now (D-105)", () => {
+  it("leaves out a page only an old Bing reading named, and tells the current Google reading instead of the one that opened the ticket", async () => {
+    await t.su.query(`delete from ov.team_tasks where key like 'ticket:seo_low_ctr%'`);
+    const ticket = (url: string, quote: string) => t.su.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key, created_at) values ('04-seo', $1, 'seo_low_ctr', $2, $3, $4)`, [url, { quote }, `seo_low_ctr:${url}:low_ctr`, later(-20)]);
+    const [bingOnly, both] = ["https://legiit.com/categories/bing-only", "https://legiit.com/categories/backlinks-x"];
+    const old = later(-24 * 400);
+    for (const url of [bingOnly, both]) {
+      await ticket(url, "CTR 0.0% vs 2.0% expected; 395 impressions");
+      await seedSearchFinding(t.su, { kind: "low_ctr", url, quote: "CTR 0.0% vs 2.0% expected; 395 impressions", at: old, engine: "bing.queries" });
+    }
+    // Google shows the second page today, and its people do open it.
+    await seedSearchFinding(t.su, { kind: "low_ctr", url: both, quote: "CTR 0.4% vs 1.4% expected; 3500 impressions", at: later(-48), query: "buy backlinks", country: "usa" });
+    await seedSearchFinding(t.su, { kind: "low_ctr", url: both, quote: "CTR 0.5% vs 1.3% expected; 3620 impressions", at: later(-1), query: "buy backlinks", country: "usa" });
+    await seedSearchFinding(t.su, { kind: "low_ctr", url: both, quote: "CTR 0.2% vs 1.3% expected; 90 impressions", at: later(-1), query: "backlink shop", country: "gbr" });
+    await sync(later(0));
+    const said = (await task("ticket:seo_low_ctr")).body.evidence.map((e: { text: string }) => e.text);
+    expect(said.join("\n")).not.toMatch(/bing-only|395/);
+    expect(said[1]).toBe('legiit.com/categories/backlinks-x: for "buy backlinks" (USA), shown 3,620 times in search and opened 0.5% of the time. Legiit pages at the same position get 1.3%.');
+    // Taken away again, so the tests after this one see the pages they were written for.
+    await t.su.query(`delete from ov.team_tasks where key like 'ticket:seo_low_ctr%'`);
+    await t.su.query(`delete from ov.tickets where url = any($1::text[])`, [[bingOnly, both]]);
+    await t.su.query(`delete from ov.findings where url = any($1::text[])`, [[bingOnly, both]]);
+  });
+});
+
 describe("a task only a person can judge", () => {
   it("ends when it is marked done; pages found afterwards are a new task for those pages only", async () => {
     await t.su.query(`delete from ov.team_tasks where key like 'ticket:seo_low_ctr%'`);
@@ -300,8 +325,8 @@ describe("a task only a person can judge", () => {
     for (const i of [20, 21]) await seedTicket(t.su, { kind: "seo_low_ctr", url: `https://legiit.com/categories/ctr-${i}`, detail: { quote: `CTR 0.2% vs 2.5% expected; ${100 + i} impressions` }, at: later(34) });
     expect((await sync(later(35))).created).toBe(1);
     const second = await task("ticket:seo_low_ctr#2");
-    expect(second).toMatchObject({ state: "open", value: 2, title: "Rewrite the search titles of 2 pages people see in Google but do not open" });
-    expect(second.value_basis).toBe("2 pages affected. From Legiit's own search data. All found after the earlier task of this kind was marked done on 2027-01-05.");
+    expect(second).toMatchObject({ state: "open", value: 2, title: "Rewrite the search titles of 2 pages people see in Google but rarely open" });
+    expect(second.value_basis).toBe("2 pages affected. From Google's latest reading of Legiit's pages. All found after the earlier task of this kind was marked done on 2027-01-05.");
     expect(second.body.evidence.map((e: { text: string }) => e.text).join("\n")).not.toMatch(/ctr-[0-9]\b/);
     // The new one stays one task while it is open.
     expect((await sync(later(36))).created).toBe(0);

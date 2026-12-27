@@ -34,14 +34,14 @@ import { enqueue, LeaseLost, type JobOutcome } from "../jobs";
 import type { Handler, JobCtx } from "../runner";
 import { applyStrategy, repairProposal, repairStrategy, storeStrategy } from "./strategy-apply";
 import { campaignRow, closeUnplanned, enqueueCheck, plannerForms, plannerInput, retireCampaignPieces, seedContext, settleCampaign, storeCampaignPlan } from "./strategy-campaign";
-import { gatherCampaign, gatherStrategy, type StrategyRecords } from "./strategy-inputs";
+import { gatherCampaign, gatherStrategy, type StrategyRecords, latestStrategy } from "./strategy-inputs";
 import { costOfReadingFirst, creditBalanceUsd, PROVIDER_SILENT, researchBeingRead, stillToRead, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER, WAKE_RESEARCH } from "./strategy-wake";
 import type { StrategyInputs } from "./strategy-types";
 
-export type StrategyTrigger = "first" | "owner" | "direction" | "channels" | "new_evidence" | "weekly";
+/** Versions written before D-105 may hold an earlier trigger: "direction", "channels", "new_evidence" or "weekly". */
+export type StrategyTrigger = "first" | "owner";
 
 const DAY = 86_400_000;
-const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join("\u0000") === [...b].sort().join("\u0000");
 const done = (result: Record<string, unknown>): JobOutcome => ({ kind: "done", result });
 /** Dollars to the cent, for a job's own record. */
 const money = (usd: number): number => Math.round(usd * 100) / 100;
@@ -65,47 +65,19 @@ const askedBefore = async (c: pg.PoolClient, ctx: JobCtx, role: "cmo" | "planner
   !!(await one(c, `select 1 from ov.role_runs where job_id = $1 and role_id = $2 and (status not in ('unavailable', 'rate_limited') or (status = 'unavailable' and duration_ms >= $3)) limit 1`, [ctx.job.id, role, NOT_TAKEN_WITHIN_MS]));
 const ONCE = "This job already asked the model once, or ran out of time while it may have been answering, so the model was not asked again.";
 
-/** The channels whose state differs from the one the current strategy was written under. */
-function changedChannels(r: StrategyRecords): StrategyRecords["inputs"]["channels"] {
-  const was = new Map((r.current?.inputs.channels ?? []).map((ch) => [ch.channel, ch.state]));
-  return r.inputs.channels.filter((ch) => was.get(ch.channel) !== ch.state);
-}
-
 /**
- * Why a new strategy is due, or null when the current one stands. No model is called to decide this: it compares what
- * the current strategy was written from with the records as they are now.
+ * Why a new strategy is due, or null when the current one stands. The first one is written because none exists. After
+ * that a new one is written only when the owner asks for it (owner instruction, 2026-12-27; D-105): a changed account,
+ * new evidence, the team's guidance or the passing of time starts none, because each is a paid call for a plan nobody
+ * asked for. What changed meanwhile is all in front of the model the next time he asks.
  */
-export function strategyDue(r: StrategyRecords, x: { asked: boolean; reviewDays: number; materialNewEvidence: number; now: Date }): StrategyTrigger | null {
-  const cur = r.current;
-  if (!cur) return "first";
-  if (x.asked) return "owner";
-  if (!sameList(r.inputs.directions, cur.inputs.directions ?? []) || !sameList(r.inputs.taught, cur.inputs.taught ?? [])) return "direction";
-  if (changedChannels(r).length || r.inputs.channels.length !== (cur.inputs.channels ?? []).length) return "channels";
-  // New buyer statements alone no longer start a new strategy between reviews (owner instruction, 2026-12-26: stop
-  // unnecessary strategy regeneration; D-095). They are taken up at the next review, or when the owner asks.
-  if (x.now.getTime() - cur.createdAt.getTime() >= x.reviewDays * DAY && r.hash !== cur.inputHash) return "weekly";
-  return null;
+export function strategyDue(r: Pick<StrategyRecords, "current">, x: { asked: boolean }): StrategyTrigger | null {
+  if (!r.current) return "first";
+  return x.asked ? "owner" : null;
 }
-
-const CHANNEL_NOW: Record<string, string> = { ready: "is ready", needs_permission: "waits for permission", needs_connection: "is not connected", needs_developer: "waits for a developer", off: "is paused" };
 
 /** Why this version was written, in plain words. */
-function reasonFor(trigger: StrategyTrigger, r: StrategyRecords): string {
-  switch (trigger) {
-    case "first":
-      return "First strategy: none existed yet.";
-    case "owner":
-      return "The owner asked for a fresh strategy.";
-    case "direction":
-      return "The owner's directions or the team's guidance changed.";
-    case "channels":
-      return `Where Overvoid may publish changed: ${changedChannels(r).map((ch) => `${ch.name} ${CHANNEL_NOW[ch.state] ?? "changed"}`).join("; ") || "the list of channels changed"}.`.slice(0, 400);
-    case "new_evidence":
-      return `${r.newEvidence} new buyer statements arrived since the last strategy.`;
-    case "weekly":
-      return "Weekly review: what the strategy rests on changed since the last one.";
-  }
-}
+const REASON: Record<StrategyTrigger, string> = { first: "First strategy: none existed yet.", owner: "The owner asked for a fresh strategy." };
 
 /** What a failed model call is called in the record. The provider's own message stays in the job's result. */
 function failureInWords(e: RoleRefused, what: string): string {
@@ -146,11 +118,13 @@ const askOf = (input: unknown, seconds: number): string => {
 const problemScope = (hash: string, ask: string) => `strategy:${hash.slice(0, 16)}:${ask}`;
 
 /** One open problem at a time: the latest attempt that stored nothing, under the inputs it was made from and the way it was asked. */
-async function recordProblem(c: pg.PoolClient, hash: string, ask: string, summary: string, tried: string[], now: Date): Promise<void> {
+async function recordProblem(c: pg.PoolClient, hash: string, ask: string, summary: string, tried: string[], now: Date, inForce: boolean): Promise<void> {
   await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $2 where kind = 'strategy' and state = 'open' and scope <> $1`, [problemScope(hash, ask), now]);
   await openException(c, {
     kind: "strategy", scope: problemScope(hash, ask), summary: summary.slice(0, 1000), tried,
-    ifNoAnswer: "Nothing was stored and the strategy in force stays as it is. Overvoid does not ask again on the same evidence. It tries again after enough new buyer statements, a new direction from the owner or the review period.",
+    ifNoAnswer: inForce
+      ? "Nothing was stored and the strategy in force stays as it is. Overvoid writes another one only when the owner asks."
+      : "Nothing was stored. Overvoid does not ask again on the same evidence. It tries again after enough new buyer statements, a new direction from the owner or the review period.",
     smallestFix: "Ask for a fresh strategy on the Strategy screen to try again now.",
   });
 }
@@ -308,6 +282,8 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
     const reviewDays = num(choices, "strategy.review_days", [], now, env);
     // Campaigns still being prepared are looked at on every run, so one whose checks stopped is not left behind.
     await followCampaigns(c, now, { asked, reviewDays });
+    // With a strategy on record a scheduled run has none to write (strategyDue), so it reads and waits for nothing.
+    if (!asked && (await latestStrategy(c))) return { kind: "stands" as const };
     // One scheduled run at a time: two at once could pay for the same strategy twice. Jobs that fall due together are
     // run together, so this run gives way to another that waits (for a model, for the provider, or for the reading
     // below), to the owner's request being run now, and to an older scheduled run being run now. The oldest of
@@ -364,6 +340,10 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
     return { kind: "go" as const, records, limits, rereading, ahead, seconds, ask, waits: asked ? null : await waitsAfterProblem(c, records, limits), again: cutOff(ctx) || (await askedBefore(c, ctx, "cmo")) };
   });
   if (pre.kind === "skip") return done({ skipped: pre.why });
+  if (pre.kind === "stands") {
+    await ctx.tx("ov_app", (c) => c.query(`update ov.exceptions set state = 'resolved', resolved_at = $1 where kind = 'strategy' and state = 'open'`, [now]));
+    return done({ skipped: "unchanged" });
+  }
   // Nothing was asked of any model, nothing is stored and no problem is recorded: this is a wait, not a fault.
   if (pre.kind === "wait") return { kind: "defer", dueAt: new Date(now.getTime() + pre.seconds * 1000), wake: pre.wake, reason: pre.why };
   const r = pre.records;
@@ -373,7 +353,7 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
     if (pre.rereading > 0) return done({ skipped: `every buyer statement on record is being read again under the current evidence rule (${pre.rereading} earlier ${pre.rereading === 1 ? "finding" : "findings"}), so nothing stands yet to build a strategy on`, rereading: pre.rereading });
     return done({ skipped: "no statement from a prospective buyer is on record yet, so there is nothing to build a strategy on" });
   }
-  const trigger = strategyDue(r, { asked, ...pre.limits });
+  const trigger = strategyDue(r, { asked });
   if (!trigger) {
     // The strategy in force matches the records: an attempt that stored nothing for other inputs is not outstanding.
     await ctx.tx("ov_app", (c) => c.query(`update ov.exceptions set state = 'resolved', resolved_at = $1 where kind = 'strategy' and state = 'open'`, [now]));
@@ -385,7 +365,7 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
   if (pre.waits) return done({ skipped: pre.waits, trigger });
 
   const nothing = async (reason: string, tried: string[], more: Record<string, unknown> = {}): Promise<JobOutcome> => {
-    await ctx.tx("ov_app", (c) => recordProblem(c, r.hash, pre.ask, `No new marketing strategy was stored. ${reason}`, tried, now));
+    await ctx.tx("ov_app", (c) => recordProblem(c, r.hash, pre.ask, `No new marketing strategy was stored. ${reason}`, tried, now, !!r.current));
     return done({ stored: false, trigger, reason, ...more });
   };
   // One job asks once. A run that was cut off, or that failed after the model answered, does not ask a second time.
@@ -409,7 +389,7 @@ export const strategyHandler: Handler = closingWait(async (ctx) => {
     const body = fixed.body;
     const inputs = { ...r.inputs, trigger, ...(fixed.repairs.length ? { repairs: fixed.repairs } : {}) } satisfies StrategyInputs;
     const stored = await ctx.tx("ov_app", async (c) => {
-      const s = await storeStrategy(c, { body, inputs, hash: r.hash, reason: reasonFor(trigger, r), roleRunId: run.runId, evidenceClass, previousVersion: r.current?.version ?? null }, now);
+      const s = await storeStrategy(c, { body, inputs, hash: r.hash, reason: REASON[trigger], roleRunId: run.runId, evidenceClass, previousVersion: r.current?.version ?? null }, now);
       if (!s) return null;
       await c.query(`update ov.exceptions set state = 'resolved', resolved_at = $1 where kind = 'strategy' and state = 'open'`, [now]);
       // Stored as waiting: it sets nothing in motion until the owner approves it (applyApproved; D-103).

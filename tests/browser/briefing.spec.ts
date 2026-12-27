@@ -142,10 +142,10 @@ test("a reviewer's Overview asks for the reviews that are theirs, and nothing th
   await signIn(page, app, "reviewer");
   const needs = page.locator("#needs");
   await expect(needs.locator(".home-need")).toHaveCount(1);
-  await expect(needs).toContainText("1 campaign to review");
+  await expect(needs).toContainText("Campaign waiting: Command Center for agencies");
   await expect(needs).not.toContainText(/credit/i);
-  await needs.getByRole("link", { name: "Review: 1 campaign to review" }).click();
-  await expect(page).toHaveURL(/\/strategy$/);
+  await needs.locator(".home-need").getByRole("link").click();
+  await expect(page).toHaveURL(/\/strategy#campaign-/);
 });
 
 test("the full briefing answers the owner's questions in his order, from the records", async ({ page }, info) => {

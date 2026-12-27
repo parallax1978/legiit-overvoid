@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { RESPONDERS } from "@overvoid/emulators";
 import { CAMPAIGN_FORMS } from "../../families/campaign-forms";
 import { ROLE_SPECS, type CampaignProposal, type RoleInput, type StrategyBody } from "../../roles/specs";
-import { asksForUnwantedChannel, campaignKey, idWording, repairProposal, repairStrategy, withoutFigures } from "./strategy-apply";
+import { asksForUnwantedChannel, campaignKey, idWording, repairProposal, repairStrategy, unfinished, withoutFigures } from "./strategy-apply";
 
 const evidence = [
   { id: "e1", product: "marketplace", signal: "buying_request", speaker: "a bakery owner", wants: "a logo at a fixed price", quote: "Who can design a logo for my bakery?", url: "https://community.example/t/1", observed: "2027-01-02" },
@@ -80,6 +80,22 @@ describe("the marketing lead's answer", () => {
     const a = answer();
     for (const t of a.themes) t.evidenceIds = ["e50"];
     expect(repairStrategy(a, cmoIn)).toMatchObject({ body: null, recruitment: false, refused: "Every theme in the answer rested on evidence it was not given, so no strategy was left to store." });
+  });
+
+  it("is refused when it is not a finished plan, and says what is missing (D-105)", () => {
+    const replacing: RoleInput<"cmo"> = { ...cmoIn, previous: { version: 1, summary: "The plan in use.", themes: [] } };
+    expect(repairStrategy(answer(), replacing).refused).toBeNull();
+    // As production received it: the change was a stand-in, and nothing was left to find out or to ask for.
+    expect(repairStrategy({ ...answer(), changed: "placeholder", research: [], needs: [] }, replacing)).toMatchObject({
+      body: null, recruitment: false, refused: 'The answer was not a finished plan: it still holds stand-in wording ("placeholder"); it names nothing to find out next and nothing it needs from people.',
+    });
+    for (const t of ["[Placeholder]", "This is a placeholder.", "TBD", "to be determined", "Lorem ipsum dolor sit amet", "string", "xxx"]) expect(unfinished({ ...answer(), changed: t }, replacing), t).toHaveLength(1);
+    for (const t of ["Nothing changed.", "Test buyers asked for logos.", "The hero image on that page is a placeholder and needs replacing.", "Text message marketing for shops"]) expect(unfinished({ ...answer(), changed: t }, replacing), t).toEqual([]);
+    const thin = { ...answer(), campaigns: [], changed: "", themes: answer().themes.map((t) => ({ ...t, status: "watch" as const })) };
+    expect(unfinished(thin, replacing)).toEqual(["it has no theme to pursue", "it has no campaign", "it does not say what changed"]);
+    // A campaign already on record goes on, so an answer that adds none is whole. A first plan may only have questions.
+    expect(unfinished({ ...answer(), campaigns: [] }, { ...replacing, campaigns: [{ key: "k", title: "A campaign", product: "marketplace", state: "approved" }] })).toEqual([]);
+    expect(unfinished(thin, cmoIn)).toEqual([]);
   });
 
   it("gets campaign keys the campaigns table accepts", () => {

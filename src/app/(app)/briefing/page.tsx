@@ -214,12 +214,7 @@ export default async function Briefing({ searchParams }: { searchParams: Query }
             brief.strategy ? (
               <span className="muted small">
                 Version {brief.strategy.version}, written <At iso={brief.strategy.writtenAt} now={now} zone={zone} />.
-                {brief.strategyDue && (
-                  <>
-                    {" "}
-                    Reviewed next <At iso={brief.strategyDue} now={now} zone={zone} />.
-                  </>
-                )}
+                {" "}Overvoid writes a new one only when you ask.
               </span>
             ) : undefined
           }
