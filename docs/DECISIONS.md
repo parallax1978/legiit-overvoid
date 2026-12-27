@@ -2187,3 +2187,11 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Trigger to revisit.** Buyer needs found per X post read, and visits per post with and without a link.
 
 **Proof.** `tests/db/channels.test.ts`, `tests/db/sources.test.ts`, `tests/db/previews.test.ts`, `tests/db/balances.test.ts`, `tests/unit/providers/web.test.ts`, `tests/unit/engine/exploration-size.test.ts`, `src/families/sources.test.ts`.
+
+## D-111. Ten private drafts a day (2026-12-27)
+
+**Decision (the owner's, "Raise it to 10").** The limit on private drafts goes from three to ten in any 24 hours, shared by all channels, which still take turns (D-110). Drafts measured about $0.22 of model work each that day, so about $2.20 a day at most. Migration 0065 records it as a new version of `preview.max_per_day` and touches nothing else.
+
+**Not changed.** The two posts a day on X, and every permission, review and approval.
+
+**Proof.** `tests/db/previews.test.ts`.

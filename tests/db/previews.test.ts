@@ -4,6 +4,7 @@
  * database as an action, counts as no delivery and teaches nothing; when an account is granted the same need is planned
  * again from the start and goes out by itself.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { harness, fixtureAccount, type Harness } from "../support/harness";
 import { simAdapters, simWorld } from "../support/sim-adapters";
@@ -212,6 +213,21 @@ describe("private previews (D-055)", () => {
     expect(rows).toEqual([{ channel: "legiit_blog", form: "article", state: "preview", preview: true, account_id: null, angle: "Article: guest post service", family: "06-editorial" }]);
     expect(await h!.su(`select 1 from ov.actions`)).toEqual([]);
   }, 60_000);
+
+  it("makes up to ten a day once the owner's raise is applied, and the raise changes nothing else (D-111)", async () => {
+    await start();
+    const sql = readFileSync(new URL("../../supabase/migrations/0065_ten_drafts_a_day.sql", import.meta.url), "utf8");
+    const others = () => h!.su(`select id, value, superseded_at from ov.operating_choices where key <> 'preview.max_per_day' order by id`);
+    const before = await others();
+    await h!.su(sql);
+    await h!.su(sql);
+    expect(await h!.su(`select version, value, superseded_at is null as current from ov.operating_choices where key = 'preview.max_per_day' order by version`)).toEqual([{ version: 1, value: 3, current: false }, { version: 2, value: 10, current: true }]);
+    expect(await others()).toEqual(before);
+    for (const s of ["wordpress speed", "link building", "logo design", "video editing", "email copy"]) await scored(`A buyer needs ${s} from a dependable provider`);
+    await run("select");
+    await pulses(20);
+    expect((await h!.su(`select count(*)::int n from ov.work_orders where preview`))[0].n).toBe(5);
+  }, 120_000);
 
   it("gives every channel its turn at the day's places before one channel gets a second (D-110)", async () => {
     await start();
