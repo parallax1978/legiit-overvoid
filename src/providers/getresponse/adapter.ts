@@ -610,7 +610,7 @@ async function sendNewsletter(ctx: ProviderContext, accountId: string, actionKey
 
 /** The draft's name in GetResponse: words a person recognises, and an ending from the action key that makes it unique. */
 async function draftName(actionKey: string, payload: Record<string, any>): Promise<string> {
-  const words = `Overvoid: ${String(payload.subject ?? "email").replace(/\s+/g, " ").trim()}`.slice(0, 110);
+  const words = `Overvoid${payload.choose === true ? " (choose who gets it)" : ""}: ${String(payload.subject ?? "email").replace(/\s+/g, " ").trim()}`.slice(0, 110);
   return `${words} (${(await sha256Hex(actionKey)).slice(0, 10)})`;
 }
 
@@ -635,12 +635,13 @@ async function saveDraft(ctx: ProviderContext, accountId: string, actionKey: str
     const ok = okResponse(r);
     if (!ok) return { outcome: "failed", failure: grFailure(ctx, r) };
     const of = ((Array.isArray(ok.body?.section) ? ok.body.section : []) as Array<{ campaignIdsList?: string[] }>).flatMap((s) => s.campaignIdsList ?? []);
-    if (!of.length) {
-      const all = okResponse(await get(ctx, a, "/campaigns", { perPage: 1000 }));
-      const main = ((Array.isArray(all?.body) ? all.body : []) as Array<{ campaignId?: string; isDefault?: string | boolean }>).find((c) => c.campaignId && String(c.isDefault) === "true");
-      if (main) of.push(main.campaignId!);
-    }
-    lists.splice(0, lists.length, ...of.map(String).slice(0, 1));
+    const main = of[0] ?? (await defaultList(ctx, a));
+    lists.splice(0, lists.length, ...(main ? [String(main)] : []));
+  } else if (payload.choose === true) {
+    // Nobody is chosen yet (D-116): the draft names no recipient, and the account's default list only holds it.
+    const main = await defaultList(ctx, a);
+    lists.splice(0, lists.length, ...(main ? [main] : []));
+    if (!main) return fail("setup_required", "GetResponse shows no default list to keep the draft in: mark one list as the default there");
   }
   if (!lists.length) return fail("setup_required", "a GetResponse draft belongs to a list: choose the lists Overvoid may write for");
   const name = await draftName(actionKey, payload);
@@ -651,7 +652,9 @@ async function saveDraft(ctx: ProviderContext, accountId: string, actionKey: str
   if (typeof fromFieldId !== "string") return { outcome: "failed", failure: fromFieldId };
   const sendSettings: Record<string, unknown> = { timeTravel: "false", perfectTiming: "false" };
   const ask = payload.segment as { name?: string; lastClickTo?: string } | undefined;
-  if (own) sendSettings.selectedSegments = [own];
+  if (payload.choose === true && !own) {
+    // No recipient is set: GetResponse asks the person for them before it can be sent.
+  } else if (own) sendSettings.selectedSegments = [own];
   else if (ask?.name && /^\d{4}-\d{2}-\d{2}$/.test(String(ask.lastClickTo))) {
     const seg = await ensureSegment(ctx, a, lists, String(ask.name).slice(0, 120), String(ask.lastClickTo));
     if (typeof seg !== "string") return { outcome: "failed", failure: seg };
@@ -664,6 +667,13 @@ async function saveDraft(ctx: ProviderContext, accountId: string, actionKey: str
     json: { name, type: "draft", subject, fromField: { fromFieldId }, campaign: { campaignId: lists[0] }, content: { html, plain: text }, flags: ["clicktrack"], trackOpens: "true", sendSettings },
   });
   return grOutcome(ctx, r, (b) => (b?.newsletterId ? String(b.newsletterId) : null));
+}
+
+/** The account's default list, which a message that names no list of its own is kept in. */
+async function defaultList(ctx: ProviderContext, a: Auth): Promise<string | null> {
+  const rows = okResponse(await get(ctx, a, "/campaigns", { perPage: 1000 }))?.body;
+  const all = (Array.isArray(rows) ? rows : []) as Array<{ campaignId?: string; isDefault?: string | boolean }>;
+  return (all.find((c) => String(c.isDefault) === "true") ?? (all.length === 1 ? all[0] : undefined))?.campaignId ?? null;
 }
 
 /** The id of the segment (saved search) with this exact name, made if it is not there: subscribed contacts on the lists whose last click is on or before the date. */

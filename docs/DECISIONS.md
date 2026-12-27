@@ -2231,3 +2231,13 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Not changed.** Overvoid reads the segments' names and the lists they draw on, never who is on them. A segment therefore serves drafts only: a newsletter Overvoid would send itself still needs a list. Nothing is sent.
 
 **Proof.** `src/core/email-audience.test.ts`, `tests/unit/providers/getresponse.test.ts`, `tests/db/previews.test.ts`, `tests/browser/email-lists.spec.ts`. Tested against the test double; not yet run on the live account.
+
+## D-116. A draft is saved even when nobody is chosen to receive it (2026-12-27)
+
+**Decision (the owner's, "why would drafts not get saved ... they should still get written").** With the permission given and no list or segment chosen, every finished email is still saved in GetResponse as a draft. It names no recipient, its name says "(choose who gets it)", and the account's default list only holds it, since GetResponse requires every message to belong to one. The person picks who gets it when they check it. This replaces "nothing is saved where no list is recorded" in D-113.
+
+**Not changed.** Nothing is sent, and no recipient is guessed. A draft already saved is not made again when a segment is chosen later; new ones use it.
+
+**Uncertain.** GetResponse's reference (read 2026-12-27) requires `sendSettings` on a draft and none of the recipient fields inside it. Not yet run on the live account; a refusal would show on the draft's page in Overvoid.
+
+**Proof.** `tests/unit/providers/getresponse.test.ts`, `tests/db/previews.test.ts`.

@@ -1,8 +1,9 @@
 /**
  * Emails saved as drafts in GetResponse for a person to check and send (Chris, 2026-12-27, D-113: "it can make segments
  * and save emails as draft but I want a human to review them"). Each finished private email draft is saved once per
- * version, on the lists the permission names. Nothing here sends: the operation can only save a draft, and a private
- * draft stays unsendable inside Overvoid. Where the permission is not given, or names no list, nothing is saved.
+ * version, on the lists or segment the permission names; where it names none, with nobody chosen, and the person picks
+ * who gets it in GetResponse (D-116). Nothing here sends: the operation can only save a draft, and a private draft
+ * stays unsendable inside Overvoid. Without the permission nothing is saved.
  */
 import type pg from "pg";
 import { all } from "../../db/pool";
@@ -51,12 +52,12 @@ export async function saveEmailDrafts(c: pg.PoolClient, now: Date, evidenceClass
       // The person's own segment is used as it is; no other is made (D-115).
       const own = to?.lists.find((l) => l.startsWith("segment:"))?.slice("segment:".length);
       const lists = (to?.lists ?? []).filter((l) => l.startsWith("campaign:")).map((l) => l.slice("campaign:".length));
-      if (!to || !(own || lists.length)) continue;
       const since = twoMonthsBefore(now).toISOString().slice(0, 10);
-      const segment = back ? { name: `Overvoid: ${to.name}, no click since ${since}`, lastClickTo: since } : undefined;
+      const choose = !to || !(own || lists.length);
+      const segment = back && to ? { name: `Overvoid: ${to.name}, no click since ${since}`, lastClickTo: since } : undefined;
       const r = await createAction(c, {
         actionKey: draftKey(d.version_id), workOrderId: null, assetVersionId: null, channel: "email", operation: DRAFT_OPERATION, spendEffect: "none", accountId: account_id, kind: "internal",
-        payload: { draftOf: d.version_id, audience: to.id, request: { subject, text, ...(own ? { segmentId: own } : { campaignIds: lists, ...(segment ? { segment } : {}) }) } },
+        payload: { draftOf: d.version_id, audience: to?.id ?? null, request: { subject, text, ...(choose ? { choose: true } : own ? { segmentId: own } : { campaignIds: lists, ...(segment ? { segment } : {}) }) } },
         sendAt: now, evidenceClass: evidenceClass as never,
       });
       if (r.created) n++;

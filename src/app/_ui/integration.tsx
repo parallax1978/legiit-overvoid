@@ -379,7 +379,7 @@ export function PermissionForm({ a, i, now, zone, lists = null, segments = null 
                   Your segment of past or lapsed customers
                 </label>
                 <select id={`seg-${a.id}`} name="customerSegment" defaultValue={chosenSegment ? `${chosenSegment.id} ${chosenSegment.name}` : ""}>
-                  <option value="">None</option>
+                  <option value="">Not chosen: I will pick who gets each draft</option>
                   {offered.map((x) => (
                     <option key={x.id} value={`${x.id} ${x.name}`}>
                       {x.name}

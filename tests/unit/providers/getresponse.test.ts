@@ -97,6 +97,23 @@ describe("GetResponse adapter: drafts for a person to send (D-113)", () => {
     expect([...gr.newsletters.values()][0]!.stats.sent).toBe(0);
     expect(await exec("getresponse.drafts.save", { ...mine, segmentId: "GONE" }, "act-4")).toMatchObject({ outcome: "failed", failure: { class: "setup_required", message: expect.stringContaining("choose another") } });
   });
+  it("saves the draft with nobody chosen where the person has not said who gets it (D-116)", async () => {
+    const r = await exec("getresponse.drafts.save", { subject: "What should you order next?", text: "Hello", choose: true });
+    expect(r.outcome).toBe("submitted");
+    const body = router.effects(HOST, "POST", "/newsletters")[0]!.body;
+    expect(body).toMatchObject({ type: "draft", name: expect.stringMatching(/^Overvoid \(choose who gets it\): What should you order next\?/), campaign: { campaignId: listId } });
+    expect(body.sendSettings).toEqual({ timeTravel: "false", perfectTiming: "false" });
+    const n = [...gr.newsletters.values()][0]!;
+    expect([n.type, n.stats.sent, n.sendMetrics.total]).toEqual(["draft", 0, "0"]);
+    expect(await reconcile("getresponse.drafts.save", null, { subject: "What should you order next?", text: "Hello", choose: true })).toMatchObject({ state: "verified" });
+    // With several lists, only the one GetResponse marks as the default may hold it; none is guessed.
+    gr.addCampaign("Another list");
+    const again = { subject: "Second email", text: "Hello", choose: true };
+    expect(await exec("getresponse.drafts.save", again, "act-5")).toMatchObject({ outcome: "failed", failure: { class: "setup_required", message: expect.stringContaining("no default list") } });
+    const main = gr.addCampaign("Main list", { isDefault: true });
+    expect((await exec("getresponse.drafts.save", again, "act-6")).outcome).toBe("submitted");
+    expect(router.effects(HOST, "POST", "/newsletters").at(-1)!.body.campaign).toEqual({ campaignId: main });
+  });
   it("uses the lists where no segment is asked for, and saves nothing without a list", async () => {
     const { segment: _s, ...plain } = DRAFT();
     await exec("getresponse.drafts.save", plain);
