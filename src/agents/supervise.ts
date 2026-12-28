@@ -14,8 +14,11 @@ import { directions, latestStrategy, queueRun, type AgentRun } from "./store";
 import { RUN_HEADER, runKey } from "./access";
 import { saveEmailDrafts } from "../engine/pipeline/email-drafts";
 
-/** Sessions open at once: about what the AI service answers at the same time. Pacing, not a limit on work. */
-const AT_ONCE = 8;
+/**
+ * Sessions open at once. Pacing, not a limit on work: a session spends much of its time reading and searching, so more
+ * can be open than the AI service answers at the same moment. Eight at once had no refusal in 107 calls (2026-12-28).
+ */
+const AT_ONCE = 16;
 const DAILY_MS = 20 * 3_600_000;
 const QUIET_MS = 9 * 60_000;
 const NUDGES = 6;

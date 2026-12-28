@@ -41,11 +41,11 @@ describe("agents", () => {
     await superviseAgents(h!.deps, ok);
     const leads = (await runs()).filter((r) => r.role === "channel_lead");
     expect(leads.map((r) => r.channel).toSorted()).toEqual(AGENT_CHANNELS.map((c) => c.key).toSorted());
-    expect(leads.filter((r) => r.state === "running")).toHaveLength(8);
+    expect(leads.filter((r) => r.state === "running")).toHaveLength(16);
     // One that goes quiet is told to go on; the rest wait and none is dropped.
     h!.clock.advance(600);
     const r = await superviseAgents(h!.deps, ok);
-    expect(r.nudged).toBe(8);
+    expect(r.nudged).toBe(16);
   });
 
   it("saves a finished draft where nothing may publish, and never sends it", async () => {
