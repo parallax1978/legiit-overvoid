@@ -3,6 +3,7 @@
  * and everything that pushes it, pages and articles for what buyers search, the biggest first, pitches to the biggest
  * audiences first, nothing sent that needs a person, unread drafts holding nothing back, and the daily report.
  */
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { harness, fixtureAccount, type Harness } from "../support/harness";
 import { simAdapters, simWorld } from "../support/sim-adapters";
@@ -206,5 +207,31 @@ describe("the daily report", () => {
     expect(text).toMatch(/could reach [\d,]{5,} people/);
     expect(text).toContain("Pick this week's campaign");
     expect(text).toContain("https://overvoid.example/content");
+  }, 60_000);
+});
+
+describe("migration 0069 on an installation that is already running", () => {
+  it("replaces the old numbers, keeps the old ones on record, reads the ranking pages, and changes nothing when run again", async () => {
+    await start({ min: {} });
+    await h!.su(`insert into ov.accounts (id, identity, channel, provider, external_id, display_name) values ('acct-x', 'legiit', 'x', 'x', 'X1', 'Legiit')`);
+    await choice("posting.max_per_day", "account:acct-x", 2, h!.clock.now(), "install");
+    const old = await h!.su(`select key, scope, value from ov.operating_choices where superseded_at is null and key in ('preview.max_per_day', 'cooldown.repeat_topic_days')`);
+    await h!.su(`delete from ov.scoring_models`);
+    await h!.su(`insert into ov.scoring_models (version, model) values (1, '{"weights": {"evidence": 0.2}, "qualify": {"minEvidence": 0.4, "minRelevance": 0.5, "minReadiness": 1, "maxRisk": 0.6}}')`);
+    await h!.su(`insert into ov.sources (id, family, kind, config, active) values ('15-outreach:web.prospects', '15-outreach', 'web.prospects', '{}', true) on conflict (id) do nothing`);
+    const sql = readFileSync("supabase/migrations/0069_daily_output.sql", "utf8");
+    const now = async () => (await h!.su(`select key, scope, value, version, created_by from ov.operating_choices where superseded_at is null order by key, scope`)).map((r) => `${r.key} ${r.scope} ${JSON.stringify(r.value)} v${r.version} ${r.created_by}`);
+    await h!.su(sql);
+    const first = await now();
+    const has = (line: string) => expect(first.some((r) => r.startsWith(line)), line).toBe(true);
+    for (const l of ["output.daily_min channel:outreach 50", "output.daily_min channel:overvoid_site 20", "output.daily_min channel:legiit_blog 10", "output.daily_min channel:x 10", "cooldown.repeat_topic_days global 0", "preview.max_per_day channel:x 20"]) has(l);
+    expect(first.some((r) => /posting\.max_per_day account:\S+ 20 /.test(r))).toBe(true);
+    for (const o of old) expect((await h!.su(`select 1 from ov.operating_choices where key = $1 and scope = $2 and superseded_at is not null and value = $3::jsonb`, [o.key, o.scope, JSON.stringify(o.value)])).length + (first.some((r) => r.startsWith(`${o.key} ${o.scope} ${JSON.stringify(o.value)} `)) ? 1 : 0)).toBeGreaterThan(0);
+    const [model] = await h!.su(`select version, model from ov.scoring_models order by version desc limit 1`);
+    expect(model).toMatchObject({ version: 2, model: { weights: { reach: 0.4 }, qualify: { minReach: 1000, minEvidence: 0, minRelevance: 0.5 } } });
+    expect((await h!.su(`select count(*)::int as n from ov.found_pages where via = 'buyer_search'`))[0].n).toBe(8);
+    await h!.su(sql);
+    expect(await now()).toEqual(first);
+    expect((await h!.su(`select max(version) as v from ov.scoring_models`))[0].v).toBe(2);
   }, 60_000);
 });

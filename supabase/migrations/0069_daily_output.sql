@@ -93,9 +93,9 @@ begin
       ('posting.max_per_day', 'account:' || a.id, case a.channel when 'x' then 20 else 10 end, 'posts per day', 'Room for twice the daily number. X allows an account 10,000 posts through its API in 24 hours, YouTube 100 uploads a day.'),
       ('posting.min_gap_minutes', 'account:' || a.id, case a.channel when 'x' then 30 when 'forum' then 30 else 60 end, 'minutes', 'Far enough apart that a day''s pieces fit in the hours people are there and never go out all at once.');
   end loop;
-  for s in select n.*, c.id as old, c.unit as old_unit, c.evidence_class as class, c.value as old_value, c.created_by as by
+  for s in select n.*, c.id as old, c.unit as old_unit, c.evidence_class as class, c.value as old_value, c.created_by as set_by
              from ov_new_numbers n left join ov.operating_choices c on c.key = n.key and c.scope = n.scope and c.superseded_at is null loop
-    continue when s.old is not null and s.by = 'owner-instruction' and s.old_value = to_jsonb(s.value);
+    continue when s.old is not null and s.set_by = 'owner-instruction' and s.old_value = to_jsonb(s.value);
     update ov.operating_choices set superseded_at = ov.now() where id = s.old;
     insert into ov.operating_choices (key, scope, version, value, unit, status, basis, method, change_trigger, rationale, uncertainty, applicability, trial, evidence_class, created_at, created_by)
     values (
