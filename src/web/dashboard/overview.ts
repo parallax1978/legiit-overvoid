@@ -269,6 +269,8 @@ export interface OpportunityRow {
   workKind: string;
   workId: string | null;
   preview: boolean;
+  /** A person pressed "Go after it". */
+  asked: boolean;
   /** Who is writing, as the reader described them from the text ("owner of a Shopify store"); null when it does not show or was not recorded. */
   who: string | null;
   /** What they want, in the reader's words; null when they ask for nothing or it was not recorded. */
@@ -334,7 +336,7 @@ const OPPORTUNITY = `
       when d.demand = 'yes' then 'older'
       when d.demand = 'no' then 'other'
       else 'unclear' end as grp) g`;
-const COLUMNS = `o.id, o.angle, o.products, o.channel, o.state, o.score_value, o.deadline, o.created_at, o.work_kind, o.decision->>'reason' as reason, o.decision->'needs' as needs, o.meta->>'campaignKey' as campaign_key,
+const COLUMNS = `o.id, o.angle, o.products, o.channel, o.state, o.score_value, o.deadline, o.created_at, o.work_kind, o.decision->>'reason' as reason, o.decision->'needs' as needs, o.meta->>'campaignKey' as campaign_key, o.meta ? 'asked' as asked,
   f.quote, f.url, f.kind, f.summary, f.title, f.freshness, f.said, f.board, f.signal, f.who, f.wants, f.intent, f.not_demand, d.demand, g.grp, w.id as work_id, coalesce(w.preview, false) as preview`;
 
 const host = (u: string | null): string | null => {
@@ -358,7 +360,7 @@ const needsOf = (v: unknown): OpportunityNeeds | null => {
 };
 const row = (r: any): OpportunityRow => ({
   id: r.id, title: String(r.summary ?? r.title ?? r.angle), quote: r.quote ?? null, sourceUrl: r.url ?? null, place: r.board ?? host(r.url), products: r.products ?? [], channel: r.channel, state: r.state, freshness: r.freshness, kind: r.kind,
-  saidAt: iso(r.said), foundAt: iso(r.created_at)!, score: r.score_value === null ? null : Number(r.score_value), reason: r.reason ?? null, deadline: iso(r.deadline), workKind: r.work_kind, workId: r.work_id ?? null, preview: r.preview,
+  saidAt: iso(r.said), foundAt: iso(r.created_at)!, score: r.score_value === null ? null : Number(r.score_value), reason: r.reason ?? null, deadline: iso(r.deadline), workKind: r.work_kind, workId: r.work_id ?? null, asked: r.asked === true, preview: r.preview,
   who: words(r.who), wants: words(r.wants), signal: words(r.signal), buyerIntent: words(r.intent), notDemand: words(r.not_demand), demand: (r.demand as OpportunityRow["demand"]) ?? null, group: r.grp as OpportunityGroup, campaignKey: words(r.campaign_key), needs: needsOf(r.needs),
 });
 

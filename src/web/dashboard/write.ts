@@ -708,3 +708,32 @@ export async function testModelsNow(db: Db, s0: WebSession | null, _input: unkno
     return { key, queued };
   });
 }
+
+const OpportunityChoice = z.object({ id: z.uuid(), choice: z.enum(["go", "drop"]) });
+/**
+ * What a person wants done with something Overvoid found (D-120): go after it now, or drop it. Going after it only puts
+ * it first in line. What is written is checked, and anything that would go out still waits for whatever approval applies.
+ */
+export async function chooseOpportunity(db: Db, s0: WebSession | null, input: unknown, now: Date): Promise<"go" | "drop"> {
+  const s = requireRole(requireSession(s0), ["reviewer"]);
+  const v = parse(OpportunityChoice, input);
+  return webTx(db, s, async (c) => {
+    const o = await one<{ state: string; work_kind: string; started: boolean }>(
+      c,
+      `select o.state, o.work_kind, exists (select 1 from ov.work_orders w where w.opportunity_id = o.id and w.state not in ('retired', 'blocked')) as started from ov.opportunities o where o.id = $1 for update`,
+      [v.id],
+    );
+    if (!o) throw new InvalidInput("That opportunity is no longer on record.");
+    if (o.started) throw new InvalidInput("Overvoid has already started on this one. Answer the piece it wrote instead.");
+    if (!["detected", "scored", ...(v.choice === "go" ? ["declined"] : [])].includes(o.state)) throw new InvalidInput("This one is over: it passed its date or no longer stands.");
+    if (v.choice === "go" && o.work_kind === "modify_published") throw new InvalidInput("Your team changes published pages, so Overvoid cannot do this one itself.");
+    const by = { by: s.userId, at: now.toISOString() };
+    if (v.choice === "go") {
+      await c.query(`update ov.opportunities set state = 'scored', next_check_at = $2, updated_at = $2, decision = $3, meta = coalesce(meta, '{}'::jsonb) || $4 where id = $1`, [v.id, now, JSON.stringify({ reason: "asked for by a person" }), JSON.stringify({ asked: by })]);
+    } else {
+      await c.query(`update ov.opportunities set state = 'declined', updated_at = $2, decision = $3, meta = coalesce(meta, '{}'::jsonb) - 'asked' where id = $1`, [v.id, now, JSON.stringify({ reason: "dropped by a person", ...by })]);
+    }
+    await audit(c, s, v.choice === "go" ? "opportunity.go" : "opportunity.drop", v.id, {});
+    return v.choice;
+  });
+}

@@ -147,7 +147,7 @@ test.describe("a strategy and its campaigns", () => {
     await expect(needs).toContainText("What that would unlock");
     await expect(needs).toContainText("The LinkedIn post in the Command Center campaign could be scheduled, still waiting for approval before it goes out.");
     await expect(needs.locator(".doc-item").first().locator("dd").first()).toHaveText("Chris");
-    await expect(needs.getByRole("link", { name: "Team tasks" })).toHaveAttribute("href", "/team");
+    await expect(needs.getByRole("link", { name: "Team jobs" })).toHaveAttribute("href", "/attention#team");
 
     // The campaigns with their state, each one a link to its plan.
     const campaigns = page.locator("#campaigns");

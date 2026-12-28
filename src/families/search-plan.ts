@@ -75,13 +75,14 @@ const PROVIDERS: Record<string, readonly string[]> = {
 
 /**
  * A category as the exact phrases people write when they want somebody to do that work (D-110), for searches of posts.
- * "need video" read 197 posts in production, nearly all about something else; "need a video editor" is a buyer. A
- * category with no known name for the person is asked for by its own name; one that names no service is not searched.
+ * "need video" read 197 posts in production, nearly all about something else; "need a video editor" is a buyer.
+ * "hire a video editor" read only advertisements and advice, so people "looking for" one are searched instead (D-118).
+ * A category with no known name for the person is asked for by its own name; one that names no service is not searched.
  */
 export function buyerAsks(category: string): string | null {
   const name = category.toLowerCase().trim();
   const who = PROVIDERS[name];
-  if (who) return who.flatMap((w) => [`"need ${w}"`, `"recommend ${w}"`, `"know ${w.replace(/^an? /, "a good ")}"`, `"hire ${w}"`]).join(" OR ");
+  if (who) return who.flatMap((w) => [`"need ${w}"`, `"looking for ${w}"`, `"recommend ${w}"`, `"know ${w.replace(/^an? /, "a good ")}"`]).join(" OR ");
   const phrase = servicePhrase(category);
   return phrase ? `"need help with ${phrase}" OR "someone for ${phrase}" OR "hire someone for ${phrase}"` : null;
 }

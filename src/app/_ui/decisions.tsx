@@ -13,7 +13,7 @@ import { ACTION_KIND, channel, REVIEW, words } from "../_lib/words";
 import { Form, Submit } from "./client";
 import { MediaFiles, PostPreview } from "./content";
 import { money, plain } from "./format";
-import { At, Badge, More } from "./kit";
+import { At, Badge, Fold, More } from "./kit";
 import { PurchaseTerms } from "./purchase";
 
 type Item = Awaited<ReturnType<typeof read.decisionsWaiting>>[number];
@@ -133,11 +133,58 @@ function SiteChange({ id, site }: { id: string; site: SitePreview }) {
   );
 }
 
-export function DecisionBody({ i, media = [], full }: { i: Item; media?: read.MediaView[]; full?: boolean }) {
+/** Longer than this, a post is shown by the sentence the reply answers, with the whole post one press away. */
+const WHOLE = 700;
+
+/** The message a reply answers, with who wrote it, when, and where it can be read (D-119). */
+function Original({ i, now, zone }: { i: Item; now: Date; zone: string }) {
+  const o = i.answers;
+  if (!o) return null;
+  const where = channel(i.preview.channel || i.action?.channel);
+  const long = o.text.length > WHOLE;
+  return (
+    <div className="original stack-sm">
+      <p>
+        <strong>{o.who ?? "Somebody"} wrote</strong>
+        <span className="muted small">
+          {" "}
+          on {where}
+          {o.at ? (
+            <>
+              {" "}
+              · <At iso={o.at} now={now} zone={zone} />
+            </>
+          ) : null}
+        </span>
+      </p>
+      {o.text ? <blockquote className="quote">{long ? (o.asks ?? `${o.text.slice(0, WHOLE).trimEnd()}…`) : o.text}</blockquote> : <p className="muted">Its text is no longer kept here.</p>}
+      {long && (
+        <Fold summary="Read all of what they wrote">
+          <p className="post-text">{o.text}</p>
+        </Fold>
+      )}
+      {o.url && (
+        <p>
+          <More href={o.url} external>
+            See it on {where}
+          </More>
+        </p>
+      )}
+      <p>
+        <strong>The reply waiting for you</strong>
+      </p>
+    </div>
+  );
+}
+
+export function DecisionBody({ i, media = [], full, now, zone }: { i: Item; media?: read.MediaView[]; full?: boolean; now: Date; zone: string }) {
   const p = i.preview;
+  // The heading and the message above already say who a public reply answers.
+  const toKnown = !!i.answers && p.recipients.every((r) => (r.address ?? r.id) === i.answers!.who);
   const changes = p.before !== null && p.before !== undefined;
   return (
     <>
+      <Original i={i} now={now} zone={zone} />
       <PitchChanges changes={p.ruleCChanges} />
       {p.site ? (
         full ? (
@@ -158,16 +205,18 @@ export function DecisionBody({ i, media = [], full }: { i: Item; media?: read.Me
       {(p.site || changes) && <MediaFiles list={media} />}
       <RequestedItems items={p.items} />
       <dl className="facts">
-        <div>
-          <dt>Goes to</dt>
-          <dd>
-            {p.recipients.length ? p.recipients.map((r) => (
-              <span key={r.id} className="recipient" style={{ display: "block" }}>
-                {named(r)}
-              </span>
-            )) : "No named person (public)"}
-          </dd>
-        </div>
+        {!toKnown && (
+          <div>
+            <dt>Goes to</dt>
+            <dd>
+              {p.recipients.length ? p.recipients.map((r) => (
+                <span key={r.id} className="recipient" style={{ display: "block" }}>
+                  {named(r)}
+                </span>
+              )) : "No named person (public)"}
+            </dd>
+          </div>
+        )}
         {p.attachments.length > 0 && (
           <div>
             <dt>Attachments</dt>
@@ -318,7 +367,7 @@ export function DecisionCard({ i, s, now, zone }: { i: Item; s: WebSession; now:
       </div>
       <div className="card-pad stack-sm">
         <DecisionMeta i={i} now={now} zone={zone} />
-        <DecisionBody i={i} />
+        <DecisionBody i={i} now={now} zone={zone} />
         <Reworded i={i} />
         <Requirements i={i} />
         <DecideForm i={i} s={s} />

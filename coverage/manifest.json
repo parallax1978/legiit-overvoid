@@ -6526,6 +6526,7 @@
       "tests": [
         "tests/browser/refused-check.spec.ts",
         "tests/db/old-mentions.test.ts",
+        "tests/db/one-place.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
@@ -6595,6 +6596,7 @@
         "tests/db/learning-trials.test.ts",
         "tests/db/matomo.test.ts",
         "tests/db/model-escalation.test.ts",
+        "tests/db/one-place.test.ts",
         "tests/db/operating-stages.test.ts",
         "tests/db/opportunity-groups.test.ts",
         "tests/db/pipeline.test.ts",
@@ -6716,6 +6718,7 @@
       "code": "src/providers/x",
       "tests": [
         "tests/db/catch-up.test.ts",
+        "tests/db/one-place.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
@@ -7086,6 +7089,7 @@
       },
       "code": "src/providers/youtube",
       "tests": [
+        "tests/browser/one-place.spec.ts",
         "tests/db/connections.test.ts",
         "tests/unit/providers/youtube.test.ts"
       ]

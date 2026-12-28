@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { can, context, integrationsNow, one, read, standingNow, type Query } from "../../_lib/data";
+import { can, context, integrationsNow, one, origin, read, standingNow, type Query } from "../../_lib/data";
 import { channel } from "../../_lib/words";
 import { all as rows, one as row } from "../../../db/pool";
 import { paidValuesAction, reviewControlAction } from "../../actions";
@@ -7,10 +7,16 @@ import { CampaignButtons } from "../../_ui/campaign-buttons";
 import { attention, incidentNeed } from "../../_ui/attention";
 import { Form, OpenTarget, Submit } from "../../_ui/client";
 import { DecisionCard, PitchBatch } from "../../_ui/decisions";
+import { EmailReview } from "../../_ui/email-review";
 import { Icon } from "../../_ui/icons";
 import { At, Badge, Card, Empty, Fold, More, PageHead, Segmented } from "../../_ui/kit";
 import { AskRows, NeedRow } from "../../_ui/needs";
 import { plain } from "../../_ui/format";
+import { TaskCard } from "../../_ui/team-task";
+import { DEPARTMENTS } from "../../../engine/team-tasks";
+import { emailsToReview } from "../../../web/dashboard/read";
+import { assignableNames, DEPARTMENT_NAMES, isToDo, slackText, teamTasks } from "../../../web/dashboard/team";
+import { TASK_ROLES } from "../../../web/dashboard/team-write";
 
 export const metadata = { title: "Needs attention" };
 
@@ -27,13 +33,19 @@ export default async function Attention({ searchParams }: { searchParams: Query 
     plan: await row<{ version: number }>(c, `select version from (select version, state from ov.strategies order by version desc limit 1) s where state = 'waiting'`),
     campaigns: await rows<{ key: string; title: string; why: string | null }>(c, `select key, coalesce(nullif(proposal->>'title', ''), title) as title, seed->>'whyNow' as why from ov.campaigns where state = 'ready' order by updated_at`),
     askFirst: (await row<{ enabled: boolean }>(c, `select enabled from ov.review_controls where control = 'review_o'`))?.enabled ?? null,
+    // Email drafts and jobs for the team are listed here too, so this is the one page to look at (D-119).
+    emails: await emailsToReview(c),
+    jobs: (await teamTasks(c)).filter(isToDo),
+    people: await assignableNames(c),
   }));
+  const base = await origin();
+  const mayChange = TASK_ROLES.some((r) => can(s, r));
   const reviewer = can(s, "reviewer");
   // What needs this reader apart from what is listed below: the same items the menu's count and the Overview show.
-  const asks = (await standingNow()).needs.filter((g) => g.id !== "plan" && !g.id.startsWith("decision-") && !g.id.startsWith("campaign-"));
+  const asks = (await standingNow()).needs.filter((g) => g.id !== "plan" && g.id !== "emails" && !g.id.startsWith("decision-") && !g.id.startsWith("campaign-"));
   const pitches = a.decisions.filter((i) => i.requirements.some((r) => r.kind === "rule_c" && r.youCanDecide));
   const planRows = (w.plan && s.isOwner ? 1 : 0) + (reviewer ? w.campaigns.length : 0);
-  const toDecide = a.decisions.length + a.proposals.length + planRows;
+  const toDecide = a.decisions.length + a.proposals.length + planRows + w.emails.length;
   const wrong = a.problems.length + a.incidents.length;
   return (
     <div className="page">
@@ -128,6 +140,7 @@ export default async function Attention({ searchParams }: { searchParams: Query 
               </ol>
             )}
           </section>
+          <EmailReview list={w.emails} may={reviewer} now={now} zone={zone} />
           {a.proposals.length > 0 && (
             <section className="stack" id="values" aria-labelledby="h-values">
               <h2 id="h-values">Ad proposals missing a value</h2>
@@ -185,6 +198,39 @@ export default async function Attention({ searchParams }: { searchParams: Query 
               })}
             </section>
           )}
+          <section id="team" className="stack" aria-labelledby="h-team">
+            <h2 id="h-team">Jobs for your team ({w.jobs.length})</h2>
+            {w.jobs.length === 0 ? (
+              <div className="card">
+                <Empty title="Nothing to hand out">When something needs a person, the job appears here.</Empty>
+              </div>
+            ) : (
+              <p className="muted">Nothing here needs your approval. Open a job, copy it and send it to the person who should do it.</p>
+            )}
+            <datalist id="team-people">
+              {w.people.map((x) => (
+                <option key={x} value={x} />
+              ))}
+            </datalist>
+            {DEPARTMENTS.map((d) => {
+              const mine = w.jobs.filter((t) => t.department === d);
+              return mine.length ? (
+                <div key={d} className="stack-sm" id={`for-${d}`}>
+                  <h3>
+                    {DEPARTMENT_NAMES[d].heading} ({mine.length})
+                  </h3>
+                  <div className="tasks">
+                    {mine.map((t) => (
+                      <TaskCard key={t.id} t={t} slack={slackText(t, base)} mayChange={mayChange} returnTo="/attention" now={now} zone={zone} />
+                    ))}
+                  </div>
+                </div>
+              ) : null;
+            })}
+            <p>
+              <More href="/team?show=finished">Finished jobs</More>
+            </p>
+          </section>
         </>
       ) : (
         <>

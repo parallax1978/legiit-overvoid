@@ -8,6 +8,7 @@
  * lookup returns is publicly visible, which is X's documented public status and needs no scraping of x.com (X
  * documents that non-API automation leads to suspension).
  */
+import { saidToAccount } from "../../core/x-posts";
 import type { FailureInfo } from "../../core/recovery";
 import { executeOutcome, failureOf, missingCredential, okResponse, request, sha256Hex, statusOf, type HttpResult } from "../http";
 import type { CreditBalance, DiscoveryItem, ExecuteResult, MetricItem, OperationSpec, ProviderAdapter, ProviderContext, ReadResult, ReconcileResult, Restriction } from "../types";
@@ -37,6 +38,8 @@ const src = (url: string) => ({ url, readAt: READ_AT });
  */
 const FIELDS_PARAMS = ["post.fields", "tweet.fields"] as const;
 const POST_FIELDS = "created_at,author_id,public_metrics,lang,conversation_id,in_reply_to_user_id,entities";
+/** The writer's own name and description come with the post at no extra read, and tell an advertiser from a buyer (D-118). */
+const USER_FIELDS = "username,name,description,public_metrics";
 
 const AUTOMATION_CONDITIONS = [
   "The account shows X's 'Automated' profile label and discloses automation in its bio, linking to a human-managed account (Developer Guidelines).",
@@ -104,7 +107,7 @@ const HOST = "x";
 const APP_CREDENTIAL = "app:x";
 
 interface XPost { id: string; text: string; created_at?: string; author_id?: string; lang?: string; conversation_id?: string; in_reply_to_user_id?: string; public_metrics?: Record<string, number>; non_public_metrics?: Record<string, number>; entities?: { mentions?: Array<{ id?: string; username?: string }> } }
-interface XUser { id: string; username: string; public_metrics?: Record<string, number> }
+interface XUser { id: string; username: string; name?: string; description?: string; public_metrics?: Record<string, number> }
 
 const permalink = (id: string, username?: string | null) => `https://x.com/${username || "i/web"}/status/${id}`;
 
@@ -158,7 +161,7 @@ function toItem(p: XPost, users: Map<string, XUser>, kind: string): DiscoveryIte
       impressions: m.impression_count ?? null,
       authorFollowers: author?.public_metrics?.followers_count ?? null,
     },
-    meta: { lang: p.lang ?? null, authorId: p.author_id ?? null, threadId: p.conversation_id ?? p.id, conversationId: p.conversation_id ?? null, inReplyToUserId: p.in_reply_to_user_id ?? null },
+    meta: { lang: p.lang ?? null, authorId: p.author_id ?? null, threadId: p.conversation_id ?? p.id, conversationId: p.conversation_id ?? null, inReplyToUserId: p.in_reply_to_user_id ?? null, about: [author?.name, author?.description].filter(Boolean).join(". ") || null },
   };
 }
 
@@ -166,20 +169,25 @@ function usersOf(body: any): Map<string, XUser> {
   return new Map(((body?.includes?.users ?? []) as XUser[]).map((u) => [u.id, u]));
 }
 
-async function paged(ctx: ProviderContext, token: string, path: string, query: Record<string, string | number | undefined>, maxItems: number, kind: string): Promise<{ items: DiscoveryItem[]; newestId: string | null; error: HttpResult | null }> {
+async function paged(ctx: ProviderContext, token: string, path: string, query: Record<string, string | number | undefined>, maxItems: number, kind: string): Promise<{ items: DiscoveryItem[]; newestId: string | null; error: HttpResult | null; handles: Map<string, string> }> {
   const items: DiscoveryItem[] = [];
+  /** Account id to name, from the posts' own mentions. */
+  const handles = new Map<string, string>();
   let newestId: string | null = null;
   let next: string | undefined;
   for (;;) {
     const r = await readWithFields(ctx, token, path, { ...query, pagination_token: next });
     const ok = okResponse(r);
-    if (!ok) return { items, newestId, error: r };
+    if (!ok) return { items, newestId, error: r, handles };
     const body = ok.body ?? {};
     newestId ??= body.meta?.newest_id ?? null;
     const users = usersOf(body);
-    for (const p of (body.data ?? []) as XPost[]) items.push(toItem(p, users, kind));
+    for (const p of (body.data ?? []) as XPost[]) {
+      items.push(toItem(p, users, kind));
+      for (const m of p.entities?.mentions ?? []) if (m.id && m.username) handles.set(m.id, m.username);
+    }
     next = body.meta?.next_token;
-    if (!next || items.length >= maxItems) return { items: items.slice(0, maxItems), newestId, error: null };
+    if (!next || items.length >= maxItems) return { items: items.slice(0, maxItems), newestId, error: null, handles };
   }
 }
 
@@ -252,7 +260,7 @@ export const xAdapter: ProviderAdapter = {
       const query = String(input.params.query ?? "").trim();
       if (!query) return { items: [], cursor, usage: { reads: 0 } };
       const maxItems = clamp(Number(input.params.maxItems ?? 100), 10, 1_000);
-      const r = await paged(ctx, token, "/2/tweets/search/recent", { query: query.slice(0, 512), max_results: clamp(maxItems, 10, 100), since_id: cursor.since_id, sort_order: "recency", expansions: "author_id", "user.fields": "username,public_metrics" }, maxItems, "post");
+      const r = await paged(ctx, token, "/2/tweets/search/recent", { query: query.slice(0, 512), max_results: clamp(maxItems, 10, 100), since_id: cursor.since_id, sort_order: "recency", expansions: "author_id", "user.fields": USER_FIELDS }, maxItems, "post");
       if (r.error && !r.items.length) throw readFailure(ctx, r.error);
       return { items: r.items, cursor: { since_id: r.newestId ?? cursor.since_id }, usage: { reads: r.items.length } };
     }
@@ -262,9 +270,12 @@ export const xAdapter: ProviderAdapter = {
       // neither returned nor billed (D-102). Once a place is saved the read goes on from there.
       const from = !cursor.since_id && input.params.since ? new Date(String(input.params.since)) : null;
       const startTime = from && from > new Date("2010-11-06T00:00:00Z") ? from.toISOString().replace(/\.\d{3}Z$/, "Z") : undefined;
-      const r = await paged(ctx, token, `/2/users/${encodeURIComponent(input.externalAccountId)}/mentions`, { max_results: 100, since_id: cursor.since_id, start_time: startTime, expansions: "author_id", "user.fields": "username,public_metrics" }, 500, "mention");
+      const r = await paged(ctx, token, `/2/users/${encodeURIComponent(input.externalAccountId)}/mentions`, { max_results: 100, since_id: cursor.since_id, start_time: startTime, expansions: "author_id", "user.fields": USER_FIELDS }, 500, "mention");
       if (r.error && !r.items.length) throw readFailure(ctx, r.error);
-      return { items: r.items, cursor: { since_id: r.newestId ?? cursor.since_id }, usage: { reads: r.items.length } };
+      // X lists every post with the account's name in it. Which of them are said to the account is told here (D-118).
+      const me = input.externalAccountId;
+      const items = r.items.map((it) => ({ ...it, meta: { ...it.meta, forAccount: saidToAccount({ text: it.text, author: it.author ?? null, authorId: it.meta?.authorId as string | null, inReplyToUserId: it.meta?.inReplyToUserId as string | null }, { id: me, handle: r.handles.get(me) ?? null }) } }));
+      return { items, cursor: { since_id: r.newestId ?? cursor.since_id }, usage: { reads: r.items.length } };
     }
     if (input.operation === "x.users.posts") {
       if (!input.externalAccountId) return { items: [], cursor, usage: { reads: 0 } };

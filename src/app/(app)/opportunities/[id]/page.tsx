@@ -1,11 +1,12 @@
 import { notFound } from "next/navigation";
-import { context, integrationsNow, read } from "../../../_lib/data";
+import { can, context, integrationsNow, read } from "../../../_lib/data";
 import { GROUP, groupBadge, recordedReason, whyWaiting } from "../../../_lib/opportunity-words";
 import { channel, OPPORTUNITY_STATE, products, words } from "../../../_lib/words";
 import { opportunityDetail } from "../../../../web/dashboard/overview";
 import { publishingAccounts } from "../../../../web/dashboard/integrations";
 import { EvidenceBlock } from "../../../_ui/evidence";
 import { At, Badge, Card, Fold, More, PageHead } from "../../../_ui/kit";
+import { OpportunityChoice } from "../../../_ui/opportunity-choice";
 import { Speaker } from "../item";
 
 export const metadata = { title: "Opportunity" };
@@ -28,7 +29,7 @@ const FOUND: Record<string, string> = { demand: "What someone needs", older: "Wh
 export default async function Opportunity({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const { now, zone } = await context();
+  const { s, now, zone } = await context();
   const { views } = await integrationsNow();
   const o = await read((c) => opportunityDetail(c, id));
   if (!o) notFound();
@@ -53,6 +54,7 @@ export default async function Opportunity({ params }: { params: Promise<{ id: st
         </span>
       </p>
       <p className="small muted">{GROUP[o.group].means}</p>
+      <OpportunityChoice o={o} may={can(s, "reviewer")} returnTo={`/opportunities/${o.id}`} />
       <Card id="need" title={FOUND[o.group] ?? "What was found"}>
         {o.evidence.length === 0 && <p className="muted">No outside source: it comes from Legiit&apos;s own records.</p>}
         {o.evidence.map((e, n) => (

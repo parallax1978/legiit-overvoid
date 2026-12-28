@@ -197,6 +197,15 @@ describe("X adapter: reads", () => {
     expect((r.items[0] as any).author).toBe("agencyowner");
   });
 
+  it("says of each mention whether it is said to the account, not only that it holds its name (D-118)", async () => {
+    const mine = x.seedPost({ text: "Our post", authorId: ME });
+    x.seedPost({ text: "@legiit can you do a logo by Friday?", authorId: OTHER, mentions: [ME], inReplyToUserId: ME, inReplyToPostId: mine.id });
+    x.seedPost({ text: "@someone @legiit that makes sense, a lot of people miss it", authorId: OTHER, mentions: [ME], inReplyToUserId: STRANGER, inReplyToPostId: "77" });
+    x.seedPost({ text: "Go check your opening hours today with @legiit", authorId: STRANGER, mentions: [ME] });
+    const r = await xAdapter.read!(ctx, { operation: "x.mentions.read", accountId: "acct-x", externalAccountId: ME, cursor: {}, params: {} });
+    expect(Object.fromEntries(r.items.map((i: any) => [i.text.slice(0, 12), i.meta.forAccount]))).toEqual({ "@legiit can ": true, "@someone @le": false, "Go check you": false });
+  });
+
   it("a first mentions read starts at the time it is given, so older mentions are not asked for (D-102)", async () => {
     x.seedPost({ text: "@legiit a question from long ago", authorId: OTHER, mentions: [ME], createdAt: "2025-03-01T10:00:00.000Z" });
     const fresh = x.seedPost({ text: "@legiit a question from today", authorId: OTHER, mentions: [ME] });

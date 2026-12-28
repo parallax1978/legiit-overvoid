@@ -53,7 +53,7 @@ export const selectHandler: Handler = async (ctx) => {
     await saveEmailDrafts(c, now, evidenceClassOfEnv(deps.env.name));
 
     // Locked for this run: a concurrent selection skips them, so no opportunity is planned twice.
-    const opps = await all<OpportunityRow & { state: string; components: Record<string, number>; finding_ids: string[] }>(c, `select * from ov.opportunities where state in ('detected', 'scored') and (state = 'detected' or next_check_at <= $1) order by created_at limit 500 for update skip locked`, [now]);
+    const opps = await all<OpportunityRow & { state: string; components: Record<string, number>; finding_ids: string[] }>(c, `select * from ov.opportunities where state in ('detected', 'scored') and (state = 'detected' or next_check_at <= $1) order by (meta ? 'asked') desc, created_at limit 500 for update skip locked`, [now]);
     // Work judged by an earlier version of the seller rule is judged by the current one before it is scored.
     const stale = opps.length ? new Set((await all(c, `select o.id from ov.opportunities o join ov.seller_gate_records g on g.id = o.intake_gate_id where o.id = any($1::uuid[]) and g.rule_version <> $2`, [opps.map((o) => o.id), SELLER_RULE_VERSION])).map((r) => String(r.id))) : new Set<string>();
     for (const o of opps.filter((x) => stale.has(x.id))) if (await recheckOpportunity(c, o as unknown as Open, storedGate, now)) opps.splice(opps.indexOf(o), 1);
@@ -146,7 +146,7 @@ export const selectHandler: Handler = async (ctx) => {
     const topics = new Map<string, Array<{ topic: string; at: Date; opp: string }>>();
     const cooldown = async (o: OpportunityRow, d: WorkOrderDraft): Promise<{ until: Date | null; why: string } | null> => {
       const topic = topicOf(o.angle);
-      if (d.actionKind !== "original" || !d.accountId || !topic) return null;
+      if (d.actionKind !== "original" || !d.accountId || !topic || asked(o)) return null;
       const days = numOrNull(choices, "cooldown.repeat_topic_days", [`account:${d.accountId}`, `channel:${d.channel}`], now, env);
       const since = days === null ? new Date(0) : new Date(now.getTime() - days * 24 * HOUR);
       if (!topics.has(d.accountId)) {
@@ -196,7 +196,7 @@ export const selectHandler: Handler = async (ctx) => {
         if (o.meta?.draftOnly === true) held.set(o.id, "written as a draft to read: it can be sent once a customer list is recorded and sending is allowed");
         // One person's request somewhere Overvoid cannot answer is not made into a broadcast post about them: it is
         // evidence, and the strategy reads it with the rest (D-074).
-        if (draft && !piece && draft.form === "post" && oneDiscussion(evidenceOf(o))) held.set(o.id, `kept as evidence: one person's request on ${hostOf(evidenceOf(o)[0]!.url)}, which Overvoid cannot answer there; a broadcast post about one person's thread is not made, and the strategy reads the request with the rest of the evidence`);
+        if (draft && !piece && !asked(o) && draft.form === "post" && oneDiscussion(evidenceOf(o))) held.set(o.id, `kept as evidence: one person's request on ${hostOf(evidenceOf(o)[0]!.url)}, which Overvoid cannot answer there; a broadcast post about one person's thread is not made, and the strategy reads the request with the rest of the evidence`);
         else if (draft) previews.push({ o, draft });
       }
       const unplanned = await notYetPlanned(c, o.id, planned);
@@ -241,7 +241,7 @@ export const selectHandler: Handler = async (ctx) => {
       const pool = first ? pools[lead]! : `unplanned:${o.id}`;
       await poolCapacity(pool);
       const poorFit = Array.isArray(first?.meta?.poorFitOn) && (first!.meta!.poorFitOn as Array<{ accountId: string }>).some((x) => x.accountId === first!.accountId);
-      candidates.push({ id: o.id, products: o.products as Product[], qualifies: r.qualifies, score: r.score, evidence: sc.evidenceStrength, relevance: sc.audienceRelevance, hoursToClose: sc.timeLeft, delayCost: delayCostOf(o.deadline, now, slotGapHours(pool, choices, now, env)), capacityPool: pool, expectedVolume: null, poorFit });
+      candidates.push({ id: o.id, products: o.products as Product[], qualifies: r.qualifies || asked(o), score: r.score, evidence: sc.evidenceStrength, relevance: sc.audienceRelevance, hoursToClose: sc.timeLeft, delayCost: delayCostOf(o.deadline, now, slotGapHours(pool, choices, now, env)), capacityPool: pool, expectedVolume: null, poorFit });
       await c.query(`update ov.opportunities set state = 'scored', score = $2, score_value = $3, qualifies = $4, trial_candidate = $5, updated_at = $6 where id = $1`, [o.id, { components: sc, reasons: r.reasons, modelVersion: model.version }, r.score, r.qualifies, r.trialCandidate, now]);
     }
 
@@ -380,6 +380,13 @@ async function makePreviews(
     for (const p of campaignPieces) if (!have.has(p.o.id)) pieces += await createWorkOrders(c, p.o, [p.draft], false, x.now, true);
     list = list.filter((p) => !isCampaignPiece(p.o.meta));
   }
+  // So is one a person asked for, once, whatever the day's number.
+  const wanted = list.filter((p) => asked(p.o));
+  if (wanted.length) {
+    const have = new Set((await all(c, `select opportunity_id from ov.work_orders where preview and opportunity_id = any($1::uuid[]) and state <> 'retired'`, [wanted.map((p) => p.o.id)])).map((r) => String(r.opportunity_id)));
+    for (const p of wanted) if (!have.has(p.o.id)) pieces += await createWorkOrders(c, p.o, [p.draft], false, x.now, true);
+    list = list.filter((p) => !asked(p.o));
+  }
   const max = numOrNull(x.choices, "preview.max_per_day", ["global"], x.now, x.env);
   if (!list.length || !max) return pieces;
   // A preview retired because its evidence was read again and the opportunity changed (evidence-recheck.ts) was
@@ -456,7 +463,14 @@ function hoursLeft(c: Candidate): number {
   return c.hoursToClose ?? 0;
 }
 
+/**
+ * A person pressed "Go after it" on the Opportunities page (D-120). It is written at the next pass: it draws on no
+ * daily number and waits for no better-ranked work. Every check on what is written and sent still applies.
+ */
+const asked = (o: { meta?: Record<string, any> | null }): boolean => !!o.meta?.asked;
+
 function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
+  if (asked(o) && d.actionKind === "original") return poolKey("asked", o.id, d.channel);
   if (d.actionKind === "newsletter" || d.actionKind === "return_campaign") return poolKey("newsletter", d.accountId, d.audience.segment ?? "all");
   if (d.actionKind === "cold_outreach") return poolKey("outreach", d.accountId);
   // An answer sent privately to a person's own request (a journalist's call for quotes) is neither a new post nor cold
@@ -476,7 +490,7 @@ function poolOf(d: WorkOrderDraft, o: OpportunityRow): string {
 async function capacityOf(c: pg.PoolClient, pool: string, choices: Awaited<ReturnType<typeof loadChoices>>, now: Date, env: "production" | "other"): Promise<{ slots: number; reason?: string; freesAt?: Date }> {
   const [kind, account, ...restParts] = poolParts(pool);
   const rest = restParts.join(":");
-  if (kind === "internal" || kind === "respond") return { slots: 1000 };
+  if (kind === "internal" || kind === "respond" || kind === "asked") return { slots: 1000 };
   if (kind === "modify" || kind === "modify_after") {
     const states = kind === "modify_after" ? ["queued", "producing", "checking", "repairing", "eligible", "scheduled", "measuring"] : ["queued", "producing", "checking", "repairing", "eligible", "scheduled"];
     const open = Number((await one(c,

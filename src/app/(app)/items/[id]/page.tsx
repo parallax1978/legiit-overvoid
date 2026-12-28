@@ -22,7 +22,7 @@ export default async function Item({ params }: { params: Promise<{ id: string }>
         <>
           <DecisionMeta i={d.item} now={now} zone={zone} />
           <Card title="What you are deciding on" id="content">
-            <DecisionBody i={d.item} media={d.media} full />
+            <DecisionBody i={d.item} media={d.media} full now={now} zone={zone} />
           </Card>
           <Card title="Your decision" id="decide">
             <Requirements i={d.item} />

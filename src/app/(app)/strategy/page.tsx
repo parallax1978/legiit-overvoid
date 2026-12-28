@@ -434,12 +434,12 @@ function Document({ s, campaigns, history, now, zone, owner, reviewer }: { s: St
         )}
       </Card>
 
-      <Card id="needs" title="What it needs from people" action={(b.needs ?? []).length ? <More href="/team">Team tasks</More> : undefined}>
+      <Card id="needs" title="What it needs from people" action={(b.needs ?? []).length ? <More href="/attention#team">Team jobs</More> : undefined}>
         {(b.needs ?? []).length === 0 ? (
           <p className="muted">This version asks nothing of anyone.</p>
         ) : (
           <>
-            <p className="muted">Things only a person can do. Each is also a task on the Team tasks screen.</p>
+            <p className="muted">Things only a person can do. Each is also under Needs attention.</p>
             {b.needs.map((n, i) => (
               <div key={i} className="doc-item stack-sm">
                 <h3>{W(sentence(n.what).slice(0, -1))}</h3>

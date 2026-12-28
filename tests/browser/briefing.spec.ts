@@ -91,7 +91,7 @@ test("the Overview answers five questions on one screen, and the rest is one pre
   const team = main.locator(".home-team");
   const counts = (await team.locator(".team-bars li .num").allTextContents()).map(Number);
   await expect(team.locator(".home-count")).toHaveText(String(counts.reduce((a, b) => a + b, 0)));
-  await expect(team.getByRole("link", { name: "Team tasks" })).toHaveAttribute("href", "/team");
+  await expect(team.getByRole("link", { name: "Team jobs" })).toHaveAttribute("href", "/attention#team");
   // No paragraphs, no strategy text, no assignment list, no engine words.
   for (const text of await main.locator("p, li, dd").allTextContents()) expect(text.trim().length, text).toBeLessThan(110);
   await expect(main).not.toContainText(/work order|capability|certificate|exception|grant\b/i);
@@ -179,7 +179,7 @@ test("the full briefing answers the owner's questions in his order, from the rec
   const recs = page.locator("#recommendations li");
   await expect(recs.nth(0)).toContainText("Hand the Legiit blog assignment to Legiit's developers");
   await expect(recs.nth(0)).toContainText("16 improvements to published articles wait for it.");
-  await expect(recs.nth(0).getByRole("link", { name: "Open the assignment" })).toHaveAttribute("href", /^\/team#task-/);
+  await expect(recs.nth(0).getByRole("link", { name: "Open the assignment" })).toHaveAttribute("href", /^\/attention#task-/);
   await expect(recs.nth(1)).toContainText("Allow an account to publish posts on X");
   await expect(recs.nth(1)).toContainText("6 posts for X wait for it.");
   await expect(recs.nth(1).getByRole("link", { name: "Why, and what to do" })).toHaveAttribute("href", /^\/team\/blockers\?open=.+#blocker-/);
@@ -194,7 +194,7 @@ test("the full briefing answers the owner's questions in his order, from the rec
   await expect(page.locator("#recommendations")).not.toContainText("SEO services for shop owners");
   await expect(page.locator("#team")).toContainText("Hand this to Legiit's developers first");
   await expect(page.locator("#team").getByRole("button", { name: /^Copy for Slack: Build the blog publishing interface/ })).toBeVisible();
-  await expect(page.locator("#team").getByRole("link", { name: "Open team tasks" })).toHaveAttribute("href", "/team");
+  await expect(page.locator("#team").getByRole("link", { name: "Open team jobs" })).toHaveAttribute("href", "/attention#team");
   // 9. Results: all traffic to Legiit's site and Overvoid's own visits are two figures, and neither is a zero without a source.
   const all = page.locator("#measured").getByRole("link", { name: /^Site visits, all sources/ });
   const own = page.locator("#measured").getByRole("link", { name: /^Visits from Overvoid's links/ });
@@ -246,7 +246,7 @@ test("a blocker opens to its seven parts, with the button that resolves it", asy
   for (const part of await blog.locator("dl.parts dd").allTextContents()) expect(part.trim().length).toBeGreaterThan(20);
   await expect(blog.locator("dl.parts")).toContainText("Nothing is released by the change itself");
   await expect(blog.getByRole("link", { name: "See what the developers need" })).toHaveAttribute("href", "/settings/developers");
-  await expect(blog.getByRole("link", { name: "Open the assignment to hand over" })).toHaveAttribute("href", /^\/team#task-/);
+  await expect(blog.getByRole("link", { name: "Open the assignment to hand over" })).toHaveAttribute("href", /^\/attention#task-/);
   await shot(page, "blocker", info.project.name);
   // Every group, and every piece behind each, is one press further.
   await blocked.getByRole("link", { name: "See everything that is blocked" }).click();
@@ -263,13 +263,12 @@ test("a blocker opens to its seven parts, with the button that resolves it", asy
 test("a task is copied for Slack, handed to a person and marked done; then Overvoid checks it", async ({ page }, info) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await signIn(page, app, "owner");
-  // Team tasks is one press away in the menu.
+  // The team's jobs are on Needs attention, the one page to look at (D-119), and have no place of their own in the menu.
   await openMenu(page);
-  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Team tasks\b/ }).click();
-  await expect(page).toHaveURL(/\/team$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Team tasks" })).toBeVisible();
-  // The developer hand-over stands above everything else.
-  await expect(page.locator(".first-task")).toContainText("Hand this to Legiit's developers first");
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Team tasks\b/ })).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Needs attention\b/ }).click();
+  await expect(page).toHaveURL(/\/attention$/);
+  await expect(page.getByRole("heading", { level: 2, name: /^Jobs for your team \(\d+\)$/ })).toBeVisible();
   const task = page.locator("details.task", { hasText: TASK });
   await task.locator("summary").click();
   for (const part of ["The problem", "What Overvoid saw", "Why it matters", "What to do", "Links and files", "Who should do it", "Expected outcome", "Done when"]) await expect(task.getByRole("heading", { name: part, exact: true })).toBeVisible();

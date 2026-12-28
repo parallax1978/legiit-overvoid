@@ -156,7 +156,7 @@ export async function teamTasks(c: pg.PoolClient): Promise<TeamTask[]> {
 
 /** Still for someone to do: not handed out, with someone, or marked done while Overvoid's own check still finds the problem. */
 export const isToDo = (t: TeamTask): boolean => t.state === "open" || t.state === "assigned" || (t.state === "done" && !!t.check && !t.check.ok && !t.check.pending);
-export const taskHref = (t: TeamTask): string => `/team${isToDo(t) ? "" : "?show=finished"}#task-${t.id}`;
+export const taskHref = (t: TeamTask): string => `${isToDo(t) ? "/attention" : "/team?show=finished"}#task-${t.id}`;
 
 /** The task that carries a blocker group's assignment: the newest one written for it, an open one first. */
 export function taskForBlocker(tasks: TeamTask[], groupKey: string): TeamTask | null {

@@ -54,6 +54,8 @@ export async function handleInbound(ctx: JobCtx, input: { accountId: string; cha
 
   // 1. Record the message and stop the sequence at once, before anything else can send.
   const rec = await ctx.tx("ov_app", async (c) => {
+    // Read before: nothing happens again. Its address is filled in where an earlier reading did not keep it (D-118).
+    if (await one(c, `update ov.inbound_messages set url = coalesce(url, $2) where external_id = $1 returning id`, [it.externalId, it.url || null])) return null;
     const contact = address ? await one(c, `select id, name from ov_contacts.contacts where lower(email) = $1 or lower(handle) = $1`, [address]) : null;
     const conv = await one(
       c,
@@ -61,7 +63,7 @@ export async function handleInbound(ctx: JobCtx, input: { accountId: string; cha
        on conflict (channel, external_thread_id) do update set last_inbound_at = excluded.last_inbound_at, contact_id = coalesce(ov.conversations.contact_id, excluded.contact_id) returning *`,
       [input.channel, input.accountId, contact?.id ?? null, address, threadId, now],
     );
-    const msg = await one(c, `insert into ov.inbound_messages (conversation_id, external_id, received_at, body, evidence_class) values ($1,$2,$3,$4,$5) on conflict (external_id) do nothing returning id`, [conv!.id, it.externalId, new Date(it.observedAt), it.text, input.evidenceClass]);
+    const msg = await one(c, `insert into ov.inbound_messages (conversation_id, external_id, received_at, body, evidence_class, url) values ($1,$2,$3,$4,$5,$6) on conflict (external_id) do nothing returning id`, [conv!.id, it.externalId, new Date(it.observedAt), it.text, input.evidenceClass, it.url || null]);
     if (!msg) return null; // already handled
     const stopped = await stopSequences(c, conv!.id, contact?.id ?? null, "reply received", now);
     const seq = await one(c, `select s.*, o.family as opp_family, o.products as opp_products, o.objective as opp_objective, o.meta->>'pageUrl' as opp_page_url from ov.sequences s left join ov.opportunities o on o.id = s.opportunity_id where s.conversation_id = $1 or ($2::uuid is not null and s.contact_id = $2) order by s.created_at desc limit 1`, [conv!.id, contact?.id ?? null]);
@@ -175,13 +177,16 @@ export const inboundPollHandler: Handler = async (ctx) => {
   const evidenceClass = evidenceClassOfEnv(deps.env.name);
   const results: InboundOutcome[] = [];
   let history = 0;
+  let notForUs = 0;
   for (const r of rows) {
     const reg = deps.providers.op(r.op);
     if (!reg?.adapter.read || reg.spec.readKind !== "inbound") continue;
     // What was written before the account was connected is history, not new work (D-102): a first read is asked to
     // start at the connection, and anything older that still comes back is neither stored nor classified.
     const connectedAt = new Date(r.connected_at);
-    const cursorRow = await ctx.tx("ov_app", (c) => one(c, `select value from ov.settings where key = $1`, [`inbound.cursor.${r.account_id}.${r.op}`]));
+    // Named anew when each message's own address began to be kept (D-118), so what was read before is read once more.
+    const place = `inbound.place.${r.account_id}.${r.op}`;
+    const cursorRow = await ctx.tx("ov_app", (c) => one(c, `select value from ov.settings where key = $1`, [place]));
     ctx.usage.providerCalls++;
     let res;
     try {
@@ -196,10 +201,16 @@ export const inboundPollHandler: Handler = async (ctx) => {
         history++;
         continue;
       }
+      // The network says who a post is said to (D-118): people talking to each other, a tag, a thank-you and Legiit's
+      // own people are not replies to Legiit. Nothing is stored, classified or asked of anyone for them.
+      if (item.meta?.forAccount === false) {
+        notForUs++;
+        continue;
+      }
       const o = await handleInbound(ctx, { accountId: r.account_id, channel: reg.spec.channel, item, evidenceClass });
       if (o) results.push(o);
     }
-    await ctx.tx("ov_app", (c) => c.query(`insert into ov.settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value`, [`inbound.cursor.${r.account_id}.${r.op}`, res.cursor]));
+    await ctx.tx("ov_app", (c) => c.query(`insert into ov.settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value`, [place, res.cursor]));
   }
-  return { kind: "done", result: { handled: results.length, history, byClass: results.reduce<Record<string, number>>((a, r) => ({ ...a, [r.classification]: (a[r.classification] ?? 0) + 1 }), {}) } };
+  return { kind: "done", result: { handled: results.length, history, notForUs, byClass: results.reduce<Record<string, number>>((a, r) => ({ ...a, [r.classification]: (a[r.classification] ?? 0) + 1 }), {}) } };
 };

@@ -1,0 +1,98 @@
+// One page to look at (D-118 to D-120), in a real browser on phone and desktop sizes: a waiting reply shows the message
+// it answers, email drafts and the team's jobs are on Needs attention, an opportunity can be gone after or dropped, and
+// Activity opens on what Overvoid did by itself.
+import { test, expect } from "@playwright/test";
+import { accessible, fits, openAs } from "./person";
+import { holdForReview } from "../../src/engine/decisions";
+import { startApp, type App } from "./support";
+
+let app: App & { items: Record<string, string> };
+const email: string[] = [];
+
+test.beforeAll(async () => {
+  app = await startApp();
+  const q = async (sql: string, p: unknown[] = []) => (await app.t.su.query(sql, p)).rows;
+  await q(`insert into ov.accounts (id, identity, channel, provider, external_id, display_name) values ('acct-yt', 'legiit', 'youtube', 'youtube', 'UC1', 'Legiit')`);
+  const talk = (await q(`insert into ov.conversations (channel, account_id, handle, external_thread_id, state) values ('youtube', 'acct-yt', '@billy', 'yt-1', 'open') returning id`))[0].id;
+  await q(`insert into ov.inbound_messages (conversation_id, external_id, received_at, body, evidence_class, url) values ($1, 'c-1', now(), 'How much does a logo cost on here?', 'simulated', 'https://www.youtube.com/watch?v=abc&lc=c-1')`, [talk]);
+  const a = (await q(
+    `insert into ov.actions (action_key, channel, operation, account_id, kind, content_hash, state, wake_at, payload, recipients, conversation_id) values ('yt-reply', 'youtube', 'youtube.comments.reply', 'acct-yt', 'reply', 'h-yt', 'eligible', now(), $1, $2, $3) returning *`,
+    [{ text: "Most logos on Legiit start under $100.", request: { inReplyTo: "c-1", text: "Most logos on Legiit start under $100." } }, JSON.stringify([{ id: "@billy" }]), talk],
+  ))[0];
+  const c = await app.t.su.connect();
+  try {
+    await holdForReview(c, a, ["review_a"] as never, new Date(), null);
+  } finally {
+    c.release();
+  }
+  const gate = (await q(`insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome) values ('work_order', 'work_order', 'one', 'h', 'seller-rule/5', true, 'pass') returning id`))[0].id;
+  for (const [n, channel, subject] of [[1, "email", "What should you order next?"], [2, "outreach", "A partner idea for your agency list"]] as const) {
+    const w = (await q(`insert into ov.work_orders (family, channel, form, kind, action_kind, audience, evidence, angle, measurement, role, next_decision_at, state, work_order_gate_id, preview, products) values ('14-email', $1, 'issue', 'original', 'original', '{}', '{}', 'An email', '{}', 'copywriter', now(), 'preview', $2, true, '{marketplace}') returning id`, [channel, gate]))[0].id;
+    const asset = (await q(`insert into ov.assets (work_order_id, kind, channel) values ($1, 'email', $2) returning id`, [w, channel]))[0].id;
+    await q(`insert into ov.asset_versions (asset_id, version, content, content_hash, quality_passed, inputs) values ($1, 1, $2, $3, true, '{}')`, [asset, { subject, text: `The whole email number ${n}.` }, `one-${n}`]);
+    email.push(String(w));
+  }
+  await q(`insert into ov.sources (id, family, kind, config, active) values ('one', '02-research-listening', 'web.demand', '{}', false)`);
+  for (const what of ["Logo for a bakery", "Website for a plumber"]) {
+    const f = (await q(`insert into ov.findings (signal_ids, source_id, family, kind, summary, quote, url, observed_at, products, evidence_strength, fresh_until, meta, dedupe_key) values ('{}', 'one', '02-research-listening', 'demand', $1, $1, $2, now(), '{marketplace}', 0.8, now() + interval '9 days', '{"signal":"request","buyerIntent":"buyer","freshness":"current"}', $1) returning id`, [what, `https://community.example/${encodeURIComponent(what)}`]))[0].id;
+    const g = (await q(`insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome) values ('intake', 'opportunity', $1, 'h', 'seller-rule/5', true, 'pass') returning id`, [what]))[0].id;
+    await q(`insert into ov.opportunities (family, origin, finding_ids, products, objective, audience_intents, angle, work_kind, owner_role, next_check_at, dedupe_key, state, score_value, qualifies, intake_gate_id, evidence_class) values ('02-research-listening', 'listening', $1, '{marketplace}', 'buyer_acquisition', '{buyers_of_services}', $2, 'original', 'strategist', now(), $2, 'scored', 0.6, true, $3, 'simulated')`, [[f], what, g]);
+  }
+  await q(`insert into ov.source_reads (source_id, at, outcome, items, new_items, findings, opportunities) values ('one', now(), 'read', 9, 4, 3, 2)`);
+});
+test.afterAll(async () => app?.stop());
+const shot = async (page: import("@playwright/test").Page, name: string, project: string) => {
+  if (process.env.OV_SHOTS) await page.screenshot({ path: `${process.env.OV_SHOTS}/${name}-${project}.png`, fullPage: true });
+};
+
+test("Needs attention shows the message a reply answers, the emails and the team's jobs", async ({ page }, info) => {
+  await openAs(page, app, "owner", "/attention");
+  const card = page.locator("li.item", { hasText: "Reply to @billy on YouTube" });
+  await expect(card.locator("blockquote")).toHaveText("How much does a logo cost on here?");
+  await expect(card.getByRole("link", { name: /See it on YouTube/ })).toHaveAttribute("href", "https://www.youtube.com/watch?v=abc&lc=c-1");
+  await expect(card).toContainText("Most logos on Legiit start under $100.");
+  await expect(page.getByRole("heading", { name: "Emails to review (2)" })).toBeVisible();
+  await expect(page.locator(`#email-${email[0]}`)).toContainText("The whole email number 1.");
+  await expect(page.getByRole("heading", { name: /^Jobs for your team \(\d+\)$/ })).toBeVisible();
+  await shot(page, "attention", info.project.name);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+
+  const mine = info.project.name.includes("desktop") ? 0 : 1;
+  const one = page.locator(`#email-${email[mine]}`);
+  if (await one.count()) {
+    await one.getByRole("button", { name: mine ? "Reject" : "Approve", exact: true }).click();
+    await expect(page.getByText(mine ? "Rejected. The email is set aside" : "Approved. Nothing was sent")).toBeVisible();
+    await expect(page.locator(`#email-${email[mine]}`)).toHaveCount(0);
+  }
+});
+
+test("an opportunity can be gone after or dropped", async ({ page }, info) => {
+  await openAs(page, app, "owner", "/opportunities?show=open");
+  const row = (name: string) => page.locator("#considered > li", { hasText: name });
+  await shot(page, "opportunities", info.project.name);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+  if (await row("Website for a plumber").count()) {
+    await row("Website for a plumber").getByRole("button", { name: "Drop it" }).click();
+    await expect(page.getByText("Dropped. Overvoid will not work on that one.")).toBeVisible();
+    await expect(row("Website for a plumber")).toHaveCount(0);
+  }
+  if (await row("Logo for a bakery").getByRole("button", { name: "Go after it" }).count()) {
+    await row("Logo for a bakery").getByRole("button", { name: "Go after it" }).click();
+    await expect(page.getByText("On it. Overvoid starts within about five minutes.")).toBeVisible();
+    await expect(row("Logo for a bakery")).toContainText("You asked for this one.");
+  }
+});
+
+test("Activity opens on what Overvoid did by itself", async ({ page }, info) => {
+  await openAs(page, app, "viewer", "/activity");
+  await expect(page.getByRole("heading", { level: 2, name: "Today" })).toBeVisible();
+  await expect(page.locator("main")).toContainText("Looked for buyers 1 time, noted 3 things, got 2 ideas from them");
+  await expect(page.locator("main")).toContainText("Wrote an outreach email");
+  await shot(page, "activity", info.project.name);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
+  await page.getByRole("link", { name: "Posts and messages" }).click();
+  await expect(page.getByText("Everything prepared to go out, and how each one ended.")).toBeVisible();
+});

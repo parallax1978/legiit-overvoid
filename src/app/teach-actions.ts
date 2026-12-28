@@ -9,7 +9,7 @@ import { redirect } from "next/navigation";
 import { currentSession } from "../web/current";
 import { runtime } from "../runtime/wiring";
 import { AuthRequired, Forbidden, StepUpRequired } from "../web/session";
-import { InvalidInput } from "../web/dashboard/write";
+import { chooseOpportunity, InvalidInput } from "../web/dashboard/write";
 import * as teach from "../web/dashboard/teach-write";
 
 type Done = { notice: string; anchor?: string };
@@ -77,6 +77,23 @@ export async function reworkAction(form: FormData) {
     const r = await teach.requestRework(db, s, { workOrderId: str(form, "workOrderId"), kind, note: str(form, "note"), ...(kind === "edit" ? { title: str(form, "title") || undefined, text: str(form, "text") } : {}), ...(saveAs ? { saveAs } : {}) }, now);
     if (!r.queued) return { notice: "That was already asked for. Overvoid is working on it.", anchor: "verdict" };
     return { notice: `${ASKED[kind] ?? "Asked for."}${r.example && KEPT[saveAs] ? ` It is also kept as ${KEPT[saveAs]}.` : ""}`, anchor: "verdict" };
+  });
+}
+
+/** Go after something Overvoid found, or drop it (D-120). */
+export async function opportunityAction(form: FormData) {
+  return run(form, "/opportunities", "Only a reviewer or the owner can choose what Overvoid goes after.", async ({ db, now, s }) => {
+    const did = await chooseOpportunity(db, s, { id: str(form, "id"), choice: str(form, "choice") }, now);
+    return { notice: did === "go" ? "On it. Overvoid starts within about five minutes. What it writes shows up under Needs attention or Content." : "Dropped. Overvoid will not work on that one." };
+  });
+}
+
+/** A yes or no to an email draft from Needs attention (D-119). Neither sends anything, and a no needs no reason. */
+export async function emailAnswerAction(form: FormData) {
+  return run(form, "/attention", REVIEWERS, async ({ db, now, s }) => {
+    const yes = str(form, "kind") === "approve";
+    await teach.requestRework(db, s, { workOrderId: str(form, "workOrderId"), kind: yes ? "approve" : "reject", note: str(form, "note") || (yes ? "" : "Rejected without a reason") }, now);
+    return { notice: yes ? "Approved. Nothing was sent: the email stays under Content for you to send." : "Rejected. The email is set aside and nothing was sent.", anchor: "emails" };
   });
 }
 

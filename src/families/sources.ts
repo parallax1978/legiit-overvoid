@@ -16,6 +16,7 @@ import { productsFrom } from "./kit";
 import { matchService, serviceWords, type ServicePage } from "./service-match";
 import { eventSummary } from "./claims";
 import { LANES, productOfNeed, type SearchLane } from "./search-plan";
+import { LEGIIT_ON_X, notAsking, writerOf } from "../core/x-posts";
 import { EVIDENCE_RULE, currentSql, demandRejection, offersOwnServices, readDemand, standsSql } from "./evidence";
 import { applyCategoryListing } from "../legiit/categories";
 import { loadChoices, numOrNull } from "../engine/choices";
@@ -86,12 +87,15 @@ const heardPost: NonNullable<SourceKindDef["refine"]> = (d, item) => {
 /**
  * A listening query as X takes it (D-110): posts a person started. Reposts repeat somebody else's words, and
  * replies to a request are other sellers offering themselves; both were most of what this search read in production.
+ * Legiit's own people are left out too (D-118).
  */
 export const xQuery = (q: unknown): string => {
   const own = String(q ?? "").trim();
-  return own ? `(${own}) -is:retweet -is:reply` : "";
+  return own ? `(${own}) -is:retweet -is:reply ${[...LEGIIT_ON_X].map((h) => `-from:${h}`).join(" ")}` : "";
 };
-export const X_SEARCH: SourceKindDef = { id: "x.search", operation: "x.search.recent", needsAccount: true, extraction: "model", params: (s) => ({ query: xQuery(s.config.query) }), refine: heardPost };
+/** Why a post X returned is not a request, told before a model reads it (D-118). */
+const notARequest: NonNullable<SourceKindDef["skip"]> = (it) => notAsking({ text: it.text, author: it.author ?? null, about: (it.meta?.about as string | null | undefined) ?? null, inReplyTo: (it.meta?.inReplyToUserId as string | null | undefined) ?? null });
+export const X_SEARCH: SourceKindDef = { id: "x.search", operation: "x.search.recent", needsAccount: true, extraction: "model", params: (s) => ({ query: xQuery(s.config.query) }), skip: notARequest, refine: heardPost };
 export const BLUESKY_SEARCH: SourceKindDef = { id: "bluesky.search", operation: "bluesky.search.posts", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query }), refine: heardPost };
 export const REDDIT_SEARCH: SourceKindDef = { id: "reddit.search", operation: "reddit.search.read", needsAccount: true, extraction: "model", params: (s) => ({ query: s.config.query, subreddits: s.config.subreddits }), refine: heardPost };
 export const DISCOURSE_TOPICS: SourceKindDef = { id: "discourse.topics", operation: "discourse.latest.read", needsAccount: true, extraction: "model", params: (s) => ({ noPromotionCategories: s.config.noPromotionCategories ?? [] }), refine: heardPost };
@@ -1205,7 +1209,8 @@ export const SOCIAL_NEEDS: SourceKindDef = {
     const out: FindingDraft[] = [];
     for (const [key, { angle, service, asked }] of needs) {
       const urls = [...new Set(asked.map((r) => String(r.url)))];
-      if (urls.length < 2 || raised.has(key)) continue;
+      // Two people, not two posts: somebody who asks twice is still one buyer (D-118).
+      if (new Set(urls.map(writerOf)).size < 2 || raised.has(key)) continue;
       const best = asked[0]!;
       out.push(f({ kind: "recurring_need", summary: angle, quote: String(best.quote).slice(0, 300), url: String(best.url), observedAt: now, products: [...new Set(asked.flatMap((r) => (r.products ?? []) as string[]))], evidenceStrength: Math.min(0.95, Number(best.strength) + 0.1 * (urls.length - 1)), freshHours: 24 * 14, meta: { buyerIntent: "buyer", need: key, service, buyers: urls.length, sources: urls.slice(0, 5) }, dedupeKey: `need:${key}:${day}` }));
     }

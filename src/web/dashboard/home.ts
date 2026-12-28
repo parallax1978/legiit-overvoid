@@ -17,7 +17,7 @@ import type { IntegrationView } from "./integrations";
 import { figures, trackingOn, type Figures, type Period, type ShellState } from "./overview";
 import { workWithoutModel } from "./ai";
 import { creditRefused, modelWaits, PIECE_WORK } from "./work-blockers";
-import { activationProof, status } from "./read";
+import { activationProof, decisionTitle, emailsToReview, originals, status } from "./read";
 import { DEPARTMENT_NAMES, isToDo, teamTasks } from "./team";
 
 export type HomeTone = "good" | "warn" | "bad" | "idle";
@@ -34,7 +34,7 @@ export interface HomeStage {
 
 export interface HomeNeed {
   id: string;
-  icon: "wallet" | "inbox" | "megaphone" | "flask";
+  icon: "wallet" | "inbox" | "megaphone" | "flask" | "mail";
   tone: "warn" | "bad";
   title: string;
   note: string;
@@ -155,12 +155,16 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
   // ---- What needs the reader in person -----------------------------------------------------------------------------
   // What each waiting decision still needs, by kind. One that names none is an ordinary review.
   const waitingItems = (
-    await all<{ id: string; title: string; kinds: string[] | null }>(
+    await all<{ id: string; title: string; kinds: string[] | null; action: string | null; kind: string | null; channel: string | null }>(
       c,
-      `select d.id, d.title, (select array_agg(r.kind) from ov.action_requirements r where r.action_id = d.current_action_id and r.state = 'open') as kinds
-         from ov.decision_items d where d.state = 'waiting' order by d.requested_at`,
+      `select d.id, d.title, a.id as action, a.kind, a.channel, (select array_agg(r.kind) from ov.action_requirements r where r.action_id = d.current_action_id and r.state = 'open') as kinds
+         from ov.decision_items d left join ov.actions a on a.id = d.current_action_id where d.state = 'waiting' order by d.requested_at`,
     )
   ).map((d) => ({ ...d, kinds: d.kinds?.length ? d.kinds : ["review_a"] }));
+  const answered = await originals(c, waitingItems.map((d) => d.action).filter((id): id is string => !!id));
+  for (const d of waitingItems) d.title = decisionTitle(d.title, d.kind, d.channel, answered.get(d.action ?? "")?.who ?? null);
+  // Finished email drafts wait for a person's answer too (D-119): one line for all of them, for whoever may answer.
+  const emails = x.isOwner || x.roles.includes("reviewer") ? (await emailsToReview(c)).length : 0;
   const staffRoles = new Set((await all<{ role: string }>(c, `select distinct r.role from ov.user_roles r join ov.users u on u.id = r.user_id where u.active and not u.is_owner`)).map((r) => r.role));
   // A decision is the owner's alone when no active member of staff may decide it: rule C always, a purchase until someone approves purchases.
   const ownersAlone = waitingItems.filter((d) => !settles(d.kinds, staffRoles));
@@ -196,6 +200,8 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
     for (const d of mine) needs.push({ id: `decision-${d.id}`, icon: "inbox", tone: "warn", title: d.title, note: "Waiting for a review", link: { href: `/attention#item-${d.id}`, label: "Open" } });
     if (x.roles.includes("reviewer")) for (const k of readyCampaigns) needs.push({ id: `campaign-${k.key}`, icon: "megaphone", tone: "warn", title: `Campaign waiting: ${k.title}`, note: "Run it or leave it out", link: { href: `/strategy#campaign-${k.key}`, label: "Open" } });
   }
+
+  if (emails) needs.push({ id: "emails", icon: "mail", tone: "warn", title: `${n(emails)} ${plural(emails, "email")} to review`, note: "Approving sends nothing", link: { href: "/attention#emails", label: "Open" } });
 
   return {
     status: status_,

@@ -235,6 +235,9 @@ export interface SourceKindDef {
    * recorded, in which case the adapter refuses the read rather than assume a value). */
   params?: (source: { config: Record<string, any>; cursor: Record<string, any>; choice: (key: ChoiceKey) => number | null }) => Record<string, unknown>;
   toFindings?: (items: import("../providers/types").DiscoveryItem[], source: { id: string; config: Record<string, any> }, now: Date) => FindingDraft[];
+  /** For model-extracted sources: why an item is not worth a model's reading, in words, told by code from the item
+   * itself (D-118); null when it is. A skipped item is kept as read, with no finding and no model call. */
+  skip?: (item: import("../providers/types").DiscoveryItem) => string | null;
   /** For model-extracted sources: code that checks and completes each extracted finding against the raw item and the
    * source's recorded configuration (for example a reply address allowlisted by the owner). Returning null drops it. */
   refine?: (draft: FindingDraft, item: import("../providers/types").DiscoveryItem, source: { id: string; config: Record<string, any> }) => FindingDraft | null;

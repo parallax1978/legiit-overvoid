@@ -102,3 +102,72 @@ export async function actionList(c: pg.PoolClient, filter: ActionFilter, since: 
   }));
 }
 export type ActionRow = Awaited<ReturnType<typeof actionList>>[number];
+
+/** One thing Overvoid did by itself (D-120). `what` says which kind; the screen words it. */
+export interface DidEvent {
+  at: string;
+  what: "wrote" | "sent" | "saved" | "plan" | "campaign";
+  channel: string | null;
+  /** The form of a piece, or what kind of sending it was. */
+  kind: string | null;
+  title: string;
+  href: string | null;
+  url: string | null;
+  /** A person approved it before it went out. */
+  approved: boolean;
+}
+export interface DidDay {
+  /** The day in the reader's time zone, YYYY-MM-DD. */
+  day: string;
+  looks: number;
+  found: number;
+  ideas: number;
+  wrote: number;
+  sent: number;
+  events: DidEvent[];
+}
+
+/** How many of one day's events are listed; the counts always cover the whole day. */
+export const DAY_EVENTS = 25;
+
+/**
+ * What Overvoid did by itself, day by day, newest first: how often it looked and what that gave, what it wrote, what
+ * went out and what it planned. Wording a person wrote is left out: that is theirs.
+ */
+export async function overvoidDid(c: pg.PoolClient, zone: string, since: Date | null): Promise<DidDay[]> {
+  const day = (x: string) => `to_char(${x} at time zone $1, 'YYYY-MM-DD')`;
+  const from = since ?? new Date(0);
+  const looks = await all<{ day: string; looks: number; found: number; ideas: number }>(
+    c,
+    `select ${day("r.at")} as day, count(*) filter (where r.outcome in ('read', 'unchanged'))::int as looks, coalesce(sum(r.findings), 0)::int as found, coalesce(sum(r.opportunities), 0)::int as ideas
+       from ov.source_reads r where r.at > $2 group by 1`,
+    [zone, from],
+  );
+  const events = await all<any>(
+    c,
+    `select e.*, ${day("e.at")} as day from (
+       select v.created_at as at, 'wrote' as what, w.channel, w.form as kind, coalesce(nullif(v.content->>'title', ''), nullif(v.content->>'subject', ''), nullif(left(v.content->>'text', 160), ''), w.angle) as title, '/work/' || w.id as href, null::text as url, false as approved
+         from ov.asset_versions v join ov.assets a on a.id = v.asset_id join ov.work_orders w on w.id = a.work_order_id where v.created_at > $2 and coalesce(v.inputs->'person', 'null'::jsonb) = 'null'::jsonb
+       union all
+       select a.submitted_at, case when a.operation = 'getresponse.drafts.save' then 'saved' else 'sent' end, a.channel, a.kind,
+              coalesce(nullif(a.payload->'request'->>'title', ''), nullif(a.payload->'request'->>'subject', ''), nullif(left(a.payload->'request'->>'text', 160), ''), w.angle, ''), case when w.id is null then null else '/work/' || w.id end, a.public_url,
+              exists (select 1 from ov.approval_decisions d where d.decision_item_id = a.decision_item_id and d.verdict = 'approve')
+         from ov.actions a left join ov.work_orders w on w.id = a.work_order_id where a.submitted_at > $2
+       union all
+       select s.created_at, 'plan', null, null, 'Version ' || s.version, '/strategy', null, false from ov.strategies s where s.created_at > $2
+       union all
+       select k.created_at, 'campaign', null, null, coalesce(nullif(k.proposal->>'title', ''), k.title), '/strategy/' || k.key, null, false from ov.campaigns k where k.created_at > $2
+     ) e order by e.at desc limit 2000`,
+    [zone, from],
+  );
+  const days = new Map<string, DidDay>();
+  const of = (d: string) => days.get(d) ?? days.set(d, { day: d, looks: 0, found: 0, ideas: 0, wrote: 0, sent: 0, events: [] }).get(d)!;
+  for (const l of looks) Object.assign(of(l.day), { looks: l.looks, found: l.found, ideas: l.ideas });
+  for (const e of events) {
+    const d = of(e.day);
+    if (e.what === "wrote") d.wrote++;
+    if (e.what === "sent") d.sent++;
+    if (d.events.length < DAY_EVENTS) d.events.push({ at: iso(e.at)!, what: e.what, channel: e.channel ?? null, kind: e.kind ?? null, title: String(e.title ?? "").replace(/\s+/g, " ").trim(), href: e.href ?? null, url: e.url ?? null, approved: e.approved === true });
+  }
+  return [...days.values()].filter((d) => d.looks || d.events.length).sort((a, b) => b.day.localeCompare(a.day));
+}

@@ -471,10 +471,10 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
         why: blog ? "These articles already bring search visitors to Legiit. Every improvement rests on search or page evidence, and none of it can reach the blog until the interface exists." : `${what.replace(/^./, (ch) => ch.toUpperCase())} cannot go ahead without it.`,
         who: { resolver: "developer", text: blog ? "Legiit's developers build it. Then you connect it under Accounts, Legiit blog." : "Legiit's developers." },
         how: blog
-          ? ["Open Team tasks and copy the blog publishing assignment to Legiit's developers. It has the message, the contract and the checker.", "They build the interface the contract describes and send back its address and a key.", "You add the address and the key under Accounts, Legiit blog, and allow changing articles.", "Overvoid checks the connection and reads each article's current version by itself."]
+          ? ["Open Needs attention and copy the blog publishing assignment to Legiit's developers. It has the message, the contract and the checker.", "They build the interface the contract describes and send back its address and a key.", "You add the address and the key under Accounts, Legiit blog, and allow changing articles.", "Overvoid checks the connection and reads each article's current version by itself."]
           : ["Open the integration's page for what is needed.", "Send it to Legiit's developers."],
         unlocks: `${what.replace(/^./, (ch) => ch.toUpperCase())} can move forward, the most valuable first. ${after}`,
-        meanwhile: blog ? `Overvoid keeps reading the public blog and search data, keeps one proposal per article current, and hands the most valuable ones to writers as editorial briefs under Team tasks.${meanwhileDrafts}` : meanwhile,
+        meanwhile: blog ? `Overvoid keeps reading the public blog and search data, keeps one proposal per article current, and hands the most valuable ones to writers as editorial briefs under Needs attention.${meanwhileDrafts}` : meanwhile,
         action: { label: "See what the developers need", href: blog ? "/settings/developers" : here },
         more: blog ? [{ label: "Legiit blog connection", href: here }] : [],
       };

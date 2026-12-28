@@ -81,7 +81,6 @@ The menu is on the left on a computer and behind the menu button on a phone. The
 | **Overview** | One screen: whether Overvoid is working, what it is doing now, what it did, what that brought, and what needs you in person. **Full briefing** opens the long form: what it did since your last visit, what it plans next, its strategy and recommendations, what is blocked and why, and the state of every marketing activity |
 | **Needs attention** | First, what needs you in person (the same items as on the Overview; the number beside the menu entry counts exactly these). Then decisions waiting, with the exact text, recipients, attachments, target and (for published content) before and after. Under **Problems and setup**, on demand: problems, each once, with what was tried and the smallest fix, and setup that would unlock more |
 | **Strategy** | The current marketing strategy with the evidence behind it and what it changed in the work, its earlier versions, and every campaign with its plan, its pieces and your decision |
-| **Team tasks** | Ready-to-use assignments for developers, marketers, writers and designers, grouped by who should do each, with a button that copies one for Slack |
 | **Opportunities** | What people asked for, in their words, where and when, why it matters, what Overvoid decided and what happens next; the sources it reads and whether each works |
 | **Content** | Private previews, work in progress and finished pieces, each shown as its channel would show it |
 | **Activity** | Everything done, waiting, failed or missed, with filters and a download |
@@ -102,7 +101,7 @@ The Overview fits one screen and is written from the current records each time y
 - **What it is doing now.** Five stages, each a link: **Find**, **Plan**, **Create**, **Publish**, **Measure**. A green dot runs, an amber dot waits, a grey dot is off.
 - **What it did** and **what that brought**, for the period chosen at the top right: source checks, opportunities and drafts ready; pieces published, visits that arrived through Overvoid's own links, and money spent. A figure nobody measures reads **—**, never zero.
 - **Needs you.** Only what you alone can do and that holds work back now: credit at a provider, a model test, a decision nobody on your team may make, a campaign when nobody on your team reviews. **Nothing needs you** means exactly that.
-- **Your team.** How much open work your staff has, by group. The assignments themselves are under **Team tasks**.
+- **Your team.** How much open work your staff has, by group. The jobs themselves are under **Needs attention**.
 
 **Latest draft** opens the newest finished piece. **Full briefing** opens the long form, which answers these questions in this order:
 
@@ -125,7 +124,7 @@ The Overview fits one screen and is written from the current records each time y
 
 Overvoid never recommends connecting Bluesky, Facebook, Instagram or Threads. An account of those that is already connected keeps working.
 
-## Team tasks
+## Jobs for your team (on Needs attention)
 
 When something needs a person, Overvoid writes an assignment you can hand straight to them. It contacts nobody: you copy the assignment and send it yourself.
 

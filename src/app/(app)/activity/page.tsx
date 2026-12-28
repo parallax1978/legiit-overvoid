@@ -1,18 +1,20 @@
 import { context, frame, one, read, type Query } from "../../_lib/data";
 import { words } from "../../_lib/words";
-import { actionCounts, actionList, type ActionFilter } from "../../../web/dashboard/work";
+import { actionCounts, actionList, overvoidDid, type ActionFilter } from "../../../web/dashboard/work";
+import { one as sql } from "../../../db/pool";
 import { activity } from "../../../web/dashboard/read";
 import { familyName } from "../../../web/dashboard/watching";
 import { OpenTarget, Pick } from "../../_ui/client";
 import { Icon } from "../../_ui/icons";
-import { At, Card, Empty, More, PageHead, Pager, Tabs } from "../../_ui/kit";
+import { Did } from "../../_ui/did";
+import { At, Card, Empty, More, PageHead, Pager, Segmented, Tabs } from "../../_ui/kit";
 import { ActionItem } from "../../_ui/rows";
 
 export const metadata = { title: "Activity" };
 
 const SIZE = 25;
 const TABS: Array<{ id: ActionFilter; label: string; none: string }> = [
-  { id: "all", label: "Everything", none: "Overvoid has not prepared anything to send in this period." },
+  { id: "all", label: "All", none: "Overvoid has not prepared anything to send in this period." },
   { id: "delivered", label: "Delivered", none: "No verified deliveries in this period." },
   { id: "upcoming", label: "Coming up", none: "Nothing is scheduled." },
   { id: "waiting", label: "Waiting for approval", none: "Nothing is waiting for a person." },
@@ -31,14 +33,51 @@ export default async function Activity({ searchParams }: { searchParams: Query }
   const span = DAYS[one(q.days) ?? "7"] ? (one(q.days) ?? "7") : "7";
   const page = Math.max(1, Math.trunc(Number(one(q.page)) || 1));
   const since = DAYS[span]!.days === null ? null : new Date(now.getTime() - DAYS[span]!.days! * 86_400_000);
+  const periods = (to: (k: string) => string) => <Pick label="Period" value={span} options={Object.entries(DAYS).map(([k, v]) => ({ value: k, label: v.label, href: to(k) }))} />;
+  const view = (current: "did" | "sent") => (
+    <Segmented
+      label="What to show"
+      current={current}
+      items={[
+        { id: "did", label: "What Overvoid did", href: `/activity?days=${span}` },
+        { id: "sent", label: "Posts and messages", href: `/activity?view=all&days=${span}` },
+      ]}
+    />
+  );
+  // Without a view asked for, the page answers its own question: what has Overvoid been doing (D-120).
+  if (!TABS.some((t) => t.id === one(q.view))) {
+    const x = await read(async (c) => ({ days: await overvoidDid(c, zone, since), ask: (await sql<{ enabled: boolean }>(c, `select enabled from ov.review_controls where control = 'review_o'`))?.enabled === true }));
+    return (
+      <div className="page">
+        <OpenTarget />
+        <PageHead title="Activity" action={periods((k) => `/activity?days=${k}`)}>
+          What Overvoid did by itself, day and night.
+        </PageHead>
+        {view("did")}
+        {x.ask && (
+          <p className="notice">
+            Overvoid does not post anything until a person approves it, because “Approve before publishing” is on. <More href="/settings/controls">Change this</More>
+          </p>
+        )}
+        {x.days.length ? (
+          <Did days={x.days} now={now} zone={zone} />
+        ) : (
+          <div className="card">
+            <Empty title="Nothing in this period">What Overvoid looks for, writes and sends is listed here as it happens.</Empty>
+          </div>
+        )}
+      </div>
+    );
+  }
   const d = await read(async (c) => ({ counts: await actionCounts(c, since), rows: await actionList(c, tab.id, since, SIZE, (page - 1) * SIZE), missed: (await activity(c, now)).missedOpportunities }));
   const href = (x: { view?: string; days?: string; page?: number }) => `/activity?view=${x.view ?? tab.id}&days=${x.days ?? span}${x.page && x.page > 1 ? `&page=${x.page}` : ""}`;
   return (
     <div className="page">
       <OpenTarget />
-      <PageHead title="Activity" action={<Pick label="Period" value={span} options={Object.entries(DAYS).map(([k, v]) => ({ value: k, label: v.label, href: href({ days: k }) }))} />}>
+      <PageHead title="Activity" action={periods((k) => href({ days: k }))}>
         Everything prepared to go out, and how each one ended.
       </PageHead>
+      {view("sent")}
       <Card pad={false} id="activity">
         <Tabs label="What to show" current={tab.id} items={TABS.map((t) => ({ id: t.id, label: t.label, count: d.counts[t.id], href: href({ view: t.id }) }))} />
         {d.rows.length === 0 ? (

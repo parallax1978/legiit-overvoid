@@ -48,6 +48,16 @@ export interface RequirementView {
   scope: { account: string; recipients: string[]; attachments: number; liveTarget: string | null; amount: { amountMinor: number; currency: string } | null };
 }
 
+/** The message a waiting reply answers, as its writer posted it. */
+export interface OriginalView {
+  who: string | null;
+  text: string;
+  /** The sentence in it that the reply answers, where the post is long and that is on record. */
+  asks: string | null;
+  url: string | null;
+  at: string | null;
+}
+
 export interface DecisionView {
   id: string;
   title: string;
@@ -57,6 +67,8 @@ export interface DecisionView {
   requestCount: number;
   preview: { text: string; title: string | null; subject: string | null; before: unknown; after: unknown; recipients: Array<{ id: string; name?: string; address?: string }>; attachments: Array<{ name?: string; hash: string }>; channel: string; account: string | null; site: SitePreview | null; items: Array<{ id: string; kind: string; title: string; body: string; inMessage: number }>; ruleCChanges: Array<{ part: string; before: string | null; after: string }> };
   action: { id: string; channel: string; operation: string; kind: string; accountId: string | null; accountName: string | null; identity: string | null } | null;
+  /** What a reply answers (D-119): nobody can judge an answer without it. Null for everything that answers nobody. */
+  answers: OriginalView | null;
   requirements: RequirementView[];
   /**
    * For a paid launch: the full fixed proposal the purchase approval binds to (version, account, every creative
@@ -91,6 +103,81 @@ export function refusedReasons(defects: unknown): string[] {
   return [...new Set(out.filter(Boolean))];
 }
 
+/** What each of these replies answers: the message in its conversation, or the public post it was written for. */
+export async function originals(c: pg.PoolClient, actionIds: string[]): Promise<Map<string, OriginalView>> {
+  if (!actionIds.length) return new Map();
+  const rows = await all(
+    c,
+    `select a.id, cv.id as conversation, cv.handle, m.body, m.url as m_url, m.received_at, f.quote, f.url as f_url, f.meta->>'author' as f_author, f.meta->>'createdAt' as f_at, s.text as s_text, s.author as s_author, s.observed_at as s_at
+       from ov.actions a
+       left join ov.conversations cv on cv.id = a.conversation_id
+       left join lateral (select body, url, received_at from ov.inbound_messages i where i.conversation_id = cv.id
+                           order by (i.external_id is not distinct from a.payload->'request'->>'inReplyTo') desc, i.received_at desc limit 1) m on true
+       left join ov.work_orders w on w.id = a.work_order_id left join ov.opportunities o on o.id = w.opportunity_id
+       left join lateral (select quote, url, meta, source_id from ov.findings where cv.id is null and id = any(o.finding_ids) order by evidence_strength desc limit 1) f on true
+       left join lateral (select payload->>'text' as text, payload->>'author' as author, observed_at from ov.signals g where g.source_id = f.source_id and g.payload->>'url' = f.url order by observed_at desc limit 1) s on true
+      where a.id = any($1::uuid[]) and a.kind in ('reply', 'requested_item')`,
+    [actionIds],
+  );
+  const out = new Map<string, OriginalView>();
+  for (const r of rows) {
+    const text = String((r.conversation ? r.body : (r.s_text ?? r.quote)) ?? "").trim();
+    const url = String((r.conversation ? r.m_url : r.f_url) ?? "");
+    if (!text && !url) continue;
+    const at = r.conversation ? r.received_at : (r.f_at ?? r.s_at);
+    out.set(String(r.id), {
+      who: String((r.conversation ? r.handle : (r.f_author ?? r.s_author)) ?? "").trim() || null, text, asks: r.quote && String(r.quote).trim() !== text ? String(r.quote).trim() : null,
+      url: /^https?:\/\//.test(url) ? url : null, at: at ? new Date(at).toISOString() : null,
+    });
+  }
+  return out;
+}
+
+const ON: Record<string, string> = { forum: "on the Legiit forum", email: "by email", outreach: "by email" };
+/** A waiting reply by who it answers and where. Everything else keeps the title it was given. */
+export function decisionTitle(title: string, kind: string | null, ch: string | null, who: string | null): string {
+  if ((kind !== "reply" && kind !== "requested_item") || !/^Reply or requested item\b/.test(title)) return title;
+  return `${kind === "reply" ? "Reply" : "What was asked for:"}${who ? ` ${kind === "reply" ? "to " : ""}${who}` : ""} ${ON[ch ?? ""] ?? `on ${CHANNEL_NAMES[ch ?? ""] ?? ch}`}`;
+}
+
+export interface EmailToReview {
+  id: string;
+  /** Past customers and subscribers, or one person outside Legiit. */
+  kind: "list" | "person";
+  subject: string;
+  text: string;
+  to: string | null;
+  /** The page that led to an email to one person. */
+  page: string | null;
+  /** Whether it is also a draft in GetResponse. */
+  saved: boolean;
+  madeAt: string;
+}
+
+/**
+ * Finished email drafts nobody has answered yet (D-119), oldest first. An answer of any kind takes an email off this
+ * list at once; a new version written after an answer puts it back.
+ */
+export async function emailsToReview(c: pg.PoolClient): Promise<EmailToReview[]> {
+  const rows = await all(
+    c,
+    `select w.id, w.channel, v.content, v.created_at, o.meta->>'contact' as contact, coalesce(o.meta->>'pageUrl', o.mention_target) as page,
+            exists (select 1 from ov.actions x where x.operation = 'getresponse.drafts.save' and x.action_key = 'email-draft:' || v.id and x.state = 'verified') as saved
+       from ov.work_orders w left join ov.opportunities o on o.id = w.opportunity_id
+       join lateral (select v.id, v.content, v.created_at from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = w.id order by v.created_at desc limit 1) v on true
+      where w.preview and w.state = 'preview' and w.channel in ('email', 'outreach')
+        and not (coalesce(w.meta->'verdict'->>'kind', '') = 'approve' and (w.meta->'verdict'->>'at')::timestamptz >= v.created_at)
+        and not exists (select 1 from ov.jobs j where j.class = 'rework' and j.state in ('queued', 'running', 'deferred') and j.payload->>'workOrderId' = w.id::text)
+      order by v.created_at, w.id`,
+  );
+  return rows
+    .map((r) => ({
+      id: String(r.id), kind: r.channel === "email" ? ("list" as const) : ("person" as const), subject: String(r.content?.subject || r.content?.title || "").trim() || "No subject",
+      text: String(r.content?.text ?? r.content?.body ?? "").trim(), to: (r.contact as string | null) || null, page: /^https?:\/\//.test(String(r.page ?? "")) ? String(r.page) : null, saved: r.saved === true, madeAt: new Date(r.created_at).toISOString(),
+    }))
+    .filter((e) => e.text);
+}
+
 const roleOf = (s: WebSession) => (s.isOwner ? [...s.roles, "owner"] : s.roles) as Role[];
 
 export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise<DecisionView[]> {
@@ -111,12 +198,14 @@ export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise
     (!!i.w_edit_of && i.w_edit_recent === true && ["queued", "producing", "checking", "repairing"].includes(String(i.w_state)));
   const ids = items.map((i) => i.a_id).filter(Boolean);
   const reqs = ids.length ? await all(c, `select action_id, kind, state, scope from ov.action_requirements where action_id = any($1::uuid[]) order by kind`, [ids]) : [];
+  const answered = await originals(c, ids);
   const roles = roleOf(s);
   const terms = new Map<string, PurchaseView | null>();
   for (const i of items) if (i.a_id && i.a_kind === "paid_launch") terms.set(i.a_id, await purchaseView(c, i.a_id));
   return items.map((i) => ({
     id: i.id,
-    title: i.title,
+    title: decisionTitle(i.title, i.a_kind ?? null, i.a_channel ?? null, answered.get(i.a_id)?.who ?? null),
+    answers: answered.get(i.a_id) ?? null,
     summary: i.summary,
     requestedAt: new Date(i.requested_at).toISOString(),
     expiresAt: i.expires_at ? new Date(i.expires_at).toISOString() : null,

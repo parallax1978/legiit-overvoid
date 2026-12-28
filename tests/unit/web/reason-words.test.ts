@@ -26,7 +26,7 @@ describe("reasonFor", () => {
     }
     expect(reasonFor(RECORDED[0]!, "scored")).toMatch(/^No account has been given permission to publish or send this kind of piece yet, or the Legiit page it would link to has not passed its check\./);
     expect(reasonFor(RECORDED[2]!, "scored")).toBe("It waits for a Legiit page for Legiit Leads, Command Center that passes Overvoid's check as a visitor sees it. Overvoid checks again by itself.");
-    expect(reasonFor(RECORDED[3]!, "scored")).toMatch(/Legiit's developers have to build it: see Team tasks\.$/);
+    expect(reasonFor(RECORDED[3]!, "scored")).toMatch(/Legiit's developers have to build it: see Needs attention\.$/);
     expect(reasonFor(RECORDED[4]!, "scored")).toMatch(/^Kept as evidence\. It is one person's request on reddit\.com, where Overvoid cannot answer/);
     expect(reasonFor(RECORDED[5]!, "scored")).toBe("Written as a private draft. Its campaign is a proposal until a person approves it.");
   });

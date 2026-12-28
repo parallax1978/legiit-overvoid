@@ -37,7 +37,7 @@ describe("the category directory follows Legiit's sitemaps (task 19)", () => {
 
     // Listening and the panel take top-level categories; staff add narrower queries themselves.
     const qs = await h.deps.db.tx("ov_app", (c) => listeningQueries(c));
-    expect(qs).toEqual([expect.stringMatching(/^"need an SEO" OR "recommend an SEO" OR "know a good SEO"/), `"need help with web development" OR "someone for web development" OR "hire someone for web development"`]);
+    expect(qs).toEqual([expect.stringMatching(/^"need an SEO.*"looking for an SEO.*"recommend an SEO.*"know a good SEO/), `"need help with web development" OR "someone for web development" OR "hire someone for web development"`]);
     const panel = await h.deps.db.tx("ov_app", (c) => panelConfig(c));
     expect(panel.questions.map((q) => q.text)).toContain("Where can I hire someone for web development?");
 
@@ -92,7 +92,7 @@ describe("discovery sources follow grants", () => {
     await h.su(`insert into ov.staff_lists (key, items) values ('listening_queries', $1)`, [JSON.stringify(["agency link building help", "become a seller and earn money freelancing"])]);
     const qs = await h.deps.db.tx("ov_app", (c) => listeningQueries(c));
     expect(qs).toContain("agency link building help");
-    expect(qs.some((q) => /hire an seo/i.test(q))).toBe(true);
+    expect(qs.some((q) => /need an seo/i.test(q))).toBe(true);
     expect(qs.some((q) => /become a seller/i.test(q))).toBe(false);
 
     await fixtureAccount(h.t.su, "x-legiit", "legiit", "x", "simx", ["x.search.recent"]);

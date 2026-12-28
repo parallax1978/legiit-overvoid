@@ -230,7 +230,7 @@ describe("from seeded records", () => {
     }
     // The developer hand-over opens the assignment itself.
     const handover = b.recommendations.find((r) => r.title.includes("Legiit's developers"));
-    expect(handover?.action).toEqual({ href: expect.stringMatching(/^\/team#task-/), label: "Open the assignment" });
+    expect(handover?.action).toEqual({ href: expect.stringMatching(/^\/attention#task-/), label: "Open the assignment" });
   });
 
   it("a campaign whose plan is written can be read while its pieces are written, and is told apart from one with no plan yet", async () => {

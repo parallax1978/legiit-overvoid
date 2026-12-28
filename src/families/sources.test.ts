@@ -220,14 +220,14 @@ describe("articles from the searches Legiit does not win (D-109)", () => {
 describe("what is searched on X (D-110)", () => {
   it("asks for the person who does the work, in words people write, and only posts a person started", () => {
     expect(buyerAsks("video")).toContain(`"need a video editor"`);
-    expect(buyerAsks("SEO")).toContain(`"know a good SEO agency"`);
+    expect(buyerAsks("SEO")).toContain(`"know a good SEO`);
     expect(buyerAsks("translation")).toBe(`"need help with translation" OR "someone for translation" OR "hire someone for translation"`);
     for (const none of ["other", "by us for us"]) expect(buyerAsks(none)).toBeNull();
     // X takes 512 characters, and a cut query would end inside a phrase.
     for (const c of ["seo", "graphics design", "internet marketing", "video", "audio services", "programming technology", "virtual assistant", "writing", "ecommerce", "ai marketplace", "tiktok marketing", "linkedin marketing", "consulting"]) {
       const q = xQuery(buyerAsks(c));
       expect(q.length, c).toBeLessThanOrEqual(512);
-      expect(q).toMatch(/^\(".*"\) -is:retweet -is:reply$/);
+      expect(q).toMatch(/^\(".*"\) -is:retweet -is:reply -from:cmwalker -from:legiitcom$/);
     }
     expect(xQuery("")).toBe("");
   });

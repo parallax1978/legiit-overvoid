@@ -196,8 +196,8 @@ export default async function Overview({ searchParams }: { searchParams: Query }
             <h2 id="h-team">
               Your team <span className="home-count count-quiet">{n(h.team.total)}</span>
             </h2>
-            <Link className="more" href="/team" prefetch={false}>
-              Team tasks <Icon name="arrow" size={16} />
+            <Link className="more" href="/attention#team" prefetch={false}>
+              Team jobs <Icon name="arrow" size={16} />
             </Link>
           </div>
           <div className="card-pad">

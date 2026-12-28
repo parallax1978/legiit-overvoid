@@ -2249,3 +2249,27 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Now.** Without one of those permissions no contact is read, even where an earlier permission still names the read. With one, only people on the lists chosen on the permission are kept, so a list that is not Legiit's never enters Overvoid. Nothing had been copied before this change (read from production, 2026-12-28 06:16 UTC).
 
 **Proof.** `tests/db/contacts-sync.test.ts`, `tests/db/grant-operations.test.ts`, `tests/browser/email-lists.spec.ts`, families 14 and 20.
+
+## D-118. What a post on X is, told by code before anything is stored or paid for (2026-12-28)
+
+**Decision (from the owner's correction, "it needs to get better at understanding x / There is no reply to any anything").** X's list of mentions holds every post with the account's name in it. Overvoid now takes one as said to Legiit only when it answers one of the account's own posts or puts a question to it by name. People answering each other, tags, thank-yous and posts by Legiit's own people (@cmwalker, @legiitcom) are left alone. In search results, a post is read as a buyer only when its writer asks for work to be done: replies, reposts, freelancers' advertisements, people looking for work and posts that collect email addresses are dropped without a model call. Repeated needs count people, not posts. The searches ask "need", "looking for", "recommend" and "know a good"; "hire" brought only advertisements and advice.
+
+**Cleaned up (migration 0067).** The wrong conversations are closed with their notices, the misread findings are withdrawn with the reason, and ideas resting only on them are retired. No content, permission or decision was touched.
+
+**Limit.** The rules are wording rules, checked on 25 posts Overvoid had counted as buyers (18 now dropped, the rest kept). A new kind of advertisement can still get through.
+
+**Proof.** `src/core/x-posts.test.ts`, `tests/unit/providers/x.test.ts`, `tests/db/one-place.test.ts`.
+
+## D-119. Needs attention is the one page to look at (2026-12-28)
+
+**Decision (the owner's: "this should show the original comment, I have no context otherwise", "why aren't email drafts that need approval under needs attention", "team tasks gives me another place to have to go look").** A waiting reply shows who wrote the original, its text and a link to it, above Overvoid's answer. Finished email drafts are listed there until somebody approves, edits or rejects them; approving sends nothing. The team's open jobs are listed there too, and Team tasks is no longer in the menu (its page stays for old links and finished jobs). Each inbound message now keeps its own address; inbound accounts are read once more so messages already stored get theirs.
+
+**Not changed.** Reviews A, B and the owner's option decide what waits, as before. Overvoid still sends no email.
+
+**Proof.** `tests/db/one-place.test.ts`, `tests/browser/one-place.spec.ts`, `tests/browser/briefing.spec.ts`.
+
+## D-120. An opportunity can be gone after or dropped, and Activity shows Overvoid's own work (2026-12-28)
+
+**Decision (the owner's: "i cant do anything on the opportunities page", "it seems like the only hting in the activity tab is stuff i did").** Each open opportunity has "Go after it" and "Drop it". Going after one puts it first: it is written at the next pass, outside the account's daily number and past its score, because a person's explicit choice outranks a starting assumption about volume. The seller rule, the checks and every approval still apply, and the time between posts still holds. A change to a published page can only be dropped, since the team makes those. Activity opens on what Overvoid did by itself, day by day: how often it looked, what it found, wrote, sent and planned. What a person wrote is not claimed.
+
+**Proof.** `tests/db/one-place.test.ts`, `tests/browser/one-place.spec.ts`.

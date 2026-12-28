@@ -433,7 +433,7 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
                   </div>
                 ))}
                 <p className="small">
-                  <More href="/team">See these as team tasks</More>
+                  <More href="/attention#team">See these as team jobs</More>
                 </p>
               </>
             )}

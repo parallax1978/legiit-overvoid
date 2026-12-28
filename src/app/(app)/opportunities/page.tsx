@@ -1,4 +1,4 @@
-import { context, one, read, type Query } from "../../_lib/data";
+import { can, context, one, read, type Query } from "../../_lib/data";
 import { FILTER, GROUP_ORDER } from "../../_lib/opportunity-words";
 import { plainQuote } from "../../_lib/words";
 import { opportunityCounts, opportunityList, type OpportunityFilter } from "../../../web/dashboard/overview";
@@ -65,7 +65,7 @@ function SourceRow({ s, now, zone }: { s: Source; now: Date; zone: string }) {
 /** What Overvoid found that Legiit could act on, and every place it looks. */
 export default async function Opportunities({ searchParams }: { searchParams: Query }) {
   const q = await searchParams;
-  const { now, zone } = await context();
+  const { s: me, now, zone } = await context();
   if (one(q.view) === "sources") {
     const w = await read((c) => watching(c, now));
     const groups: Array<[string, string, Source[], boolean]> = [
@@ -144,7 +144,7 @@ export default async function Opportunities({ searchParams }: { searchParams: Qu
   return (
     <div className="page">
       <OpenTarget />
-      <PageHead title="Opportunities">What Overvoid found, who said it, what they want, and what happens next. Buyer demand is kept apart from everything that is not.</PageHead>
+      <PageHead title="Opportunities">What Overvoid found. It picks the best ones itself. Tell it to go after one now, or drop the ones you do not want.</PageHead>
       <Segmented label="What to show" current="found" items={[{ id: "found", label: "Opportunities", href: "/opportunities" }, { id: "sources", label: "Sources", href: "/opportunities?view=sources" }]} />
       <Card pad={false}>
         <Tabs label="Kind of opportunity" current={d.tab} items={tabs.map((t) => ({ id: t, label: FILTER[t].label, count: d.counts[t], href: `/opportunities?show=${t}` }))} />
@@ -156,7 +156,7 @@ export default async function Opportunities({ searchParams }: { searchParams: Qu
         ) : (
           <ul className="divided" id="considered">
             {d.list.rows.map((o) => (
-              <OpportunityLine key={o.id} o={o} now={now} zone={zone} />
+              <OpportunityLine key={o.id} o={o} now={now} zone={zone} may={can(me, "reviewer")} returnTo={`/opportunities?show=${d.tab}&page=${page}`} />
             ))}
           </ul>
         )}

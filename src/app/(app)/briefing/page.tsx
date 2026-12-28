@@ -313,7 +313,7 @@ export default async function Briefing({ searchParams }: { searchParams: Query }
           {yours.length > 5 && <p className="card-pad muted small">And {count(yours.length - 5, "more")}, under Needs attention.</p>}
         </Card>
 
-        <Card title="What it needs from your team" action={staffToDo > 0 && <Badge tone="warn">{staffToDo}</Badge>} pad={false} id="team" foot={<More href="/team">Open team tasks</More>}>
+        <Card title="What it needs from your team" action={staffToDo > 0 && <Badge tone="warn">{staffToDo}</Badge>} pad={false} id="team" foot={<More href="/attention#team">Open team jobs</More>}>
           {staffToDo === 0 ? (
             <Empty title="Nothing for your team right now">Overvoid writes an assignment when a record shows that something needs a person.</Empty>
           ) : (
@@ -334,7 +334,7 @@ export default async function Briefing({ searchParams }: { searchParams: Query }
               )}
               <p className="pills">
                 {staff.map((x) => (
-                  <Link key={x.department} className="badge badge-brand" href={`/team#for-${x.department}`} prefetch={false}>
+                  <Link key={x.department} className="badge badge-brand" href={`/attention#for-${x.department}`} prefetch={false}>
                     {count(x.count, "task")} for {DEPARTMENT_NAMES[x.department].short}
                   </Link>
                 ))}

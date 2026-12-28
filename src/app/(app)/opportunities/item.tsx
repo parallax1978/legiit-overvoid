@@ -7,6 +7,7 @@ import type { OpportunityRow } from "../../../web/dashboard/overview";
 import { groupBadge, speaking, whyWaiting } from "../../_lib/opportunity-words";
 import { OPPORTUNITY_STATE, plainQuote, products, words } from "../../_lib/words";
 import { At, Badge, More } from "../../_ui/kit";
+import { OpportunityChoice } from "../../_ui/opportunity-choice";
 
 /** Who is speaking, what they want and the kind of statement, as three short labelled lines. */
 export function Speaker({ e }: { e: Parameters<typeof speaking>[0] }) {
@@ -32,11 +33,11 @@ export function Speaker({ e }: { e: Parameters<typeof speaking>[0] }) {
   );
 }
 
-export function OpportunityLine({ o, now, zone }: { o: OpportunityRow; now: Date; zone: string }) {
+export function OpportunityLine({ o, now, zone, may, returnTo }: { o: OpportunityRow; now: Date; zone: string; may: boolean; returnTo: string }) {
   const badge = groupBadge(o);
   const outside = o.demand !== null;
   const quote = o.group === "pages" ? "" : plainQuote(o.quote);
-  const next = o.workId ? (o.preview ? "A private draft was written. It can never be sent." : "Work has started on it.") : whyWaiting(o);
+  const next = o.workId ? (o.preview ? "A private draft was written. It can never be sent." : "Work has started on it.") : o.asked && o.reason === "asked for by a person" ? "You asked for this one. Overvoid starts on it within about five minutes." : whyWaiting(o);
   return (
     <li className="stack-sm">
       <div className="row row-between row-top">
@@ -73,6 +74,7 @@ export function OpportunityLine({ o, now, zone }: { o: OpportunityRow; now: Date
         )}
       </p>
       {next && <p className="small">{next}</p>}
+      <OpportunityChoice o={o} may={may} returnTo={returnTo} />
     </li>
   );
 }

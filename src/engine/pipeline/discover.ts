@@ -252,6 +252,12 @@ async function extractSignals(ctx: JobCtx, source: any, kind: SourceKindDef, fam
       reason = "more saved signals than one run can process: the rest continue in the next run";
       break;
     }
+    if (kind.skip?.(item)) {
+      await ctx.tx("ov_app", (c) => markDone(c, [id]));
+      left.delete(id);
+      done++;
+      continue;
+    }
     try {
       const run = await runRole(deps, "extractor", extractorInput(source.kind, item, now), { purpose: "live", jobId: ctx.job.id, usage: ctx.usage });
       const drafts: Array<FindingDraft & { signalIds: string[] }> = [];

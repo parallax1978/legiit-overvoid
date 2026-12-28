@@ -130,7 +130,7 @@ describe("handing out, finishing, dismissing and reopening", () => {
     now = await byKey("ticket:relative_og_url");
     expect(taskStatus(now)).toEqual({ tone: "warn", label: "Marked done, not finished yet", line: "Not yet. 1 page still shows the problem after Overvoid opened it again, for example legiit.com/categories/og-2." });
     expect(isToDo(now)).toBe(true);
-    expect(taskHref(now)).toBe(`/team#task-${task.id}`);
+    expect(taskHref(now)).toBe(`/attention#task-${task.id}`);
   });
 
   it("reopens a task a person finished, keeps who had it, and checks it afresh when it is marked done again", async () => {

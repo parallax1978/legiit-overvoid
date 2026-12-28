@@ -283,7 +283,7 @@ test("exports: the activity CSV keeps formulas inert, an article's CMS export ca
     expect(r.status()).toBe(401);
     expect(await r.text()).not.toContain("HYPERLINK");
   }
-  await openAs(page, app, "viewer", "/activity");
+  await openAs(page, app, "viewer", "/activity?view=all");
   const [csv] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Last 7 days" }).click()]);
   expect(csv.suggestedFilename()).toMatch(/^overvoid-activity-\d{4}-\d{2}-\d{2}-7d\.csv$/);
   const text = await (await import("node:fs/promises")).readFile((await csv.path())!, "utf8");
