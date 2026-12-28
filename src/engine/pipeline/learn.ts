@@ -54,7 +54,9 @@ import { poolKey } from "./capacity-pools";
 import { USABLE_CAPABILITY } from "./context";
 import { priorityClass, type PriorityClass, type PriorityRecord } from "../../core/priority";
 import type { Product } from "../../core/types";
-import { OWNER_SET } from "./daily-output";
+
+/** Values the owner set himself are left as he set them. */
+const OWNER_SET = "owner-instruction";
 import { siteCoverage, siteOf, trackedPaths } from "../../measurement/visit-sources";
 
 const HOUR = 3600_000;

@@ -123,36 +123,10 @@ const STRATEGY_SQL = `select s.*, (select display_name from ov.users u where u.i
        s.id = (select id from ov.strategies where state = 'approved' order by version desc limit 1) as in_use
   from ov.strategies s`;
 
-/** The plan in use (the newest approved version), or null when none is. */
-export async function currentStrategy(c: pg.PoolClient): Promise<StrategyView | null> {
-  const r = await one(c, `${STRATEGY_SQL} where s.state = 'approved' order by s.version desc limit 1`);
-  return r ? strategyOf(c, r) : null;
-}
-
-/** The newest version when it still waits for the owner, or null. */
-export async function waitingStrategy(c: pg.PoolClient): Promise<StrategyView | null> {
-  const r = await one(c, `${STRATEGY_SQL} order by s.version desc limit 1`);
-  return r && r.state === "waiting" ? strategyOf(c, r) : null;
-}
-
 /** One version, or the newest written when no version is named. */
 export async function strategyVersion(c: pg.PoolClient, version?: number | null): Promise<StrategyView | null> {
   const r = version ? await one(c, `${STRATEGY_SQL} where s.version = $1`, [version]) : await one(c, `${STRATEGY_SQL} order by s.version desc limit 1`);
   return r ? strategyOf(c, r) : null;
-}
-
-/** Earlier versions, newest first: what changed and when. */
-export async function strategyHistory(c: pg.PoolClient, limit = 12): Promise<Array<{ version: number; createdAt: string; reason: string; changed: string; summary: string; state: PlanState }>> {
-  const rows = await all(
-    c,
-    `select version, state, created_at, reason, body->>'changed' as changed, body->>'summary' as summary, inputs->'evidence' as evidence, inputs->'search' as search, inputs->'facts' as facts from ov.strategies order by version desc limit $1`,
-    [limit],
-  );
-  // Each version cites what that version was given: its sentences are put into a reader's words from its own record.
-  return rows.map((r) => {
-    const refs: CitedRefs = { evidence: r.evidence ?? [], search: r.search ?? [], facts: r.facts ?? [] };
-    return { version: Number(r.version), state: r.state as PlanState, createdAt: iso(r.created_at), reason: String(r.reason ?? ""), changed: citedText(String(r.changed ?? ""), refs), summary: citedText(String(r.summary ?? ""), refs) };
-  });
 }
 
 /** What each of these strategies was given to cite, by the strategy's id: the statements, search figures and facts stored beside it. */

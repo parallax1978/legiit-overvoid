@@ -21,11 +21,7 @@ import type pg from "pg";
 import { all, one } from "../../db/pool";
 import { priorityClass, type PriorityClass, type PriorityRecord } from "../../core/priority";
 import type { Product } from "../../core/types";
-import { familyContext } from "../../engine/pipeline/context";
-import { WRITE_OPS } from "../../families/kit";
-import { familyById } from "../../families/registry";
-import type { FamilyContext, GrantedOperation, LiveState, OpportunityRow, WorkOrderDraft } from "../../families/types";
-import { ADAPTERS } from "../../providers/registry";
+import type { OpportunityRow } from "../../families/types";
 import type { IntegrationView } from "./integrations";
 import { operationName } from "./operations";
 import { familyName } from "./watching";
@@ -119,10 +115,6 @@ export interface Blockers {
 type Row = OpportunityRow & { state: string; score_value: string | number | null; decision: Record<string, unknown> | null; created_at: Date };
 type Candidate = { operation: string; channel: string; accountId: string; identity: "legiit" | "chris_personal"; kind: string };
 
-const WRITE_SPECS = ADAPTERS.flatMap((a) => a.operations.filter((o) => !o.isRead && WRITE_OPS[o.id]).map((o) => ({ id: o.id, provider: o.provider, channel: o.channel })));
-const PRETEND = "pretend:";
-const PRETEND_PAGE = "https://pretend.invalid/";
-
 /** What selection recorded the piece waits for, where it has. */
 function needsOf(o: Row): { operations: Array<{ channel: string; operation: string; kind: string }>; destination: boolean } | null {
   const x = o.decision?.needs as { operations?: unknown; destination?: unknown } | undefined;
@@ -148,14 +140,6 @@ function nearness(v: IntegrationView, operation: string, identity: string): { ra
   if (v.status === "setup_required") return { rank: 50, kind: "connection" };
   return { rank: 60, kind: "connection" };
 }
-
-const safePlan = (o: Row, ctx: FamilyContext): WorkOrderDraft[] => {
-  try {
-    return familyById(o.family)?.plan(ctx, o) ?? [];
-  } catch {
-    return [];
-  }
-};
 
 const lower = (s: string) => s.replace(/^./, (c) => c.toLowerCase());
 const n = (count: number, one_: string, many = `${one_}s`) => `${count.toLocaleString("en-US")} ${count === 1 ? one_ : many}`;
@@ -244,34 +228,9 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
   const pages = new Map((await all<{ url: string; status: string; failure: string | null; product: string | null }>(c, `select url, status, failure, product from ov.destinations`)).map((d) => [d.url, d] as const));
   const campaignIds = [...new Set(rows.map(campaignOf).filter((x): x is string => !!x))];
   const campaigns = new Map((campaignIds.length ? await all<{ id: string; key: string; title: string; state: string }>(c, `select id, key, title, state from ov.campaigns where id = any($1::uuid[])`, [campaignIds]) : []).map((r) => [String(r.id), r] as const));
-  const liveUrls = rows.filter((o) => o.work_kind === "modify_published" && o.meta?.liveUrl).map((o) => String(o.meta.liveUrl));
-  const real = await familyContext(c, now, liveUrls);
-  const healthy = new Set(real.destinations.map((d) => d.url));
-
-  // Everything a person could still provide, pretended in. Real accounts come first, so a piece that a connected
-  // account could carry names that account; then one imagined account per integration, nearest first.
+  const healthy = new Set([...pages].filter(([, d]) => d.status === "healthy").map(([u]) => u));
   const viewOf = (operation: string) => views.find((v) => v.capabilities.some((k) => k.id === operation)) ?? null;
-  const order = (operation: string, identity: string) => {
-    const v = viewOf(operation);
-    return v ? nearness(v, operation, identity).rank + (NEVER_RECOMMENDED.has(v.spec.id) ? 1000 : 0) : 2000;
-  };
-  const pretendGrants: GrantedOperation[] = [
-    ...accounts.flatMap((a) => WRITE_SPECS.filter((s) => s.provider === a.provider && s.channel === a.channel).map((s) => ({ accountId: a.id, identity: a.identity, channel: s.channel, operation: s.id, status: "pretend" }))),
-    ...(["legiit", "chris_personal"] as const).flatMap((identity) =>
-      [...WRITE_SPECS].sort((x, y) => order(x.id, identity) - order(y.id, identity)).map((s) => ({ accountId: `${PRETEND}${s.provider}:${identity}`, identity, channel: s.channel, operation: s.id, status: "pretend" })),
-    ),
-  ];
-  const identityOf = (accountId: string): Candidate["identity"] => accounts.find((a) => a.id === accountId)?.identity ?? (accountId.endsWith(":chris_personal") ? "chris_personal" : "legiit");
-  const pretendLive = new Map<string, LiveState>(real.live ?? []);
-  for (const u of liveUrls) if (!pretendLive.has(u)) pretendLive.set(u, { stateHash: "pretend", before: {}, observedAt: now.toISOString() });
-  const pretendPages = (o: Row): FamilyContext["destinations"] => {
-    const awaiting = !o.destination_url && Array.isArray(o.meta?.awaitingDestination) ? (o.meta.awaitingDestination as string[]) : [];
-    const exact = typeof o.meta?.exactDestination === "string" ? o.meta.exactDestination : null;
-    const out: FamilyContext["destinations"] = [];
-    if (awaiting.length) out.push(...(exact ? [{ url: exact, product: awaiting[0] ?? null, group: "legiit_com", status: "healthy", destinationClass: "buyer", title: null }] : awaiting.map((p) => ({ url: `${PRETEND_PAGE}${p}`, product: p, group: "legiit_com", status: "healthy", destinationClass: "buyer", title: null }))));
-    if (o.destination_url && !healthy.has(o.destination_url)) out.push({ url: o.destination_url, product: o.products?.[0] ?? null, group: "legiit_com", status: "healthy", destinationClass: "buyer", title: null });
-    return out;
-  };
+  const identityOf = (accountId: string): Candidate["identity"] => accounts.find((a) => a.id === accountId)?.identity ?? "legiit";
 
   const scores = rows.map((o) => (o.score_value === null || o.score_value === undefined ? null : Number(o.score_value))).filter((x): x is number => x !== null && Number.isFinite(x));
   const meanScore = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
@@ -280,8 +239,8 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
 
   type Found = { o: Row; cause: "page" | "resolver" | "other"; candidates: Candidate[]; pageUrl: string | null; pageProduct: string | null; also: string | null };
   const found: Found[] = [];
-  let queued = 0;
-  let reading = 0;
+  const queued = 0;
+  const reading = 0;
   let kept = 0;
   const proposed = new Map<string, { id: string; key: string; title: string; pieces: number; ready: boolean }>();
   for (const o of rows) {
@@ -296,46 +255,18 @@ export async function blockers(c: pg.PoolClient, now: Date, views: IntegrationVi
         continue;
       }
     }
-    const plan = safePlan(o, real);
-    const unverified = [o.destination_url, ...plan.map((d) => d.destinationUrl)].find((u) => !!u && !healthy.has(u)) ?? null;
-    if (plan.length && !unverified) {
-      queued++;
-      continue;
-    }
-    const extra = pretendPages(o);
     const awaiting = !o.destination_url && Array.isArray(o.meta?.awaitingDestination) ? (o.meta.awaitingDestination as string[]) : [];
+    const unverified = o.destination_url && !healthy.has(o.destination_url) ? o.destination_url : null;
     const pageUrl = unverified ?? (typeof o.meta?.exactDestination === "string" && awaiting.length ? o.meta.exactDestination : null);
     const pageProduct = awaiting[0] ?? (unverified ? (pages.get(unverified)?.product ?? o.products?.[0] ?? null) : null);
-    if (plan.length) {
-      found.push({ o, cause: "page", candidates: [], pageUrl, pageProduct, also: null });
-      continue;
-    }
-    // Kept on purpose: one person's request somewhere Overvoid cannot answer is evidence, never a post about them.
-    if (typeof o.decision?.reason === "string" && o.decision.reason.startsWith("kept as evidence")) {
-      kept++;
-      continue;
-    }
-    // What selection recorded it waits for: the permissions that would let the family plan it, and the page.
+    const page = !!unverified || awaiting.length > 0;
     const needs = needsOf(o);
     if (needs?.operations.length) {
       const identity: Candidate["identity"] = o.account_id ? identityOf(o.account_id) : o.meta?.identity === "chris_personal" ? "chris_personal" : "legiit";
       const candidates = needs.operations.map((k) => ({ operation: k.operation, channel: k.channel, accountId: o.account_id ?? "", identity, kind: k.kind }));
-      found.push({ o, cause: "resolver", candidates, pageUrl, pageProduct, also: extra.length ? "The page it links to also has to pass its check." : null });
-      continue;
-    }
-    if (needs?.destination && extra.length) {
-      found.push({ o, cause: "page", candidates: [], pageUrl, pageProduct, also: null });
-      continue;
-    }
-    // With the accounts as they are: does only a page, or only Overvoid's own read of the live page, stand in the way?
-    if (safePlan(o, { ...real, live: pretendLive, destinations: [...real.destinations, ...extra] }).length) {
-      if (extra.length) found.push({ o, cause: "page", candidates: [], pageUrl, pageProduct, also: null });
-      else reading++;
-      continue;
-    }
-    const sim = safePlan(o, { ...real, granted: pretendGrants, poorFit: [], live: pretendLive, destinations: [...real.destinations, ...extra] });
-    const candidates = [...new Map(sim.map((d) => [d.operation, { operation: d.operation, channel: d.channel, accountId: d.accountId ?? "", identity: identityOf(d.accountId ?? ""), kind: d.actionKind }] as const)).values()];
-    found.push({ o, cause: candidates.length ? "resolver" : "other", candidates, pageUrl, pageProduct, also: candidates.length && extra.length ? "The page it links to also has to pass its check." : null });
+      found.push({ o, cause: "resolver", candidates, pageUrl, pageProduct, also: page ? "The page it links to also has to pass its check." : null });
+    } else if (needs?.destination && page) found.push({ o, cause: "page", candidates: [], pageUrl, pageProduct, also: null });
+    else kept++;
   }
 
   // Which integration resolves each piece: the nearest one that may be recommended; between equally near ones, the

@@ -15,7 +15,6 @@ import { createRouter } from "../../../packages/emulators/src/router";
 import { createXEmulator } from "../../../packages/emulators/src/x";
 import { xAdapter, X_OPERATIONS } from "@/providers/x";
 import { ROLE_SPECS } from "@/roles/specs";
-import { followOnAngle } from "@/families/all";
 import { trackedUrl } from "@/engine/pipeline/produce";
 
 const URL_LONG = trackedUrl("https://legiit.com/categories/seo", { id: "0f8e7c55-6c1f-4b8a-9a1e-3f0d2c1b4a5e", channel: "x", family: "09-organic-social" });
@@ -76,16 +75,4 @@ describe("D-051: X's weighted length", () => {
 });
 
 describe("D-051: a follow-on keeps the angle it builds on", () => {
-  it("three generations of follow-on carry the original angle once, with one prefix", () => {
-    const original = "Omaha PPC agency here, looking for a white-label SEO partner who reports in plain English";
-    let summary = `Worked on x: ${original}`;
-    let angle = "";
-    for (let g = 0; g < 3; g++) {
-      angle = `Build on what worked: ${followOnAngle(summary)}`;
-      // The next generation's finding summarises this work's angle, cut at 140 characters as RESULTS_REVIEW does.
-      summary = `Worked on x: ${angle.slice(0, 140)}`;
-    }
-    expect(angle).toBe(`Build on what worked: ${original}`);
-    expect(followOnAngle("Build on what worked: Build on what worked: x")).toBe("x");
-  });
 });

@@ -1,8 +1,7 @@
 /**
- * Family lead modules (plan section 12). Each family owns its sources, turns findings into evidence-bearing
- * opportunities, plans channel work for a selected opportunity and validates its network-specific outputs.
- * Everything else (scoring with Chris's priorities, the seller gates, production, review holds, dispatch,
- * verification, measurement and learning) is the shared engine.
+ * The marketing families: what each reads to measure, and the checks its finished work must pass. The agents
+ * (src/agents) decide what to make; the seller gates, review holds, dispatch, verification and measurement are the
+ * shared engine.
  */
 import type { ChoiceKey } from "../core/operating-choices";
 import type { ActionKind, ChannelId, Product } from "../core/types";
@@ -285,10 +284,8 @@ export interface FamilyModule {
   /** When the family acts with nobody assigning work (plan section 12), in words, for the coverage manifest. */
   triggers: string[];
   successEvent: string;
-  fromFindings(ctx: FamilyContext, findings: FindingRow[]): OpportunityDraft[];
   /** URL-level tickets for Legiit developers (SEO defects, tracking loss, llms.txt drift). */
   tickets?(ctx: FamilyContext, findings: FindingRow[]): TicketDraft[];
-  plan(ctx: FamilyContext, opp: OpportunityRow): WorkOrderDraft[];
   /** Network and claims checks; `facts` holds the verified facts by key (a reconciled claim may be stated as verified). */
   validate(content: AssetDraftContent, wo: WorkOrderDraft, facts: ReadonlyMap<string, unknown>): Defect[];
 }

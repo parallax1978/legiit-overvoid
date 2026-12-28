@@ -10,7 +10,7 @@ import { evidenceClassOfEnv } from "../core/types";
 import { all, one } from "../db/pool";
 import { enqueue } from "../engine/jobs";
 import { insertOpportunity } from "../engine/pipeline/discover";
-import { createWorkOrders } from "../engine/pipeline/select";
+import { createWorkOrders } from "../engine/pipeline/work-orders";
 import { familyContext } from "../engine/pipeline/context";
 import { trackedUrl } from "../engine/pipeline/produce";
 import { textWithDestination } from "../providers/link-delivery";

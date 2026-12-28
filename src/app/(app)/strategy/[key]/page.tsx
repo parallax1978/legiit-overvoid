@@ -1,12 +1,11 @@
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { can, context, read } from "../../../_lib/data";
+import { context, read } from "../../../_lib/data";
 import { waitingFor } from "../../../_lib/opportunity-words";
 import { channel as channelName, piece, product, reasonFor, WORK_STATE, words } from "../../../_lib/words";
 import { APPROACH_NAMES } from "../../../../roles/voice";
 import { campaignDetail, type CampaignAsset } from "../../../../web/dashboard/strategy";
 import { MODEL_WAIT_FIX, type ModelWait } from "../../../../web/dashboard/work-blockers";
-import { CampaignButtons } from "../../../_ui/campaign-buttons";
 import { CitedList } from "../../../_ui/cited";
 import { At, Badge, Card, count, Fold, More, PageHead, type Tone } from "../../../_ui/kit";
 import { CAMPAIGN_STATE, CHANNEL_STATE, CREDIT_BLOCKER_HREF, Evidence, Facts, PERSON, piecesWords, planWaitWords, sentence, WrittenBy } from "../parts";
@@ -151,7 +150,7 @@ function Piece({ n, plan, made, formName, channelLabel, blocked, wait }: { n: nu
 export default async function Campaign({ params }: { params: Promise<{ key: string }> }) {
   const { key } = await params;
   if (!KEY.test(key)) notFound();
-  const { s, now, zone } = await context();
+  const { now, zone } = await context();
   const d = await load(key);
   if (!d) notFound();
   const k = d.campaign;
@@ -169,7 +168,6 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
   const channels = new Map((inputs?.channels ?? []).map((c) => [c.channel, c]));
   const forms = inputs?.forms ?? [];
   const st = planWaitWords(k.planWait) ?? piecesWords(k.pieces) ?? CAMPAIGN_STATE[k.state] ?? { label: k.state, tone: "idle" as const, means: "" };
-  const reviewer = can(s, "reviewer");
   const nameOf = (c: string) => channels.get(c)?.name ?? channelName(c);
   const formOf = (form: string, c: string) => forms.find((f) => f.form === form && f.channel === c)?.name ?? forms.find((f) => f.form === form)?.name ?? (form ? words(form) : piece(c));
   // Pieces the plan lists that the intake checks refused are recorded beside the plan, not created.
@@ -203,25 +201,7 @@ export default async function Campaign({ params }: { params: Promise<{ key: stri
           {k.strategyVersion !== null ? ` · proposed by version ${k.strategyVersion} of the strategy` : ""} · <At iso={k.createdAt} now={now} zone={zone} />
         </span>
       </p>
-      <div id="decision" className="stack-sm">
-        {k.state === "ready" ? (
-          <p className="notice">This campaign waits for you. Running it publishes nothing by itself: each piece still waits for every approval that applies.</p>
-        ) : k.state === "proposed" && k.decidedAt ? (
-          <p className="notice">
-            Set to run by {k.decidedBy ?? "a person who is no longer on record"} <At iso={k.decidedAt} now={now} zone={zone} />. It starts by itself as soon as its pieces are written.
-          </p>
-        ) : k.state === "proposed" ? (
-          <p className="small muted">You can decide now or wait until its pieces are written. Run it now, and it starts by itself when they are.</p>
-        ) : k.decidedAt ? (
-          <p className="small muted">
-            {k.state === "approved" ? "Running. Approved" : k.state === "declined" ? "Left out" : "Decided"} by {k.decidedBy ?? "a person who is no longer on record"} <At iso={k.decidedAt} now={now} zone={zone} />.
-            {k.state === "declined" ? " Nothing more is written for it and none of its pieces is sent. To get it back, tell Overvoid on the Strategy page to plan it again." : ""}
-          </p>
-        ) : null}
-        {k.decisionNote && p && <blockquote className="quote">{k.decisionNote}</blockquote>}
-        <CampaignButtons k={k} returnTo={`/strategy/${k.key}`} may={reviewer} />
-        {!reviewer && (k.state === "ready" || k.state === "proposed") && <p className="small muted">A reviewer or the owner decides this. You can read it.</p>}
-      </div>
+      <p className="notice">This campaign belongs to an earlier plan. The marketing lead's strategy replaced it. What was finished for it stays under Content.</p>
 
       {!p && k.state !== "proposed" ? (
         <Card id="plan" title="This campaign was not planned">

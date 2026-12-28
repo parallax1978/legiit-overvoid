@@ -4,7 +4,13 @@
  * say something, with the day it was read, and is replaced at every reading.
  */
 import type pg from "pg";
-import { serviceSaid } from "./buyer-searches";
+
+/** The service a category page sells, from its address, in words. */
+function serviceSaid(url: string): string | null {
+  const parts = new URL(url).pathname.split("/").filter(Boolean);
+  if (parts[0] !== "categories" || parts.length < 2) return null;
+  return parts.at(-1)!.replace(/-/g, " ").replace(/\b(?:seo|ppc|ai|gbp|ui|ux)\b/gi, (w) => w.toUpperCase());
+}
 
 /** Fewer priced services than this say nothing about a kind of work. */
 const ENOUGH = 8;

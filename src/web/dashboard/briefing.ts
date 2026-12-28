@@ -6,13 +6,11 @@
  */
 import type pg from "pg";
 import { all, one } from "../../db/pool";
-import { PROVIDER_SILENT, WAKE_EVIDENCE, WAKE_MODEL, WAKE_PROVIDER, WAKE_RESEARCH } from "../../engine/pipeline/strategy-wake";
 import { FAMILIES } from "../../families/all";
-import { integrationRanking, productName, type BlockerGroup, type Blockers, type IntegrationUnlock } from "./blockers";
+import { integrationRanking, type BlockerGroup, type Blockers, type IntegrationUnlock } from "./blockers";
 import { publishingAccounts, type IntegrationView } from "./integrations";
 import { PERIODS, startOf, trackingOn, type Period } from "./overview";
-import { citedText, type CitedRefs } from "./cited";
-import { currentStrategy } from "./strategy";
+import { latestStrategy } from "../../agents/store";
 import { isToDo, taskForBlocker, taskHref, type TeamTask } from "./team";
 import { creditRefused, modelWaits, PIECE_WORK, testingLine } from "./work-blockers";
 
@@ -157,13 +155,10 @@ export interface Briefing {
   next: Line[];
   strategy: { version: number; writtenAt: string; summary: string; themes: Array<{ title: string; product: string; why: string }>; more: number } | null;
   /** When the strategy is written or reviewed next, where the schedule says. */
-  strategyDue: string | null;
   /** While no strategy exists: what its latest run waits for or found, from that run's own record. Null when it gave none. */
   strategyWait: string | null;
   recommendations: Recommendation[];
   recommendationBasis: string;
-  /** Campaigns whose plan is written and that wait for a person's decision, the newest first. */
-  campaigns: Array<{ key: string; title: string; text: string; href: string }>;
   blocked: { top: Array<{ group: BlockerGroup; task: TeamTask | null }>; groups: number; pieces: number };
   results: { period: string; site: VisitFigure; own: VisitFigure; delivered: number; credited: number | null };
   activities: ActivityView[];
@@ -249,20 +244,17 @@ export async function briefing(
             (select count(*) from ov.campaigns where state = 'proposed')::int as planning,
             (select count(*) from ov.campaigns where state = 'proposed' and proposal = 'null'::jsonb)::int as unplanned,
             (select count(*) from ov.actions where state in ('scheduled', 'eligible', 'deferred'))::int as upcoming,
-            (select min(wake_at) from ov.actions where state in ('scheduled', 'eligible', 'deferred') and wake_at > $1) as next_out,
-            (select next_due_at from ov.schedules where id = 'strategy' and active) as strategy_due`,
+            (select min(wake_at) from ov.actions where state in ('scheduled', 'eligible', 'deferred') and wake_at > $1) as next_out`,
     [now],
   ))!;
   const checking = o.tasks.filter((t) => t.state === "done" && (!t.check || t.check.pending) && t.checkable).length;
   const working: Line[] = [];
-  let waitsNow: Awaited<ReturnType<typeof modelWaits>> | null = null;
   if (o.orgPaused) working.push({ key: "paused", label: "Paused", text: "Everything is paused. Nothing is worked on until you resume.", link: { href: "/settings/controls", label: "Open the controls" } });
   else if (!o.pulsed) working.push({ key: "idle", label: "Not started", text: "The scheduler has not run yet, so nothing has started.", link: { href: "/settings/diagnostics", label: "See diagnostics" } });
   else {
     // While the models for a kind of work are tested, or their test waits for credit, that work is not being done:
     // the lines below say that it waits, and for what.
     const mw = await modelWaits(c);
-    waitsNow = mw;
     const CREDIT = "AI credit: see “Blocked, and why”";
     const forWhat = (xs: typeof mw.waits) => (xs.some((x) => x.why === "credit") ? CREDIT : xs.some((x) => x.why === "testing") ? "the models being tested" : "a model that has passed its test");
     // The provider refuses every request while the account has no credit: work with a tested model waits all the same.
@@ -311,10 +303,7 @@ export async function briefing(
     if (checking) working.push({ key: "checking", label: "Checking", text: `${count(checking, "task")} a person marked done.`, link: { href: "/team?show=finished", label: "See them" } });
     if (!w.making && !w.planning && !w.confirming && !checking) working.push({ key: "quiet", label: "Writing", text: "Nothing right now.", link: null });
   }
-  const strat = await currentStrategy(c);
-  // A due time that has passed means the next run of the scheduler: no time is shown for it.
-  // Only the first strategy is written without being asked for (D-105), so once there is one no time is shown.
-  const strategyDue = !strat && w.strategy_due && new Date(w.strategy_due).getTime() > now.getTime() ? iso(w.strategy_due) : null;
+  const strat = await latestStrategy(c);
   const next: Line[] = [];
   if (o.orgPaused) next.push({ key: "paused", label: "Paused", text: "Nothing is planned while everything is paused.", link: { href: "/settings/controls", label: "Open the controls" } });
   else {
@@ -325,64 +314,23 @@ export async function briefing(
     );
     if (b.queued) next.push({ key: "queue", label: "In line", text: `${count(b.queued, "piece")} ${b.queued === 1 ? "waits" : "wait"} only for ${b.queued === 1 ? "its" : "their"} turn.`, link: { href: "/opportunities", label: "See them" } });
     if (w.next_read) next.push({ key: "read", label: "Reading", text: "Its sources are read again", at: iso(w.next_read), link: null });
-    if (w.strategy_due && !strat) next.push({ key: "strategy", label: "Strategy", text: `The first marketing strategy is written${strategyDue ? "" : " at the next run."}`, at: strategyDue, link: { href: "/strategy", label: "Open the strategy" } });
     if (b.blocked) next.push({ key: "recheck", label: "After a fix", text: "When something blocked is resolved, each waiting piece is checked again for relevance, quality and permission before anything goes out.", link: { href: "/team/blockers", label: "See what is blocked" } });
   }
 
-  // While no strategy exists, its latest run says why: the run still under way if there is one, else the last one.
-  let strategyWait: string | null = null;
-  if (!strat && !o.orgPaused) {
-    // A run that is being written or waits is how things stand now, also when a later scheduled run ended because of it.
-    const run = await one<{ state: string; wake_condition: string | null; defer_reason: string | null; result: Record<string, any> | null }>(
-      c,
-      `select state, wake_condition, defer_reason, result from ov.jobs where class = 'strategy' and state in ('queued', 'running', 'deferred', 'succeeded')
-        order by (state in ('running', 'deferred')) desc, (state <> 'succeeded') desc, updated_at desc limit 1`,
-    );
-    const lead = (waitsNow?.waits ?? []).filter((x) => x.capability === "strategy");
-    const silent = "The model provider did not answer when the first strategy was asked for. Overvoid asks again by itself.";
-    if (run?.state === "running") strategyWait = "The first strategy is being written now.";
-    else if (run?.state === "deferred" && (run.wake_condition === WAKE_PROVIDER || String(run.defer_reason ?? "").startsWith(PROVIDER_SILENT))) strategyWait = silent;
-    else if (run?.state === "deferred" && run.wake_condition === WAKE_EVIDENCE) strategyWait = "Overvoid is first reading its earlier findings again under the current evidence rule, and will withdraw the ones that do not hold. The first strategy is written from what stands, as soon as that reading is complete.";
-    else if (run?.state === "deferred" && run.wake_condition === WAKE_RESEARCH) strategyWait = "Overvoid is first reading the pages its research has found, so the first strategy is built on what buyers are saying now. It is written when they have been read, within a few hours at most.";
-    else if (run?.state === "deferred" && run.wake_condition === WAKE_MODEL) {
-      strategyWait = lead.some((x) => x.why === "credit")
-        ? "The first strategy waits for AI credit: see “Blocked, and why”."
-        : lead.some((x) => x.why === "testing")
-          ? "The model you chose for strategy is being tested on Legiit's own cases. The first strategy is written as soon as it has passed."
-          : lead.length
-            ? "The first strategy waits for a model that has passed its test: see “Needs attention”."
-            : "The first strategy waits for a tested model for this work, and is written once there is one.";
-    } else if (run?.state === "succeeded" && typeof run.result?.skipped === "string") strategyWait = `The latest strategy run wrote none: ${run.result.skipped}.`;
-    else if (run?.state === "succeeded" && run.result?.stored === false && typeof run.result?.reason === "string") strategyWait = `The latest strategy run stored none. ${run.result.reason}`;
-  }
+  // 4. The strategy, in the marketing lead's own words.
+  const strategyWait = strat || o.orgPaused ? null : "The marketing lead is working on the first strategy now.";
+  const strategy = strat ? { version: strat.version, writtenAt: new Date(strat.created_at).toISOString(), summary: sentences(strat.summary, 3), themes: strat.bets.slice(0, 3).map((t) => ({ title: t.name, product: "", why: sentences(t.whyLegiit, 1) })), more: Math.max(0, strat.bets.length - 3) } : null;
 
-  // 4. The strategy, in its own words.
-  const themes = strat ? [...strat.body.themes].sort((x, y) => Number(y.status === "pursue") - Number(x.status === "pursue")).filter((t) => t.status !== "drop") : [];
-  // It cites what it read by short ids ("e7"): a reader is given the words for them ("statement 7"), as on the Strategy screen.
-  const cites: CitedRefs = { evidence: strat?.inputs.evidence ?? [], search: strat?.inputs.search ?? [], facts: strat?.inputs.facts ?? [] };
-  const said = (t: string, max: number) => sentences(citedText(t, cites), max);
-  const strategy = strat ? { version: strat.version, writtenAt: strat.createdAt, summary: said(strat.body.summary, 3), themes: themes.slice(0, 3).map((t) => ({ title: t.title, product: upper(productName(t.product)), why: said(t.why || t.insight, 1) })), more: Math.max(0, themes.length - 3) } : null;
-
-  // 5. Recommendations: what releases prepared work, then campaigns that wait for a decision, then the first job for each group of staff.
+  // 5. Recommendations: what releases prepared work, then the first job for each group of staff.
   const ranking = integrationRanking(b).filter((u) => u.kind === "developer" || u.kind === "permission" || u.kind === "connection");
   const unlocks: Recommendation[] = ranking.slice(0, 2).map((u) => {
     const task = u.kind === "developer" ? taskForBlocker(o.tasks, u.groups[0]!) : null;
     return { key: `unlock-${u.integration}`, title: unlockTitle(u), text: u.text, action: task && isToDo(task) ? { href: taskHref(task), label: "Open the assignment" } : { href: blockerHref(u.groups[0]!), label: "Why, and what to do" } };
   });
-  const pieces = new Map(b.proposed.map((k) => [k.key, k.pieces]));
-  const waiting = (await all<{ key: string; title: string }>(c, `select key, title from ov.campaigns where state = 'ready' order by created_at desc limit 12`)).map((k) => {
-    const n = pieces.get(k.key) ?? 0;
-    return {
-      key: k.key, title: k.title,
-      text: `Its plan is written${n ? `, and ${count(n, "piece")} ${n === 1 ? "is" : "are"} prepared for it as ${n === 1 ? "a private draft" : "private drafts"}` : ""}. Approving it publishes nothing by itself: every piece still needs each approval that applies.`,
-      href: `/strategy/${encodeURIComponent(k.key)}`,
-    };
-  });
-  const campaigns: Recommendation[] = waiting.slice(0, 2).map((k) => ({ key: `campaign-${k.key}`, title: `Decide the campaign “${k.title}”`, text: k.text, action: { href: k.href, label: "Read the proposal" } }));
   const staff = o.tasks.filter((t) => isToDo(t) && t.department !== "owner" && t.sourceKind !== "blocker" && t.sourceKind !== "handoff");
   const firsts = [...new Set(staff.map((t) => t.department))].map((d) => staff.find((t) => t.department === d)!);
   const jobs: Recommendation[] = firsts.slice(0, 2).map((t) => ({ key: `task-${t.id}`, title: t.title, text: clip(t.valueBasis, 220), action: { href: taskHref(t), label: "Open the assignment" } }));
-  const recommendations = [...unlocks, ...campaigns, ...jobs].slice(0, 5);
+  const recommendations = [...unlocks, ...jobs].slice(0, 5);
 
   // 9. Results in the selected period: all traffic to Legiit's sites, and apart from it what came through Overvoid's own links.
   const start = startOf(o.period, now);
@@ -437,10 +385,9 @@ export async function briefing(
 
   return {
     since: { from: from.toISOString(), previousVisit: o.previousVisit, period: PERIODS[o.period].label },
-    accomplished, working, next, strategy, strategyDue, strategyWait,
+    accomplished, working, next, strategy, strategyWait,
     recommendations,
-    recommendationBasis: "First what would let the most valuable prepared work go ahead, counting each waiting piece by the score Overvoid recorded for it and by your product priorities. Then campaigns that wait for your decision, then the first job for each group of staff.",
-    campaigns: waiting,
+    recommendationBasis: "First what would let the most valuable prepared work go ahead, counting each waiting piece by the score Overvoid recorded for it and by your product priorities. Then the first job for each group of staff.",
     blocked: { top: b.groups.slice(0, 3).map((group) => ({ group, task: taskForBlocker(o.tasks, group.key) })), groups: b.groups.length, pieces: b.blocked },
     results: {
       period: PERIODS[o.period].label,

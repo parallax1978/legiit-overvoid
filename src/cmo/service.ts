@@ -19,8 +19,8 @@ import { all } from "../db/pool";
 import type { AuthIdentity, WebSession } from "../web/session";
 import { AuthRequired, resolveSession, webTx } from "../web/session";
 import * as read from "../web/dashboard/read";
-import { citedWording, type CitedRefs } from "../web/dashboard/cited";
-import { campaignList, currentStrategy } from "../web/dashboard/strategy";
+import { latestPlans, latestStrategy } from "../agents/store";
+import { AGENT_CHANNELS } from "../agents/roles";
 import { addDirection, InvalidInput, setPause } from "../web/dashboard/write";
 import { humanTouch } from "../engine/pipeline/reports";
 import { visitSourceAvailable } from "../engine/pipeline/learn";
@@ -191,121 +191,21 @@ export async function learning(db: Db, s: WebSession) {
   return tx(db, s, async (c) => plain(await read.learning(c)));
 }
 
-/** A campaign's state in plain words. */
-const CAMPAIGN_STATE: Record<string, string> = {
-  proposed: "being prepared: its plan or its pieces are still being written, as private drafts",
-  ready: "ready for a person to read and decide",
-  approved: "approved by a person",
-  declined: "declined by a person",
-  closed: "closed",
-};
-
-/** How the latest strategy run stands, when its record gives no reason of its own. */
-const RUN_STATE: Record<string, string> = { queued: "waiting to run", running: "running now", succeeded: "finished", failed: "failed and will be tried again", dead: "failed", cancelled: "cancelled" };
-
-/**
- * Why a strategy run or a campaign's planning was put off, as the job recorded it. The one reason that names roles and
- * model ids (no configured model may take the work, src/roles/harness.ts) is said in plain words, as the Strategy
- * screen says it. Every other reason is a plain clause already: the model provider did not answer, or earlier findings
- * are still to be read again.
- */
-function waitingFor(reason: unknown): string {
-  const r = String(reason ?? "").trim();
-  if (/no configured model is certified/.test(r)) return "no model has passed its private test for strategy work yet. It starts by itself when one has";
-  if (/no model provider is configured/.test(r)) return "no AI provider is connected";
-  return r || "it recorded no reason";
-}
-
-/**
- * The marketing strategy in force and its campaigns, from the stored records: what it says, why it was written, the
- * buyer statements and verified facts behind what it cites, what it asks of people, and where each campaign stands.
- * Read only: a campaign is approved or declined on the dashboard, never here. Nothing is summarised by a model on the
- * way: every line is the stored record.
- */
+/** The strategy in force, every channel's plan and what the agents are doing now, from the stored records. Read only. */
 export async function strategy(db: Db, s: WebSession) {
   return tx(db, s, async (c) => {
-    const current = await currentStrategy(c);
-    const campaigns = await campaignList(c);
-    // A run that waits is how things stand now, also when a later scheduled run ended because of it.
-    const lastRun = (await all(c, `select state, result, defer_reason, updated_at from ov.jobs where class = 'strategy' order by (state = 'deferred') desc, updated_at desc limit 1`))[0];
-    const result = (lastRun?.result ?? {}) as Record<string, unknown>;
-    // Why a campaign that has no plan yet is waiting for one, as its planning job recorded it.
-    const planWaits = new Map(
-      (await all<{ id: string; reason: string | null }>(c, `select payload->>'campaignId' as id, defer_reason as reason from ov.jobs where class = 'campaign_plan' and state = 'deferred' and payload->>'check' is null and payload->>'closed' is null order by updated_at`)).map((j) => [String(j.id), String(j.reason ?? "")]),
-    );
-    const said = (ids: readonly string[], from: ReadonlyArray<{ id: string; quote: string; url: string; observed: string; speaker: string | null }>) =>
-      ids.flatMap((id) => from.filter((e) => e.id === id)).map((e) => ({ quote: e.quote, url: e.url, said: e.observed, speaker: e.speaker }));
-    const facts = (ids: readonly string[], from: ReadonlyArray<{ id: string; statement: string; source: string | null }>) =>
-      ids.flatMap((id) => from.filter((f) => f.id === id)).map((f) => ({ statement: f.statement, source: f.source }));
-    const inputs = current?.inputs;
-    const evidence = inputs?.evidence ?? [];
-    // The stored wording cites by short ids ("e7"). An answer uses the words the Strategy screen lists them under ("statement 7").
-    const cites: CitedRefs = { evidence, search: inputs?.search ?? [], facts: inputs?.facts ?? [] };
-    const body = current ? citedWording(current.body, cites) : undefined;
-    // A campaign's plan cites what the planner was given, stored beside the campaign; the strategy's reason for it
-    // is read in the same numbering (D-093).
-    const planInWords = (k: (typeof campaigns)[number]): (typeof campaigns)[number] => (k.proposal && k.wording.plan ? { ...k, proposal: k.wording.plan } : k);
+    const current = await latestStrategy(c);
+    const plans = await latestPlans(c);
+    const made = await all(c, `select meta->'agent'->>'channel' as channel, state, count(*)::int as n from ov.work_orders where meta ? 'agent' group by 1, 2`);
     return plain({
-      strategy: current && body
-        ? {
-            version: current.version,
-            writtenAt: current.createdAt,
-            whyItWasWritten: current.reason,
-            summary: body.summary,
-            whatChanged: body.changed,
-            positioning: body.positioning.map((p) => ({ product: p.product, statement: p.statement, restsOnVerifiedFacts: facts(p.factIds, inputs?.facts ?? []) })),
-            audiences: body.audiences.map((a) => ({ product: a.product, who: a.who, problem: a.problem, motivation: a.motivation, objections: a.objections, buyerStatements: said(a.evidenceIds, evidence) })),
-            themes: body.themes.map((t) => ({
-              product: t.product, title: t.title, insight: t.insight, status: t.status, why: t.why, responses: t.responses,
-              audience: body.audiences.find((a) => a.id === t.audienceId)?.who ?? null, buyerStatements: said(t.evidenceIds, evidence),
-            })),
-            researchQuestions: body.research.map((r) => ({ question: r.question, searchedAs: r.query, product: r.product, why: r.why })),
-            neededFromPeople: body.needs,
-            writtenFrom: {
-              buyerStatementsRead: evidence.length,
-              buyerStatementsOnRecordByProduct: inputs?.evidenceAvailable ?? {},
-              verifiedFacts: (inputs?.facts ?? []).length,
-              searchRows: (inputs?.search ?? []).length,
-              ownerDirections: inputs?.directions ?? [],
-              channels: (inputs?.channels ?? []).map((ch) => ({ name: ch.name, state: ch.state, note: ch.note })),
-            },
-          }
-        : null,
-      note: current ? null : "No marketing strategy has been written yet. One is written only from verified product facts and what prospective buyers said; see lastRun for what the latest attempt found, or what it waits for.",
-      lastRun: lastRun
-        ? { at: iso(lastRun.updated_at), outcome: lastRun.state === "deferred" ? `waiting: ${waitingFor(lastRun.defer_reason)}` : String(result.skipped ?? result.reason ?? (result.version ? `wrote version ${String(result.version)}` : (RUN_STATE[String(lastRun.state)] ?? lastRun.state))) }
-        : null,
-      campaigns: campaigns.map(planInWords).map((k) => ({
-        key: k.key,
-        title: k.title,
-        product: k.product,
-        state: CAMPAIGN_STATE[k.state] ?? k.state,
-        whyNow: k.wording.reason || null,
-        planWaitsFor: !k.proposal && planWaits.has(k.id) ? waitingFor(planWaits.get(k.id)) : null,
-        fromStrategyVersion: k.strategyVersion,
-        decidedBy: k.decidedBy,
-        decidedAt: k.decidedAt,
-        decisionNote: k.decisionNote,
-        plan: k.proposal
-          ? {
-              opportunity: k.proposal.opportunity,
-              customer: k.proposal.customer,
-              problem: k.proposal.problem,
-              motivation: k.proposal.motivation,
-              reasoning: k.proposal.reasoning,
-              research: { summary: k.proposal.research.summary, buyerStatements: said(k.proposal.research.evidenceIds, k.inputs?.evidence ?? []) },
-              positioning: k.proposal.positioning.statement,
-              alternatives: k.proposal.positioning.alternatives.map((a) => ({ name: a.name, weakness: a.weakness, answer: a.answer, restsOnVerifiedFacts: facts(a.factIds, k.inputs?.facts ?? []) })),
-              concept: k.proposal.concept,
-              channels: k.proposal.channels,
-              pieces: k.proposal.assets.map((a) => ({ form: a.form, channel: a.channel, purpose: a.purpose, angle: a.angle })),
-              measurement: k.proposal.measurement,
-              neededFromPeople: k.proposal.people,
-              piecesNotWritten: ((k.inputs as { blocked?: Array<{ assetKey: string; form: string; channel: string; reason: string }> } | null)?.blocked ?? []).map((b) => ({ form: b.form, channel: b.channel, reason: b.reason })),
-            }
-          : null,
-      })),
-      decideOn: "the dashboard's Strategy screen. The chat cannot approve or decline a campaign, and nothing in a campaign is published before a person approves it.",
+      strategy: current,
+      note: current ? "The marketing lead checks it against the results every day. Tell Overvoid what to change on the Strategy page." : "The marketing lead is working on the first strategy.",
+      channels: AGENT_CHANNELS.map((ch) => {
+        const p = plans.find((x) => x.channel === ch.key);
+        return { channel: ch.name, plan: p?.summary ?? null, chosen: p?.chosen ?? [], turnedDown: p?.turned_down ?? [], pieces: made.filter((m) => m.channel === ch.key).map((m) => ({ state: m.state, count: m.n })) };
+      }),
+      workingNow: await all(c, `select role, channel, goal, doing, started_at from ov.agent_runs where state = 'running' order by started_at`),
+      neededFromTheOwner: await all(c, `select channel, what, why, steps from ov.agent_asks where closed_at is null`),
     });
   });
 }

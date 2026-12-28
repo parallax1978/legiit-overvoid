@@ -6,7 +6,7 @@
 import type { Handler } from "../runner";
 import { all, one } from "../../db/pool";
 import { enqueue } from "../jobs";
-import { expireOpportunities } from "./select";
+import { expireOpportunities } from "./work-orders";
 import { syncSources } from "./sources-sync";
 
 const DAY = 24 * 3600_000;

@@ -1,9 +1,8 @@
 import Link from "next/link";
 import { can, context, integrationsNow, one, origin, read, standingNow, type Query } from "../../_lib/data";
 import { channel } from "../../_lib/words";
-import { all as rows, one as row } from "../../../db/pool";
+import { one as row } from "../../../db/pool";
 import { paidValuesAction, reviewControlAction } from "../../actions";
-import { CampaignButtons, PickCampaign } from "../../_ui/campaign-buttons";
 import { attention, incidentNeed } from "../../_ui/attention";
 import { Form, OpenTarget, Submit } from "../../_ui/client";
 import { DecisionCard, PitchBatch } from "../../_ui/decisions";
@@ -15,7 +14,6 @@ import { AskRows, NeedRow } from "../../_ui/needs";
 import { plain } from "../../_ui/format";
 import { TaskCard } from "../../_ui/team-task";
 import { DEPARTMENTS } from "../../../engine/team-tasks";
-import { waitingCampaigns } from "../../../engine/pipeline/big-campaigns";
 import { emailsToReview, peopleAsking } from "../../../web/dashboard/read";
 import { assignableNames, DEPARTMENT_NAMES, isToDo, slackText, teamTasks } from "../../../web/dashboard/team";
 import { TASK_ROLES } from "../../../web/dashboard/team-write";
@@ -30,12 +28,7 @@ export default async function Attention({ searchParams }: { searchParams: Query 
   const view = one((await searchParams).view) === "problems" ? "problems" : "decisions";
   const { views } = await integrationsNow();
   const a = await read((c) => attention(c, s, now, views));
-  // The plan and the campaigns that wait for a click (D-103), and whether new pieces wait for approval.
   const w = await read(async (c) => ({
-    plan: await row<{ version: number }>(c, `select version from (select version, state from ov.strategies order by version desc limit 1) s where state = 'waiting'`),
-    campaigns: await rows<{ key: string; title: string; why: string | null }>(c, `select key, coalesce(nullif(proposal->>'title', ''), title) as title, seed->>'whyNow' as why from ov.campaigns where state = 'ready' order by updated_at`),
-    // The week's three big campaigns, until one is picked (D-123).
-    big: await waitingCampaigns(c),
     askFirst: (await row<{ enabled: boolean }>(c, `select enabled from ov.review_controls where control = 'review_o'`))?.enabled ?? null,
     // Email drafts and jobs for the team are listed here too, so this is the one page to look at (D-119).
     emails: await emailsToReview(c),
@@ -47,10 +40,9 @@ export default async function Attention({ searchParams }: { searchParams: Query 
   const mayChange = TASK_ROLES.some((r) => can(s, r));
   const reviewer = can(s, "reviewer");
   // What needs this reader apart from what is listed below: the same items the menu's count and the Overview show.
-  const asks = (await standingNow()).needs.filter((g) => g.id !== "plan" && g.id !== "emails" && g.id !== "asking" && !g.id.startsWith("decision-") && !g.id.startsWith("campaign-"));
+  const asks = (await standingNow()).needs.filter((g) => g.id !== "emails" && g.id !== "asking" && !g.id.startsWith("decision-"));
   const pitches = a.decisions.filter((i) => i.requirements.some((r) => r.kind === "rule_c" && r.youCanDecide));
-  const planRows = (reviewer && w.big.length ? 1 : 0) + (w.plan && s.isOwner ? 1 : 0) + (reviewer ? w.campaigns.length : 0);
-  const toDecide = a.decisions.length + a.proposals.length + planRows + w.emails.length + w.asking.length;
+  const toDecide = a.decisions.length + a.proposals.length + w.emails.length + w.asking.length;
   const wrong = a.problems.length + a.incidents.length;
   return (
     <div className="page">
@@ -75,7 +67,6 @@ export default async function Attention({ searchParams }: { searchParams: Query 
               <AskRows needs={asks} />
             </section>
           )}
-          <PickCampaign list={w.big} may={reviewer} />
           <PeopleAsking list={w.asking} may={reviewer} now={now} zone={zone} />
           {w.askFirst !== null && (
             <div className="card setting-row" id="ask-first">
@@ -99,38 +90,6 @@ export default async function Attention({ searchParams }: { searchParams: Query 
               )}
             </div>
           )}
-          {(w.campaigns.length > 0 && reviewer) || (w.plan && s.isOwner) ? (
-            <section id="plan" className="stack" aria-labelledby="h-plan">
-              <h2 id="h-plan">The plan and its campaigns ({(w.plan && s.isOwner ? 1 : 0) + (reviewer ? w.campaigns.length : 0)})</h2>
-              <div className="card">
-                <ul className="divided">
-                  {w.plan && s.isOwner && (
-                    <li className="row row-between row-top">
-                      <div className="grow stack-sm">
-                        <p className="strong">A new plan is waiting for your approval</p>
-                        <p className="small muted">Version {w.plan.version}. Nothing changes until you approve it.</p>
-                      </div>
-                      <Link className="btn btn-primary" href="/strategy" prefetch={false}>
-                        Open the plan
-                      </Link>
-                    </li>
-                  )}
-                  {reviewer &&
-                    w.campaigns.map((k) => (
-                      <li key={k.key} className="stack-sm" id={`campaign-${k.key}`}>
-                        <p className="strong">
-                          <Link href={`/strategy/${k.key}`} prefetch={false}>
-                            {k.title}
-                          </Link>
-                        </p>
-                        {k.why && <p className="small muted">{k.why}</p>}
-                        <CampaignButtons k={{ key: k.key, state: "ready", decidedAt: null }} returnTo="/attention" may />
-                      </li>
-                    ))}
-                </ul>
-              </div>
-            </section>
-          ) : null}
           <section id="decisions" className="stack" aria-labelledby="h-decisions">
             <h2 id="h-decisions">Decisions waiting ({a.decisions.length})</h2>
             {a.decisions.length === 0 && (

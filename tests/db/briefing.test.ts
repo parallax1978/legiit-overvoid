@@ -209,46 +209,7 @@ describe("from seeded records", () => {
     expect(line(recent.accomplished, "prepared")).toBe("Nothing new.");
   });
 
-  it("puts what releases the most prepared work first, then the campaign that waits for a decision, then a job for staff", async () => {
-    const b = await read();
-    expect(b.blocked.pieces).toBe(7);
-    expect(b.blocked.top.map((x) => x.group.title)).toEqual(expect.arrayContaining(["The Legiit blog cannot be published to yet"]));
-    for (const x of b.blocked.top) for (const part of [x.group.wants, x.group.missing, x.group.why, x.group.who.text, x.group.unlocks, x.group.meanwhile]) expect(part.length).toBeGreaterThan(10);
-    const titles = b.recommendations.map((r) => r.title);
-    expect(titles[0]).toMatch(/^(Hand the .+ assignment to Legiit's developers|Allow an account to .+)$/);
-    expect(titles).toContain("Decide the campaign “Command Center for agencies”");
-    expect(titles.indexOf("Decide the campaign “Command Center for agencies”")).toBeGreaterThan(0);
-    expect(b.campaigns).toEqual([{ key: "command-center-agencies", title: "Command Center for agencies", text: "Its plan is written. Approving it publishes nothing by itself: every piece still needs each approval that applies.", href: "/strategy/command-center-agencies" }]);
-    // A campaign that is still being planned has nothing to decide yet: it is work in hand, not a recommendation.
-    expect(titles.join(" ")).not.toContain("SEO services for shop owners");
-    expect(line(b.working, "planning")).toBe("1 campaign the strategy proposed. Its plan is being written.");
-    // Every recommendation leads somewhere and says what it rests on; none names a network that is never recommended.
-    for (const r of b.recommendations) {
-      expect(r.action.href.startsWith("/"), r.title).toBe(true);
-      expect(r.text.length, r.title).toBeGreaterThan(10);
-      expect(`${r.title} ${r.text}`).not.toMatch(/bluesky|facebook|instagram|threads/i);
-    }
-    // The developer hand-over opens the assignment itself.
-    const handover = b.recommendations.find((r) => r.title.includes("Legiit's developers"));
-    expect(handover?.action).toEqual({ href: expect.stringMatching(/^\/attention#task-/), label: "Open the assignment" });
-  });
 
-  it("a campaign whose plan is written can be read while its pieces are written, and is told apart from one with no plan yet", async () => {
-    const id = await seedCampaign(t.su, { key: "hire-a-developer", title: "Hire a developer without the agency", state: "proposed" });
-    await t.su.query(`update ov.campaigns set created_at = $1, updated_at = $1 where id = $2`, [at(-70), id]);
-    try {
-      const b = await read();
-      expect(line(b.working, "planning")).toBe("1 campaign the strategy proposed. Its plan is being written.");
-      expect(line(b.working, "campaigns")).toBe("1 campaign is planned, and you can read its plan now. Its pieces are being written. It comes to you for a decision once they are written.");
-      expect(b.working.find((l) => l.key === "campaigns")?.link).toEqual({ href: "/strategy", label: "Read the plan" });
-      // It waits for no decision yet, so it is not among the campaigns to decide.
-      expect(b.campaigns.map((k) => k.key)).toEqual(["command-center-agencies"]);
-      // A strategy exists here: nothing is said about waiting for the first one.
-      expect(b.strategyWait).toBeNull();
-    } finally {
-      await t.su.query(`delete from ov.campaigns where id = $1`, [id]);
-    }
-  });
 
   it("says that a plan and the reading wait for AI credit when the provider refuses for want of it", async () => {
     // What a campaign-plan job records when the provider refuses the account for want of credit (strategy.ts).

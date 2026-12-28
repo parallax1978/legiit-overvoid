@@ -13,7 +13,6 @@
  *   the page (often only its latest reply). A need is current for CURRENT_DAYS after the asker last wrote; an older
  *   one is an older discussion, usable as a lasting topic and never presented as a current request.
  */
-import type { DiscoveryItem } from "../providers/types";
 
 /**
  * The version of these rules a finding was read under. A finding read under an earlier one is read again
@@ -25,23 +24,6 @@ import type { DiscoveryItem } from "../providers/types";
  * customer's demand (qualify.ts). A reading made before that is made again by the reader.
  */
 export const EVIDENCE_RULE = 5;
-
-const DAY = 24 * 3600_000;
-
-/**
- * How long after the asker's own last word a need counts as current. A labelled starting assumption (D-067): the demand
- * searches ask for the last month (search-plan.ts), so a need is treated as current for that same month, counted from
- * the asker's date and not from the day Overvoid happened to read the page.
- */
-export const CURRENT_DAYS = 30;
-
-interface Span {
-  author: string | null;
-  at: string | null;
-  start: number;
-  end: number;
-  accepted?: boolean;
-}
 
 export interface Speaker {
   name: string | null;
@@ -72,20 +54,6 @@ export interface SourceDates {
 }
 
 export type Freshness = "current" | "older" | "undated" | "closed";
-
-export interface DemandReading {
-  speaker: Speaker | null;
-  dates: SourceDates;
-  freshness: Freshness;
-  /** The date the need is aged from: the speaker's latest post, else when the words were written. */
-  relevantAt: string | null;
-  /** Share of a year since then, 0 to 1; 1 when there is no date. */
-  age: number;
-  freshUntil: Date | null;
-}
-
-// ------------------------------------------------------------------------------------------------
-// What a post is: a request, or its writer's own offer
 
 const SENTENCE = /(?<=[.!?])\s+|\n+/;
 const SECOND_PERSON = /\b(?:you|your|yours|you['’]re|u)\b/i;
@@ -123,116 +91,11 @@ export function offersOwnServices(text: string): boolean {
   return (offers >= 1 && needs === 0) || (offers >= 2 && offers > needs);
 }
 
-/** A board or thread where people post to be hired: everyone speaking there is offering their own work. */
-const SELLERS_BOARD = /\bwho wants to be hired\b|\bseeking work\b|\bfor hire\b|\bfreelancers? available\b|\bavailable for (?:hire|work)\b|\bhire me\b|\bjob seekers?\b/i;
-
-/**
- * A board or thread where people present what they have made ("What are you working on?", "Show HN"): the writer
- * is showing their own product, and why they built it is not a request for anybody's services.
- */
-const SHOWCASE = /\bwhat are you (?:working on|building)\b|^\s*(?:show|launch) hn\b|\b(?:show(?: off)?|share|promote|post) your (?:own )?(?:side )?(?:projects?|startups?|products?|launch|work|apps?|saas)\b|\bself[- ]promo(?:tion)?\b/i;
-
-/** A later post in which the asker says the need is met. */
-const MET =
-  /\b(?:found (?:some(?:one|body)|a (?:developer|designer|freelancer|writer|agency|solution)|what (?:i|we) needed)|(?:have|['’]ve) (?:now |already |since )?(?:hired|filled)|already hired|position (?:is |has been )?(?:filled|closed)|no longer (?:need|needed|looking|hiring|required)|(?:problem|issue|this|it)(?: is|['’]s| has been)? (?:now )?(?:solved|resolved|sorted)|all sorted|thanks,? (?:all )?(?:sorted|solved))\b/i;
-
-const spansOf = (item: DiscoveryItem): Span[] => (Array.isArray(item.meta?.posts) ? (item.meta.posts as Span[]).filter((p) => typeof p?.start === "number" && typeof p?.end === "number") : []);
-const iso = (x: unknown): string | null => (typeof x === "string" && Number.isFinite(Date.parse(x)) ? new Date(x).toISOString() : null);
-
-/** Why a buyer-need reading of a page is not kept, in words; null when it stands. */
-export function demandRejection(item: DiscoveryItem, quote: string): string | null {
-  const posts = spansOf(item);
-  // The page does not mark its posts: who wrote what cannot be told (the reading says so). The quote itself still
-  // shows when it is somebody's own offer.
-  if (!posts.length) return offersOwnServices(quote) ? "its writer is offering their own services, not asking for any" : null;
-  const at = locate(item, posts, quote);
-  if (at < 0) return "the quote is in none of the discussion's own posts (it is not a person's request on this page)";
-  const board = (item.meta?.discussion as { board?: string | null } | undefined)?.board ?? null;
-  if (board && SELLERS_BOARD.test(board)) return `it was posted in "${board.slice(0, 80)}", where people post to be hired`;
-  const title = String((item.meta?.discussion as { title?: string | null } | undefined)?.title ?? "");
-  const showcase = [board, title].find((t) => !!t && SHOWCASE.test(t));
-  if (showcase) return `it was posted in "${showcase.slice(0, 80)}", where people present what they have made`;
-  const text = (p: Span) => item.text.slice(p.start, p.end);
-  if (offersOwnServices(`${at === 0 ? `${title}\n` : ""}${text(posts[at]!)}`)) return "its writer is offering their own services, not asking for any";
-  // "What role are you hiring for?": somebody else asking the asker about their need, not a need of their own.
-  if (at !== 0 && posts[0]!.author !== posts[at]!.author && quote.trim().endsWith("?") && SECOND_PERSON.test(quote) && !ownNeed(quote)) return "a reply putting a question to the person who opened the discussion, not a need of its writer's own";
-  if (at !== 0 && posts[0]!.author !== posts[at]!.author && offersOwnServices(`${title}\n${text(posts[0]!)}`)) return "the thread is a seller's advertisement: a reply to it is addressed to that seller";
-  return null;
-}
-
 /**
  * SQL over a finding `a`: evidence that stands. A withdrawn finding does not, and neither does one read from a public
  * page under an earlier version of this rule until it has been read again (engine/evidence-rule.ts).
  */
 export const standsSql = (a: string): string => `(not (${a}.meta ? 'withdrawn') and (${a}.meta->>'itemKind' is distinct from 'page' or coalesce(nullif(${a}.meta->>'evidenceRule', '')::numeric, 0) >= ${EVIDENCE_RULE}))`;
-
-/** SQL over a finding `a`: a need voiced now, as against an older discussion kept as a lasting topic. */
-export const currentSql = (a: string): string => `(coalesce(${a}.meta->>'freshness', 'current') = 'current')`;
-
-/** Every place a quote stands in a text, as written or with its spacing and line breaks differing. */
-function places(text: string, quote: string): Array<{ at: number; length: number }> {
-  const q = quote.trim();
-  if (!q) return [];
-  const out: Array<{ at: number; length: number }> = [];
-  for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + 1)) out.push({ at: i, length: q.length });
-  if (out.length) return out;
-  const loose = new RegExp(q.split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "g");
-  for (const m of text.matchAll(loose)) out.push({ at: m.index, length: m[0].length });
-  return out;
-}
-
-/** Where a quote first stands in a text (its spacing may differ), or -1. */
-export function quoteAt(text: string, quote: string): number {
-  return places(text, quote)[0]?.at ?? -1;
-}
-
-/** The post a quote sits in (the first that holds all of it; the title is the opener's), or -1. */
-function locate(item: DiscoveryItem, posts: Span[], quote: string): number {
-  for (const { at, length } of places(item.text, quote)) {
-    const k = posts.findIndex((p) => at >= p.start && at + length <= p.end);
-    if (k >= 0) return k;
-  }
-  const title = String((item.meta?.discussion as { title?: string | null } | undefined)?.title ?? "");
-  return title && quote.trim() && title.includes(quote.trim()) ? 0 : -1;
-}
-
-/**
- * Who said a quote, the dates around it and how current the need is. Call only for a reading demandRejection lets
- * stand. `searchDate` is the search engine's date for the page, kept as that and nothing else.
- */
-export function readDemand(item: DiscoveryItem, quote: string, searchDate: string | null | undefined, readAt: Date): DemandReading {
-  const posts = spansOf(item);
-  const page = (item.meta?.pageDates ?? {}) as { published?: string | null; modified?: string | null; from?: string | null };
-  const at = posts.length ? locate(item, posts, quote) : -1;
-  const post = at >= 0 ? posts[at]! : null;
-  const same = post ? posts.filter((p) => p.author !== null && p.author === post.author) : [];
-  const times = (list: Span[]) => list.map((p) => iso(p.at)).filter((x): x is string => !!x).sort();
-  const lastOf = (list: Span[]) => times(list).pop() ?? null;
-  const speaker: Speaker | null = post ? { name: post.author, role: at === 0 || (posts[0]!.author !== null && posts[0]!.author === post.author) ? "opened the discussion" : "replied in it", saidAt: iso(post.at), lastActiveAt: lastOf(same) ?? iso(post.at) } : null;
-  const lastPost = posts.length ? lastOf(posts) : null;
-  const latest = lastPost ? posts.find((p) => iso(p.at) === lastPost) : null;
-  const dates: SourceDates = {
-    said: speaker ? speaker.saidAt : iso(page.published),
-    opened: posts.length ? (iso(posts[0]!.at) ?? iso(page.published)) : iso(page.published),
-    speakerLastActive: speaker?.lastActiveAt ?? null,
-    lastPost: lastPost ?? iso(page.modified),
-    lastPostBy: latest && post ? (latest.author !== null && latest.author === post.author ? "the person quoted" : "somebody else") : null,
-    searchEngine: iso(searchDate),
-    read: readAt.toISOString(),
-    from: speaker ? "the post's own date on the page" : (page.from ?? null),
-  };
-  // The asker's later post that says the need is met closes it; an answer the page marks as accepted does the same.
-  const later = post ? same.filter((p) => p.start > post.start).map((p) => item.text.slice(p.start, p.end)) : [];
-  const closed = later.some((t) => MET.test(t)) || (at === 0 && posts.some((p) => p.accepted));
-  const relevantAt = dates.speakerLastActive ?? dates.said;
-  const days = relevantAt ? Math.max(0, (readAt.getTime() - Date.parse(relevantAt)) / DAY) : null;
-  const freshness: Freshness = closed ? "closed" : days === null ? "undated" : days <= CURRENT_DAYS ? "current" : "older";
-  return {
-    speaker, dates, freshness, relevantAt,
-    age: days === null ? 1 : Math.min(1, days / 365),
-    freshUntil: freshness === "current" && relevantAt ? new Date(Date.parse(relevantAt) + CURRENT_DAYS * DAY) : null,
-  };
-}
 
 /** The month a date falls in, as a reader says it: "January 2026". */
 export const monthOf = (isoDate: string) => new Date(isoDate).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });

@@ -11,7 +11,6 @@ import { coreHandlers } from "../../src/engine/handlers";
 import { createModelDouble } from "../../packages/emulators/src/model-double";
 import { insertOpportunity } from "../../src/engine/pipeline/discover";
 import { syncTeamTasks } from "../../src/engine/pipeline/team-tasks";
-import { aboutBusiness } from "../../src/families/kit";
 import { readyLinks } from "../../src/web/dashboard/links";
 import { seedBlogImprovement } from "../support/briefing-seed";
 import { decisionTitle, emailsToReview, originals, peopleAsking } from "../../src/web/dashboard/read";
@@ -220,12 +219,6 @@ describe("people asking on X now, and what is not worth a place (D-121)", () => 
     expect((await h!.deps.db.tx("ov_app", (c) => peopleAsking(c))).map((r) => r.who)).toEqual(["@plumber"]);
   }, 120_000);
 
-  it("leaves out videos about nothing Legiit sells, and clips with no file take no place of the day", () => {
-    const ctx = { servicePages: [], servicesListed: [] } as never;
-    const video = (quote: string) => ({ kind: "outlier", summary: quote, quote, products: [], meta: {} }) as never;
-    for (const t of ["Santa Doesn't Know You Like I Do | NuNew Kim Ohm | DMD COVER", "Hair Oil I Don't Recommend in My OPD | Hair Care Tips", "#foryou #relatable #recommend #explorepage"]) expect(aboutBusiness(ctx, video(t)), t).toBe(false);
-    for (const t of ["How I hire an SEO freelancer for local clients", "3 Shopify mistakes that cost me sales", "Best logo for a small business"]) expect(aboutBusiness(ctx, video(t)), t).toBe(true);
-  });
 });
 
 describe("ready-made links for the blog (D-122)", () => {

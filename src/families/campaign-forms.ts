@@ -33,8 +33,3 @@ export const CAMPAIGN_FORMS: readonly CampaignForm[] = [
 ];
 
 export const campaignForm = (form: unknown, channel: unknown): CampaignForm | undefined => CAMPAIGN_FORMS.find((f) => f.form === form && f.channel === channel);
-
-/** A campaign piece is an opportunity the campaign planner created: it names its campaign, its own key and its form. */
-export function isCampaignPiece(meta: Record<string, unknown> | null | undefined): boolean {
-  return !!meta && meta.campaignAsset === true && typeof meta.campaignId === "string" && typeof meta.form === "string";
-}

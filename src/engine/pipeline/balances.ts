@@ -119,3 +119,25 @@ export async function watchBalances(c: pg.PoolClient, deps: Deps, readings: Bala
   }
   return out;
 }
+
+/** How long to wait for the provider to say its balance before going on without knowing it. */
+const BALANCE_READ_MS = 10_000;
+
+/** The model provider's prepaid credit now, in dollars. Null when it cannot be read in time: unknown is not empty. */
+export async function creditBalanceUsd(deps: Deps): Promise<number | null> {
+  const model = deps.model;
+  if (!model?.credits) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), BALANCE_READ_MS);
+    });
+    const b = await Promise.race([model.credits(), late]);
+    return b && b.currency.toUpperCase() === "USD" ? b.amountMinor / 100 : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+

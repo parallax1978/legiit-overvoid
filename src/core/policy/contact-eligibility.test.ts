@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { complianceFooter, countryOf, evaluateContact, firstPartyEligibility, CONTACT_RULES } from "./contact-eligibility";
-import { PRESS_REQUESTS, WEB_PROSPECTS } from "../../families/sources";
 
 const US = "Resources for agencies. 1200 Main Street, Austin, TX 78701";
 const UK_LTD = "Resources for agencies. Smith Marketing Ltd, registered in England, company number 01234567. 4 High Street, London SW1A 1AA";
@@ -87,45 +86,5 @@ describe("the lines a cold message carries", () => {
     expect(complianceFooter(["sender_identity"], { name: null, postalAddress: null, replyAddress: null })).toEqual({ missing: "the sender's name (outreach.sender.name)" });
     const r = complianceFooter(["sender_postal_address", "advertisement_identification"], { ...sender, postalAddress: null });
     expect("missing" in r && r.missing).toMatch(/postal address/);
-  });
-});
-
-describe("prospect findings carry their evaluation", () => {
-  const item = (url: string, text: string, meta: Record<string, unknown>) => ({ externalId: url, observedAt: "2026-12-19T00:00:00Z", url, text, kind: "page", meta: { isResourceList: true, listExcerpt: "Places to hire", links: [], ...meta } });
-  it("only published email addresses are evaluated; a contact page is not a recipient", () => {
-    const fs = WEB_PROSPECTS.toFindings!([item("https://blog.example/r", US, { contact: "mailto:Editor@blog.example", contactType: "email" }), item("https://site.example/r", US, { contact: "https://site.example/contact", contactType: "contact_page" })], { id: "s", config: {} }, new Date());
-    expect(fs).toHaveLength(2);
-    expect(fs[0]!.meta).toMatchObject({ contact: "Editor@blog.example", contactBasis: "eligible", country: "US" });
-    expect(fs[1]!.meta).toMatchObject({ contact: null, contactBasis: null });
-  });
-});
-
-describe("press requests", () => {
-  const observedAt = new Date("2026-12-19T09:00:00Z");
-  const draft = (quote: string) => ({ kind: "request", summary: "Journalist wants agency outsourcing tips", quote, url: "gmail:thread/t1", observedAt, products: [], evidenceStrength: 0.7, freshUntil: null, meta: { buyerIntent: "unknown" }, dedupeKey: "k" });
-  const item = (text: string) => ({ externalId: "t1", observedAt: observedAt.toISOString(), url: "gmail:thread/t1", text, kind: "message" });
-  const cfg = { label: "press", replyDomains: ["pressplatform.example"], platform: { name: "Press Platform", aiPitchesAllowed: true, source: "https://pressplatform.example/rules", readAt: "2026-12-19" } };
-  const refine = PRESS_REQUESTS.refine!;
-  it("takes the reply address only from an allowlisted platform domain, and the deadline the request states", () => {
-    const q = "Looking for agency owners on outsourcing SEO. Email: query-123@pressplatform.example Deadline: 2026-12-22T17:00:00Z";
-    const r = refine(draft(q), item(q), { id: "src", config: cfg })!;
-    expect(r.kind).toBe("press_request");
-    expect(r.meta).toMatchObject({ contact: "query-123@pressplatform.example", contactBasis: "requested", aiPitches: "allowed" });
-    expect(r.freshUntil?.toISOString()).toBe("2026-12-22T17:00:00.000Z");
-  });
-  it("an address outside the allowlist, or more than one candidate, gives no recipient", () => {
-    const q = "Send tips to reporter@gmail.example";
-    expect(refine(draft(q), item(q), { id: "src", config: cfg })!.meta).toMatchObject({ contact: null, contactBasis: null });
-    const two = "Email a@pressplatform.example or b@pressplatform.example";
-    expect(refine(draft(two), item(two), { id: "src", config: cfg })!.meta).toMatchObject({ contact: null });
-  });
-  it("a platform whose AI-pitch rule is not recorded as allowing them is marked so", () => {
-    const q = "Email: query-9@pressplatform.example";
-    expect(refine(draft(q), item(q), { id: "src", config: { ...cfg, platform: { name: "P", aiPitchesAllowed: false } } })!.meta?.aiPitches).toBe("banned");
-    expect(refine(draft(q), item(q), { id: "src", config: { ...cfg, platform: undefined } })!.meta?.aiPitches).toBe("unverified");
-  });
-  it("other extracted kinds pass through unchanged", () => {
-    const d = { ...draft("A question"), kind: "question" };
-    expect(refine(d, item("A question"), { id: "src", config: cfg })).toBe(d);
   });
 });

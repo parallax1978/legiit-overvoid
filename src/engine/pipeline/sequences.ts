@@ -10,7 +10,7 @@ import { envClass } from "../deps";
 import { all, one } from "../../db/pool";
 import { loadChoices, numOrNull } from "../choices";
 import type { OpportunityRow, WorkOrderDraft } from "../../families/types";
-import { createWorkOrders } from "./select";
+import { createWorkOrders } from "./work-orders";
 
 const DAY = 86_400_000;
 const IN_FLIGHT = ["eligible", "pending_review", "scheduled", "dispatching", "submitted", "uncertain", "deferred"];

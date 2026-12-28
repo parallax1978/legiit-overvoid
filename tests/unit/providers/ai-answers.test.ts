@@ -5,9 +5,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { createRouter, type Router } from "../../../packages/emulators/src/router";
 import { createAnswerEngineEmulator, type AnswerEngineEmulator, type EmulatedAnswer } from "../../../packages/emulators/src/ai-answers";
-import { aiAnswersAdapter, AI_ANSWERS_OPERATIONS, OP_PANEL, statedFacts } from "@/providers/ai-answers";
+import { aiAnswersAdapter, AI_ANSWERS_OPERATIONS, OP_PANEL } from "@/providers/ai-answers";
 import type { DiscoveryItem, ProviderContext } from "@/providers/types";
-import { AI_PANEL } from "@/families/sources";
 
 const KEYS = { openai: "made-up-openai-key", anthropic: "made-up-anthropic-key", perplexity: "made-up-pplx-key" };
 const MODELS = { openai: "gpt-6.3-astra", anthropic: "claude-sonnet-5-5", perplexity: "perplexity/sonar" };
@@ -97,14 +96,4 @@ describe("AI answer panel adapter", () => {
     expect(r.cursor).toEqual({ panelVersion: "v1", next: 1 });
   });
 
-  it("turns observations into findings: a competitor-only answer and a wrong stated fact; uncited praise records nothing", async () => {
-    const r = await read("openai");
-    const src = { id: "05-ai-search:ai.panel:ai-openai", kind: "ai.panel", config: { facts: { "leads.trial_days": "7" } } } as any;
-    const fs = AI_PANEL.toFindings!(r.items as DiscoveryItem[], src, new Date("2027-01-04T12:00:00Z"));
-    expect(fs.map((f) => f.kind).sort()).toEqual(["ai_competitor_only", "ai_wrong_fact"]);
-    expect(fs.find((f) => f.kind === "ai_competitor_only")!.summary).toMatch(/API observation/);
-    // The answer cited Legiit's own page for the wrong value: that page is where a correction would go.
-    expect(fs.find((f) => f.kind === "ai_wrong_fact")!.meta).toMatchObject({ stated: "14", verified: "7", correctionUrl: "https://legiitleads.com/plans" });
-    expect(statedFacts("A 7 day trial", [{ key: "k", pattern: "(\\d+) day" }, { key: "bad", pattern: "(" }])).toEqual([{ key: "k", value: "7" }]);
-  });
 });

@@ -37,8 +37,6 @@ import { enqueue, wakeModelWaits } from "../engine/jobs";
 import { openException, resolveException, resolveModelWaits } from "../engine/exceptions";
 import { loadChoices, numOrNull } from "../engine/choices";
 import { queuePending } from "../engine/pipeline/signals";
-import { requestEvidenceRecheck } from "../engine/evidence-rule";
-import { strategyWorkFirst } from "../engine/pipeline/strategy-first";
 import { canonicalJson } from "../core/canonical";
 import type { ScoringModel } from "../core/scoring";
 import type { PriorityRecord } from "../core/priority";
@@ -783,7 +781,6 @@ async function advance(env: GateEnv, attempt: AttemptRow, repeats: number, progr
         // for a reader to be read again under the current evidence rule are read now (D-076).
         if (cap === "extract") {
           await queuePending(c, now, tag);
-          await requestEvidenceRecheck(c, now, tag);
         }
       });
       if (outcome === "first") {
@@ -1040,7 +1037,6 @@ export const modelGateHandler: Handler = async (ctx) => {
     deps, tx, jobId: ctx.job.id, workerId: ctx.job.id, claimSeconds: lease,
     outOfTime: () => performance.now() - started > budgetMs, usage: ctx.usage,
     credit: creditReader(deps, ctx.tx),
-    workFirst: (capability) => strategyWorkFirst(deps, tx, deps.clock.now(), capability),
   };
   const { results, more } = await runGate(env);
   if (more) {

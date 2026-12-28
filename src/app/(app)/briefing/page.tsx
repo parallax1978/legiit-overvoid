@@ -125,7 +125,6 @@ export default async function Briefing({ searchParams }: { searchParams: Query }
     ...d.work.map(workNeed),
     ...(needs.decisions.length ? [{ id: "decisions", icon: "inbox" as const, tone: "warn" as const, title: `${count(needs.decisions.length, "decision")} waiting`, text: needs.decisions[0]!.title, link: { href: "/attention", label: "Review now" } }] : []),
     ...(needs.proposals.length ? [{ id: "values", icon: "wallet" as const, tone: "warn" as const, title: `${count(needs.proposals.length, "ad proposal")} missing details`, text: "It cannot be approved before they are filled in.", link: { href: "/attention#values", label: "Fill in the details" } }] : []),
-    ...brief.campaigns.map((k) => ({ id: `campaign-${k.key}`, icon: "megaphone" as const, tone: "warn" as const, title: `Decide the campaign “${k.title}”`, text: k.text, link: { href: k.href, label: "Read the proposal" } })),
     // A problem the credit blocker explains, or one that only says work waits for a model whose reason is told
     // elsewhere on this screen (the blocker, or "Testing" under Working on now), is not asked of the reader twice.
     // One that an assignment for staff carries is the team's, in the next column.
@@ -244,15 +243,7 @@ export default async function Briefing({ searchParams }: { searchParams: Query }
             </>
           ) : (
             <Empty title="No strategy has been written yet">
-              {brief.strategyWait ? (
-                brief.strategyWait
-              ) : brief.strategyDue ? (
-                <>
-                  Overvoid writes the first one <At iso={brief.strategyDue} now={now} zone={zone} />, from what it has read by then.
-                </>
-              ) : (
-                "Overvoid writes the first one at its next strategy run, from what it has read by then."
-              )}
+              {brief.strategyWait ?? "The marketing lead writes the first one after its research."}
             </Empty>
           )}
         </Card>

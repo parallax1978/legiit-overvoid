@@ -10,7 +10,6 @@
 import { spacingScopes } from "./newsletter-spacing";
 import { linkField, promiseDefects, reachDefects, textWithDestination } from "../../providers/link-delivery";
 import { evidenceStateSql } from "./exploration";
-import { workAwaitsEvidence } from "../evidence-rule";
 import { standsSql } from "../../families/evidence";
 import { textLength, type LengthRule } from "../../providers/text-length";
 import type pg from "pg";
@@ -118,14 +117,10 @@ async function produceOnce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnT
     // dead job resumes the work order its last attempt blocked.
     const resumes = w?.producing_job === ctx.job.id && (w.state === "producing" || (w.state === "blocked" && w.meta?.blocked?.job === ctx.job.id));
     if (!w || !(["queued", "repairing"].includes(w.state) || resumes)) return null;
-    // What was kept from a public page under an earlier evidence rule is read again before anything is written from
-    // it (evidence-rule.ts): this work order waits for that reading, unclaimed.
-    if (await workAwaitsEvidence(c, woId)) return { waits: num(await loadChoices(c), "scheduler.pulse_interval_seconds", [], now, env) };
     await c.query(`update ov.work_orders set state = 'producing', producing_job = $3, updated_at = $2 where id = $1`, [woId, now, ctx.job.id]);
     return w;
   });
   if (!wo) return { kind: "done", result: { skipped: "not queued" } };
-  if (typeof wo.waits === "number") return { kind: "defer", dueAt: new Date(now.getTime() + wo.waits * 4 * 1000), wake: "evidence", reason: "its source page is being read again under the current evidence rule" };
   const family = familyById(wo.family);
   if (!family) return { kind: "dead", error: `unknown family ${wo.family}` };
 
@@ -316,7 +311,7 @@ async function produceOnce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnT
   // it pays for those earlier steps once, not at every retry.
   const ahead = rolesAhead(wo, mediaPlanFor({ ...wo, variant: chosenVariant })?.kind === "image");
   const harder = refusedLevelOf(wo);
-  let ownBrief = !!wo.meta?.daily || !!wo.meta?.agent;
+  let ownBrief = !!wo.meta?.agent;
   for (const roleId of ahead) {
     // A private preview is a draft that is never sent: its writer does not wait for the writing test (D-094).
     const draft = !!wo.preview && (roleId === "copywriter" || roleId === "localiser");

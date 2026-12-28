@@ -10,10 +10,8 @@ import { all, one } from "../db/pool";
 import { loadChoices, num, numOrNull } from "./choices";
 import { recordUnattendedProof } from "./operating-proof";
 import { requestRecheck } from "./content-clearance";
-import { requestEvidenceRecheck } from "./evidence-rule";
 import { requestSchedules, searchesUnpaid, wakeHeld, wakeUnpaidSearches } from "./pipeline/sources-sync";
-import { lowNoticeDue, watchBalances } from "./pipeline/balances";
-import { creditBalanceUsd } from "./pipeline/strategy-wake";
+import { creditBalanceUsd, lowNoticeDue, watchBalances } from "./pipeline/balances";
 import { closeProviderWait, PROVIDER_WAIT, SPEAKS_OF_CREDIT, WAKE_PROVIDER } from "./provider-wait";
 
 export interface TickResult {
@@ -88,8 +86,6 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
     await wakeHeld(c, now);
     // Open work judged by an earlier version of the seller rule is judged again by the current one.
     await requestRecheck(c, now);
-    // What was kept from public pages under an earlier evidence rule is read again under the current one.
-    await requestEvidenceRecheck(c, now);
     // Every active source has a future discovery job.
     const sources = await all(c, `select id, family, channel, account_id, next_run_at from ov.sources where active and (next_run_at is null or next_run_at <= $1::timestamptz + interval '1 day')`, [now]);
     for (const s of sources) {

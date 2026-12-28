@@ -24,8 +24,6 @@ export const NOT_DEMAND: Partial<Record<Signal, string>> = {
   partner_recruitment: "an invitation to join someone else's partner or affiliate programme, not a need Legiit can meet",
 };
 
-export const isSignal = (s: unknown): s is Signal => typeof s === "string" && s.length > 0;
-
 /**
  * The buyer intent code keeps for a finding, given what its writer is doing. A model's "buyer" stands only for a demand
  * signal; another party's business is never a buyer; the rest is unknown. With no signal (a reading made before signals

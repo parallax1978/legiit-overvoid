@@ -13,7 +13,7 @@ import { runRole, RoleRefused } from "../../roles/harness";
 import { untrusted } from "../../roles/specs";
 import { openException } from "../exceptions";
 import { insertOpportunity } from "./discover";
-import { createWorkOrders } from "./select";
+import { createWorkOrders } from "./work-orders";
 import { USABLE_CAPABILITY } from "./context";
 import { recordFeeQuote } from "./paid";
 import { loadChoices, numOrNull } from "../choices";

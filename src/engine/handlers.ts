@@ -25,7 +25,6 @@ import { modelGateHandler } from "../gate/runner";
 import { reviewControlOnHandler } from "./pipeline/review-controls";
 import { retentionHandler } from "./pipeline/retention";
 import { ruleRecheckHandler } from "./pipeline/rule-recheck";
-import { evidenceRecheckHandler } from "./pipeline/evidence-recheck";
 import { teamTasksHandler } from "./pipeline/team-tasks";
 import { reworkHandler } from "./pipeline/rework";
 
@@ -65,7 +64,6 @@ export const coreHandlers: Record<string, Handler> = {
   review_control_on: reviewControlOnHandler,
   retention: retentionHandler,
   rule_recheck: ruleRecheckHandler,
-  evidence_recheck: evidenceRecheckHandler,
   team_tasks: teamTasksHandler,
   rework: reworkHandler,
 };

@@ -26,7 +26,6 @@ export const CHOICE_KEYS = [
   "monitor.incident_after_seconds",
   "monitor.starvation_after_hours",
   "monitor.timer_cron",
-  "output.daily_min", // per channel: finished pieces a day, published or drafted, set by the owner (D-123)
   "posting.max_per_day", // per account; what the platform and the account's safety allow
   "posting.min_gap_minutes",
   "newsletter.min_days_between_issues", // per segment

@@ -124,8 +124,6 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
             count(*) filter (where state = 'ready')::int as ready from ov.campaigns`,
   ))!;
   // A plan waits for the owner when the newest version is undecided (D-103). Each campaign that waits is named.
-  const planWaiting = await one<{ version: number }>(c, `select version from (select version, state from ov.strategies order by version desc limit 1) s where state = 'waiting'`);
-  const readyCampaigns = await all<{ key: string; title: string }>(c, `select key, coalesce(nullif(proposal->>'title', ''), title) as title from ov.campaigns where state = 'ready' order by updated_at`);
   const work = (await one<{ making: number; ready: number }>(
     c,
     `select count(*) filter (where state in ('queued', 'producing', 'checking', 'repairing'))::int as making, count(*) filter (where state = 'preview')::int as ready from ov.work_orders`,
@@ -169,11 +167,8 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
   const staffRoles = new Set((await all<{ role: string }>(c, `select distinct r.role from ov.user_roles r join ov.users u on u.id = r.user_id where u.active and not u.is_owner`)).map((r) => r.role));
   // A decision is the owner's alone when no active member of staff may decide it: rule C always, a purchase until someone approves purchases.
   const ownersAlone = waitingItems.filter((d) => !settles(d.kinds, staffRoles));
-  // A written campaign plan is decided by a reviewer; with no reviewer on staff it is the owner's.
-  const campaignsForOwner = plan.ready > 0 && !staffRoles.has("reviewer");
-  const teamReviews = waitingItems.filter((d) => hasPart(d.kinds, staffRoles)).length + (campaignsForOwner ? 0 : plan.ready);
+  const teamReviews = waitingItems.filter((d) => hasPart(d.kinds, staffRoles)).length;
 
-  const bigWaiting = Number((await one(c, `select count(*)::int as n from ov.big_campaigns where state = 'proposed'`))?.n ?? 0);
   const needs: HomeNeed[] = [];
   if (x.isOwner) {
     if (noCredit) {
@@ -194,14 +189,10 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
       });
     }
     // One line per thing waiting for a click, each leading straight to it.
-    if (planWaiting) needs.push({ id: "plan", icon: "megaphone", tone: "warn", title: "A new plan is waiting for your approval", note: `Version ${planWaiting.version} · nothing changes until you approve it`, link: { href: "/strategy", label: "Open" } });
-    if (bigWaiting) needs.push({ id: "campaign-pick", icon: "megaphone", tone: "warn", title: "Pick this week's big campaign", note: `${n(bigWaiting)} to choose from · the biggest is built after 24 hours without an answer`, link: { href: "/attention#pick", label: "Open" } });
     for (const d of ownersAlone) needs.push({ id: `decision-${d.id}`, icon: "inbox", tone: "warn", title: d.title, note: "Waiting for your approval", link: { href: `/attention#item-${d.id}`, label: "Open" } });
-    if (campaignsForOwner) for (const k of readyCampaigns) needs.push({ id: `campaign-${k.key}`, icon: "megaphone", tone: "warn", title: `Campaign waiting: ${k.title}`, note: "Run it or leave it out", link: { href: `/strategy#campaign-${k.key}`, label: "Open" } });
   } else {
     const mine = waitingItems.filter((d) => hasPart(d.kinds, new Set<string>(x.roles)));
     for (const d of mine) needs.push({ id: `decision-${d.id}`, icon: "inbox", tone: "warn", title: d.title, note: "Waiting for a review", link: { href: `/attention#item-${d.id}`, label: "Open" } });
-    if (x.roles.includes("reviewer")) for (const k of readyCampaigns) needs.push({ id: `campaign-${k.key}`, icon: "megaphone", tone: "warn", title: `Campaign waiting: ${k.title}`, note: "Run it or leave it out", link: { href: `/strategy#campaign-${k.key}`, label: "Open" } });
   }
 
   if (asking) needs.unshift({ id: "asking", icon: "megaphone", tone: "warn", title: `${n(asking)} ${plural(asking, "person", "people")} on X asking for work Legiit does`, note: "The reply is written; you post it", link: { href: "/attention#asking", label: "Open" } });

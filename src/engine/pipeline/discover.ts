@@ -9,7 +9,7 @@ import { qualify } from "../../families/qualify";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
-import { all, one } from "../../db/pool";
+import { one } from "../../db/pool";
 import { loadChoices, numOrNull, valueOrNull } from "../choices";
 import { enqueue } from "../jobs";
 import { LeaseLost } from "../jobs";
@@ -29,12 +29,9 @@ import type { FamilyContext, FamilyModule, FindingDraft, FindingRow, Opportunity
 import type { DiscoveryItem } from "../../providers/types";
 import { familyContext } from "./context";
 import { continueFoundPages, queueFoundPages, readFoundPages, startFoundReaders } from "./found-pages";
-import { BUYER_READER, researchUnread, wakeStrategyAfterResearch } from "./strategy-wake";
 import { claimSignals, markDone, pendingCount, queuePending, recordRead, release, type ReadOutcome, type SavedSignal } from "./signals";
 import { NO_CADENCE, requestSchedules } from "./sources-sync";
 import { evidenceClassOfEnv } from "../../core/types";
-import { EVIDENCE_RULE } from "../../families/evidence";
-import { PAGE_OPERATION } from "../evidence-rule";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -197,7 +194,7 @@ export const discoverHandler: Handler = async (ctx) => {
     add(await ctx.tx("ov_app", async (c) => {
       const drafts = (kind.toFindings?.(todo.map((x) => x.item), { id: source.id, config: source.config }, now) ?? []).map((f) => {
         const sig = todo.find((x) => x.item.url === f.url || f.dedupeKey.includes(x.item.externalId));
-        return { ...underRule(kind, f), signalIds: sig ? [sig.id] : [] };
+        return { ...f, signalIds: sig ? [sig.id] : [] };
       });
       const r = await ingestFindings(c, family, drafts, source.id, evidenceClass, now);
       // Open proposals for the pages just read follow the page as it stands now (page-changes.ts).
@@ -215,17 +212,6 @@ export const discoverHandler: Handler = async (ctx) => {
     found: total.findings, opportunities: total.opportunities, retired: total.retired, foundRead, foundLoaded,
   });
 };
-
-/**
- * A finding read from a public page records the evidence rule it was read under (families/evidence.ts), without the
- * page reader's working data (the positions of the page's posts, the text of its other parts), which stays with the
- * saved signal.
- */
-export function underRule<T extends FindingDraft>(kind: Pick<SourceKindDef, "operation">, f: T): T {
-  if (kind.operation !== PAGE_OPERATION) return f;
-  const { posts: _posts, pageRest: _rest, contactPageText: _contact, ...meta } = (f.meta ?? {}) as Record<string, unknown>;
-  return { ...f, meta: { ...meta, evidenceRule: EVIDENCE_RULE } };
-}
 
 /** Saved signals one run takes where the source has no recorded read limit (it is about to get one). */
 const CATCH_UP = 25;
@@ -261,7 +247,7 @@ async function extractSignals(ctx: JobCtx, source: any, kind: SourceKindDef, fam
       const drafts: Array<FindingDraft & { signalIds: string[] }> = [];
       for (const extracted of findingDraftsFrom(run, item, source.id)) {
         const refined = kind.refine ? kind.refine(extracted, item, { id: source.id, config: source.config }) : extracted;
-        if (refined) drafts.push({ ...underRule(kind, refined), signalIds: [id] });
+        if (refined) drafts.push({ ...refined, signalIds: [id] });
       }
       add(await ctx.tx("ov_app", async (c) => {
         const r = await ingestFindings(c, family, drafts, source.id, evidenceClass, now);
@@ -451,16 +437,10 @@ async function finishSource(ctx: JobCtx, source: any, now: Date, r: SourceRun) {
     const maxAttempts = numOrNull(choices, "jobs.max_attempts", ["job_class:discover"], now, env) ?? 1;
     const stillFound = kind?.readsFoundPages && (r.foundLoaded ?? 0) > 0 ? await continueFoundPages(c, source, ctx.job.id, maxAttempts, now) : 0;
     const foundOnly = ctx.job.payload.foundOnly === true;
-    // A strategy run that waits for the buyers' research goes on once nothing of it is left: no page to read and no
-    // statement to take out, whichever run finished the last of it (another run may hold the rest; strategy-wake.ts).
-    const researchDone = async () => {
-      if (source.kind === BUYER_READER && !(await researchUnread(c))) await wakeStrategyAfterResearch(c, now);
-    };
     if (r.pendingOnly || foundOnly) {
       const detail = foundOnly ? `read ${r.foundRead ?? 0} of the pages found earlier${stillFound ? `; ${stillFound} still to read` : ""}` : `processed signals saved earlier${waiting ? `; ${waiting} still waiting` : ""}`;
       await record(r.outcome, r.error ?? r.detail ?? detail, source.next_run_at ? new Date(source.next_run_at) : null);
       if (r.found) await c.query(`update ov.sources set last_found_at = $2 where id = $1`, [source.id, now]);
-      await researchDone();
       return { kind: "done" as const, result: { ...r, waiting, ...(foundOnly ? { stillFound } : {}) } };
     }
     const cadence = numOrNull(choices, "schedule.cadence_seconds", [`source:${source.id}`, `source_kind:${source.kind}`], now, env);
@@ -492,7 +472,6 @@ async function finishSource(ctx: JobCtx, source: any, now: Date, r: SourceRun) {
     );
     const failures = await record(r.outcome, r.error ?? r.detail ?? null, next);
     await noteFailures(c, source, r.outcome, failures, r.error ?? null, numOrNull(choices, "jobs.max_attempts", ["job_class:discover"], now, env), next, now);
-    await researchDone();
     await enqueue(c, { key: `discover:${source.id}:${next.toISOString()}`, class: "discover", payload: { sourceId: source.id, family: source.family, channel: source.channel, accountId: source.account_id }, dueAt: next, fairnessKey: `discover:${source.channel ?? source.family}` });
     return { kind: "done" as const, result: { ...r, savedForLater: waiting } };
   });
@@ -526,4 +505,3 @@ discoverHandler.onDead = async (c, job, error, now, env) => {
 };
 
 export type { FamilyContext };
-export const _internal = { evidenceStrengthOf, all };
