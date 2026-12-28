@@ -12,6 +12,7 @@ import { evidenceClassOfEnv } from "../core/types";
 import { AGENT_CHANNELS } from "./roles";
 import { directions, latestStrategy, queueRun, type AgentRun } from "./store";
 import { RUN_HEADER, runKey } from "./access";
+import { loadBrandKit } from "../media/brand";
 import { publishWaitingPages } from "./save";
 import { saveEmailDrafts } from "../engine/pipeline/email-drafts";
 
@@ -46,7 +47,15 @@ export function sender(deps: Deps): Send {
   };
 }
 
-const opening = (run: AgentRun, now: Date): string => `Today is ${now.toISOString().slice(0, 10)} (${now.toISOString().slice(11, 16)} UTC).\n\n${run.goal}${run.why ? `\n\nWhy this matters: ${run.why}` : ""}`;
+const opening = (run: AgentRun, now: Date, look = ""): string => `Today is ${now.toISOString().slice(0, 10)} (${now.toISOString().slice(11, 16)} UTC).\n\n${run.goal}${run.why ? `\n\nWhy this matters: ${run.why}` : ""}${look}`;
+
+/** Legiit's recorded colours, for every page and picture an agent makes. */
+async function brandLook(deps: Deps): Promise<string> {
+  const r = await deps.db.tx("ov_app", (c) => loadBrandKit(c, "legiit"));
+  if (!r.ok || r.kit.neutralDefault) return "";
+  const k = r.kit.colors;
+  return `\n\nLegiit's colours, for anything you design: main colour ${k.accent} with ${k.onAccent} on it, text ${k.text}, quieter text ${k.mutedText}, background ${k.background}, panels ${k.surface}.`;
+}
 
 export async function queueDue(deps: Deps, now: Date): Promise<string[]> {
   const ec = evidenceClassOfEnv(deps.env.name);
@@ -108,9 +117,10 @@ export async function superviseAgents(deps: Deps, send: Send = sender(deps)): Pr
   if (!paused && free > 0) {
     // A lead's plan comes before a worker's piece, so every channel is thought about before any one is filled.
     const next = await deps.db.tx("ov_app", (c) => all<AgentRun>(c, `select * from ov.agent_runs where state = 'queued' order by case role when 'marketing_lead' then 0 when 'channel_lead' then 1 else 2 end, created_at limit $1`, [free]));
+    const look = next.length ? await brandLook(deps) : "";
     const results = await Promise.all(
       next.map(async (r) => {
-        const s = await send(r, opening(r, now)).catch((e) => ({ problem: (e as Error).message }));
+        const s = await send(r, opening(r, now, look)).catch((e) => ({ problem: (e as Error).message }));
         await deps.db.tx("ov_app", (c) =>
           "problem" in s
             ? c.query(`update ov.agent_runs set error = $2, nudges = nudges + 1, state = case when nudges >= $3 then 'failed' else state end where id = $1`, [r.id, s.problem.slice(0, 500), NUDGES])

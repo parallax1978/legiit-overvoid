@@ -16,6 +16,7 @@ import { factStatement } from "../families/claims";
 import { familyContext } from "../engine/pipeline/context";
 import { askAssistants } from "./assistants";
 import { makeImage } from "./images";
+import { LOGO } from "./logo";
 import { checkPage, contactProblem, savePiece } from "./save";
 import { AGENT_CHANNELS, agentChannel, pieceForm } from "./roles";
 import { agentRun, channelNames, directions, isChannel, latestPlans, latestStrategy, piecesOf, queueRun, type AgentRun } from "./store";
@@ -325,7 +326,7 @@ const MAKE: Record<string, AgentTool> = {
     },
   },
   build_page: {
-    description: "Build a finished web page: a landing or comparison page, a free tool or calculator that works, or a study with its data. Give one complete HTML document with its styles and scripts inside it: responsive, fast, accessible, no outside files, no tracking, no form that collects personal data. Place a picture from make_image with src=\"image:ITS-ID\". A tool must really compute; state what its numbers are based on. It is saved as a finished page with a private preview.",
+    description: "Build a finished web page: a landing or comparison page, a free tool or calculator that works, or a study with its data. Give one complete HTML document with its styles and scripts inside it: responsive, fast, accessible, no outside files, no tracking, no form that collects personal data. Place a picture from make_image with src=\"image:ITS-ID\". It is Legiit's page and looks like it: Legiit's colours, and its logo, placed with src=\"logo:for-light-background\" or src=\"logo:for-dark-background\" (twice as wide as it is high). A tool must really compute; state what its numbers are based on. It is saved as a finished page with a private preview.",
     input: z.object({
       kind: z.enum(["landing_page", "tool", "study"]),
       title: z.string().min(5).max(200),
@@ -347,7 +348,8 @@ const MAKE: Record<string, AgentTool> = {
       const text = String(page.content || page.text || "").trim();
       if (text.length < 200) fix.push("The page shows almost no text. Buyers and search engines need words, also before any script runs.");
       if (fix.length) return { saved: false, fix };
-      return savePiece(deps, run, { form: i.kind, title: i.title, text, html: i.html, link: i.link, reach: i.reach, reachWhy: i.reach_why, bet: i.bet, imageIds: i.images, sources: i.sources, replaces: i.replaces });
+      const html = Object.entries(LOGO).reduce((h, [name, data]) => h.replaceAll(name, data), String(i.html));
+      return savePiece(deps, run, { form: i.kind, title: i.title, text, html, link: i.link, reach: i.reach, reachWhy: i.reach_why, bet: i.bet, imageIds: i.images, sources: i.sources, replaces: i.replaces });
     },
   },
 };
