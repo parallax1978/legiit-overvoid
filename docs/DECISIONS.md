@@ -2388,3 +2388,7 @@ Chris: "thats way too fucking expensive". The first day cost about $406. Measure
 - **Thinking.** Only about an eighth of the 4.2 million tokens written became saved work. Agents now think at medium depth.
 
 This is no cap: how many runs there are, and what they may do, is unchanged.
+
+## D-129 Channel leads and workers run on Claude Sonnet 5.6 (2026-12-28)
+
+Chris: "Switch to Sonnet 5.6", in answer to moving the workers and channel leads there and keeping the marketing lead on Opus. It costs half of Opus 5.6 ($2 per million tokens in, $10 out). The marketing lead and Ask Overvoid stay on `OV_CMO_MODEL` (`anthropic/claude-opus-5.6`). This replaces D-127 for the leads and workers. To go back, change `TEAM_MODEL` in `src/agents/eve-glue.ts`.
