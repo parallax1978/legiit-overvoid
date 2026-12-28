@@ -2371,6 +2371,10 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 
 **Look.** Every agent session starts with Legiit's recorded colours, and `build_page` places Legiit's logo.
 
-## D-127 The workers run on Claude Opus 5.6 (2026-12-28)
+## D-127 Every agent runs on Claude Opus 5.6 (2026-12-28)
 
-Chris chose it: "Move workers to Opus 5.5", then "actually make it opus 5.6". Both cost the same on AI Gateway: $4 per million tokens in and $20 out, half of Claude Fable 5.2; rereading kept history costs the same on all three. The marketing lead, the channel leads and Ask Overvoid keep the model he set. The first day ran about $5 a worker on the old model.
+Chris chose it in three messages: "Move workers to Opus 5.5", "actually make it opus 5.6", "I guess we need to reduce all of them to opus as well". The marketing lead, the channel leads, the workers and Ask Overvoid all use the one setting `OV_CMO_MODEL`, now `anthropic/claude-opus-5.6`: $4 per million tokens in and $20 out, half of Claude Fable 5.2.
+
+**Measured on the first day.** A worker cost $5.64 on Fable 5.2 (37 finished runs) and $1.40 on Opus 5.6 (the first 8). A channel lead cost $7.81 on Fable 5.2.
+
+**Waste found and fixed.** Long answers were cut at 32,768 tokens and lost, and the kept history had expired by then and was paid for again. Answers may now be 128,000 tokens long, and a worker saves one piece before it writes the next.

@@ -150,7 +150,7 @@ ${LEGIIT}
 
 WHAT YOU DO NOW
 1. Read your job. Research what you need to do it better than anyone else has: read the real pages, find the real numbers.
-2. Make the finished work and save it (save_piece or build_page). If the job is to find people to contact, save a finished pitch for each one, with the recipient and how to reach them. A pitch opens with what the recipient's own audience gets, asks for one thing and is short enough to read on a phone; figures support the idea, they are not the idea.
+2. Make the finished work and save it (save_piece or build_page). Finish and save one piece before you write the next: one long answer that holds several pieces is slow and costs far more. If the job is to find people to contact, save a finished pitch for each one, with the recipient and how to reach them. A pitch opens with what the recipient's own audience gets, asks for one thing and is short enough to read on a phone; figures support the idea, they are not the idea.
 3. Read it once more as the buyer it is for. If it would not make you act, make it better and save it again under the same id.
 4. Call finish and say what you made and what you left out.
 
