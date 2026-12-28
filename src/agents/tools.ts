@@ -14,6 +14,7 @@ import { listedServices } from "../legiit/listed-services";
 import { okResponse, request } from "../providers/http";
 import { factStatement } from "../families/claims";
 import { familyContext } from "../engine/pipeline/context";
+import { askAssistants } from "./assistants";
 import { makeImage } from "./images";
 import { checkPage, contactProblem, savePiece } from "./save";
 import { AGENT_CHANNELS, agentChannel, pieceForm } from "./roles";
@@ -150,6 +151,11 @@ const RESEARCH: Record<string, AgentTool> = {
         return { pages: rows };
       });
     },
+  },
+  ask_ai_assistants: {
+    description: "Ask ChatGPT, Gemini and Perplexity a question the way a buyer would, and see who each one names and which pages it cites. Answers vary from one time to the next, so ask what matters more than once.",
+    input: z.object({ question: z.string().min(8).max(500) }),
+    run: async (deps, run, i) => outside("AI assistants, through their APIs", await askAssistants(deps, run, i.question)),
   },
   search_x: {
     description: "Search posts on X from the last seven days, with X's own search syntax. For buyers' wording and for people asking to buy right now; not a source of campaign ideas. Every post read costs money, so ask precisely.",
