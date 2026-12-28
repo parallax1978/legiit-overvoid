@@ -2363,3 +2363,10 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 
 **Proof.** `tests/db/agents.test.ts`, and the runs in production.
 
+## D-126 Pages the agents build can go live (2026-12-28)
+
+**Before.** An agent could build a complete page, tool or study, but the public site served only the old fixed page templates, so those pages could never be published.
+
+**Now.** A page document may carry a complete HTML page (`src/site/document.ts`). It passes the seller rule on its text and links, and it is refused when it loads anything from outside, holds a frame, sends a form elsewhere or forwards its visitors. It is served in a sandbox of its own: its scripts run, and they reach no cookie, storage or outside address (`src/site/render.ts`). Publishing uses the same outbox, grant and approval switches as every post, and the reviewer sees the exact page. Pages finished before the address exists are offered once when it does (`publishWaitingPages` in `src/agents/save.ts`).
+
+**Look.** Every agent session starts with Legiit's recorded colours, and `build_page` places Legiit's logo.

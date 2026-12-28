@@ -39,7 +39,7 @@ const R_OWN: Restriction = {
   automated: "allowed_with_conditions",
   conditions: [
     "The marketing host must be configured (one DNS record and OV_SITE_ORIGIN); until then the API refuses to publish and the operation stays needs_connection.",
-    "Pages render only from the deterministic templates: escaped text, no scripts and no third-party embeds.",
+    "Pages render from the deterministic templates, or are complete pages an agent built, served in an origin of their own with no outside files.",
     "A change to a live page, a live variant, a redirect change or a revert waits for review B; the approved state hash is sent as If-Match and nothing is written if the live state changed.",
     "The server checks the seller rule on every document and redirect target before storing it (OD-10).",
   ],

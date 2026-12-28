@@ -6,9 +6,10 @@ Updated: 2026-12-28, with D-125.
 
 ## Live now (2026-12-28): the agents decide (D-125)
 
-- **Live:** the newest commit on the branch, migrations up to 0074 applied. Going back to a commit before `1349394` needs the two tables dropped by 0073 only if the old daily production were wanted again, which the owner stopped.
+- **Live:** the newest commit on the branch, migrations up to 0078 applied. Going back to a commit before `1349394` needs the two tables dropped by 0073 only if the old daily production were wanted again, which the owner stopped.
 - **What it does:** the marketing lead writes and revises the strategy; 19 channel leads plan from it, make the work and start workers. Everything is on the Strategy page: the strategy and why, what each channel chose, made and turned down, and what is needed from the owner. Finished drafts are under Content and Needs attention.
 - **See what is running:** `ov.agent_runs`, `ov.agent_strategies`, `ov.channel_plans`, `ov.agent_notes`, `ov.agent_asks`; pieces are `ov.work_orders` with `meta.agent`.
+- **Pages, tools and studies the agents build** go live on the marketing address once Chris sets it up (one DNS record, the domain in Vercel, the address and key under Accounts, publishing allowed there). They wait as finished drafts until then and follow by themselves, through his approval switch (D-126).
 - **When the work is weak:** change the agents' goals, tools or instructions (`src/agents/roles.ts`, `src/agents/tools.ts`), at most three times, then tell the owner what is still wrong. Never write the work yourself, add a list or add a special rule.
 - **Before going live:** it builds, `tests/db/agents.test.ts` passes, and the direct checks of the limits and switches hold (`src/core/policy`, `tests/db/seller-rule-dispatch.test.ts`). Never the full suite, the simulation or the AI model tests.
 - **Known failures:** older tests that start work through the deleted picking may fail; they are deleted when met, not repaired.
