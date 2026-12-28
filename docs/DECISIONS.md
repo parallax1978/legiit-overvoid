@@ -2305,3 +2305,25 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Uncertain.** Whether readers follow these links is not measured yet.
 
 **Proof.** `src/legiit/link-edits.test.ts`, `tests/db/one-place.test.ts`, `tests/db/previews.test.ts`, `tests/browser/one-place.spec.ts`.
+
+## D-123. The biggest work first: one big campaign a week, and everything pushes it (2026-12-28)
+
+**Decision (the owner's two orders of 28 December 2026, kept word for word in CLAUDE.md).** The first removed the throttles and set daily minimums for every channel. The second, an hour later, replaced those minimums: counting pieces had made easy work win. What could reach the most buyers now comes first.
+
+**Now.**
+- **Picking work.** How many buyers could see it is the largest part of the score (`src/core/scoring.ts`); evidence is a small bonus; a best case under 1,000 people is left out, except an answer to somebody asking to buy. The best case of a page is the searches it answers, 30% of them (the first result), for six months.
+- **One big campaign a week** (`ov.big_campaigns`, `big-campaigns.ts`). Three are put to the owner on Needs attention, each with its best case; he picks one, or the biggest is built after 24 hours. The first three: The Real Price List, Did You Get What You Paid For?, Who Does AI Recommend? A campaign has no upper limit of pieces: its own searches each get pages, articles and posts, and its own pieces cover the rest.
+- **Every day** (`daily-output.ts`): 50 pitches, 20 pages, 10 articles, 10 X posts, and email drafts for customers who stopped buying. Pages and articles come from 535 searches with their monthly numbers (Ahrefs, 28 December 2026), grouped so that one page answers one question, the campaign's groups first. Pitches go to the biggest known audience first, starting with pages that already rank for those searches.
+- **True prices.** Each time a Legiit category page is checked, the starting prices it shows are kept as a dated fact (`price-facts.ts`) for the price pages.
+- **Held back.** While this is in force a single find is not turned into a single piece, and nothing already published is polished.
+- **Limits removed or raised (old to new):** 10 private drafts a day for all channels together to each channel's own (pitches 100, pages 40, articles 20, X 20); X posts a day 2 to 20, 432 to 30 minutes apart; forum 5 to 10, 144 to 30 minutes; YouTube uploads 1 to 10, 846 to 60 minutes; the 7-day topic cooldown to none; no stop for unread drafts; no cap on answers to buyers; least evidence 0.4 to 0; the 30-result and 14-day wait no longer applies to volume; new pages read per run 4 to 8; web searches per cycle 2 to 6; pieces per campaign 6 to no limit.
+- **Briefs in code.** The day's pieces are briefed by code (`code-brief.ts`), so each costs one writing instead of two model calls.
+- **The daily report** gives what was finished per channel, how many people the biggest items could reach, what is missing and why.
+
+**Withdrawn.** The first order's YouTube and forum minimums and the code written only to fill them; the weekly rise of the numbers, which belonged to the minimums that were replaced.
+
+**Not changed.** The seller rule, facts only from the verified list, the owner's approval switches, no spending, opt-outs, rule C. Emails to Legiit's lists stay drafts.
+
+**Uncertain.** Every best case assumes the first place in search for every phrase it names; nothing has been measured yet. The audience of most sites, shows and channels is not known: those come after the known ones and are reported as not known. Pages can be read by the public only once the team publishes them or the marketing site has its address.
+
+**Proof.** `src/engine/pipeline/buyer-searches.test.ts`, `src/core/core.test.ts`, `tests/db/daily-output.test.ts`.

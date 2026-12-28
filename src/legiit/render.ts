@@ -45,7 +45,8 @@ export interface RenderResult {
   mainText: string;
   primaryCtas: RenderedLink[];
   navLinks: RenderedLink[];
-  inventory: { count: number | null; empty: boolean | null };
+  /** `prices`: the starting prices the listed services show, where the page shows any. */
+  inventory: { count: number | null; empty: boolean | null; prices?: number[] };
   soft404: boolean;
   loginGated: boolean;
   appShellEmpty: boolean;
@@ -98,6 +99,7 @@ export interface PageFacts {
   cardCount: number;
   countTotal: number | null;
   emptyState: string | null;
+  prices?: number[];
   ctas: RenderedLink[];
   navLinks: RenderedLink[];
   visiblePassword: boolean;
@@ -135,6 +137,7 @@ export function classify(f: PageFacts, finalUrl: string): Omit<RenderResult, "fi
     else if (f.cardCount > 0) inventory = { count: f.cardCount, empty: false };
     else if (LISTING_PATH.test(pathname) && !soft404 && !loginGated) inventory = { count: 0, empty: true };
   }
+  if (f.prices?.length && !loginGated && !soft404) inventory = { ...inventory, prices: f.prices };
   // A page without a visible h1 is described by the first headings a visitor reads instead.
   const offer = [f.h1, ...f.hero].map((s) => s.trim()).filter(Boolean);
   const mainOffer = (offer.length ? offer : f.headings.filter((h) => h.trim().split(/\s+/).length > 2).slice(0, 3)).join("\n").slice(0, 600);
@@ -200,6 +203,7 @@ export const COLLECT_FACTS_JS = String.raw`(() => {
   for (const c of cards) { const a = c.querySelector("a[href]"); if (a) cardHrefs.add(a.href); }
   const totalM = /\bof\s+([\d,]+)\s+(?:services|results|gigs)\b/i.exec(mainT.text);
   const emptyM = /\b(no services (?:found|available|yet)|no results found|0 services\b|nothing (?:was )?found)/i.exec(mainT.text);
+  const prices = Array.from(mainT.text.matchAll(/\b(?:starting (?:at|from)|starts (?:at|from)|from)\s*:?\s*\$\s?([\d,]+(?:\.\d{1,2})?)/gi)).map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => n > 0 && n < 100000).slice(0, 200);
   const inCard = (el) => cards.some((c) => c.contains(el));
   const seen = new Set();
   const ctas = [];
@@ -235,6 +239,7 @@ export const COLLECT_FACTS_JS = String.raw`(() => {
     cardCount: cardHrefs.size,
     countTotal: totalM ? Number(totalM[1].replace(/,/g, "")) : null,
     emptyState: emptyM ? emptyM[1] : null,
+    prices,
     ctas, navLinks,
     visiblePassword: pwFields.length > 0,
     textOutsideLoginForms: outside.len,

@@ -17,6 +17,7 @@ import { findRecruitmentWording } from "../../core/policy/seller-rule";
 import type { Db } from "../../db/pool";
 import { all, one } from "../../db/pool";
 import { requireOwner, requireRole, requireSession, webTx, type WebSession } from "../session";
+import { choose } from "../../engine/pipeline/big-campaigns";
 import { citedText, uncite, type CitedRefs } from "./cited";
 import { addDirection, InvalidInput, RECRUITMENT_REFUSAL } from "./write";
 
@@ -92,6 +93,18 @@ export async function decideCampaign(db: Db, s0: WebSession | null, input: unkno
     await c.query(`update ov.campaigns set state = $2, decided_by = $3, decided_at = $4, decision_note = $5, updated_at = $4 where id = $1`, [k.id, state, s.userId, now, v.note || null]);
     await audit(c, s, state === "approved" ? "campaign.approved" : "campaign.approved_ahead", v.key, v.note ? { note: v.note } : {});
     return { key: v.key, state };
+  });
+}
+
+/** The owner, or a reviewer for him, picks the week's big campaign: all of it is built from the next few minutes on (D-123). */
+export async function pickCampaign(db: Db, s0: WebSession | null, input: unknown, now: Date = new Date()): Promise<{ key: string; title: string }> {
+  const s = requireRole(requireSession(s0), ["reviewer"]);
+  const v = parse(z.object({ key: z.string().min(1).max(120) }), input);
+  return webTx(db, s, async (c) => {
+    if (!(await choose(c, v.key, s.userId, now))) throw new InvalidInput("That campaign is not waiting for a pick.");
+    const k = await one<{ title: string }>(c, `select title from ov.big_campaigns where key = $1`, [v.key]);
+    await audit(c, s, "big_campaign.chosen", v.key, {});
+    return { key: v.key, title: k!.title };
   });
 }
 

@@ -18,7 +18,7 @@ const TESTED: Record<string, string> = {
   reply_classifier: "9a2ea00e76db7c48 reply-classifier/1", // classify
   strategist: "b1203cbe147559d4 strategist/2", // strategy
   cmo: "2593fc80ae294f39 cmo/1", // strategy
-  planner: "2f7c1af8cfcfbd98 planner/1", // strategy
+  planner: "fda0fcf88625fb3d planner/1", // strategy
   copywriter: "50c3e8a1e495de80 copywriter/10", // write
   designer: "3e94b07333353aa0 designer/2", // write
   localiser: "944e55760f8d5b94 localiser/1", // write

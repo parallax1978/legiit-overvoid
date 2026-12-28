@@ -11,7 +11,7 @@ import { currentSession } from "../web/current";
 import { runtime } from "../runtime/wiring";
 import { AuthRequired, Forbidden, StepUpRequired } from "../web/session";
 import { InvalidInput } from "../web/dashboard/write";
-import { decideCampaign, decidePlan, editPlan, leaveCampaignOut, refreshStrategy, tellOvervoid } from "../web/dashboard/strategy-write";
+import { decideCampaign, decidePlan, editPlan, leaveCampaignOut, pickCampaign, refreshStrategy, tellOvervoid } from "../web/dashboard/strategy-write";
 
 type Done = { notice: string; anchor?: string; to?: string };
 
@@ -60,6 +60,13 @@ export async function refreshStrategyAction(form: FormData) {
 }
 
 /** Run a campaign or leave it out, from the Strategy page, the campaign's own page or Needs attention. */
+export async function pickCampaignAction(form: FormData) {
+  return run(form, "/attention", async ({ db, now, s }) => {
+    const r = await pickCampaign(db, s, { key: str(form, "key") }, now);
+    return { notice: `${r.title} is this week's campaign. Its pieces are written from now on and appear under Content.` };
+  });
+}
+
 export async function decideCampaignAction(form: FormData) {
   const key = str(form, "key");
   return run(form, "/strategy", async ({ db, now, s }) => {

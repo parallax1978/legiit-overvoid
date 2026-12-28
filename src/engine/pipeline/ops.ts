@@ -2,6 +2,7 @@
  * Operations jobs: destination re-rendering, cost collection with the usage guard, and alert delivery.
  * None of these needs a person; each reports once through an exception when something needs one.
  */
+import { savePrices } from "./price-facts";
 import type pg from "pg";
 import type { Handler, JobCtx } from "../runner";
 import { envClass } from "../deps";
@@ -168,6 +169,7 @@ export async function renderDestinations(ctx: JobCtx, only: string[] | null): Pr
            destination_class = case when $12 then 'seller_recruitment' else destination_class end where id = $1`,
         [d.id, page.finalUrl, page.redirectChain, page.title, page.mainOffer, JSON.stringify(page.primaryCtas), page.inventory, health.status, health.failure, now, hash, recruits],
       );
+      if (health.status === "healthy" && d.product === "marketplace") await savePrices(c, d.url, m.inventory?.prices, now);
     }
     // Work that waits for a healthy page of a product is brought forward when one turns healthy (the time logic sits
     // in SET, so a concurrent update of the same row cannot skip it).

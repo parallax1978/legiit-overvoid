@@ -7,6 +7,92 @@ This file holds two things, in order of authority:
 
 ---
 
+## The owner's newest order, 28 December 2026: work on what's big
+
+These are the owner's own words, sent after the order below. They replace its daily minimums (its point 3) and anything else that conflicts with them.
+
+> Two changes: what you work on, and how you come up with it. This replaces the daily minimums I gave you earlier and any rule that conflicts. The hard limits and my approval switches stay the same. Update the rules and code to match, then keep going.
+>
+> PART 1: WORK ON WHAT'S BIG
+>
+> Counting pieces is making you pick easy work. Before starting anything, ask: if this works perfectly, how many new buyers see Legiit, and does it keep working after today? Do the biggest first. If the best case is under 1,000 people, skip it, unless you're answering someone who is asking to buy right now.
+>
+> Drop to zero: the YouTube minimum, the forum minimum, and small edits to anything that already exists. Do those only when nothing bigger is left. Undo any code you wrote just to fill those numbers.
+>
+> Put the time and AI credit here, in this order:
+> 1. One big campaign a week. Everything else that week pushes it. No random one-off pieces.
+> 2. Other people's audiences: 50 pitches a day to pages that already rank for buyer searches, newsletters, podcasts, and companies whose customers need what we sell. Biggest audience first, not whoever is easiest to find.
+> 3. Buyer pages in bulk: 20 landing and comparison pages plus 10 articles a day for searches where people are ready to buy. Build them in batches.
+> 4. Email drafts for the lists we already have, starting with lapsed customers.
+> 5. An answer to every live buyer request the same day.
+> 6. 10 X posts a day that push the work above.
+>
+> PART 2: HOW IDEAS GET MADE
+>
+> Stop turning single finds into single pieces. Start from a big outcome, design the campaign, then make everything it needs. I don't have a list of what works. Finding that out is your job.
+>
+> Where ideas come from, in this order:
+> 1. Companies with the same buyers: marketplaces, agency software, SEO tools, outsourcing companies. Find their biggest pages, most-linked content, most-used free tools, partners, sponsorships and launches. If several of them do it and keep doing it, treat it as proven and make our own, better version. Never copy their content.
+> 2. Their unhappy customers: public reviews and complaints about other marketplaces, agencies and freelancers. Build campaigns around the repeated complaints Legiit actually solves.
+> 3. What none of them are doing. Find the gap and take it.
+> 4. Big changes in how businesses hire, market and use AI, where Legiit can take a strong position.
+> 5. Your own results: try different kinds of big campaigns, then put most of the effort into the ones that bring buyers.
+> Forums and X are only for buyers' wording and live requests, never for campaign ideas.
+>
+> Every campaign must answer:
+> - Who are the 10,000+ buyers it could reach?
+> - Why would they care if Legiit's name weren't on it?
+> - Why is Legiit the one to do it?
+> - Who already has their attention and would spread it?
+> - What is it still doing for us in six months?
+> No good answer, no campaign.
+>
+> Code changes:
+> - src/core/scoring.ts: make potential reach the biggest factor. Evidence is a bonus, not an entry requirement. Facts in the copy still have to be true.
+> - src/roles/specs.ts: remove the 6-piece campaign limit. A campaign is 50+ pieces across every channel that fits.
+> - Build whatever you need to study competitors and their reviews. If it needs an account or key from me, put it on my list.
+>
+> Every Monday, bring me 3 big, very different campaigns, one paragraph each, with best-case reach. I pick one and you build all of it. If I don't answer in 24 hours, build the biggest. Do the first 3 today.
+>
+> REPORT DAILY: what was published or drafted, how many people each item could reach, what's blocked, and what you're doing about it. If the top of the list isn't big, find something bigger before you write anything.
+
+## The owner's operating order, 28 December 2026
+
+These are the owner's own words. They replace every owner decision, plan paragraph, prompt and default that conflicts with them. The decisions below are kept in step with them.
+
+> STOP building screens. This replaces any owner decision that conflicts with it.
+>
+> THE GOAL: massive marketing output, every day, across every channel. You are a founder with no time, not an employee protecting himself. Low output is the biggest risk. A day with little produced is a failure, whatever the reason.
+>
+> WHAT COUNTS AS OUTPUT: anything published, plus any finished draft saved where my team can send or post it as is. Ideas, plans, briefs, half-written pieces and "opportunities found" count as zero.
+>
+> 1. REWRITE THE RULES FIRST. Edit CLAUDE.md, docs/BRIEF.md, docs/PLAN.md, agent/instructions.md and the prompts in src/roles, so this survives compaction and the app's own agents follow it too. Replace decisions 2, 3, 20 and 22: volume and speed come first, no evidence is needed before acting, and results decide what we do MORE of, not whether we start. Delete "an empty stretch is a valid outcome."
+>
+> 2. REMOVE THE THROTTLES. No shared draft limit: each channel gets its own capacity. Raise or remove preview.max_per_day, posting.max_per_day, the 7-day topic cooldown and the 30-result/14-day wait before raising volume. Never stop writing because earlier drafts are unread. The only ceilings are what each platform allows and what keeps our accounts safe.
+>
+> 3. DAILY MINIMUMS, published or drafted, starting now:
+> - X: 20 posts, plus an answer to every real buyer request
+> - Blog: 10 finished articles
+> - Landing and comparison pages: 5
+> - Forum: 5 topics
+> - YouTube: 10 improvements
+> - Outreach (press, partners, podcasts, link prospects): 50 pitches, each with the recipient and contact details
+> - SEO backlog: cleared this week
+>
+> Raise these by half every week unless a platform warns us or bounces and complaints climb.
+>
+> 4. HOW YOU WORK:
+> - If a channel can publish, publish. If it can't, save the finished draft and move on. Never wait.
+> - If it can be undone, do it. Don't ask.
+> - A complaint or question from me is never a new restriction. Only "stop doing X" is.
+> - No new screens, reports or settings until every channel hits its minimum.
+> - If a channel is at zero, fixing it is today's job.
+> - If you need something only I can do, give me one list with the exact clicks, and keep working on everything else.
+>
+> 5. THE ONLY HARD LIMITS: never recruit sellers, no ad spend or purchases without my OK, no false claims or fake reviews, honor opt-outs and platform rules, never commit me to an appearance. Don't add to this list. My existing approval switches stay as I set them.
+>
+> 6. REPORT DAILY, numbers only: published and drafted per channel with links, against the minimum, what blocked the rest, and what you're doing about it.
+
 ## Owner decisions in force
 
 These are Chris's decisions. They override any conflicting text in the original brief, earlier versions of this plan, examples and tests. The build persists this section word for word above the brief and in PLAN.md, CLAUDE.md, the requirement ledger, the acceptance tests and BUILD_STATUS.md.
@@ -14,8 +100,8 @@ These are Chris's decisions. They override any conflicting text in the original 
 **Priorities and audience**
 
 1. **Two primary priorities.** The Legiit marketplace and Command Center come first. Effort between them and across channels follows research and actual results, with no predetermined split. Legiit Leads is a distant third. Other verified products remain eligible. Existing-seller monetization is low priority.
-2. **The hierarchy governs selection and learning without making lower priorities impossible.** An easier source of clicks, a need to fill channel capacity or a posting quota never overrules it. Legiit Leads keeps being evaluated on evidence, relevance, timing and opportunity cost even when primary work is available, so a strong time-sensitive Leads opportunity can still run. There is no quota, guaranteed share or extra fixed ranking for the other products. When nothing qualifies, the system keeps searching and publishes no filler.
-3. **Relevant people over volume.** Qualified human attention and visits rank above raw reach or traffic.
+2. **The biggest work first.** Before anything is started: if it works perfectly, how many new buyers see Legiit, and does it keep working after today? The biggest is done first. A best case under 1,000 people is left out, unless somebody is asking to buy right now. One big campaign a week, fifty or more pieces across every channel that fits, and everything else that week pushes it: no random one-off pieces. Changes to what already exists wait until nothing bigger is left. The marketplace and Command Center lead and Legiit Leads is a distant third. A day with little produced is a failure, whatever the reason. Ideas, plans and briefs count as nothing.
+3. **Results decide what we do more of, not whether we start.** Everything is written for people who could buy. How many of them could see it is the largest factor in what gets picked. Evidence is a bonus, never an entry requirement, and facts in the copy still have to be true. What brings buyers is done more often. Nothing waits for proof that it will work.
 4. **Individual services and international opportunities** are pursued when evidence supports them. Marketing works without order or revenue data.
 5. **Existing customers are actively brought back.** Returning visits are measured apart from new acquisition and from unknown traffic. A campaign's purpose is separate from a visitor's history: a campaign can target existing customers while a visitor who follows its link is new, returning or unknown. Each visit is classified from permitted first-party evidence, and the dashboard and the learning system keep the distinction.
 6. **Reporting.** Legiit.com visits are reported apart from Legiit Leads and other destinations. Relevant link-free awareness stays distinct from visits, including localized campaigns that need no landing page.
@@ -41,9 +127,9 @@ These are Chris's decisions. They override any conflicting text in the original 
 
 **Evidence**
 
-20. **Operating choices rest on evidence.** There are no unsupported defaults. Posting and newsletter frequency, outreach volume, follow-ups, cooldowns, time zones, quiet hours, experimentation share, attribution, measurement windows, proposal limits, data retention, scheduling and alert thresholds each rest on current provider requirements, credible research and first-party data, with a stated way to decide and a stated trigger for change. Sources, dates, applicability, uncertainty and rationale are recorded. Being editable does not justify a value. The scheduler interval is one of these choices: its initial value is justified from the selected host and the jobs' needs, its basis is recorded, and it is tuned from observed latency, missed opportunities and cost.
+20. **Capacity per channel, high from the start.** Every day: 50 pitches to other people's audiences, the biggest first; 20 landing and comparison pages and 10 articles for searches where people are ready to buy; 10 X posts that push that work; an answer to every live buyer request the same day; and email drafts for the lists we already have, lapsed customers first. YouTube and the forum have no number. Each channel has its own capacity, and none shares a limit with another. No number needs evidence before it is used. The only ceilings are what each platform allows and what keeps the accounts safe. Unread drafts never stop new ones. Each number is still recorded with where it came from, so it can be read and changed.
 21. **No blanket preferences.** Not for link-free X posts, not against "Best X" articles, not against creators with low typical views, and not for any fixed number of concepts, channels or retests. Each case is judged on audience fit, usefulness, opportunity cost and performance. No category of Legiit service is excluded by default: eligibility comes from each platform's rules for the operation and from restrictions Chris configures.
-22. **How evidence is gathered.** Targeted verification happens during implementation, and connected-account data is used when available. No source is invented and no historical benchmark is assumed to apply to Legiit. Where evidence is sparse the system runs a justified, limited, eligible trial, labels the assumption and scales only on verified outcomes. The system then tunes frequency and timing itself from results.
+22. **No waiting period.** Volume is never held for a sample, a trial or a number of days. Results are read as they arrive and move effort toward what works. No source or figure is invented, and nothing false is published.
 23. **Simulation stays isolated.** It tests software and decisions. No simulated forecast is required before a campaign. Only verified real results drive production learning.
 24. **Carried forward from earlier corrections.** Proactive listening and discovery run wherever an API or public source gives access. Platform restrictions are verified per operation during implementation, in particular TikTok direct publishing and X automated AI replies, with permitted alternatives where direct automation is unavailable. Missing website analytics holds back only the decisions that depend on it. An unconfirmed action stays unverified, earns no delivery credit and is never retried automatically. Private email and outreach are verified from provider evidence.
 

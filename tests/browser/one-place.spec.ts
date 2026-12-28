@@ -5,6 +5,7 @@ import { seedBlogImprovement } from "../support/briefing-seed";
 import { test, expect } from "@playwright/test";
 import { accessible, fits, openAs } from "./person";
 import { holdForReview } from "../../src/engine/decisions";
+import { currentCampaign } from "../../src/engine/pipeline/big-campaigns";
 import { startApp, type App } from "./support";
 
 let app: App & { items: Record<string, string> };
@@ -124,4 +125,27 @@ test("the links to add are one list with the exact words and pages", async ({ pa
   await shot(page, "links", info.project.name);
   expect(await fits(page)).toBe(true);
   await accessible(page);
+});
+
+test("the owner picks the week's big campaign with one press, and it is not asked again", async ({ page }) => {
+  await app.t.su.query(`delete from ov.big_campaigns`);
+  const c = await app.t.su.connect();
+  try {
+    await currentCampaign(c, new Date());
+  } finally {
+    c.release();
+  }
+  await openAs(page, app, "owner", "/attention");
+  const pick = page.locator("#pick");
+  await expect(pick.getByRole("button", { name: "Build this one" })).toHaveCount(3);
+  await expect(pick).toContainText("The Real Price List");
+  await expect(pick).toContainText("up to 59,000 people a month");
+  await fits(page);
+  await accessible(page);
+  if (process.env.OV_SHOTS) await page.screenshot({ path: `${process.env.OV_SHOTS}/pick-${test.info().project.name}.png` });
+  await page.locator("#pick-real-price-list").getByRole("button", { name: "Build this one" }).click();
+  await expect(page.getByText("The Real Price List is this week's campaign.")).toBeVisible();
+  await expect(page.locator("#pick")).toHaveCount(0);
+  const rows = (await app.t.su.query(`select key, state, chosen_by is not null as by from ov.big_campaigns order by key`)).rows;
+  expect(rows).toEqual([{ key: "real-price-list", state: "chosen", by: true }, { key: "second-opinion", state: "passed", by: false }, { key: "who-does-ai-recommend", state: "passed", by: false }]);
 });

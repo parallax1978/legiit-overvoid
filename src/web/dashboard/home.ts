@@ -173,6 +173,7 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
   const campaignsForOwner = plan.ready > 0 && !staffRoles.has("reviewer");
   const teamReviews = waitingItems.filter((d) => hasPart(d.kinds, staffRoles)).length + (campaignsForOwner ? 0 : plan.ready);
 
+  const bigWaiting = Number((await one(c, `select count(*)::int as n from ov.big_campaigns where state = 'proposed'`))?.n ?? 0);
   const needs: HomeNeed[] = [];
   if (x.isOwner) {
     if (noCredit) {
@@ -194,6 +195,7 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
     }
     // One line per thing waiting for a click, each leading straight to it.
     if (planWaiting) needs.push({ id: "plan", icon: "megaphone", tone: "warn", title: "A new plan is waiting for your approval", note: `Version ${planWaiting.version} · nothing changes until you approve it`, link: { href: "/strategy", label: "Open" } });
+    if (bigWaiting) needs.push({ id: "campaign-pick", icon: "megaphone", tone: "warn", title: "Pick this week's big campaign", note: `${n(bigWaiting)} to choose from · the biggest is built after 24 hours without an answer`, link: { href: "/attention#pick", label: "Open" } });
     for (const d of ownersAlone) needs.push({ id: `decision-${d.id}`, icon: "inbox", tone: "warn", title: d.title, note: "Waiting for your approval", link: { href: `/attention#item-${d.id}`, label: "Open" } });
     if (campaignsForOwner) for (const k of readyCampaigns) needs.push({ id: `campaign-${k.key}`, icon: "megaphone", tone: "warn", title: `Campaign waiting: ${k.title}`, note: "Run it or leave it out", link: { href: `/strategy#campaign-${k.key}`, label: "Open" } });
   } else {

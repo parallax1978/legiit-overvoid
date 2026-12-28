@@ -88,12 +88,30 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
   if (input.env === "production" || input.env === "staging") {
     await seedDirectory(c);
     await seedClaims(c, input.now);
+    await seedDailyOutput(c, evidence, input.now);
   }
   await seedRoles(c);
   // Qualified visit v1: an engaged session in Google Analytics' published definition, at the destination group the
   // campaign intended. Legiit has no documented qualified-visit rule yet; a new version replaces this one when it does.
   await c.query(`insert into ov.metric_definitions (metric, version, definition) values ('qualified_visit', 1, $1) on conflict do nothing`, [QUALIFIED_VISIT_V1]);
   for (const s of SCHEDULES) await c.query(`insert into ov.schedules (id, job_class, choice_key, next_due_at) values ($1, $1, 'schedule.cadence_seconds', $2) on conflict (id) do nothing`, [s, input.now]);
+}
+
+/**
+ * The owner's daily numbers and each channel's own capacity (D-123), for a new installation. A running one got the
+ * same numbers from migration 0069. Tests and simulations set their own.
+ */
+async function seedDailyOutput(c: pg.PoolClient | pg.Client, evidence: EvidenceClass, now: Date): Promise<void> {
+  const min: Record<string, number> = { outreach: 50, overvoid_site: 20, legiit_blog: 10, x: 10 };
+  const rows: Array<[string, string, number, string]> = Object.entries(min).flatMap(([ch, n]): Array<[string, string, number, string]> => [["output.daily_min", `channel:${ch}`, n, "finished pieces a day"], ["preview.max_per_day", `channel:${ch}`, n * 2, "items"]]);
+  for (const [key, scope, value, unit] of rows) {
+    await c.query(
+      `insert into ov.operating_choices (key, scope, version, value, unit, status, basis, method, change_trigger, rationale, uncertainty, applicability, trial, evidence_class, created_at, created_by)
+       select $1,$2,1,$3,$4,'labelled_assumption','{"providerRequirements": [], "research": [], "firstParty": []}'::jsonb,'The owner set it on 2026-12-28.','The owner changes it.','The daily minimum the owner ordered, and room for twice as much.','Set by the owner before results; results decide what is done more often.','Legiit',null,$5,$6,'owner-instruction'
+        where not exists (select 1 from ov.operating_choices where key = $1 and scope = $2)`,
+      [key, scope, JSON.stringify(value), unit, evidence, now],
+    );
+  }
 }
 
 /**

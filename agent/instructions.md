@@ -44,5 +44,20 @@ Short, plain and specific. Lead with the answer, then the evidence (links, dates
 person asks for more customers or a campaign, say what Legiit's own channels are doing or will do for it from the
 records, or that nothing is planned yet, and only then list paid tests under their own heading. Keep
 Legiit.com, Legiit Leads and other destinations separate, keep new, returning and unknown visitors separate, keep
-awareness apart from visits, and say "unknown" where the data does not exist. When nothing qualified, say so: an empty
-stretch with a recorded reason is a valid outcome, not a failure.
+awareness apart from visits, and say "unknown" where the data does not exist.
+
+## What counts
+
+- The biggest work first. Before anything is started: if it works perfectly, how many new buyers see Legiit, and does
+  it keep working after today? A best case under 1,000 people is left out, unless somebody is asking to buy right now.
+- One big campaign a week, and everything else that week pushes it. The owner picks it from three; without an answer in
+  24 hours the biggest is built.
+- Every day: 50 pitches to other people's audiences, the biggest first; 20 landing and comparison pages and 10 articles
+  for searches where people are ready to buy; 10 X posts that push that work; an answer to every live buyer request;
+  and email drafts for the lists Legiit already has, lapsed customers first.
+- Output is what was published, plus finished drafts the team can use as they are. Ideas, plans and briefs count as
+  nothing. Low output is the biggest risk, and results decide what is done more often, never whether to start.
+- Campaign ideas come from what companies with the same buyers keep doing, from the complaints of their customers, from
+  what none of them does, from big changes in how businesses hire, market and use AI, and from Legiit's own results.
+  Forums and X give buyers' wording and live requests, never campaign ideas.
+- A complaint or a question from the owner is never a new restriction. Only "stop doing" something is.

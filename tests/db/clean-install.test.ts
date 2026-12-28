@@ -209,7 +209,7 @@ describe("clean installation: the shortest setup", () => {
     // pasted key. The pages it cites and consults, which nobody listed, are read and qualified.
     await write.setSetupSetting(hh.t.db, owner, "ai.panel.models", { openai: PANEL_MODEL }, hh.clock.now());
     expect((await view()).attention.filter((e) => e.kind === "setup_setting")).toEqual([]);
-    expect(await until(3, async () => emu.calls.length > 0)).toBe(true);
+    expect(await until(8, async () => emu.calls.length > 0)).toBe(true);
     expect(new Set(emu.calls.map((c) => c.model))).toEqual(new Set([PANEL_MODEL]));
     const guideFinding = async () => (await q(`select f.kind, f.meta from ov.findings f join ov.sources s on s.id = f.source_id where f.url = $1 and s.family = '15-outreach'`, [GUIDE]))[0];
     expect(await until(24, async () => !!(await guideFinding()))).toBe(true);
@@ -227,8 +227,8 @@ describe("clean installation: the shortest setup", () => {
     expect(dbl.writes.filter((w) => w.op === SEND)).toEqual([]);
     const askedBefore = emu.calls.length;
     await q(`update ov.sources set next_run_at = $1 where kind = 'ai.panel'`, [hh.clock.now()]);
-    await run(2);
-    expect(emu.calls.length).toBeGreaterThan(askedBefore);
+    // The day's own production (D-123) shares the first pulses with it.
+    expect(await until(6, async () => emu.calls.length > askedBefore)).toBe(true);
 
     // ---- The owner records the sender identity: the item closes; the cold pitch goes on its own, once; the pitch that
     // proposes Chris as a podcast guest waits for his approval of the exact pitch and recipient (rule C) and is not sent.

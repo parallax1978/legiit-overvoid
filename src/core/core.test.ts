@@ -176,6 +176,18 @@ describe("scoring, money", () => {
     expect(r.qualifies).toBe(true);
     expect(r.trialCandidate).toBe(true);
   });
+  it("counts how many buyers could see it above everything else, and asks for no evidence first (OD-02, OD-03, D-123)", () => {
+    const base = { evidenceStrength: 0, audienceRelevance: 0.8, placementReadiness: 1, timeLeft: null, expectedQualified: null, learningValue: 0.5, risk: 0.1, cost: 0.1, opportunityCost: 0 };
+    const w = INITIAL_SCORING.weights;
+    expect(Math.max(...Object.values(w))).toBe(w.reach);
+    const big = score(INITIAL_SCORING, { ...base, reach: 80_000 });
+    const proven = score(INITIAL_SCORING, { ...base, evidenceStrength: 1, reach: 2_000 });
+    expect(big.qualifies).toBe(true);
+    expect(big.score).toBeGreaterThan(proven.score);
+    expect(score(INITIAL_SCORING, { ...base, reach: 900 }).qualifies).toBe(false);
+    expect(score(INITIAL_SCORING, { ...base, reach: 1, asksNow: true }).qualifies).toBe(true);
+    expect(score(INITIAL_SCORING, { ...base, reach: null }).qualifies).toBe(true);
+  });
   it("blocks an import that would cross a plan tier", () => {
     const lim = { provider: "getresponse", autoUpgradeAtContacts: 1000, source: { url: "https://www.getresponse.com/pricing", readAt: "2026-12-19" } };
     expect(importImpact(lim, 990, 20).wouldUpgradePlan).toBe(true);

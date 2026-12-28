@@ -1,4 +1,4 @@
-import { decideCampaignAction, leaveOutAction } from "../strategy-actions";
+import { decideCampaignAction, leaveOutAction, pickCampaignAction } from "../strategy-actions";
 import { Dialog, Form, Submit } from "./client";
 
 /**
@@ -52,5 +52,35 @@ export function ProposedButtons({ version, campaign, out, may }: { version: numb
         {out ? "Put it back" : "Leave it out"}
       </Submit>
     </Form>
+  );
+}
+
+/** The week's big campaigns (D-123): one paragraph and one button each. Without a pick in 24 hours the biggest is built. */
+export function PickCampaign({ list, may }: { list: Array<{ key: string; title: string; pitch: string; reachMonth: number }>; may: boolean }) {
+  if (!list.length) return null;
+  return (
+    <section id="pick" className="stack" aria-labelledby="h-pick">
+      <h2 id="h-pick">Pick this week&apos;s big campaign</h2>
+      <p className="muted">Everything made this week pushes the one you pick. Without a pick in 24 hours, the biggest is built.</p>
+      <div className="card">
+        <ul className="divided">
+          {list.map((k) => (
+            <li key={k.key} className="stack-sm" id={`pick-${k.key}`}>
+              <p className="strong">
+                {k.title} <span className="muted">· up to {k.reachMonth.toLocaleString("en-US")} people a month</span>
+              </p>
+              <p>{k.pitch}</p>
+              {may && (
+                <Form action={pickCampaignAction} className="inline-form" guard={false} label={`Build ${k.title}`}>
+                  <input type="hidden" name="key" value={k.key} />
+                  <input type="hidden" name="returnTo" value="/attention" />
+                  <Submit busy="Saving…">Build this one</Submit>
+                </Form>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
   );
 }

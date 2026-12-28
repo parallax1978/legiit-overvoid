@@ -22,13 +22,14 @@
     {
       "id": "OD-02",
       "source": "Owner decision 2",
-      "text": "**The hierarchy governs selection and learning without making lower priorities impossible.** An easier source of clicks, a need to fill channel capacity or a posting quota never overrules it. Legiit Leads keeps being evaluated on evidence, relevance, timing and opportunity cost even when primary work is available, so a strong time-sensitive Leads opportunity can still run. There is no quota, guaranteed share or extra fixed ranking for the other products. When nothing qualifies, the system keeps searching and publishes no filler.",
+      "text": "**The biggest work first.** Before anything is started: if it works perfectly, how many new buyers see Legiit, and does it keep working after today? The biggest is done first. A best case under 1,000 people is left out, unless somebody is asking to buy right now. One big campaign a week, fifty or more pieces across every channel that fits, and everything else that week pushes it: no random one-off pieces. Changes to what already exists wait until nothing bigger is left. The marketplace and Command Center lead and Legiit Leads is a distant third. A day with little produced is a failure, whatever the reason. Ideas, plans and briefs count as nothing.",
       "code": [
         "src/core/priority.ts",
         "src/engine/pipeline/select.ts",
         "src/engine/pipeline/learn.ts",
         "src/engine/pipeline/calendar.ts",
-        "src/engine/pipeline/timing.ts"
+        "src/engine/pipeline/timing.ts",
+        "src/engine/pipeline/daily-output.ts"
       ],
       "tests": [
         "tests/owner-decisions/priorities-evidence.test.ts",
@@ -36,14 +37,15 @@
         "tests/scenarios/s1-variants-priorities.test.ts",
         "tests/scenarios/s1-variants-selection.test.ts",
         "tests/scenarios/s7-learning.test.ts",
-        "tests/db/send-order.test.ts"
+        "tests/db/send-order.test.ts",
+        "tests/db/daily-output.test.ts"
       ],
       "status": "tested"
     },
     {
       "id": "OD-03",
       "source": "Owner decision 3",
-      "text": "**Relevant people over volume.** Qualified human attention and visits rank above raw reach or traffic.",
+      "text": "**Results decide what we do more of, not whether we start.** Everything is written for people who could buy. How many of them could see it is the largest factor in what gets picked. Evidence is a bonus, never an entry requirement, and facts in the copy still have to be true. What brings buyers is done more often. Nothing waits for proof that it will work.",
       "code": [
         "src/core/scoring.ts",
         "src/engine/pipeline/learn.ts",
@@ -52,7 +54,8 @@
         "src/measurement/visit-sources.ts",
         "supabase/migrations/0043_visit_coverage.sql",
         "src/providers/ga4/adapter.ts",
-        "src/providers/clicky/adapter.ts"
+        "src/providers/clicky/adapter.ts",
+        "src/engine/pipeline/daily-output.ts"
       ],
       "tests": [
         "tests/scenarios/s7-learning.test.ts",
@@ -60,7 +63,8 @@
         "tests/families/19-creators.test.ts",
         "tests/unit/learning.test.ts",
         "tests/db/visit-sources.test.ts",
-        "tests/unit/measurement/visit-sources.test.ts"
+        "tests/unit/measurement/visit-sources.test.ts",
+        "tests/db/daily-output.test.ts"
       ],
       "status": "tested"
     },
@@ -414,7 +418,7 @@
     {
       "id": "OD-20",
       "source": "Owner decision 20",
-      "text": "**Operating choices rest on evidence.** There are no unsupported defaults. Posting and newsletter frequency, outreach volume, follow-ups, cooldowns, time zones, quiet hours, experimentation share, attribution, measurement windows, proposal limits, data retention, scheduling and alert thresholds each rest on current provider requirements, credible research and first-party data, with a stated way to decide and a stated trigger for change. Sources, dates, applicability, uncertainty and rationale are recorded. Being editable does not justify a value. The scheduler interval is one of these choices: its initial value is justified from the selected host and the jobs' needs, its basis is recorded, and it is tuned from observed latency, missed opportunities and cost.",
+      "text": "**Capacity per channel, high from the start.** Every day: 50 pitches to other people's audiences, the biggest first; 20 landing and comparison pages and 10 articles for searches where people are ready to buy; 10 X posts that push that work; an answer to every live buyer request the same day; and email drafts for the lists we already have, lapsed customers first. YouTube and the forum have no number. Each channel has its own capacity, and none shares a limit with another. No number needs evidence before it is used. The only ceilings are what each platform allows and what keeps the accounts safe. Unread drafts never stop new ones. Each number is still recorded with where it came from, so it can be read and changed.",
       "code": [
         "src/core/operating-choices.ts",
         "src/engine/choices.ts",
@@ -424,7 +428,9 @@
         "src/engine/pipeline/sequences.ts",
         "src/engine/pipeline/retention.ts",
         "src/engine/pipeline/newsletter-spacing.ts",
-        "src/engine/pipeline/capacity-pools.ts"
+        "src/engine/pipeline/capacity-pools.ts",
+        "src/engine/pipeline/daily-output.ts",
+        "supabase/migrations/0069_daily_output.sql"
       ],
       "tests": [
         "tests/families/22-operations-qa.test.ts",
@@ -440,7 +446,8 @@
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/db/pipeline.test.ts",
         "src/engine/pipeline/capacity-pools.test.ts",
-        "tests/db/choice-versions.test.ts"
+        "tests/db/choice-versions.test.ts",
+        "tests/db/daily-output.test.ts"
       ],
       "status": "tested"
     },
@@ -464,7 +471,7 @@
     {
       "id": "OD-22",
       "source": "Owner decision 22",
-      "text": "**How evidence is gathered.** Targeted verification happens during implementation, and connected-account data is used when available. No source is invented and no historical benchmark is assumed to apply to Legiit. Where evidence is sparse the system runs a justified, limited, eligible trial, labels the assumption and scales only on verified outcomes. The system then tunes frequency and timing itself from results.",
+      "text": "**No waiting period.** Volume is never held for a sample, a trial or a number of days. Results are read as they arrive and move effort toward what works. No source or figure is invented, and nothing false is published.",
       "code": [
         "src/engine/pipeline/calibrate.ts",
         "src/engine/pipeline/country-trials.ts",
@@ -474,7 +481,8 @@
         "src/engine/pipeline/tag-visits.ts",
         "src/engine/pipeline/exploration.ts",
         "src/engine/pipeline/lesson-history.ts",
-        "src/core/learning.ts"
+        "src/core/learning.ts",
+        "src/engine/pipeline/daily-output.ts"
       ],
       "tests": [
         "tests/families/21-international.test.ts",
@@ -485,7 +493,8 @@
         "tests/db/lasting-lessons.test.ts",
         "tests/unit/engine/exploration-size.test.ts",
         "tests/unit/learning.test.ts",
-        "tests/db/audience-fit.test.ts"
+        "tests/db/audience-fit.test.ts",
+        "tests/db/daily-output.test.ts"
       ],
       "status": "tested"
     },

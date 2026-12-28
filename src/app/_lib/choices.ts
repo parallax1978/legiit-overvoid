@@ -1,11 +1,11 @@
 /** Operating values by name, for the owner. The recorded key stays visible beside each. */
 import { familyName, sourceTitle } from "../../web/dashboard/watching";
 const GROUP: Record<string, string> = {
-  posting: "Posting", newsletter: "Newsletters", outreach: "Outreach", cooldown: "Repeat contact", timing: "Timing", experiment: "Trying new things", preview: "Private drafts", attribution: "Giving credit for visits", measurement: "Measuring results", paid: "Advertising",
+  output: "Daily output", posting: "Posting", newsletter: "Newsletters", outreach: "Outreach", cooldown: "Repeat contact", timing: "Timing", experiment: "Trying new things", preview: "Private drafts", attribution: "Giving credit for visits", measurement: "Measuring results", paid: "Advertising",
   learning: "Learning", listening: "Listening", discovery: "Discovery", search: "Search results", events: "Events", facts: "Checked facts", review: "Reviews", retention: "Keeping data", alerts: "Alerts", connections: "Connections", scheduler: "Scheduler", jobs: "Background jobs", schedule: "Background jobs", monitor: "Independent monitor", reconcile: "Confirming deliveries", catchup: "After an outage", gate: "Testing models",
 };
 const NAME: Record<string, string> = {
-  "posting.max_per_day": "Most posts a day", "posting.min_gap_minutes": "Shortest gap between posts", "newsletter.min_days_between_issues": "Days between issues", "outreach.max_new_per_day": "Most new contacts a day", "outreach.follow_up_max": "Most follow-ups", "outreach.follow_up_gap_days": "Days between follow-ups",
+  "output.daily_min": "Finished pieces a day, at least", "posting.max_per_day": "Most posts a day", "posting.min_gap_minutes": "Shortest gap between posts", "newsletter.min_days_between_issues": "Days between issues", "outreach.max_new_per_day": "Most new contacts a day", "outreach.follow_up_max": "Most follow-ups", "outreach.follow_up_gap_days": "Days between follow-ups",
   "cooldown.recontact_days": "Days before contacting someone again", "cooldown.repeat_topic_days": "Days before repeating a topic", "timing.active_hours_utc": "Hours when the audience is active (UTC)", "timing.quiet_hours_utc": "Quiet hours (UTC)", "experiment.share": "Share of work that tries something new", "preview.max_per_day": "Most private drafts a day",
   "attribution.window_hours": "How long a link earns credit for a visit", "measurement.evaluate_after_hours": "When results are judged", "measurement.fast_check_minutes": "First delivery check after", "measurement.visit_source_precedence": "Which tracking source counts first", "paid.max_open_proposals": "Most open ad proposals", "paid.run_days": "Length of a proposed ad", "paid.reserve_share": "Reserve kept for fees", "paid.charges_on_top": "Tax and charges billed on top",
   "learning.min_sample": "Results needed before a conclusion", "learning.rollout_share": "Share of new work that uses a new lesson first", "learning.trial_days": "Shortest trial", "learning.compare_window_days": "Days compared with the days before", "learning.horizon_days": "Days of results read when lessons are reviewed", "listening.max_reads_per_cycle": "Most reads per check", "discovery.max_new_pages_per_run": "New pages opened per check", "search.compare_period_days": "Days compared in search results",
@@ -17,7 +17,7 @@ const plain = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpper
 export const choiceGroup = (key: string) => GROUP[key.split(".")[0]!] ?? plain(key.split(".")[0]!);
 export const choiceName = (key: string) => NAME[key] ?? plain(key.split(".").slice(1).join(" "));
 /** The groups a marketer cares about first; the machinery last. */
-export const CHOICE_ORDER = ["Posting", "Newsletters", "Outreach", "Timing", "Repeat contact", "Trying new things", "Private drafts", "Measuring results", "Giving credit for visits", "Learning", "Advertising", "Discovery", "Listening", "Search results", "Events", "Checked facts", "Reviews", "Alerts", "Connections", "Keeping data"];
+export const CHOICE_ORDER = ["Daily output", "Posting", "Newsletters", "Outreach", "Timing", "Repeat contact", "Trying new things", "Private drafts", "Measuring results", "Giving credit for visits", "Learning", "Advertising", "Discovery", "Listening", "Search results", "Events", "Checked facts", "Reviews", "Alerts", "Connections", "Keeping data"];
 export function choiceValue(value: unknown, unit: string | null): string {
   const u = (unit ?? "").replace(/_/g, " ").trim();
   if (typeof value === "number") {

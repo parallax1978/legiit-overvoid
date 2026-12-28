@@ -8,6 +8,9 @@
 import type pg from "pg";
 import type { Handler } from "../runner";
 import { all, one } from "../../db/pool";
+import { loadChoices } from "../choices";
+import { envClass } from "../deps";
+import { dailyNumbers, dailyText } from "./daily-output";
 import { moneyText, paidCostPerQualifiedVisit, pctText, periodFunnel, show } from "../../measurement/funnel";
 import { sourceTotals } from "../../measurement/visit-sources";
 
@@ -175,7 +178,14 @@ export const reportDailyHandler: Handler = async (ctx) => {
     const prevWaiting = prev?.body?.decisionsWaiting?.count ?? 0;
     // Material: something was delivered or learned, the waiting count changed, an incident or exception moved.
     const material = body.delivered.count > 0 || Object.keys(body.learning.lessons).length > 0 || Object.keys(body.learning.lessonChanges).length > 0 || body.learning.operatingChoicesChanged.length > 0 || body.decisionsWaiting.count !== prevWaiting || body.incidents.length > 0 || body.exceptions.length > 0;
-    const r = await store(c, "daily", start, now, body, material, summaryText("daily", body));
+    // The owner's daily report (D-123): each channel's numbers against its minimum, every day, whatever happened.
+    const choices = await loadChoices(c);
+    const numbers = await dailyNumbers(c, start, now, choices, envClass(ctx.deps));
+    const counted = numbers.lines.some((l) => l.minimum > 0);
+    const recover = (await one(c, `select value from ov.settings where key = 'recovery_url'`))?.value;
+    const base = typeof recover === "string" && recover.startsWith("https://") ? new URL(recover).origin : null;
+    const text = counted ? [`Daily numbers, ${start.toISOString().slice(0, 10)} to ${now.toISOString().slice(0, 10)}`, ...dailyText(numbers, base)].join("\n") : summaryText("daily", body);
+    const r = await store(c, "daily", start, now, counted ? { ...body, output: numbers } : body, material || counted, text);
     return { kind: "done" as const, result: { report: r?.id ?? null, material } };
   });
 };

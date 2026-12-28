@@ -54,6 +54,7 @@ import { poolKey } from "./capacity-pools";
 import { USABLE_CAPABILITY } from "./context";
 import { priorityClass, type PriorityClass, type PriorityRecord } from "../../core/priority";
 import type { Product } from "../../core/types";
+import { OWNER_SET } from "./daily-output";
 import { siteCoverage, siteOf, trackedPaths } from "../../measurement/visit-sources";
 
 const HOUR = 3600_000;
@@ -875,6 +876,8 @@ export const learnHandler: Handler = async (ctx) => {
       const scope = `account:${p.account_id}`;
       const cur = valueOrNull<number>(current, "posting.max_per_day", [scope], now, env);
       if (cur === null) continue;
+      // The owner's own number stands (D-123): it rises every week and is held only by a platform's warning.
+      if (current.get("posting.max_per_day", scope)?.createdBy === OWNER_SET) continue;
       const { minSample, trialDays, windowDays } = evaluation(current, p.account_id, now, env);
       if (minSample === null || trialDays === null || windowDays === null) continue;
       const ev = stepEvidence({ key: "posting.max_per_day", scope, versions: ceilingVersions, items: timed, match: (r) => r.accountId === p.account_id && r.channel === p.channel, now, window: { days: windowDays } });

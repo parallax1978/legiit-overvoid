@@ -41,7 +41,7 @@ const F01 = fam({
   id: "01-virtual-cmo", name: "Virtual CMO",
   sourceKinds: [S.RESULTS_REVIEW],
   triggers: ["an opportunity qualifies", "a window is closing", "a fact changes", "verified results arrive", "capacity frees up", "nightly roll-forward of the calendar"],
-  successEvent: "qualifying work is verified as delivered, held work sits in the right list, and an empty stretch has a recorded reason and a next search",
+  successEvent: "every channel reaches its daily minimum of finished work, published or saved as a draft the team can use as it is, and held work sits in the right list",
   fromFindings: (ctx, fs) =>
     by(fs, "result_above_baseline").map((f) => ({
       ...opportunityFromFinding(ctx, f, { family: "01-virtual-cmo", origin: "results", channel: f.meta.channel, accountId: f.meta.accountId, angle: (x) => `Build on what worked: ${followOnAngle(x.summary)}`, windowHours: 72 }),

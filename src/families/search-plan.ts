@@ -128,9 +128,9 @@ const interleave = (...lists: PlannedSearch[][]): PlannedSearch[] => {
  * The queries of one lane, in the order they take turns. Queries that could look for sellers are never made (OD-09).
  * `research` holds what the marketing strategy in force wants found out (its research questions): they are searched in
  * the demand lane the way staff's own listening queries are, under the same filters, and are never written into the
- * staff's list.
+ * staff's list. `ranking` holds what buyers search most (ov.buyer_searches): the pages it returns are written to.
  */
-export function searchesFor(lane: SearchLane, categories: readonly CategoryFact[], staffQueries: readonly string[] = [], year = new Date().getUTCFullYear(), research: readonly string[] = []): PlannedSearch[] {
+export function searchesFor(lane: SearchLane, categories: readonly CategoryFact[], staffQueries: readonly string[] = [], year = new Date().getUTCFullYear(), research: readonly string[] = [], ranking: readonly string[] = []): PlannedSearch[] {
   const phrases = (level: "category" | "subcategory") => [...new Set(categories.filter((c) => (c.level === "category") === (level === "category")).map((c) => servicePhrase(c.name)).filter((p): p is string => !!p))];
   const top = phrases("category");
   const subs = phrases("subcategory").filter((p) => !top.includes(p));
@@ -148,11 +148,12 @@ export function searchesFor(lane: SearchLane, categories: readonly CategoryFact[
       ...LEADS_NEEDS.map((q) => ({ q, recency: "year" as const, ...open })),
     ],
     international: [["GB", "UK"], ["AU", "Australia"], ["CA", "Canada"]].flatMap(([country, place]) => top.map((s) => ({ q: `${place} small business looking for help with ${s}, recommendations`, recency: "month" as const, country: country!, ...open }))),
-    outreach: interleave(
+    // The pages people find when they are ready to buy come first (D-123): their readers are the ones to reach.
+    outreach: [...ranking.map((q) => ({ q, recency: null, ...web })), ...interleave(
       top.map((s) => ({ q: `best places to hire ${s} freelancers list`, recency: "year" as const, ...web })),
       top.map((s) => ({ q: `${s} blog "write for us" guest post guidelines`, recency: null, ...web })),
       [{ q: "alternatives to Fiverr for agencies buying SEO services", recency: "year" as const, ...web }, { q: "useful resources for digital marketing agency owners", recency: "year" as const, ...web }],
-    ),
+    )],
     mentions: [
       { q: "Legiit marketplace review", recency: "year", ...web },
       { q: "Legiit freelance marketplace SEO services", recency: "year", ...web },

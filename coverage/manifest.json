@@ -154,7 +154,7 @@
         "capacity frees up",
         "nightly roll-forward of the calendar"
       ],
-      "successEvent": "qualifying work is verified as delivered, held work sits in the right list, and an empty stretch has a recorded reason and a next search",
+      "successEvent": "every channel reaches its daily minimum of finished work, published or saved as a draft the team can use as it is, and held work sits in the right list",
       "sources": [
         {
           "id": "results.review",
@@ -6588,6 +6588,7 @@
         "tests/db/channel-states.test.ts",
         "tests/db/clearance.test.ts",
         "tests/db/daily-limits.test.ts",
+        "tests/db/daily-output.test.ts",
         "tests/db/dashboard.test.ts",
         "tests/db/frequency-steps.test.ts",
         "tests/db/grant-operations.test.ts",
@@ -6821,6 +6822,7 @@
       "tests": [
         "tests/browser/refused-check.spec.ts",
         "tests/db/campaign-pieces.test.ts",
+        "tests/db/daily-output.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/previews.test.ts",
         "tests/db/rework.test.ts",

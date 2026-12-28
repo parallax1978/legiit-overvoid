@@ -260,7 +260,7 @@ describe("private previews (D-055)", () => {
     expect((await h!.su(`select count(*)::int n from ov.work_orders where preview`))[0].n).toBe(5);
   }, 120_000);
 
-  it("gives every channel its turn at the day's places before one channel gets a second (D-110)", async () => {
+  it("gives every channel its own places for the day: a full one never holds another back (D-123, replaces D-110)", async () => {
     await start();
     for (const s of ["wordpress speed", "link building", "logo design", "video editing", "email copy"]) await scored(`A buyer needs ${s} from a dependable provider`);
     // One article idea that ranks below all five posts.
@@ -274,7 +274,7 @@ describe("private previews (D-055)", () => {
     await run("select");
     await pulses(20);
     const channels = ((await h!.su(`select channel from ov.work_orders where preview`)) as any[]).map((r) => r.channel).sort();
-    expect(channels).toEqual(["legiit_blog", "x", "x"]);
+    expect(channels).toEqual(["legiit_blog", "x", "x", "x"]);
   }, 120_000);
 
   it("previews only original Legiit work with a healthy page: never a reply, an outreach message, a change or a personal identity", () => {

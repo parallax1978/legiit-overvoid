@@ -271,7 +271,7 @@ describe("legiit.pages.render (Chromium)", () => {
     const m = byUrl.get(urls.healthy)!.meta as any;
     expect(m.finalUrl).toBe(urls.healthy);
     expect(m.redirectChain).toEqual([]);
-    expect(m.inventory).toEqual({ count: 3, empty: false });
+    expect(m.inventory).toMatchObject({ count: 3, empty: false });
     expect(m.mainOffer).toMatch(/^SEO Gigs & Services\nRank higher/);
     expect(m.canonical).toBe(urls.healthy);
     expect(m.ogUrl).toBe("seo");

@@ -107,7 +107,7 @@ export function prioritiesInWords(products: readonly StrategyProduct[]): string 
   const low = of("low");
   if (low.length) parts.push(`${listed(low)} ${low.length > 1 ? "are" : "is"} low priority.`);
   parts.push("Selling more to existing sellers is low priority and is not part of this strategy.");
-  parts.push("Relevant people rank above reach or traffic. No product has a quota or a guaranteed share, and an easier source of clicks never overrules this order. When nothing qualifies, nothing is published.");
+  parts.push("Volume and speed come first: every channel has a daily minimum of finished work and a day with little produced is a failure. No evidence is needed before acting; results decide what is done more often, not whether to start. Write for people who could buy.");
   return `${parts.join(" ").slice(0, PRIORITIES_MAX - SELLER_RULE_IN_WORDS.length - 1)} ${SELLER_RULE_IN_WORDS}`;
 }
 

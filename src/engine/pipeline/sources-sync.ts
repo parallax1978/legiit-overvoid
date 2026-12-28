@@ -7,6 +7,7 @@
  * - Search-style listening sources get one source per query. Queries come from Legiit's verified directory (category
  *   facts recorded by the crawler) and from queries staff add to shared settings; none are invented here.
  */
+import { clusters } from "./buyer-searches";
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import type { Handler } from "../runner";
@@ -289,10 +290,11 @@ export async function syncSources(c: pg.PoolClient, now: Date): Promise<{ create
     const cats = (await all(c, `select value from ov.facts where key like 'category:%' and status = 'verified' and value->>'name' is not null order by (coalesce(value->>'level', 'category') = 'category') desc, key`)).map((r) => ({ name: String(r.value.name), level: String(r.value.level ?? "category") }));
     const staff = await listItems(c, "listening_queries");
     const research = await strategyResearch(c);
+    const ranking = clusters((await all(c, `select search, monthly from ov.buyer_searches`)).map((r) => ({ search: String(r.search), monthly: Number(r.monthly) }))).filter((k) => ["best", "alternatives", "hire", "price"].includes(k.intent)).slice(0, 60).map((k) => k.searches[0]!);
     for (const s of searches) {
       const lane = (Object.keys(LANES) as SearchLane[]).find((l) => LANES[l].family === s.family);
       if (!lane) continue;
-      const config = { lane, searches: searchesFor(lane, cats, lane === "demand" ? staff : [], now.getUTCFullYear(), lane === "demand" ? research.map((r) => r.query) : []) };
+      const config = { lane, searches: searchesFor(lane, cats, lane === "demand" ? staff : [], now.getUTCFullYear(), lane === "demand" ? research.map((r) => r.query) : [], lane === "outreach" ? ranking : []) };
       const first = neverAsked(s.config?.searches, config.searches.map((x) => x.q), s.cursor?.first);
       await c.query(
         `update ov.sources set config = $2::jsonb,

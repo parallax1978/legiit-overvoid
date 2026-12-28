@@ -60,7 +60,9 @@ describe("the owner's priorities in words", () => {
     expect(t).toMatch(/^Legiit marketplace and Legiit Command Center are the primary priorities and come first\. There is no preset split between them/);
     expect(t).toMatch(/Legiit Leads is a distant third, still judged on evidence/);
     expect(t).toMatch(/Legiit courses is eligible when the evidence supports it, with no fixed rank/);
-    expect(t).toMatch(/No product has a quota or a guaranteed share/);
+    // The owner's order of 28 December 2026 (D-123): output first, proof afterwards.
+    expect(t).toMatch(/Volume and speed come first: every channel has a daily minimum/);
+    expect(t).toMatch(/No evidence is needed before acting/);
     expect(t).not.toMatch(/\d/);
   });
 

@@ -31,6 +31,7 @@ import type { ActionRow } from "../action-model";
 import { untrusted, adCreativeDefects, briefDefects, cleanBrief, foreignUrls, recordUrls, ROLE_SPECS, type CreativeBriefT, type RoleId, type RoleOutput } from "../../roles/specs";
 import { editorialDecision, editorRepairs, fillerDefects, type EditorialDecision } from "../../core/editorial";
 import { briefContextFor, taughtInput } from "./brief-context";
+import { codeBrief } from "./code-brief";
 import { chooseVariant, DIMENSIONS } from "./variants";
 import { nextSendTime } from "./timing";
 import { openSequence, recontactHold } from "./sequences";
@@ -315,10 +316,16 @@ async function produceOnce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnT
   // it pays for those earlier steps once, not at every retry.
   const ahead = rolesAhead(wo, mediaPlanFor({ ...wo, variant: chosenVariant })?.kind === "image");
   const harder = refusedLevelOf(wo);
+  let ownBrief = !!wo.meta?.daily;
   for (const roleId of ahead) {
     // A private preview is a draft that is never sent: its writer does not wait for the writing test (D-094).
     const draft = !!wo.preview && (roleId === "copywriter" || roleId === "localiser");
     const refusal = (await refusalBeforeCall(deps, roleId, "routine", draft)) ?? (harder?.roleId === roleId ? await refusalBeforeCall(deps, roleId, harder.tier, draft) : null);
+    // No tested strategist: the brief is made in code and the piece is written now (D-123). Nothing waits for a brief.
+    if (refusal && roleId === "strategist" && !MODEL_REVIEWS) {
+      ownBrief = true;
+      continue;
+    }
     if (refusal) return waitForModel(ctx, wo, refusal, now, env);
   }
   const draft: WorkOrderDraft = { channel: wo.channel, accountId: wo.account_id, operation: wo.operation, form: wo.form, actionKind: wo.action_kind, audience: wo.audience, destinationUrl: wo.destination_url, mentionTarget: wo.mention_target, measurement: wo.measurement, role: wo.role, recipients: wo.meta?.recipients ?? [], conversationId: wo.meta?.conversationId ?? null, liveTarget: wo.meta?.liveTarget ?? null, variant: wo.variant, meta: wo.meta };
@@ -518,7 +525,9 @@ async function produceOnce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnT
       const rewordOf = editOfPiece(wo);
       const kept = rewordOf ? await ctx.tx("ov_app", (c) => one<{ review: { angle?: unknown; cta?: unknown } | null }>(c, `select v.inputs->'review' as review from ov.actions a join ov.asset_versions v on v.id = a.asset_version_id where a.id = $1 and a.work_order_id = $2`, [rewordOf.actionId, wo.id])) : null;
       const keptCta = typeof kept?.review?.cta === "string" && kept.review.cta ? (kept.review.cta as CtaType) : null;
-      const s1 = keptCta ? ({ runId: null, certHash: null, tier: null, defects: [], output: { angle: typeof kept?.review?.angle === "string" && kept.review.angle ? kept.review.angle : wo.angle, objective: wo.objective ?? "awareness", cta: keptCta, brief: null } } as unknown as RoleRun<RoleOutput<"strategist">>) : await runRole(deps, "strategist", {
+      // The day's own pieces, and any piece no tested strategist can be asked about, are briefed in code.
+      const coded = !keptCta && ownBrief ? codeBrief({ angle: wo.angle, objective: wo.objective, form: wo.form, channel: wo.channel, destinationUrl: wo.destination_url, meta: { ...wo.meta, before: wo.meta?.before ?? opp?.meta?.before ?? null }, evidence, facts }) : null;
+      const s1 = keptCta ? ({ runId: null, certHash: null, tier: null, defects: [], output: { angle: typeof kept?.review?.angle === "string" && kept.review.angle ? kept.review.angle : wo.angle, objective: wo.objective ?? "awareness", cta: keptCta, brief: null } } as unknown as RoleRun<RoleOutput<"strategist">>) : coded ? ({ runId: null, certHash: null, tier: null, defects: [], output: { angle: coded.angle, objective: coded.objective, cta: coded.cta, brief: coded.brief } } as unknown as RoleRun<RoleOutput<"strategist">>) : await runRole(deps, "strategist", {
         opportunity: { id: wo.opportunity_id ?? wo.id, kind: opp?.work_kind ?? wo.kind, product: (wo.products?.[0] as string) ?? "unknown", topic: answering ? `A reply to one person who just wrote on X that they need ${answering.service}. Speak to that person about exactly what they asked for, in one or two short, friendly sentences, and point them to the page where they can compare people who do it` : wo.angle, evidence, audience: wo.audience?.segment ?? (wo.audience?.intents ?? []).join(","), language: (wo.meta?.locale ?? "en").slice(0, 2), country: wo.meta?.country ?? null },
         facts,
         channels: [wo.channel],
@@ -542,6 +551,7 @@ async function produceOnce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnT
         ...(planned?.register ? { register: planned.register } : {}),
         ...(planned?.sell ? { sell: planned.sell } : {}),
         ...taught,
+        ...(coded?.guidance.length ? { guidance: [...coded.guidance, ...(taught?.guidance ?? [])].slice(0, 12) } : {}),
         ...(context.campaign ? { campaign: context.campaign } : {}),
       };
       strat = { output: { ...s1.output, cta: keptCta ?? ctaForDestination(s1.output.cta, wo.destination_url) }, runId: s1.runId, certHash: s1.certHash };
@@ -1001,7 +1011,7 @@ interface PieceShape {
   role?: string | null;
   action_kind?: string | null;
   preview?: boolean | null;
-  meta?: { pitch?: unknown; personEdit?: { text?: unknown } | null; editOf?: unknown; requestedItem?: unknown; locale?: unknown } | null;
+  meta?: { pitch?: unknown; daily?: unknown; personEdit?: { text?: unknown } | null; editOf?: unknown; requestedItem?: unknown; locale?: unknown } | null;
 }
 /** What a person's wording for a piece that waits for approval is meant to replace (rework.ts, D-104), if this is one. */
 function editOfPiece(wo: { preview?: boolean | null; meta?: Record<string, any> | null }): { actionId: string; itemId: string; by: string | null; at: string | null } | null {
@@ -1037,7 +1047,7 @@ function everyRoleAhead(wo: PieceShape, image: boolean): RoleId[] {
   const own = hasOwnWording(wo);
   const localised = !own && typeof wo.meta?.locale === "string" && BRITISH_LOCALES.test(wo.meta.locale);
   // Wording for a piece that waits for approval keeps the brief of the version it replaces: no strategist either.
-  return [...(own && !wo.preview ? [] : (["strategist"] as const)), ...(own ? [] : (["copywriter"] as const)), "reviewer", ...(own ? [] : (["editor"] as const)), ...(localised ? (["localiser"] as const) : []), ...(image ? (["designer"] as const) : []), "seller_rule_classifier"];
+  return [...((own && !wo.preview) || wo.meta?.daily ? [] : (["strategist"] as const)), ...(own ? [] : (["copywriter"] as const)), "reviewer", ...(own ? [] : (["editor"] as const)), ...(localised ? (["localiser"] as const) : []), ...(image ? (["designer"] as const) : []), "seller_rule_classifier"];
 }
 
 /**
@@ -1098,7 +1108,16 @@ export async function verifiedFactsFor(c: pg.PoolClient, wo: { angle?: string | 
   const ids = Array.isArray(wo.evidence?.findingIds) ? wo.evidence.findingIds : [];
   const evidence = ids.length ? await all(c, `select summary, quote from ov.findings f where id = any($1) and ${standsSql("f")}`, [ids]) : [];
   const topic = topicWords([wo.angle, wo.destination_url, wo.meta?.service, wo.meta?.requestedTopic, ...evidence.flatMap((e) => [e.summary, e.quote])]);
-  const concerns = (f: { key: string; value: any }) => !String(f.key).startsWith("category:") || f.value?.level !== "subcategory" || !wo.angle || subcategoryConcerns(String(f.value?.name ?? ""), topic);
+  // The day's own pieces know their subject: they get the facts of the product they are about and the categories the
+  // subject names, and nothing else, which is most of what a short piece costs (D-123).
+  const about = wo.meta?.daily ? (/command[- ]center/i.test(`${wo.angle ?? ""} ${wo.destination_url ?? ""}`) ? /^claim\.command-center/ : /^claim\.marketplace/) : null;
+  const concerns = (f: { key: string; value: any }) => {
+    // A starting price belongs to the piece that sends people to that page, or to one about prices in general.
+    if (String(f.key).startsWith("price:")) return !!wo.meta?.daily?.prices || (typeof f.value?.source === "string" && f.value.source === wo.destination_url);
+    const category = String(f.key).startsWith("category:");
+    if (about && !category) return about.test(f.key);
+    return !category || (!about && f.value?.level !== "subcategory") || !wo.angle || subcategoryConcerns(String(f.value?.name ?? ""), topic);
+  };
   const facts = factRows.filter((f) => !offerExpired(f.value, now) && concerns(f as { key: string; value: any })).map((f) => ({ id: f.key as string, statement: factStatement(f.key, f.value), source: namedSource(f.value?.source) }));
   return { factRows, facts };
 }
