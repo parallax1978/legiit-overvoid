@@ -47,6 +47,7 @@ const waitTurn: LanguageModelMiddleware = {
 /**
  * The model for a session: the one the owner chose. An agent's calls wait their turn. Its history is summarized only
  * past half a million tokens: a summary rereads everything at full price, while keeping it costs a fortieth.
+ * It thinks at medium depth: on the first day only about an eighth of what the agents wrote became saved work (D-128).
  */
 export async function sessionModel(principal: unknown) {
   const run = runOf(principal as never);
@@ -55,7 +56,7 @@ export async function sessionModel(principal: unknown) {
   if (!id) throw new Error("There is no model. Choose one on the dashboard under Accounts, AI providers and models.");
   if (!run) return id;
   const gateway = createGateway(env.AI_GATEWAY_API_KEY ? { apiKey: env.AI_GATEWAY_API_KEY } : {});
-  return { model: wrapLanguageModel({ model: gateway(id), middleware: waitTurn }), modelContextWindowTokens: 500_000 };
+  return { model: wrapLanguageModel({ model: gateway(id), middleware: waitTurn }), modelContextWindowTokens: 500_000, reasoning: "medium" as const };
 }
 
 /** A tool of the chat, offered only to a person. */

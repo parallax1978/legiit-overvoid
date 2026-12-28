@@ -2378,3 +2378,13 @@ Chris chose it in three messages: "Move workers to Opus 5.5", "actually make it 
 **Measured on the first day.** A worker cost $5.64 on Fable 5.2 (37 finished runs) and $1.40 on Opus 5.6 (the first 8). A channel lead cost $7.81 on Fable 5.2.
 
 **Waste found and fixed.** Long answers were cut at 32,768 tokens and lost, and the kept history had expired by then and was paid for again. Answers may now be 128,000 tokens long, and a worker saves one piece before it writes the next.
+
+## D-128 The same work with far less reading and thinking (2026-12-28)
+
+Chris: "thats way too fucking expensive". The first day cost about $406. Measured on 74 runs:
+
+- **Our own records.** Every run read about 48,000 tokens of them at its second step, mostly the other 18 channels' plans, then the same lessons twice. Now a run gets the strategy with its own channel's part, its own plan, its own channel's notes and pieces, and the other plans in short. Anything else is there when it asks by name.
+- **Web pages.** Every page went whole into the agent's history at the agent's price. Now Claude Haiku 5.5, which costs a fortieth, reads the page and answers what the agent wants to know (`src/agents/reader.ts`). It has no tools. When it cannot answer, or the agent asks for the exact text, the text comes as before.
+- **Thinking.** Only about an eighth of the 4.2 million tokens written became saved work. Agents now think at medium depth.
+
+This is no cap: how many runs there are, and what they may do, is unchanged.
