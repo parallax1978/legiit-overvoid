@@ -50,6 +50,10 @@ export interface OperationSpec {
   creativeLimits?: CreativeLimits;
 }
 
+/** Whether an operation has to know who is on a list: it sends to one by itself, or adds people to one (D-117). */
+export const needsMembership = (o: OperationSpec | undefined): boolean =>
+  !!o && !o.isRead && (o.actionKinds.some((k) => k === "newsletter" || k === "return_campaign") || o.id.endsWith(".contacts.import"));
+
 export interface CreativeLimits {
   headlines: { min: number; max: number; maxChars: number };
   descriptions: { min: number; max: number; maxChars: number };

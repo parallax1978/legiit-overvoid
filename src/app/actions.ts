@@ -21,6 +21,7 @@ import { parseExclusionLines } from "../core/policy/exclusions";
 import { audienceOfList, audienceOfSegment, LIST_USES, parseAudienceLines, type ListUse } from "../core/email-audience";
 import { ANSWER_SURFACES, parsePanelModelLines } from "../core/setup-settings";
 import { brandKitFrom } from "../media/brand";
+import { withMembershipReads } from "../web/dashboard/grant-options";
 
 type Done = { notice: string; anchor?: string };
 const label = (k: string) => ({ review_a: "a reviewer's approval of the reply", review_b: "a reviewer's approval of the change", review_o: "a person's approval before it is published", rule_c: "Chris's own approval", purchase: "a purchase approval" })[k] ?? k;
@@ -299,7 +300,7 @@ export async function grantAction(form: FormData) {
       await w.revokeGrant(db, s, accountId, now);
       return { notice: "Permission removed. Queued work for this account stops at once.", anchor: "permissions" };
     }
-    const operations = list(form, "operations").flatMap((x) => x.split(/[\s,]+/)).filter(Boolean);
+    const operations = withMembershipReads(list(form, "operations").flatMap((x) => x.split(/[\s,]+/)).filter(Boolean));
     if (!operations.length) throw new w.InvalidInput("Tick at least one thing this account may do, or press Remove permission to stop it.");
     const ex = parseExclusionLines(str(form, "exclusions"));
     if (ex.errors.length) throw new w.InvalidInput(`Exclusions not recorded: ${ex.errors.join("; ")}`);

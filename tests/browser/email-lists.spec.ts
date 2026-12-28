@@ -40,6 +40,7 @@ test("the email lists are chosen by name, and the choice is kept", async ({ page
   await form.getByLabel("Legiit customers").selectOption({ label: "Past customers" });
   await form.getByLabel("Blog sign-ups").selectOption({ label: "Interested, but not customers yet" });
   await form.getByLabel("Your segment of past or lapsed customers").selectOption({ label: "Lapsed customers" });
+  await expect(form.getByText("Read who is on each list")).toHaveCount(0);
   await accessible(page);
   await fits(page);
   if (process.env.OV_SHOTS) await form.screenshot({ path: `${process.env.OV_SHOTS}/lists-${info.project.name}.png` });

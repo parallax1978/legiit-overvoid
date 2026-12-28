@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { fixtureAccount, harness, type Harness } from "../support/harness";
 import { coreHandlers } from "../../src/engine/handlers";
-import { grantOptions } from "../../src/web/dashboard/grant-options";
+import { grantOptions, withMembershipReads } from "../../src/web/dashboard/grant-options";
 import { ADAPTERS } from "../../src/providers/registry";
 import type { ProviderAdapter } from "../../src/providers/types";
 
@@ -62,6 +62,15 @@ describe("operations named in a grant", () => {
     expect(by(of("legiit_blog", "blog"), "blog.posts.update").group).toBe("review");
     // Every operation of every provider is offered on its own channel.
     const all = ADAPTERS.flatMap((a) => a.operations.map((o) => ({ a: a.id, channel: o.channel, id: o.id })));
-    for (const x of all) expect(of(x.channel, x.a).some((o) => o.id === x.id), x.id).toBe(true);
+    for (const x of all) expect(of(x.channel, x.a).some((o) => o.id === x.id), x.id).toBe(x.id !== "getresponse.contacts.read");
+  });
+
+  it("allows reading who is on a list only together with sending to it or adding to it, never as a choice of its own (D-117)", () => {
+    const [read, drafts, send, add] = ["getresponse.contacts.read", "getresponse.drafts.save", "getresponse.newsletters.send", "getresponse.contacts.import"] as const;
+    expect(withMembershipReads([drafts, read])).toEqual([drafts]);
+    expect(withMembershipReads([drafts, send])).toEqual([drafts, send, read]);
+    expect(withMembershipReads([add, read])).toEqual([add, read]);
+    expect(withMembershipReads(["x.posts.create"])).toEqual(["x.posts.create"]);
+    expect(grantOptions({ channel: "email", provider: "getresponse", identity: "legiit" }).find((o) => o.id === send)!.note).toMatch(/keeps a copy of who is on the lists you choose, and of no other list/);
   });
 });

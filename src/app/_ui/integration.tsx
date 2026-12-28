@@ -5,7 +5,7 @@ import { API_KEY_PROVIDERS, SIGN_INS, type SignInId } from "../../connections/ca
 import { INTEGRATIONS, type Integration } from "../../connections/integrations";
 import { signInSettings } from "../../connections/manage";
 import { MANAGED_SETTINGS, type SettingState } from "../../connections/settings";
-import { GRANT_GROUPS, grantOptions, type GrantGroup } from "../../web/dashboard/grant-options";
+import { GRANT_GROUPS, grantOptions, isMembershipRead, type GrantGroup } from "../../web/dashboard/grant-options";
 import { STATUS, type AccountView, type Facts, type IntegrationView } from "../../web/dashboard/integrations";
 import { LIST_USES, segmentOfLines, usesOfLists } from "../../core/email-audience";
 import { Dialog, Form, Submit } from "./client";
@@ -325,7 +325,7 @@ export function PermissionForm({ a, i, now, zone, lists = null, segments = null 
   const uses = lists?.length ? usesOfLists(a.grant?.audiences ?? []) : null;
   const options = grantOptions(a);
   const granted = a.grant?.operations ?? null;
-  const gone = (granted ?? []).filter((id) => !options.some((o) => o.id === id));
+  const gone = (granted ?? []).filter((id) => !options.some((o) => o.id === id) && !isMembershipRead(id));
   if (!options.length) return <p className="muted">Overvoid has nothing it can do on this kind of account.</p>;
   const returnTo = `/accounts/${i.id}`;
   return (

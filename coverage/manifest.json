@@ -3695,6 +3695,7 @@
       },
       "code": "src/providers/getresponse",
       "tests": [
+        "tests/db/grant-operations.test.ts",
         "tests/families/14-email.test.ts",
         "tests/unit/providers/getresponse.test.ts"
       ]
@@ -3735,6 +3736,8 @@
       },
       "code": "src/providers/getresponse",
       "tests": [
+        "tests/db/contacts-sync.test.ts",
+        "tests/db/grant-operations.test.ts",
         "tests/families/14-email.test.ts",
         "tests/families/20-events.test.ts",
         "tests/unit/providers/getresponse.test.ts"
@@ -3786,6 +3789,7 @@
       },
       "code": "src/providers/getresponse",
       "tests": [
+        "tests/db/contacts-sync.test.ts",
         "tests/db/grant-operations.test.ts",
         "tests/db/previews.test.ts",
         "tests/unit/providers/getresponse.test.ts"
@@ -3840,6 +3844,7 @@
       "tests": [
         "tests/db/campaign-pieces.test.ts",
         "tests/db/channels.test.ts",
+        "tests/db/contacts-sync.test.ts",
         "tests/db/frequency-steps.test.ts",
         "tests/db/grant-operations.test.ts",
         "tests/db/learning-trials.test.ts",
@@ -6584,6 +6589,7 @@
         "tests/db/daily-limits.test.ts",
         "tests/db/dashboard.test.ts",
         "tests/db/frequency-steps.test.ts",
+        "tests/db/grant-operations.test.ts",
         "tests/db/integration-ranking.test.ts",
         "tests/db/lasting-lessons.test.ts",
         "tests/db/learning-trials.test.ts",

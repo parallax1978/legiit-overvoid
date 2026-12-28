@@ -1,6 +1,8 @@
 /**
- * List membership (family 14; OD-08, OD-12, OD-14). Reads every contact on every list of each email account whose
- * grant includes a membership read, page by page, into ov_contacts.list_members. A pass that completes marks members it
+ * List membership (family 14; OD-08, OD-12, OD-14). Overvoid needs it only to choose who gets a newsletter it sends
+ * itself, or to leave out people already on a list it imports to, so it is read only for an account whose grant
+ * includes one of those, and only people on the lists chosen on that grant are kept (D-117). Read page by page into
+ * ov_contacts.list_members. A pass that completes marks members it
  * did not see as removed (the provider removed them: an unsubscribe, a bounce or a removal by staff), so no later issue
  * chooses them. Seller and customer status are then set from the account's first-party records (email-audience.ts):
  * a status another first-party source set is left alone, and nothing else sets one, so unknown stays unknown.
@@ -12,7 +14,7 @@ import { all, one } from "../../db/pool";
 import { envClass } from "../deps";
 import { loadChoices, numOrNull } from "../choices";
 import { normEmail, selectRecipients, statusFromRecords, type AudienceDef } from "../../core/email-audience";
-import type { DiscoveryItem } from "../../providers/types";
+import { needsMembership, type DiscoveryItem } from "../../providers/types";
 import { USABLE_CAPABILITY } from "./context";
 import { createAction } from "../outbox";
 import { evidenceClassOfEnv } from "../../core/types";
@@ -53,6 +55,9 @@ export const contactsSyncHandler: Handler = async (ctx) => {
   for (const r of reads) {
     const reg = deps.providers.op(r.operation);
     if (!reg?.adapter.read || reg.spec.readKind !== "contacts") continue;
+    if (!reads.some((x) => x.account_id === r.account_id && needsMembership(deps.providers.op(x.operation)?.spec))) continue;
+    const lists = new Set((await ctx.tx("ov_app", (c) => all(c, `select distinct l from ov.audiences a cross join lateral unnest(a.lists) l where a.account_id = $1`, [r.account_id]))).map((x) => String(x.l)).filter((l) => l.startsWith("campaign:")));
+    if (!lists.size) continue;
     const stored = await ctx.tx("ov_app", (c) => one(c, `select value from ov.settings where key = $1`, [syncKey(r.account_id)]));
     const prev = (stored?.value ?? {}) as { pass?: PassState; completed?: unknown };
     const pass: PassState = prev.pass ?? { passStartedAt: now.toISOString(), cursor: {}, seen: 0 };
@@ -65,7 +70,7 @@ export const contactsSyncHandler: Handler = async (ctx) => {
         for (const it of items) {
           const email = typeof it.meta?.email === "string" ? normEmail(it.meta.email) : "";
           const listRef = typeof it.meta?.listRef === "string" ? it.meta.listRef : "";
-          if (!email || !listRef) continue;
+          if (!email || !lists.has(listRef)) continue;
           await c.query(
             `insert into ov_contacts.list_members (account_id, external_id, list_ref, email_norm, joined_at, seen_at) values ($1, $2, $3, $4, $5, $6)
              on conflict (account_id, external_id) do update set list_ref = excluded.list_ref, email_norm = excluded.email_norm, seen_at = excluded.seen_at, removed_at = null`,

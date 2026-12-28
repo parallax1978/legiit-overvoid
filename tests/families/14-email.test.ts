@@ -230,9 +230,9 @@ describe("family 14: email", () => {
     await w.fact("orders.total", ORDERS);
     const now0 = w.h.clock.now();
 
-    // An audience's lists are of the kind its account sends to: email lists on the email account, segments on push.
+    // An audience's lists are of a kind its account has: lists or segments (D-115) on the email account, segments on push.
     await expect(write.grantAccount(w.h.t.db, owner, { accountId: PA, operations: [PUSH, PLACE], audiences: [{ id: "push-wrong", name: "Wrong", lists: ["campaign:news"], intents: ["buyers_of_services"], record: null, complete: false }] }, now0)).rejects.toThrow(/segment:<id>/);
-    await expect(write.grantAccount(w.h.t.db, owner, { accountId: GR, operations: [SEND, CONTACTS], audiences: [{ id: "mail-wrong", name: "Wrong", lists: ["segment:seg-buyers"], intents: ["buyers_of_services"], record: null, complete: false }] }, now0)).rejects.toThrow(/campaign:<id>/);
+    await expect(write.grantAccount(w.h.t.db, owner, { accountId: GR, operations: [SEND, CONTACTS], audiences: [{ id: "mail-wrong", name: "Wrong", lists: ["list:news"], intents: ["buyers_of_services"], record: null, complete: false }] }, now0)).rejects.toThrow(/a list is written/);
     await write.grantAccount(w.h.t.db, owner, { accountId: GR, operations: [SEND, CONTACTS], audiences: [{ id: "general", name: "Newsletter", lists: ["campaign:news"], intents: ["buyers_of_services"], record: null, complete: false }] }, now0);
     await write.grantAccount(w.h.t.db, owner, {
       accountId: PA, operations: [PUSH, PLACE, "push.campaigns.read", "placements.read"],

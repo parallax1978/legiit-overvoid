@@ -2241,3 +2241,11 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Uncertain.** GetResponse's reference (read 2026-12-27) requires `sendSettings` on a draft and none of the recipient fields inside it. Not yet run on the live account; a refusal would show on the draft's page in Overvoid.
 
 **Proof.** `tests/unit/providers/getresponse.test.ts`, `tests/db/previews.test.ts`.
+
+## D-117. Overvoid reads who is on a list only when it sends to that list (2026-12-28)
+
+**Decision (from the owner's question about the "Read who is on each list" box, "Why even have this if you want me to not use it").** The box is gone. Overvoid needs a list's members only to choose the recipients of a newsletter it sends itself, or to leave out people already on a list it adds to. So that read is now allowed together with those permissions and goes when they go. Until then it copied every contact on every list of the account once a day, whatever else was permitted.
+
+**Now.** Without one of those permissions no contact is read, even where an earlier permission still names the read. With one, only people on the lists chosen on the permission are kept, so a list that is not Legiit's never enters Overvoid. Nothing had been copied before this change (read from production, 2026-12-28 06:16 UTC).
+
+**Proof.** `tests/db/contacts-sync.test.ts`, `tests/db/grant-operations.test.ts`, `tests/browser/email-lists.spec.ts`, families 14 and 20.

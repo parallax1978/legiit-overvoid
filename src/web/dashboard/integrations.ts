@@ -138,7 +138,8 @@ export function refusedCheck(title: string, fix: string): { failure: string; det
 }
 
 function capabilitiesOf(i: Integration, f: Facts, accounts: AccountView[]): CapabilityView[] {
-  const ops = i.adapters.flatMap((a) => OPS.get(a) ?? []);
+  // Reading who is on a list comes with sending to it and is no permission of its own (D-117).
+  const ops = i.adapters.flatMap((a) => OPS.get(a) ?? []).filter((o) => o.readKind !== "contacts");
   return ops.map((o) => {
     const title = `${operationName(o.id, o.title)}${/\(held for review A\)/.test(o.title) ? " (you approve each one)" : /\(review B\)/.test(o.title) ? " (you approve each change)" : ""}`;
     const base = { id: o.id, title, read: o.isRead, failure: null };
