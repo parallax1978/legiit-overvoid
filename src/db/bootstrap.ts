@@ -103,7 +103,7 @@ export async function bootstrap(c: pg.PoolClient | pg.Client, input: { env: Envi
  */
 async function seedDailyOutput(c: pg.PoolClient | pg.Client, evidence: EvidenceClass, now: Date): Promise<void> {
   const min: Record<string, number> = { outreach: 50, overvoid_site: 20, legiit_blog: 10, x: 10 };
-  const rows: Array<[string, string, number, string]> = Object.entries(min).flatMap(([ch, n]): Array<[string, string, number, string]> => [["output.daily_min", `channel:${ch}`, n, "finished pieces a day"], ["preview.max_per_day", `channel:${ch}`, n * 2, "items"]]);
+  const rows: Array<[string, string, number, string]> = Object.entries(min).flatMap(([ch, n]): Array<[string, string, number, string]> => [["preview.max_per_day", `channel:${ch}`, n * 2, "items"]]);
   for (const [key, scope, value, unit] of rows) {
     await c.query(
       `insert into ov.operating_choices (key, scope, version, value, unit, status, basis, method, change_trigger, rationale, uncertainty, applicability, trial, evidence_class, created_at, created_by)
