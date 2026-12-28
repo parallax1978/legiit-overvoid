@@ -42,7 +42,7 @@ const waitTurn: LanguageModelMiddleware = {
 };
 
 /** The workers' model, chosen by the owner on 28 December 2026: half the price. The leads and the chat keep OV_CMO_MODEL. */
-const WORKER_MODEL = "anthropic/claude-opus-5.5";
+const WORKER_MODEL = "anthropic/claude-opus-5.6";
 type Settings = Record<string, string | undefined>;
 const modelFor = (run: ReturnType<typeof runOf>, env: Settings): string | undefined => (run?.role === "worker" ? WORKER_MODEL : env.OV_CMO_MODEL);
 

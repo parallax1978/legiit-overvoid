@@ -2371,6 +2371,6 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 
 **Look.** Every agent session starts with Legiit's recorded colours, and `build_page` places Legiit's logo.
 
-## D-127 The workers run on Claude Opus 5.5 (2026-12-28)
+## D-127 The workers run on Claude Opus 5.6 (2026-12-28)
 
-Chris chose it: "Move workers to Opus 5.5". It costs half as much per token as Claude Fable 5.2. The marketing lead, the channel leads and Ask Overvoid keep the model he set. The first day ran about $5 a worker on the old model.
+Chris chose it: "Move workers to Opus 5.5", then "actually make it opus 5.6". Both cost the same on AI Gateway: $4 per million tokens in and $20 out, half of Claude Fable 5.2; rereading kept history costs the same on all three. The marketing lead, the channel leads and Ask Overvoid keep the model he set. The first day ran about $5 a worker on the old model.
