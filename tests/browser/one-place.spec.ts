@@ -1,6 +1,7 @@
 // One page to look at (D-118 to D-120), in a real browser on phone and desktop sizes: a waiting reply shows the message
 // it answers, email drafts and the team's jobs are on Needs attention, an opportunity can be gone after or dropped, and
 // Activity opens on what Overvoid did by itself.
+import { seedBlogImprovement } from "../support/briefing-seed";
 import { test, expect } from "@playwright/test";
 import { accessible, fits, openAs } from "./person";
 import { holdForReview } from "../../src/engine/decisions";
@@ -38,6 +39,14 @@ test.beforeAll(async () => {
     const g = (await q(`insert into ov.seller_gate_records (gate, subject_type, subject_id, subject_hash, rule_version, passed, outcome) values ('intake', 'opportunity', $1, 'h', 'seller-rule/5', true, 'pass') returning id`, [what]))[0].id;
     await q(`insert into ov.opportunities (family, origin, finding_ids, products, objective, audience_intents, angle, work_kind, owner_role, next_check_at, dedupe_key, state, score_value, qualifies, intake_gate_id, evidence_class) values ('02-research-listening', 'listening', $1, '{marketplace}', 'buyer_acquisition', '{buyers_of_services}', $2, 'original', 'strategist', now(), $2, 'scored', 0.6, true, $3, 'simulated')`, [[f], what, g]);
   }
+  const ask = (await q(`select id from ov.opportunities where angle = 'Logo for a bakery'`))[0].id;
+  await q(`update ov.findings set url = 'https://x.com/bakery/status/111', quote = 'I need a logo designer for my bakery' where summary = 'Logo for a bakery'`);
+  await q(`update ov.opportunities set meta = '{"sourceUrl":"https://x.com/bakery/status/111"}', deadline = now() + interval '1 day' where id = $1`, [ask]);
+  const reply = (await q(`insert into ov.work_orders (opportunity_id, family, channel, form, kind, action_kind, audience, evidence, angle, measurement, role, next_decision_at, state, work_order_gate_id, preview, products, meta) values ($1, '02-research-listening', 'x', 'reply', 'original', 'original', '{}', '{}', 'Logo', '{}', 'copywriter', now(), 'preview', $2, true, '{marketplace}', '{"answering":{"who":"@bakery","postId":"111","url":"https://x.com/bakery/status/111","service":"Logo design"}}') returning id`, [ask, gate]))[0].id;
+  const words = (await q(`insert into ov.assets (work_order_id, kind, channel) values ($1, 'reply', 'x') returning id`, [reply]))[0].id;
+  await q(`insert into ov.asset_versions (asset_id, version, content, content_hash, quality_passed, inputs) values ($1, 1, $2, 'one-reply', true, '{}')`, [words, { text: "You can compare logo designers and their prices here: https://legiit.com/categories/graphics-design" }]);
+  await seedBlogImprovement(app.t.su, { slug: "worth", title: "What is a customer worth?", reasons: ["no_internal_links"] });
+  await q(`update ov.opportunities set meta = meta || $1 where meta->>'liveUrl' = 'https://legiit.com/blog/worth'`, [{ linkEdits: [{ sentence: "Before you order SEO services, write down what a new customer is worth.", words: "SEO services", url: "https://legiit.com/categories/seo" }] }]);
   await q(`insert into ov.source_reads (source_id, at, outcome, items, new_items, findings, opportunities) values ('one', now(), 'read', 9, 4, 3, 2)`);
 });
 test.afterAll(async () => app?.stop());
@@ -57,6 +66,15 @@ test("Needs attention shows the message a reply answers, the emails and the team
   await shot(page, "attention", info.project.name);
   expect(await fits(page)).toBe(true);
   await accessible(page);
+
+  if (info.project.name.includes("desktop")) {
+    const person = page.locator("#asking li.item", { hasText: "@bakery needs: Logo design" });
+    await expect(person.locator("blockquote")).toHaveText("I need a logo designer for my bakery");
+    await expect(person.getByRole("link", { name: "Reply on X to @bakery" })).toHaveAttribute("href", /^https:\/\/x\.com\/intent\/post\?in_reply_to=111&text=You\+can\+compare/);
+    await person.getByRole("button", { name: "I posted it" }).click();
+    await expect(page.getByText("Noted as posted.")).toBeVisible();
+    await expect(page.locator("#asking")).toHaveCount(0);
+  }
 
   const mine = info.project.name.includes("desktop") ? 0 : 1;
   const one = page.locator(`#email-${email[mine]}`);
@@ -95,4 +113,15 @@ test("Activity opens on what Overvoid did by itself", async ({ page }, info) => 
   await accessible(page);
   await page.getByRole("link", { name: "Posts and messages" }).click();
   await expect(page.getByText("Everything prepared to go out, and how each one ended.")).toBeVisible();
+});
+
+test("the links to add are one list with the exact words and pages", async ({ page }, info) => {
+  await openAs(page, app, "viewer", "/content/links");
+  await expect(page.getByText("1 links in 1 articles.")).toHaveCount(0);
+  await expect(page.getByText("1 link in 1 article.")).toBeVisible();
+  await expect(page.locator("mark")).toHaveText("SEO services");
+  await expect(page.getByRole("link", { name: "legiit.com/categories/seo" })).toHaveAttribute("href", "https://legiit.com/categories/seo");
+  await shot(page, "links", info.project.name);
+  expect(await fits(page)).toBe(true);
+  await accessible(page);
 });

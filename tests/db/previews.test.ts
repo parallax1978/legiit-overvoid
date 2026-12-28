@@ -123,6 +123,10 @@ describe("private previews (D-055)", () => {
     await run("select");
     await pulses(20);
     expect((await h!.su(`select count(*)::int n from ov.work_orders where preview`))[0].n).toBe(3);
+    // The two that found the day full are looked at again when its first place opens, not a day after they were passed over (D-122).
+    const left = (await h!.su(`select o.next_check_at as at, (select min(created_at) from ov.work_orders where preview) as first from ov.opportunities o where o.state = 'scored' and o.angle like 'A buyer needs%' and not exists (select 1 from ov.work_orders w where w.opportunity_id = o.id)`)) as any[];
+    expect(left.length).toBe(2);
+    for (const x of left) expect(x.at.getTime()).toBeLessThanOrEqual(x.first.getTime() + 86400_000 + 1000);
     await h!.close();
     await start();
     await h!.su(`update ov.operating_choices set superseded_at = created_at where key = 'preview.max_per_day'`);

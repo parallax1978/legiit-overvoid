@@ -97,6 +97,15 @@ export async function emailAnswerAction(form: FormData) {
   });
 }
 
+/** A person posted the answer Overvoid wrote for somebody asking on X, or leaves that person alone (D-121). */
+export async function askingAction(form: FormData) {
+  return run(form, "/attention", REVIEWERS, async ({ db, now, s }) => {
+    const posted = str(form, "kind") === "posted";
+    await teach.requestRework(db, s, { workOrderId: str(form, "workOrderId"), kind: posted ? "approve" : "reject", note: posted ? "Posted on X by a person" : "Skipped" }, now);
+    return { notice: posted ? "Noted as posted." : "Skipped.", anchor: "asking" };
+  });
+}
+
 /** A person's own wording for a new post or article that waits for approval (D-104). Nothing is sent. */
 export async function rewordAction(form: FormData) {
   return run(form, "/attention", "Only a reviewer or the owner can change the wording of a piece that waits for approval.", async ({ db, now, s }) => {

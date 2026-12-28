@@ -512,13 +512,14 @@ async function produceOnce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnT
       // The lines the campaign's text points at are the writer's (CampaignBrief): the strategist is given its text only.
       const campaignText = context.campaign ? { title: context.campaign.title, concept: context.campaign.concept, role: context.campaign.role, audience: context.campaign.audience, positioning: context.campaign.positioning } : null;
       const taught = taughtInput(context.taught);
+      const answering = wo.preview && wo.meta?.answering?.service ? (wo.meta.answering as { service: string }) : null;
       // A person's wording for a piece that waits for approval (rework.ts, D-104) keeps the angle and the action the
       // version it replaces was written and checked under: no model writes a new brief for text no model writes.
       const rewordOf = editOfPiece(wo);
       const kept = rewordOf ? await ctx.tx("ov_app", (c) => one<{ review: { angle?: unknown; cta?: unknown } | null }>(c, `select v.inputs->'review' as review from ov.actions a join ov.asset_versions v on v.id = a.asset_version_id where a.id = $1 and a.work_order_id = $2`, [rewordOf.actionId, wo.id])) : null;
       const keptCta = typeof kept?.review?.cta === "string" && kept.review.cta ? (kept.review.cta as CtaType) : null;
       const s1 = keptCta ? ({ runId: null, certHash: null, tier: null, defects: [], output: { angle: typeof kept?.review?.angle === "string" && kept.review.angle ? kept.review.angle : wo.angle, objective: wo.objective ?? "awareness", cta: keptCta, brief: null } } as unknown as RoleRun<RoleOutput<"strategist">>) : await runRole(deps, "strategist", {
-        opportunity: { id: wo.opportunity_id ?? wo.id, kind: opp?.work_kind ?? wo.kind, product: (wo.products?.[0] as string) ?? "unknown", topic: wo.angle, evidence, audience: wo.audience?.segment ?? (wo.audience?.intents ?? []).join(","), language: (wo.meta?.locale ?? "en").slice(0, 2), country: wo.meta?.country ?? null },
+        opportunity: { id: wo.opportunity_id ?? wo.id, kind: opp?.work_kind ?? wo.kind, product: (wo.products?.[0] as string) ?? "unknown", topic: answering ? `A reply to one person who just wrote on X that they need ${answering.service}. Speak to that person about exactly what they asked for, in one or two short, friendly sentences, and point them to the page where they can compare people who do it` : wo.angle, evidence, audience: wo.audience?.segment ?? (wo.audience?.intents ?? []).join(","), language: (wo.meta?.locale ?? "en").slice(0, 2), country: wo.meta?.country ?? null },
         facts,
         channels: [wo.channel],
         // A lesson this item explores against is not given as guidance for it: the item tests the arm it set aside.

@@ -17,7 +17,7 @@ import type { IntegrationView } from "./integrations";
 import { figures, trackingOn, type Figures, type Period, type ShellState } from "./overview";
 import { workWithoutModel } from "./ai";
 import { creditRefused, modelWaits, PIECE_WORK } from "./work-blockers";
-import { activationProof, decisionTitle, emailsToReview, originals, status } from "./read";
+import { activationProof, decisionTitle, emailsToReview, originals, peopleAsking, status } from "./read";
 import { DEPARTMENT_NAMES, isToDo, teamTasks } from "./team";
 
 export type HomeTone = "good" | "warn" | "bad" | "idle";
@@ -165,6 +165,7 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
   for (const d of waitingItems) d.title = decisionTitle(d.title, d.kind, d.channel, answered.get(d.action ?? "")?.who ?? null);
   // Finished email drafts wait for a person's answer too (D-119): one line for all of them, for whoever may answer.
   const emails = x.isOwner || x.roles.includes("reviewer") ? (await emailsToReview(c)).length : 0;
+  const asking = x.isOwner || x.roles.includes("reviewer") ? (await peopleAsking(c)).length : 0;
   const staffRoles = new Set((await all<{ role: string }>(c, `select distinct r.role from ov.user_roles r join ov.users u on u.id = r.user_id where u.active and not u.is_owner`)).map((r) => r.role));
   // A decision is the owner's alone when no active member of staff may decide it: rule C always, a purchase until someone approves purchases.
   const ownersAlone = waitingItems.filter((d) => !settles(d.kinds, staffRoles));
@@ -201,6 +202,7 @@ export async function standing(c: pg.PoolClient, now: Date, x: StandingInput): P
     if (x.roles.includes("reviewer")) for (const k of readyCampaigns) needs.push({ id: `campaign-${k.key}`, icon: "megaphone", tone: "warn", title: `Campaign waiting: ${k.title}`, note: "Run it or leave it out", link: { href: `/strategy#campaign-${k.key}`, label: "Open" } });
   }
 
+  if (asking) needs.unshift({ id: "asking", icon: "megaphone", tone: "warn", title: `${n(asking)} ${plural(asking, "person", "people")} on X asking for work Legiit does`, note: "The reply is written; you post it", link: { href: "/attention#asking", label: "Open" } });
   if (emails) needs.push({ id: "emails", icon: "mail", tone: "warn", title: `${n(emails)} ${plural(emails, "email")} to review`, note: "Approving sends nothing", link: { href: "/attention#emails", label: "Open" } });
 
   return {

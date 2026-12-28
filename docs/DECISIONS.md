@@ -2273,3 +2273,35 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Decision (the owner's: "i cant do anything on the opportunities page", "it seems like the only hting in the activity tab is stuff i did").** Each open opportunity has "Go after it" and "Drop it". Going after one puts it first: it is written at the next pass, outside the account's daily number and past its score, because a person's explicit choice outranks a starting assumption about volume. The seller rule, the checks and every approval still apply, and the time between posts still holds. A change to a published page can only be dropped, since the team makes those. Activity opens on what Overvoid did by itself, day by day: how often it looked, what it found, wrote, sent and planned. What a person wrote is not claimed.
 
 **Proof.** `tests/db/one-place.test.ts`, `tests/browser/one-place.spec.ts`.
+
+## D-121. People asking right now get an answer; junk and impossible ideas take no place (2026-12-28)
+
+**Decision (from the owner's "That's still not enough work is it", read against production the same day).** Of 370 ideas counted as worth doing, 226 were clips of YouTube videos whose files Overvoid does not have, so each day's one YouTube place went to a clip that could not be made, and dozens were popular videos about nothing Legiit sells. Meanwhile 11 people had asked on X in about a day for work Legiit does, and none was answered.
+
+**Now.**
+- **People asking.** Each person asking on X for work Legiit lists gets a written reply, shown first on Needs attention with their own words. X lets an app reply only to people who wrote to the account first (`src/providers/x/adapter.ts`), so a person posts it: one press opens X's reply box with the text in it. This is the assisted route of the plan (section 3, X) and the owner's instruction that finished content is offered for manual use where automatic publishing is unavailable. The request no longer becomes a general post. One person gets one answer. It closes when posted, skipped or out of time.
+- **How many.** These replies count apart from the other private drafts, up to the same recorded number a day (`preview.max_per_day`, 10). At about $0.22 a draft that is at most about $2 a day more; unverified for replies this short.
+- **Clips** wait until the video's file is on record and take no place of the day.
+- **Subject.** A listening find that matches no product, or a video about nothing Legiit's customers do, stays below the relevance every item needs.
+- **Unread drafts.** A kind of draft with a full day's number still unread gets no more; its places go to the other kinds, such as blog articles.
+
+**Not changed.** Review A, the seller rule, posting limits and every permission. Overvoid itself sends none of these replies: they are private drafts the database refuses to send.
+
+**Uncertain.** X's web link that opens a prefilled reply was not tried from here. Whether these replies bring visits shows in the tracked link of each.
+
+**Proof.** `tests/db/one-place.test.ts`, `tests/browser/one-place.spec.ts`.
+
+## D-122. Every kind of work gets done, and what needs no writing is finished at once (2026-12-28)
+
+**Decision (from the owner's "its not about watching them... NOTHING IS GETTING DONE").** Read against production: 18 articles on what buyers search for had never been written. Ideas are looked at once a day, at 07:18 UTC; the ten private drafts of the day before had been written between 10:03 and 12:03, so the look found the day full and passed every one over until the next morning. Eight of those ten were first emails nobody can send yet. And 217 published articles link to no Legiit page; only five at a time became a job, without saying which words to link.
+
+**Now.**
+- **A place that opens is used at once.** An idea that finds the day full is looked at again when the next place opens.
+- **The least-served kind first.** The kind with the fewest finished drafts waiting to be read is written next, so articles come before more emails. The daily number the owner set (10) is unchanged.
+- **Ready-made links.** For each article without a Legiit link, code finds the exact sentence, the words and the service page (`src/legiit/link-edits.ts`): at most three an article, only pages the directory holds as healthy for buyers, never in a warning or in a line that speaks to sellers. No model, so no AI cost. A trial on the 217 stored articles gave 318 links in 151 articles. They are one job for the team, with a list (`/content/links`) and a download. An article leaves when Overvoid reads a Legiit link on it.
+
+**Not changed.** Overvoid does not edit the blog; the team runs it (review B, the blog has no connection). No permission or limit was raised.
+
+**Uncertain.** Whether readers follow these links is not measured yet.
+
+**Proof.** `src/legiit/link-edits.test.ts`, `tests/db/one-place.test.ts`, `tests/db/previews.test.ts`, `tests/browser/one-place.spec.ts`.

@@ -113,6 +113,27 @@ export function planPreview(plan: (ctx: FamilyContext, opp: OpportunityRow) => W
   return first ? { ...first, accountId: null } : null;
 }
 
+const X_POST = /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/;
+
+/**
+ * Somebody asking on X, now, for work Legiit does (D-121). X lets an app answer only people who wrote to the account
+ * first (src/providers/x/adapter.ts), so Overvoid writes the answer and a person posts it. Kept as a private draft: it
+ * names no account and the database refuses to send it. Null for anything that is not one person's current request
+ * with a page of Legiit's to send them to.
+ */
+export function answerByHand(ctx: FamilyContext, opp: OpportunityRow): WorkOrderDraft | null {
+  const at = X_POST.exec(String(opp.meta?.sourceUrl ?? ""));
+  if (!at || opp.meta?.findingKind !== "request" || !opp.meta?.service || !opp.products?.length || !opp.deadline || opp.work_kind !== "original") return null;
+  const pretend: GrantedOperation[] = [{ accountId: "preview:x", identity: "legiit", channel: "x", operation: "x.posts.reply", status: "preview" }];
+  const d = planOn({ ...ctx, granted: pretend, poorFit: [] }, { ...opp, account_id: null }, { channels: ["x"], actionKind: "reply", metrics: ["qualified_visits"], meta: { answering: { who: `@${at[1]}`, postId: at[2], url: at[0], service: String(opp.meta.service) } } })[0];
+  return d?.destinationUrl ? { ...d, accountId: null, actionKind: "original", role: "copywriter" } : null;
+}
+
+/** Words that make a video or post about something Legiit's customers buy or do. */
+const BUSINESS_SUBJECT = /\b(?:seo|backlinks?|link building|guest posts?|keywords?|google (?:ads|reviews?|business|maps)|marketing|advertis\w+|freelancers?|agency|agencies|outsourc\w+|clients?|small business(?:es)?|startups?|e-?commerce|shopify|wordpress|web ?sites?|web (?:design|develop)\w*|landing pages?|logo|branding|graphic design\w*|copywrit\w+|content writ\w+|video edit\w+|social media (?:manag|market)\w+|virtual assistants?|automation|ai tools?)\b/i;
+/** Whether what was found is about anything Legiit sells or its customers do; a popular song or a temple is not (D-121). */
+export const aboutBusiness = (ctx: FamilyContext, f: FindingRow): boolean => offerFor(ctx, f).products.length > 0 || (f.kind === "outlier" && BUSINESS_SUBJECT.test(f.quote || f.summary));
+
 /**
  * Whether Legiit's own directory shows it can do the service a buyer names (service-match.ts): a whole category, a
  * subject Legiit has a category for named with work on it, or services listed there now that do it. One shared word is
@@ -250,7 +271,7 @@ export function buyerAudience(products: ReadonlyArray<Product>): AudienceIntent[
 }
 
 /** The relevance of a buyer whose need Legiit has nothing for: under the bar every item has to clear (scoring.ts). */
-const NOT_OFFERED_RELEVANCE = 0.2;
+export const NOT_OFFERED_RELEVANCE = 0.2;
 
 /**
  * Which of a finding's products can do what it asks for, and why none can. Each product is held to its own evidence:

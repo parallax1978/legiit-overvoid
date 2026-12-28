@@ -5,7 +5,7 @@
  */
 import { SELLER_ONLY_PRODUCTS, type Product } from "../core/types";
 import type { AssetDraftContent, Defect, FamilyContext, FamilyModule, FindingRow, OpportunityDraft, OpportunityRow, TicketDraft, WorkOrderDraft } from "./types";
-import { destinationFor, networkDefects, objectiveFor, offerFor, opportunityFromFinding, planCampaignPiece, planChange, planOn, productsFrom, serviceDestination, SOCIAL, relevanceFrom } from "./kit";
+import { aboutBusiness, destinationFor, networkDefects, NOT_OFFERED_RELEVANCE, objectiveFor, offerFor, opportunityFromFinding, planCampaignPiece, planChange, planOn, productsFrom, serviceDestination, SOCIAL, relevanceFrom } from "./kit";
 import { isCampaignPiece } from "./campaign-forms";
 import * as S from "./sources";
 import { brandDefects } from "./claims";
@@ -76,7 +76,9 @@ const F02 = fam({
   successEvent: "a finding is used by a work order inside its freshness window",
   fromFindings: (ctx, fs) =>
     onePerConversation(ctx, fs.filter((f) => f.kind !== "research_benchmark")) // another business's benchmark is research, never applied as fact
-      .map(({ lead: f, all }) => ({ ...opportunityFromFinding(ctx, f, { family: "02-research-listening", origin: "listening", windowHours: f.kind === "outlier" ? 72 : 48, meta: (x) => ({ service: x.meta?.service ?? null, country: x.meta?.country ?? null }) }), findingIds: all.map((x) => x.id) })),
+      .map(({ lead: f, all }) => ({ ...opportunityFromFinding(ctx, f, { family: "02-research-listening", origin: "listening", windowHours: f.kind === "outlier" ? 72 : 48, meta: (x) => ({ service: x.meta?.service ?? null, country: x.meta?.country ?? null }) }), findingIds: all.map((x) => x.id) }))
+      // What has nothing to do with anything Legiit sells stays on record below the relevance every item needs (D-121).
+      .map((o, i, list) => (aboutBusiness(ctx, fs.find((f) => f.id === list[i]!.findingIds[0])!) ? o : { ...o, components: { ...o.components, audienceRelevance: Math.min(NOT_OFFERED_RELEVANCE, Number(o.components.audienceRelevance ?? 0)) } })),
   plan: (ctx, opp) => planOn(ctx, opp, { channels: SOCIAL, actionKind: "original", metrics: ENGAGE }),
 });
 

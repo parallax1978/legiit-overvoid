@@ -178,6 +178,43 @@ export async function emailsToReview(c: pg.PoolClient): Promise<EmailToReview[]>
     .filter((e) => e.text);
 }
 
+/** Somebody asking on X now for work Legiit does, with the answer written for a person to post (D-121). */
+export interface PersonAsking {
+  id: string;
+  who: string;
+  /** Their own words, where and when. */
+  said: string;
+  url: string;
+  at: string;
+  service: string;
+  answer: string;
+  /** X's own reply box, with the answer already in it. */
+  replyLink: string;
+}
+
+/** Answers written for people asking now, latest first. One closes when a person posts or skips it, or its time passes. */
+export async function peopleAsking(c: pg.PoolClient): Promise<PersonAsking[]> {
+  const rows = await all(
+    c,
+    `select w.id, w.meta->'answering' as a, v.content, f.quote, f.observed_at
+       from ov.work_orders w join ov.opportunities o on o.id = w.opportunity_id
+       join lateral (select v.content, v.created_at from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = w.id order by v.created_at desc limit 1) v on true
+       left join lateral (select f.quote, f.observed_at from ov.findings f where f.id = any(o.finding_ids) and f.url = o.meta->>'sourceUrl' order by f.evidence_strength desc limit 1) f on true
+      where w.preview and w.state = 'preview' and w.meta ? 'answering' and not (w.meta ? 'verdict') and o.deadline > ov.now()
+        and not exists (select 1 from ov.jobs j where j.class = 'rework' and j.state in ('queued', 'running', 'deferred') and j.payload->>'workOrderId' = w.id::text)
+      order by f.observed_at desc nulls last, w.id limit 50`,
+  );
+  return rows
+    .map((r) => {
+      const answer = String(r.content?.text ?? "").trim();
+      return {
+        id: String(r.id), who: String(r.a?.who ?? "Somebody"), said: String(r.quote ?? "").trim(), url: String(r.a?.url ?? ""), at: new Date(r.observed_at ?? 0).toISOString(), service: String(r.a?.service ?? ""), answer,
+        replyLink: `https://x.com/intent/post?${new URLSearchParams({ in_reply_to: String(r.a?.postId ?? ""), text: answer })}`,
+      };
+    })
+    .filter((r) => r.answer && r.said && /^https:\/\/(?:x|twitter)\.com\//.test(r.url));
+}
+
 const roleOf = (s: WebSession) => (s.isOwner ? [...s.roles, "owner"] : s.roles) as Role[];
 
 export async function decisionsWaiting(c: pg.PoolClient, s: WebSession): Promise<DecisionView[]> {

@@ -27,7 +27,7 @@ import { familyContext } from "./context";
 import { learnableClasses, visitSourceAvailable } from "./learn";
 import { countryTrialGate } from "./country-trials";
 import { poolKey, poolParts } from "./capacity-pools";
-import { oneDiscussion, planPreview, WRITE_OPS } from "../../families/kit";
+import { answerByHand, oneDiscussion, planPreview, WRITE_OPS } from "../../families/kit";
 import { isCampaignPiece } from "../../families/campaign-forms";
 import { evidenceClassOfEnv, type ChannelId, type Product } from "../../core/types";
 
@@ -110,6 +110,12 @@ export const selectHandler: Handler = async (ctx) => {
     const campaignState = new Map((campaignIds.length ? await all(c, `select id, state from ov.campaigns where id = any($1::uuid[])`, [campaignIds]) : []).map((r) => [String(r.id), String(r.state)]));
     // Why an opportunity that is not ready is held, in words, where selection knows more than "nothing can carry it".
     const held = new Map<string, string>();
+    // A clip is cut from the video's own file. Without that file on record nothing can be made, so the idea takes no
+    // place of an account's day (D-121); a file added later makes it ready at the next look.
+    const refsOf = (o: OpportunityRow): string[] => [o.meta?.clip?.videoId, typeof o.meta?.clip?.enclosure === "string" ? o.meta.clip.enclosure : o.meta?.clip?.enclosure?.url].filter((x): x is string => typeof x === "string" && !!x);
+    const clips = opps.filter((o) => refsOf(o).length);
+    const files = new Set((clips.length ? await all(c, `select external_ref from ov.media_sources where external_ref = any($1)`, [clips.flatMap(refsOf)]) : []).map((r) => String(r.external_ref)));
+    const noFile = new Set(clips.filter((o) => !refsOf(o).some((x) => files.has(x))).map((o) => o.id));
     // What would have to be allowed for the family to plan this work: every write operation pretended granted, on the
     // opportunity's own account where it names one. Empty when permission is not what it waits for.
     const wouldNeed = (o: (typeof opps)[number]): Array<{ channel: string; operation: string; kind: string }> => {
@@ -186,10 +192,13 @@ export const selectHandler: Handler = async (ctx) => {
         await c.query(`update ov.opportunities set state = 'scored', next_check_at = $2, decision = $3, updated_at = $4 where id = $1`, [o.id, new Date(now.getTime() + recheck * 1000), { reason, campaign: campaign ?? "proposed" }, now]);
         continue;
       }
-      const planned = fam ? fam.plan(fctx, o) : [];
-      // An account this opportunity already has work on (made while another of its accounts waited for a slot) is not
-      // planned twice; only work that gave its slot to time-sensitive work is planned again.
-      if (fam && !planned.length) {
+      const hand = o.family === "02-research-listening" ? answerByHand(fctx, o) : null;
+      const planned = fam && !hand && !noFile.has(o.id) ? fam.plan(fctx, o) : [];
+      if (hand) {
+        previews.push({ o, draft: hand });
+        held.set(o.id, "answered in person: X lets an app answer only people who wrote to the account first, so the answer is written here and a person posts it");
+      } else if (noFile.has(o.id)) held.set(o.id, "not ready: a clip needs the video's own file, and none has been added");
+      else if (fam && !planned.length) {
         const draft = planPreview(fam.plan, fctx, o, connected);
         // The first email is written to be read, not to ask for a permission (D-106).
         if (draft && o.work_kind === "cold_outreach") held.set(o.id, "written as a draft to read: it can be sent once a mailbox is allowed to send first emails");
@@ -199,6 +208,8 @@ export const selectHandler: Handler = async (ctx) => {
         if (draft && !piece && !asked(o) && draft.form === "post" && oneDiscussion(evidenceOf(o))) held.set(o.id, `kept as evidence: one person's request on ${hostOf(evidenceOf(o)[0]!.url)}, which Overvoid cannot answer there; a broadcast post about one person's thread is not made, and the strategy reads the request with the rest of the evidence`);
         else if (draft) previews.push({ o, draft });
       }
+      // An account this opportunity already has work on (made while another of its accounts waited for a slot) is not
+      // planned twice; only work that gave its slot to time-sensitive work is planned again.
       const unplanned = await notYetPlanned(c, o.id, planned);
       const drafts: WorkOrderDraft[] = [];
       const cool: Wait[] = [];
@@ -389,16 +400,50 @@ async function makePreviews(
   }
   const max = numOrNull(x.choices, "preview.max_per_day", ["global"], x.now, x.env);
   if (!list.length || !max) return pieces;
+  // People asking for something now are answered first (D-121). They count apart from the other drafts, up to the same
+  // number a day, latest first, and one person gets one answer.
+  const asking = list.filter((p) => p.draft.meta?.answering).sort((a, b) => new Date(b.o.deadline ?? 0).getTime() - new Date(a.o.deadline ?? 0).getTime());
+  if (asking.length) {
+    list = list.filter((p) => !p.draft.meta?.answering);
+    const before = await all(c, `select meta->'answering'->>'who' as who, opportunity_id, created_at > $1 as recent from ov.work_orders where preview and meta ? 'answering'`, [new Date(x.now.getTime() - 24 * HOUR)]);
+    const met = new Set(before.map((r) => String(r.who).toLowerCase()));
+    let free = max - before.filter((r) => r.recent).length;
+    for (const p of asking) {
+      const who = String((p.draft.meta!.answering as { who: string }).who).toLowerCase();
+      if (free <= 0) break;
+      if (met.has(who) || !score(x.model, await components(c, p.o, [p.draft], x.fctx, x.now, null, x.visitsAvailable)).qualifies) continue;
+      met.add(who);
+      const made = await createWorkOrders(c, p.o, [p.draft], false, x.now, true);
+      pieces += made;
+      free -= made;
+    }
+  }
+  // Nobody is served by a pile nobody reads: a kind with a full day's drafts still unread gets no more until some are
+  // answered, and its places go to the other kinds.
+  const unread = new Map((await all(c, `select channel, count(*)::int as n from ov.work_orders where preview and state = 'preview' and coalesce(meta->>'campaignPiece', '') <> 'true' and not (meta ? 'answering') and not (meta ? 'verdict') group by channel`)).map((r) => [String(r.channel), Number(r.n)]));
+  list = list.filter((p) => (unread.get(p.draft.channel) ?? 0) < max);
+  if (!list.length) return pieces;
   // A preview retired because its evidence was read again and the opportunity changed (evidence-recheck.ts) was
   // written from the earlier reading: the opportunity may be previewed once more as it now stands. It still counts
   // toward the day it was made in.
-  const made = await all(c, `select opportunity_id, created_at > $2 as recent, coalesce(meta->>'campaignPiece', '') = 'true' as piece, (state = 'retired' and meta->>'retired' like 'evidence read again%') as superseded from ov.work_orders where preview and (opportunity_id = any($1::uuid[]) or created_at > $2)`, [list.map((p) => p.o.id), new Date(x.now.getTime() - 24 * HOUR)]);
+  const made = await all(c, `select opportunity_id, created_at > $2 as recent, (coalesce(meta->>'campaignPiece', '') = 'true' or meta ? 'answering') as piece, (state = 'retired' and meta->>'retired' like 'evidence read again%') as superseded from ov.work_orders where preview and (opportunity_id = any($1::uuid[]) or created_at > $2)`, [list.map((p) => p.o.id), new Date(x.now.getTime() - 24 * HOUR)]);
   // Several families can raise a first email to the same page: one draft is written for it (D-107).
   const pitched = new Set((await all(c, `select distinct o.mention_target from ov.work_orders w join ov.opportunities o on o.id = w.opportunity_id where w.preview and w.channel = 'outreach' and o.mention_target is not null`)).map((r) => String(r.mention_target)));
   list = list.filter((p) => p.draft.channel !== "outreach" || !p.o.mention_target || !pitched.has(p.o.mention_target));
   const room = max - made.filter((m) => m.recent && !m.piece).length;
   const open = list.filter((p) => !made.some((m) => m.opportunity_id === p.o.id && !m.superseded));
-  if (room <= 0 || !open.length) return pieces;
+  if (!open.length) return pieces;
+  // What finds the day full is looked at again when the next place opens, not at its own next daily look, which could
+  // find the day full again and again (D-122).
+  const places = await all<{ at: Date }>(c, `select created_at as at from ov.work_orders where preview and created_at > $1 and coalesce(meta->>'campaignPiece', '') <> 'true' and not (meta ? 'answering') order by created_at limit 1`, [new Date(x.now.getTime() - 24 * HOUR)]);
+  const later = async (ids: string[]) => {
+    const at = places[0] ? new Date(new Date(places[0].at).getTime() + 24 * HOUR + 1000) : null;
+    if (at && ids.length) await c.query(`update ov.opportunities set next_check_at = $2 where id = any($1::uuid[]) and next_check_at > $2`, [ids, at]);
+  };
+  if (room <= 0) {
+    await later(open.map((p) => p.o.id));
+    return pieces;
+  }
   const cands: Candidate[] = [];
   for (const p of open) {
     const sc = await components(c, p.o, [p.draft], x.fctx, x.now, null, x.visitsAvailable);
@@ -411,16 +456,27 @@ async function makePreviews(
   // Within a channel the best-ranked goes first; the channel that has waited longest goes first, and one with work for a
   // primary product goes before one without (OD-01, OD-02).
   const ranked = x.select(x.priorities, cands, { preview: cands.length }).selected.map((id) => open.find((y) => y.o.id === id)!);
-  const lastOf = new Map((await all(c, `select channel, max(created_at) as at from ov.work_orders where preview and coalesce(meta->>'campaignPiece', '') <> 'true' group by channel`)).map((r) => [String(r.channel), new Date(r.at).getTime()]));
+  const lastOf = new Map((await all(c, `select channel, max(created_at) as at from ov.work_orders where preview and coalesce(meta->>'campaignPiece', '') <> 'true' and not (meta ? 'answering') group by channel`)).map((r) => [String(r.channel), new Date(r.at).getTime()]));
   const lines = new Map<string, typeof ranked>();
   for (const p of ranked) lines.set(p.draft.channel, [...(lines.get(p.draft.channel) ?? []), p]);
   const primary = (p: (typeof ranked)[number]) => (priorityClass(x.priorities, p.o.products as Product[]) === "primary" ? 0 : 1);
   const turns = [...lines.entries()].sort(([a, xs], [b, ys]) => primary(xs[0]!) - primary(ys[0]!) || (lastOf.get(a) ?? 0) - (lastOf.get(b) ?? 0) || ranked.indexOf(xs[0]!) - ranked.indexOf(ys[0]!)).map(([, xs]) => xs);
+  // The kind with the least finished work waiting to be read is written next (D-122): a pile of emails nobody has
+  // answered no longer takes the places of articles that were never written.
   const inTurn: typeof ranked = [];
-  for (let i = 0; inTurn.length < ranked.length; i++) for (const line of turns) if (line[i]) inTurn.push(line[i]!);
+  const pile = new Map(turns.map((line) => [line, unread.get(line[0]!.draft.channel) ?? 0] as const));
+  while (inTurn.length < ranked.length) {
+    const next = turns.filter((line) => line.length).sort((a, b) => pile.get(a)! - pile.get(b)!)[0]!;
+    inTurn.push(next.shift()!);
+    pile.set(next, pile.get(next)! + 1);
+  }
   let left = room;
+  const over: string[] = [];
   for (const p of inTurn) {
-    if (left <= 0) break;
+    if (left <= 0) {
+      over.push(p.o.id);
+      continue;
+    }
     const page = p.draft.channel === "outreach" ? p.o.mention_target : null;
     if (topics.has(topicOf(p.o.angle)) || (page && pitched.has(page))) continue;
     topics.add(topicOf(p.o.angle));
@@ -428,6 +484,7 @@ async function makePreviews(
     n += await createWorkOrders(c, p.o, [p.draft], false, x.now, true);
     left--;
   }
+  await later(over);
   return n + pieces;
 }
 

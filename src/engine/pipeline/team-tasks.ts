@@ -27,6 +27,8 @@ import { blockerTaskKey, blockers, type BlockerGroup, type Blockers } from "../.
 import { integrationFacts, integrationViews, type IntegrationView } from "../../web/dashboard/integrations";
 import { operationName } from "../../web/dashboard/operations";
 import type { Handler } from "../runner";
+import { linkEdits } from "../../legiit/link-edits";
+import { readyLinks } from "../../web/dashboard/links";
 import { recordVerification, upsertTeamTask, type Department, type TaskState, type TeamTaskBody, type TeamTaskInput } from "../team-tasks";
 
 /**
@@ -37,7 +39,7 @@ import { recordVerification, upsertTeamTask, type Department, type TaskState, ty
  */
 export const BRIEFS_AT_ONCE = 5;
 /** The source kinds this job writes and closes. Tasks other jobs write (strategy, campaigns) are theirs. */
-const MINE = ["blocker", "handoff", "ticket_group", "editorial_brief", "measurement_gap", "article"];
+const MINE = ["blocker", "handoff", "ticket_group", "editorial_brief", "measurement_gap", "article", "links"];
 const EXAMPLES = 8;
 
 type Verification = { at?: string; ok?: boolean; detail?: string; pending?: boolean; withdrawn?: boolean };
@@ -529,6 +531,53 @@ async function articleTasks(c: pg.PoolClient, evidenceClass: EvidenceClass): Pro
   return out;
 }
 
+/** As many articles as one run works through; the rest follow at the next. */
+const LINKS_PER_RUN = 60;
+
+/**
+ * Ready-made links for published articles that link to no Legiit page (D-122): one assignment for the whole list, which
+ * is a page of its own (src/web/dashboard/links.ts). The links are worked out once per article from the text the blog
+ * reading stored and kept with the article's proposal, so an article leaves the list when that proposal closes, which
+ * it does once the blog shows a link.
+ */
+async function linkTasks(c: pg.PoolClient, evidenceClass: EvidenceClass): Promise<TeamTaskInput[]> {
+  const todo = await all<{ id: string; body: string | null }>(
+    c,
+    `select o.id, (select f.meta->>'body' from ov.findings f where f.id = any(o.finding_ids) and f.kind = 'no_internal_links' order by f.observed_at desc limit 1) as body
+       from ov.opportunities o where o.state in ('detected', 'scored') and o.work_kind = 'modify_published' and o.meta->'reasons' ? 'no_internal_links' and not (o.meta ? 'linkEdits') order by o.id limit $1`,
+    [LINKS_PER_RUN],
+  );
+  if (todo.length) {
+    const healthy = new Set((await all(c, `select url from ov.destinations where status = 'healthy' and destination_class = 'buyer'`)).map((r) => String(r.url)));
+    for (const t of healthy.size ? todo : []) await c.query(`update ov.opportunities set meta = meta || $2 where id = $1`, [t.id, JSON.stringify({ linkEdits: linkEdits(t.body ?? "", healthy) })]);
+  }
+  const { total, links } = await readyLinks(c, 0);
+  if (!total) return [];
+  return [
+    {
+      key: "links:all",
+      title: `Add the ready-made links to ${count(total, "blog article")}`,
+      department: "writer",
+      value: null,
+      valueBasis: `${count(links, "link")} from articles people already read to pages where they can order`,
+      body: {
+        problem: `${count(total, "published article")} on the Legiit blog ${total === 1 ? "links" : "link"} to no Legiit page, so a reader has nowhere to go.`,
+        evidence: [{ text: "Overvoid read each article and found the exact sentence, the words to link and the page they should open." }],
+        importance: "These articles already have readers. A link is what brings a reader to a page where they can order.",
+        instructions: ["Open the list.", "In each article, find the sentence, select the words shown and link them to the page shown. The wording stays as it is.", "Save the article. It leaves the list by itself once Overvoid reads the blog again."],
+        urls: [{ label: "The list, ready to copy", url: "/content/links" }],
+        expected: "Every article on the list links to the pages shown.",
+        criteria: ["The list is empty."],
+        unlocks: "Readers of these articles can reach the services they are reading about.",
+        meanwhile: "Overvoid adds new articles to the list as it finds them.",
+      },
+      source: { kind: "links", ref: "all" },
+      verify: { kind: "links" },
+      evidenceClass,
+    },
+  ];
+}
+
 // --- The blog backlog: editorial briefs for the most valuable prepared improvements ----------------------------------
 
 type Search = { impressions: number; clicks: number; position: number | null; readAt: string; engines: Array<{ name: string; impressions: number; clicks: number; position: number | null }>; queries: Array<{ query: string; impressions: number; clicks: number; position: number | null }> };
@@ -738,6 +787,10 @@ async function check(c: pg.PoolClient, views: IntegrationView[], verify: Record<
     const works = v.capabilities.find((k) => k.id === verify.operation)?.state === "ready";
     return { ok: true, detail: `"${what}" is allowed on ${list(on.map((a) => `"${a.name}"`))}. ${works ? "Overvoid has confirmed that it works." : "Overvoid's own check of it is still running."}` };
   }
+  if (verify.kind === "links") {
+    const { total } = await readyLinks(c, 0);
+    return total ? { ok: false, pending: true, detail: `${count(total, "article")} still ${total === 1 ? "has" : "have"} no link as far as Overvoid can read. It reads the blog every hour.` } : { ok: true, detail: "The list is empty: no ready-made link is waiting." };
+  }
   if (verify.kind === "article") {
     const live = await liveArticle(c, String(verify.workOrderId));
     if (!live) return { ok: false, pending: true, detail: "Not on the blog yet as far as Overvoid can read. It looks at the blog every hour and finds the article by its title." };
@@ -800,7 +853,7 @@ export async function syncTeamTasks(c: pg.PoolClient, now: Date, o: { env: Recor
   const views = integrationViews(await integrationFacts(c, o.env, []));
   const b = await blockers(c, now, views);
   const existing = await all<Existing>(c, `select id, key, state, source, verify, verification, completed_at from ov.team_tasks where source->>'kind' = any($1::text[]) order by created_at, id`, [MINE]);
-  const wanted: Wanted[] = [...blockerTasks(b, o.evidenceClass), ...(await ticketTasks(c, existing, o.evidenceClass, now)), ...(await articleTasks(c, o.evidenceClass)), ...(await editorialBriefs(c, b, existing, o.evidenceClass)), ...(await measurementTasks(c, o.evidenceClass))];
+  const wanted: Wanted[] = [...blockerTasks(b, o.evidenceClass), ...(await ticketTasks(c, existing, o.evidenceClass, now)), ...(await articleTasks(c, o.evidenceClass)), ...(await linkTasks(c, o.evidenceClass)), ...(await editorialBriefs(c, b, existing, o.evidenceClass)), ...(await measurementTasks(c, o.evidenceClass))];
 
   // The newest task for each need. One that Overvoid closed itself (checked, or withdrawn) is finished business: the
   // same need coming back is a new task. One a person finished or dismissed keeps its key, so it is never asked twice.

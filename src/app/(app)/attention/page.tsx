@@ -7,6 +7,7 @@ import { CampaignButtons } from "../../_ui/campaign-buttons";
 import { attention, incidentNeed } from "../../_ui/attention";
 import { Form, OpenTarget, Submit } from "../../_ui/client";
 import { DecisionCard, PitchBatch } from "../../_ui/decisions";
+import { PeopleAsking } from "../../_ui/asking";
 import { EmailReview } from "../../_ui/email-review";
 import { Icon } from "../../_ui/icons";
 import { At, Badge, Card, Empty, Fold, More, PageHead, Segmented } from "../../_ui/kit";
@@ -14,7 +15,7 @@ import { AskRows, NeedRow } from "../../_ui/needs";
 import { plain } from "../../_ui/format";
 import { TaskCard } from "../../_ui/team-task";
 import { DEPARTMENTS } from "../../../engine/team-tasks";
-import { emailsToReview } from "../../../web/dashboard/read";
+import { emailsToReview, peopleAsking } from "../../../web/dashboard/read";
 import { assignableNames, DEPARTMENT_NAMES, isToDo, slackText, teamTasks } from "../../../web/dashboard/team";
 import { TASK_ROLES } from "../../../web/dashboard/team-write";
 
@@ -35,6 +36,7 @@ export default async function Attention({ searchParams }: { searchParams: Query 
     askFirst: (await row<{ enabled: boolean }>(c, `select enabled from ov.review_controls where control = 'review_o'`))?.enabled ?? null,
     // Email drafts and jobs for the team are listed here too, so this is the one page to look at (D-119).
     emails: await emailsToReview(c),
+    asking: await peopleAsking(c),
     jobs: (await teamTasks(c)).filter(isToDo),
     people: await assignableNames(c),
   }));
@@ -42,10 +44,10 @@ export default async function Attention({ searchParams }: { searchParams: Query 
   const mayChange = TASK_ROLES.some((r) => can(s, r));
   const reviewer = can(s, "reviewer");
   // What needs this reader apart from what is listed below: the same items the menu's count and the Overview show.
-  const asks = (await standingNow()).needs.filter((g) => g.id !== "plan" && g.id !== "emails" && !g.id.startsWith("decision-") && !g.id.startsWith("campaign-"));
+  const asks = (await standingNow()).needs.filter((g) => g.id !== "plan" && g.id !== "emails" && g.id !== "asking" && !g.id.startsWith("decision-") && !g.id.startsWith("campaign-"));
   const pitches = a.decisions.filter((i) => i.requirements.some((r) => r.kind === "rule_c" && r.youCanDecide));
   const planRows = (w.plan && s.isOwner ? 1 : 0) + (reviewer ? w.campaigns.length : 0);
-  const toDecide = a.decisions.length + a.proposals.length + planRows + w.emails.length;
+  const toDecide = a.decisions.length + a.proposals.length + planRows + w.emails.length + w.asking.length;
   const wrong = a.problems.length + a.incidents.length;
   return (
     <div className="page">
@@ -70,6 +72,7 @@ export default async function Attention({ searchParams }: { searchParams: Query 
               <AskRows needs={asks} />
             </section>
           )}
+          <PeopleAsking list={w.asking} may={reviewer} now={now} zone={zone} />
           {w.askFirst !== null && (
             <div className="card setting-row" id="ask-first">
               <div className="grow">
