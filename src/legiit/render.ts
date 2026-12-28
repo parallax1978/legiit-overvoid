@@ -43,6 +43,8 @@ export interface RenderResult {
   mainOffer: string;
   /** The beginning of what the main region says, as a visitor reads it. */
   mainText: string;
+  fullText?: string;
+  cards?: Array<{ text: string; href: string }>;
   primaryCtas: RenderedLink[];
   navLinks: RenderedLink[];
   /** `prices`: the starting prices the listed services show, where the page shows any. */
@@ -95,6 +97,9 @@ export interface PageFacts {
   hero: string[];
   headings: string[];
   mainText: string;
+  /** All the visible text, up to 20,000 characters, and what each listed card says with its address. */
+  fullText?: string;
+  cards?: Array<{ text: string; href: string }>;
   mainTextLength: number;
   cardCount: number;
   countTotal: number | null;
@@ -141,7 +146,7 @@ export function classify(f: PageFacts, finalUrl: string): Omit<RenderResult, "fi
   // A page without a visible h1 is described by the first headings a visitor reads instead.
   const offer = [f.h1, ...f.hero].map((s) => s.trim()).filter(Boolean);
   const mainOffer = (offer.length ? offer : f.headings.filter((h) => h.trim().split(/\s+/).length > 2).slice(0, 3)).join("\n").slice(0, 600);
-  return { html: f.html, title: f.title, mainOffer, mainText: f.mainText.slice(0, 2000), primaryCtas: f.ctas, navLinks: f.navLinks, inventory, soft404, loginGated, appShellEmpty, ogUrl: f.ogUrl, canonical: f.canonical };
+  return { html: f.html, title: f.title, mainOffer, mainText: f.mainText.slice(0, 2000), ...(f.fullText && !loginGated && !soft404 ? { fullText: f.fullText, cards: f.cards ?? [] } : {}), primaryCtas: f.ctas, navLinks: f.navLinks, inventory, soft404, loginGated, appShellEmpty, ogUrl: f.ogUrl, canonical: f.canonical };
 }
 
 /**
@@ -235,6 +240,8 @@ export const COLLECT_FACTS_JS = String.raw`(() => {
     title: clean(document.title),
     h1, hero, headings,
     mainText: mainT.text.slice(0, 4000),
+    fullText: mainT.text.slice(0, 20000),
+    cards: cards.slice(0, 80).map((c) => ({ text: clean(c.innerText).slice(0, 300), href: c.querySelector("a[href]").href })),
     mainTextLength: mainT.len,
     cardCount: cardHrefs.size,
     countTotal: totalM ? Number(totalM[1].replace(/,/g, "")) : null,

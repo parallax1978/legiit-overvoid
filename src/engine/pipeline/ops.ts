@@ -166,8 +166,8 @@ export async function renderDestinations(ctx: JobCtx, only: string[] | null): Pr
       }
       await c.query(
         `update ov.destinations set final_url = $2, redirect_chain = $3, title = $4, main_offer = $5, primary_ctas = $6, inventory = $7, status = $8, failure = $9, last_rendered_at = $10, last_checked_at = $10, render_hash = $11,
-           destination_class = case when $12 then 'seller_recruitment' else destination_class end where id = $1`,
-        [d.id, page.finalUrl, page.redirectChain, page.title, page.mainOffer, JSON.stringify(page.primaryCtas), page.inventory, health.status, health.failure, now, hash, recruits],
+           destination_class = case when $12 then 'seller_recruitment' else destination_class end, page_text = $13, listed = $14 where id = $1`,
+        [d.id, page.finalUrl, page.redirectChain, page.title, page.mainOffer, JSON.stringify(page.primaryCtas), page.inventory, health.status, health.failure, now, hash, recruits, health.status === "healthy" && typeof m.fullText === "string" ? m.fullText : null, health.status === "healthy" && Array.isArray(m.cards) ? JSON.stringify(m.cards) : null],
       );
       if (health.status === "healthy" && d.product === "marketplace") await savePrices(c, d.url, m.inventory?.prices, now);
     }

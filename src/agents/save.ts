@@ -110,8 +110,12 @@ export async function checkPage(c: pg.PoolClient, address: string, now: Date): P
     return false;
   }
   if (u.protocol !== "https:" || !/^(?:[a-z0-9-]+\.)*(?:legiit|legiitleads)\.com$/.test(u.hostname)) return false;
-  const row = await one(c, `select status from ov.destinations where url = $1`, [address]);
-  if (row) return row.status === "unknown";
+  const row = await one(c, `select status, page_text from ov.destinations where url = $1`, [address]);
+  if (row) {
+    if (row.status !== "unknown" && (row.status !== "healthy" || row.page_text)) return false;
+    await enqueue(c, { key: `destination_check:read:${address}:${now.toISOString().slice(0, 13)}`, class: "destination_check", payload: { via: "agent", urls: [address] }, dueAt: now, fairnessKey: "destination_check" });
+    return true;
+  }
   const product = u.hostname.endsWith("legiitleads.com") ? "legiit_leads" : /command-center|^cc\./.test(u.hostname + u.pathname) ? "command_center" : "marketplace";
   await registerDestinations(c, { registerDestinations: [{ url: address, destinationClass: "buyer", product }] }, now);
   return true;

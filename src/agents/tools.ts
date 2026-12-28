@@ -129,7 +129,7 @@ const RESEARCH: Record<string, AgentTool> = {
     },
   },
   legiit: {
-    description: "What Legiit really offers: its verified facts and prices, the services buyers can order, and the pages that work and may be linked. The only source for any claim, price or link about Legiit. Search by words. For a Legiit page that is not in the list yet, ask for pages with its full address: it is opened and checked, and can be linked a few minutes later if it works.",
+    description: "What Legiit really offers: its verified facts and prices, the services buyers can order, and the pages that work and may be linked. The only source for any claim, price or link about Legiit. Search by words. To read one page, ask for pages with its full address: you get what it says and every service it lists, with starting price, delivery time and address where the page shows them. A page not read yet is opened now and is there a few minutes later. Open a service's own address for its details.",
     input: z.object({ what: z.enum(["facts_and_prices", "services", "pages"]), contains: z.string().max(200).optional(), limit: z.number().int().min(1).max(200).default(60) }),
     async run(deps, _run, i) {
       const q = i.contains?.toLowerCase();
@@ -144,7 +144,9 @@ const RESEARCH: Record<string, AgentTool> = {
           return { found: s.length, services: s.slice(0, i.limit) };
         }
         const rows = await all(c, `select url, title, main_offer, product, destination_class from ov.destinations where status = 'healthy' and destination_class in ('buyer', 'neutral') and ($1::text is null or url ilike '%' || $1 || '%' or title ilike '%' || $1 || '%') order by url limit $2`, [i.contains ?? null, i.limit]);
-        if (!rows.length && i.contains && (await checkPage(c, i.contains, deps.clock.now()))) return { pages: [], note: "That page is being opened and checked now. Ask again in a few minutes; carry on with other work until then." };
+        const exact = i.contains ? await one(c, `select url, title, page_text, listed, last_rendered_at from ov.destinations where url = $1 and status = 'healthy' and page_text is not null`, [i.contains]) : null;
+        if (exact) return outside(String(exact.url), { title: exact.title, read: exact.last_rendered_at, text: exact.page_text, lists: exact.listed ?? [] });
+        if (i.contains && (await checkPage(c, i.contains, deps.clock.now()))) return { pages: [], note: "That page is being opened and checked now. Ask again in a few minutes; carry on with other work until then." };
         return { pages: rows };
       });
     },
@@ -199,7 +201,7 @@ const RECORDS: Record<string, AgentTool> = {
           return w ? { id: w.id, channel: w.channel, form: w.form, state: w.state, title: w.content?.title ?? w.words?.title, text: w.content?.text ?? w.words?.text, about: w.agent, refusedFor: w.state === "blocked" ? w.checks : undefined } : { problem: "There is no such piece." };
         }
         const pieces = await piecesOf(c, { channel: i.channel ?? null, contains: i.contains ?? null, limit: i.limit });
-        const before = await all(c, `select w.channel, w.form, coalesce(v.title, w.angle) as title, w.state, w.created_at::date as day, x.public_url from ov.work_orders w
+        const before = await all(c, `select w.id, w.channel, w.form, coalesce(v.title, w.angle) as title, w.state, w.created_at::date as day, x.public_url from ov.work_orders w
              left join lateral (select v.content->>'title' as title from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = w.id order by v.created_at desc limit 1) v on true
              left join lateral (select public_url from ov.actions where work_order_id = w.id and public_url is not null limit 1) x on true
             where not (w.meta ? 'agent') and w.state not in ('retired', 'blocked') and ($1::text is null or v.title ilike '%' || $1 || '%' or w.angle ilike '%' || $1 || '%') order by w.created_at desc limit $2`, [i.contains ?? null, i.limit]);
