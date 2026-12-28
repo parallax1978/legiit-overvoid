@@ -13,6 +13,8 @@ import { insertOpportunity, registerDestinations } from "../engine/pipeline/disc
 import { createWorkOrders } from "../engine/pipeline/work-orders";
 import { familyContext } from "../engine/pipeline/context";
 import { trackedUrl } from "../engine/pipeline/produce";
+import { slugify } from "../site/document";
+import { readPage } from "../legiit/page-content";
 import { textWithDestination } from "../providers/link-delivery";
 import { textLength, type LengthRule } from "../providers/text-length";
 import { evaluateSellerRule } from "../core/policy/seller-rule";
@@ -183,16 +185,50 @@ export async function savePiece(deps: Deps, run: AgentRun, p: PieceInput): Promi
     const draft: WorkOrderDraft = {
       channel: form.channel, accountId, operation: form.operation, form: form.form, actionKind: accountId ? form.kind : "original", audience: { intents: form.audience, descriptors: [], sellerOnly: false },
       destinationUrl: accountId ? linked : null, mentionTarget: p.to?.page ?? null, measurement: { metrics: ["visits"], dependsOn: [] }, role: "copywriter",
-      variant: { image: false, ...(accountId && !linked ? { link: false } : {}) }, meta: { agent, personEdit: words, media: images, reach: p.reach, ...(p.to?.proposesChris ? { proposesChris: true } : {}) },
+      variant: { image: false, ...(accountId && !linked ? { link: false } : {}) }, meta: { agent, personEdit: words, media: p.html ? [] : images, reach: p.reach, ...(accountId && p.html ? { request: { site: await pageRequest(c, form, title, text, p.html) } } : {}), ...(p.to?.proposesChris ? { proposesChris: true } : {}) },
     };
     const made = await createWorkOrders(c, opp, [draft], false, now, !accountId);
     await c.query(`update ov.opportunities set state = $2, qualifies = $3, updated_at = $4, decision = $5 where id = $1`, [opp.id, made ? "selected" : "retired", !!made, now, { selected: !!made, at: now.toISOString(), reason: "an agent chose and made it" }]);
     const wo = await one<{ id: string }>(c, `select id from ov.work_orders where opportunity_id = $1 order by created_at desc limit 1`, [opp.id]);
     if (!made || !wo) return { saved: false, fix: ["The seller rule turned it down. Write it for people who buy."] };
     await recordImages(c, wo.id, images);
+    // A page's own Legiit links carry its id too, so the visits it sends are counted as its own.
+    if (accountId && p.html) await c.query(`update ov.work_orders set meta = jsonb_set(meta, '{request,site,html}', to_jsonb($2::text)) where id = $1`, [wo.id, tracked(form, p.html, { id: wo.id, channel: form.channel, family: form.family })]);
     if (!accountId) await c.query(`update ov.work_orders set meta = jsonb_set(meta, '{personEdit,text}', to_jsonb($2::text)) where id = $1`, [wo.id, tracked(form, text, { id: wo.id, channel: form.channel, family: form.family })]);
     return { saved: true, id: wo.id, what: stateWords(!!accountId) };
   });
+}
+
+const PAGE_KIND: Record<string, "landing" | "tool" | "article"> = { landing_page: "landing", tool: "tool", study: "article" };
+/** What the public site needs to serve a page an agent built: its address, its kind and the page itself. */
+async function pageRequest(c: pg.PoolClient, form: PieceForm, title: string, text: string, html: string): Promise<Record<string, unknown>> {
+  const base = slugify(title).slice(0, 70).replace(/-+$/, "");
+  const taken = await all(c, `select slug from ov.site_pages where slug like $1 || '%'`, [base]);
+  const slug = taken.some((r) => r.slug === base) ? `${base}-${taken.length + 1}` : base;
+  const about = /<meta\b[^>]*\bname\s*=\s*["']description["'][^>]*\bcontent\s*=\s*"([^"]{1,400})"/i.exec(html)?.[1] ?? text.replace(/\s+/g, " ").slice(0, 200);
+  return { slug, kind: PAGE_KIND[form.id] ?? "landing", summary: about, html };
+}
+
+/**
+ * Pages made before there was a public address: once there is one that may publish, each goes the way of any page an
+ * agent saves today, with the same checks and the owner's approval switch, and its draft makes way for it.
+ */
+export async function publishWaitingPages(deps: Deps, now: Date): Promise<number> {
+  const waiting = await deps.db.tx("ov_app", async (c) => {
+    if (!(await publisherOf(c, pieceForm("landing_page")!, now))) return [];
+    return all(c, `select w.id, w.meta->'agent' as agent, r.id as run_id from ov.work_orders w join ov.agent_runs r on r.id = (w.meta->'agent'->>'run')::uuid where w.preview and w.state = 'preview' and w.operation = 'site.pages.publish' and w.meta->'agent'->>'html' is not null and w.meta->>'offered' is null order by w.created_at limit 10`);
+  });
+  let sent = 0;
+  for (const w of waiting) {
+    const run = await deps.db.tx("ov_app", (c) => one<AgentRun>(c, `select * from ov.agent_runs where id = $1`, [w.run_id]));
+    const a = w.agent;
+    const page = readPage(String(a.html), "https://legiit.com/", { maxText: 200_000, maxLinks: 400 }) as any;
+    const r = await savePiece(deps, run!, { form: a.form, title: a.title, text: String(page.content || page.text || "").trim(), html: a.html, link: a.link, reach: Number(a.reach ?? 0), reachWhy: String(a.reachWhy ?? ""), bet: a.bet, sources: a.sources });
+    // Once is enough: a page that is refused stays a finished draft, with the reason beside it.
+    await deps.db.tx("ov_app", (c) => c.query(`update ov.work_orders set meta = meta || $2, state = case when $3 then 'retired' else state end, updated_at = $4 where id = $1`, [w.id, { offered: r.saved ? { as: r.id } : { refused: r.fix } }, r.saved, now]));
+    if (r.saved) sent++;
+  }
+  return sent;
 }
 
 /** The piece's pictures, recorded so signed-in people can see them (src/app/media). */

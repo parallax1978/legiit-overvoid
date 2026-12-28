@@ -33,9 +33,9 @@ const piece = (id: string, name: string, channel: ChannelId, operation: string, 
 /** Everything an agent can save. Pages (landing pages, tools, studies) are saved with build_page. */
 export const PIECE_FORMS: readonly PieceForm[] = [
   piece("article", "Blog article, complete, in Markdown", "legiit_blog", "blog.posts.create", "06-editorial", "article"),
-  piece("landing_page", "Landing or comparison page", "overvoid_site", "site.pages.publish", "08-landing-measurement", "landing_page"),
-  piece("tool", "Free calculator or tool", "overvoid_site", "site.pages.publish", "07-free-tools", "tool"),
-  piece("study", "Original study or data page", "overvoid_site", "site.pages.publish", "16-digital-pr", "study"),
+  piece("landing_page", "Landing or comparison page", "overvoid_site", "site.pages.publish", "08-landing-measurement", "landing_page", { sends: true }),
+  piece("tool", "Free calculator or tool", "overvoid_site", "site.pages.publish", "07-free-tools", "tool", { sends: true }),
+  piece("study", "Original study or data page", "overvoid_site", "site.pages.publish", "16-digital-pr", "study", { sends: true }),
   piece("x_post", "Post on X (at most 280 characters)", "x", "x.posts.create", "09-organic-social", "post", { sends: true }),
   piece("x_thread", "Thread on X, posts separated by a line with ---", "x", "x.posts.create", "09-organic-social", "thread"),
   piece("x_reply", "Answer to one person on X, for a person to post", "x", "x.posts.reply", "09-organic-social", "reply", { objective: "community_help", audience: ["conversation_participants"] }),

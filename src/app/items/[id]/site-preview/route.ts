@@ -7,12 +7,12 @@ import { currentSession } from "../../../../web/current";
 import { runtime } from "../../../../runtime/wiring";
 import { webTx } from "../../../../web/session";
 import { decisionItem } from "../../../../web/dashboard/read";
-import { previewHtml } from "../../../../site/preview";
-import { PREVIEW_CSP } from "../../../../site/render";
+import { previewPage } from "../../../../site/preview";
+import { picturesOf, withPictures } from "../../../../web/built-page";
 
 export const dynamic = "force-dynamic";
 
-const HEADERS = { "content-type": "text/html; charset=utf-8", "content-security-policy": PREVIEW_CSP, "x-content-type-options": "nosniff", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-robots-tag": "noindex, nofollow" };
+const HEADERS = { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store", "referrer-policy": "no-referrer", "x-robots-tag": "noindex, nofollow" };
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }): Promise<Response> {
   const s = await currentSession();
@@ -25,6 +25,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const deps = await runtime();
   const d = await webTx(deps.db, s, (c) => decisionItem(c, s, id));
   const site = d ? (d.waiting ? d.item.preview.site : d.row.preview?.site) : null;
-  const html = previewHtml(site, side, arm);
-  return html ? new Response(html, { status: 200, headers: HEADERS }) : new Response("No such version in this decision.", { status: 404, headers: { "cache-control": "no-store" } });
+  const page = previewPage(site, side, arm);
+  const html = page ? await withPictures(deps, page.html, await webTx(deps.db, s, (c) => picturesOf(c, page.html))) : null;
+  return html ? new Response(new Blob([html]).stream(), { status: 200, headers: { ...HEADERS, "content-security-policy": page!.csp } }) : new Response("No such version in this decision.", { status: 404, headers: { "cache-control": "no-store" } });
 }

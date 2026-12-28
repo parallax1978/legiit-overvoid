@@ -23,7 +23,7 @@ import { assetIdForPage, assetIdForRedirect, livePageBySlug, livePagesWhere, pag
 import type { SitePort } from "./port";
 
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
-const MAX_BODY = 512 * 1024;
+const MAX_BODY = 1536 * 1024;
 const MIN_KEY = 32;
 
 export class SiteApiError extends Error {

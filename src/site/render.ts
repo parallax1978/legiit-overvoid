@@ -29,6 +29,22 @@ export const SITE_CSP = `default-src 'none'; style-src 'sha256-${CSS_HASH}'; img
 /** The private preview is shown inside the dashboard in a sandboxed frame: same rules, framed only by the dashboard. */
 export const PREVIEW_CSP = `default-src 'none'; style-src 'sha256-${CSS_HASH}'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`;
 
+/**
+ * A page an agent built runs in an origin of its own: its scripts work, and they reach no cookie, storage, form or
+ * address. Links open for a person who clicks them. Pictures come from this site only.
+ */
+const BUILT = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+export const cspFor = (doc: PageDocument, mode: "public" | "preview"): string =>
+  doc.html === undefined ? (mode === "public" ? SITE_CSP : PREVIEW_CSP) : `sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox${mode === "public" ? " allow-top-navigation-by-user-activation" : ""}; ${BUILT}; frame-ancestors ${mode === "public" ? "'none'" : "'self'"}`;
+
+/** A page an agent built, with the address, state and version every page here declares. */
+function builtPage(html: string, o: RenderOptions): string {
+  const head = `<link rel="canonical" href="${esc(o.url)}"><meta name="robots" content="${o.mode === "preview" ? "noindex,nofollow" : "index,follow"}">
+<meta name="overvoid-state" content="${esc(o.stateHash)}"><meta name="overvoid-version" content="${esc(o.versionHash)}">`;
+  const clean = html.replace(/<link\b[^>]*\brel\s*=\s*["']?canonical[^>]*>/gi, "").replace(/<meta\b[^>]*\bname\s*=\s*["']?(?:robots|overvoid-[a-z]+)[^>]*>/gi, "").replace(/image:([0-9a-f-]{36})/g, (m, id) => (o.mode === "public" ? `/i/${id}` : m));
+  return /<\/head>/i.test(clean) ? clean.replace(/<\/head>/i, () => `${head}</head>`) : clean.replace(/<html[^>]*>/i, (m) => `${m}<head>${head}</head>`);
+}
+
 export interface RenderOptions {
   /** Absolute public URL of the page (canonical). */
   url: string;
@@ -110,6 +126,7 @@ function eventHtml(doc: PageDocument): string {
 
 /** The page as HTML, and whether a calculator request was answered (a tool use). */
 export function renderPage(doc: PageDocument, o: RenderOptions): { html: string; toolUsed: boolean } {
+  if (doc.html !== undefined) return { html: builtPage(doc.html, o), toolUsed: false };
   const sections = doc.sections
     .map((s) => `${s.heading ? `<h2>${esc(s.heading)}</h2>` : ""}${s.paragraphs.map((p) => `<p>${esc(p)}</p>`).join("")}${s.bullets.length ? `<ul>${s.bullets.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}`)
     .join("\n");

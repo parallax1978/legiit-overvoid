@@ -1362,22 +1362,22 @@ Open **Accounts → Marketing pages and tools**, then:
 
 - **site.pages.publish** (write; allowed with conditions): Overvoid's own surface: this deployment serves the site API (docs/contracts/site-api.md) and the public pages on the Legiit-branded marketing host it is configured for. No third-party platform rule applies to it.
   - The marketing host must be configured (one DNS record and OV_SITE_ORIGIN); until then the API refuses to publish and the operation stays needs_connection.
-  - Pages render only from the deterministic templates: escaped text, no scripts and no third-party embeds.
+  - Pages render from the deterministic templates, or are complete pages an agent built, served in an origin of their own with no outside files.
   - A change to a live page, a live variant, a redirect change or a revert waits for review B; the approved state hash is sent as If-Match and nothing is written if the live state changed.
   - The server checks the seller rule on every document and redirect target before storing it (OD-10).
 - **site.pages.update** (write; allowed with conditions): Overvoid's own surface: this deployment serves the site API (docs/contracts/site-api.md) and the public pages on the Legiit-branded marketing host it is configured for. No third-party platform rule applies to it.
   - The marketing host must be configured (one DNS record and OV_SITE_ORIGIN); until then the API refuses to publish and the operation stays needs_connection.
-  - Pages render only from the deterministic templates: escaped text, no scripts and no third-party embeds.
+  - Pages render from the deterministic templates, or are complete pages an agent built, served in an origin of their own with no outside files.
   - A change to a live page, a live variant, a redirect change or a revert waits for review B; the approved state hash is sent as If-Match and nothing is written if the live state changed.
   - The server checks the seller rule on every document and redirect target before storing it (OD-10).
 - **site.redirects.set** (write; allowed with conditions): Overvoid's own surface: this deployment serves the site API (docs/contracts/site-api.md) and the public pages on the Legiit-branded marketing host it is configured for. No third-party platform rule applies to it.
   - The marketing host must be configured (one DNS record and OV_SITE_ORIGIN); until then the API refuses to publish and the operation stays needs_connection.
-  - Pages render only from the deterministic templates: escaped text, no scripts and no third-party embeds.
+  - Pages render from the deterministic templates, or are complete pages an agent built, served in an origin of their own with no outside files.
   - A change to a live page, a live variant, a redirect change or a revert waits for review B; the approved state hash is sent as If-Match and nothing is written if the live state changed.
   - The server checks the seller rule on every document and redirect target before storing it (OD-10).
 - **site.pages.read** (read; allowed with conditions): Overvoid's own surface: this deployment serves the site API (docs/contracts/site-api.md) and the public pages on the Legiit-branded marketing host it is configured for. No third-party platform rule applies to it.
   - The marketing host must be configured (one DNS record and OV_SITE_ORIGIN); until then the API refuses to publish and the operation stays needs_connection.
-  - Pages render only from the deterministic templates: escaped text, no scripts and no third-party embeds.
+  - Pages render from the deterministic templates, or are complete pages an agent built, served in an origin of their own with no outside files.
   - A change to a live page, a live variant, a redirect change or a revert waits for review B; the approved state hash is sent as If-Match and nothing is written if the live state changed.
   - The server checks the seller rule on every document and redirect target before storing it (OD-10).
 

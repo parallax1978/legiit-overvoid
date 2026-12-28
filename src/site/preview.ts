@@ -7,7 +7,7 @@
 import type pg from "pg";
 import { applyChange, contentHash, pageFromRequest, redirectFromRequest, redirectStateHash, sellerRuleDefects, slugFor, stateHashOf, validatePage, type PageState, type RedirectState } from "./document";
 import { pageStateByHash, redirectAt } from "./store";
-import { renderPage } from "./render";
+import { cspFor, renderPage } from "./render";
 import { all } from "../db/pool";
 
 export type SitePreview =
@@ -66,7 +66,10 @@ export async function sitePreview(c: pg.PoolClient, a: { channel: string; operat
  * only under PREVIEW_CSP inside the dashboard). `side` is the live state or the proposed one; `arm` the control or
  * the variant. Null when that side or arm does not exist.
  */
-export function previewHtml(site: unknown, side: "live" | "proposed", arm: "control" | "variant"): string | null {
+export const previewHtml = (site: unknown, side: "live" | "proposed", arm: "control" | "variant"): string | null => previewPage(site, side, arm)?.html ?? null;
+
+/** The same, with the content policy it is served under. */
+export function previewPage(site: unknown, side: "live" | "proposed", arm: "control" | "variant"): { html: string; csp: string } | null {
   const s = site as SitePreview | null | undefined;
   if (!s || s.kind !== "page") return null;
   const st = s[side];
@@ -75,5 +78,5 @@ export function previewHtml(site: unknown, side: "live" | "proposed", arm: "cont
   if (!doc) return null;
   const share = st.state.variant ? (arm === "variant" ? st.state.variant.share : 1 - st.state.variant.share) : 1;
   const label = `${side === "live" ? "Live now" : "After approval"}${st.state.variant ? `, ${arm} (${Math.round(share * 1000) / 10}% of views)` : ""}`;
-  return renderPage(doc, { url: `/${s.slug}`, stateHash: st.stateHash, versionHash: contentHash(doc), mode: "preview", previewLabel: label }).html;
+  return { html: renderPage(doc, { url: `/${s.slug}`, stateHash: st.stateHash, versionHash: contentHash(doc), mode: "preview", previewLabel: label }).html, csp: cspFor(doc, "preview") };
 }

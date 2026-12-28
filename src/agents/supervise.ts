@@ -12,6 +12,7 @@ import { evidenceClassOfEnv } from "../core/types";
 import { AGENT_CHANNELS } from "./roles";
 import { directions, latestStrategy, queueRun, type AgentRun } from "./store";
 import { RUN_HEADER, runKey } from "./access";
+import { publishWaitingPages } from "./save";
 import { saveEmailDrafts } from "../engine/pipeline/email-drafts";
 
 /**
@@ -127,5 +128,6 @@ export const agentsHandler: Handler = async (ctx) => {
   const result = await superviseAgents(ctx.deps);
   // Finished emails are kept in GetResponse as drafts for a person to check and send, where that is allowed (D-113).
   const emails = await ctx.tx("ov_app", (c) => saveEmailDrafts(c, ctx.deps.clock.now(), evidenceClassOfEnv(ctx.deps.env.name)));
-  return { kind: "done", result: { ...result, emails } };
+  const pages = await publishWaitingPages(ctx.deps, ctx.deps.clock.now());
+  return { kind: "done", result: { ...result, emails, pages } };
 };

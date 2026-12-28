@@ -18,7 +18,7 @@ import { recruitsAtServe } from "../core/policy/serve-check";
 import { classifyRequest } from "../measurement/classify";
 import { requestHost } from "./config";
 import { contentHash, isRedirectPath, isSlug, type PageDocument } from "./document";
-import { renderPage, SITE_CSP } from "./render";
+import { renderPage, cspFor } from "./render";
 import type { SitePort } from "./port";
 
 const TEXT = { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
@@ -89,6 +89,14 @@ export async function handleSitePublic(req: Request, segments: string[], getPort
       await count(port, page.id, version.hash, cls.filter ? "filtered" : "cta_clicks");
       return new Response(null, { status: 302, headers: { location: href, "cache-control": "no-store", "referrer-policy": "strict-origin-when-cross-origin" } });
     }
+    // A picture of a live page an agent built.
+    const pic = /^\/i\/([0-9a-f-]{36})$/.exec(path)?.[1];
+    if (pic) {
+      const entry = await port.db.tx("ov_ingest", (c) => one<{ entry: { key: string; contentType: string } }>(c, `select entry from ov.agent_images where id = $1 and exists (select 1 from ov.site_page_versions v join ov.site_pages p on p.live_version_id = v.id where position('image:' || $1::text in v.document->>'html') > 0)`, [pic]));
+      const body = entry ? await port.picture?.(entry.entry.key) : null;
+      if (!entry || !body) return notFound(head);
+      return new Response(head ? null : new Blob([new Uint8Array(body)]).stream(), { status: 200, headers: { "content-type": entry.entry.contentType, "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
+    }
     // A redirect at this path.
     if (isRedirectPath(path)) {
       const r = await port.db.tx("ov_ingest", (c) => one<any>(c, `select v.target, v.status from ov.site_redirects r join ov.site_redirect_versions v on v.id = r.current_version_id where r.path = $1`, [path]));
@@ -111,7 +119,7 @@ export async function handleSitePublic(req: Request, segments: string[], getPort
       status: 200,
       headers: {
         "content-type": "text/html; charset=utf-8",
-        "content-security-policy": SITE_CSP,
+        "content-security-policy": cspFor(shown.document, "public"),
         "x-content-type-options": "nosniff",
         "referrer-policy": "strict-origin-when-cross-origin",
         "cache-control": "no-store",

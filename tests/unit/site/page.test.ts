@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyChange, contentHash, isRedirectPath, pageFromRequest, redirectFromRequest, redirectStateHash, sellerRuleDefects, slugFor, stateHashOf, validatePage, type PageDocument, type PageState } from "@/site/document";
-import { declaredHashes, PREVIEW_CSP, renderPage, SITE_CSP } from "@/site/render";
+import { cspFor, declaredHashes, PREVIEW_CSP, renderPage, SITE_CSP } from "@/site/render";
 import { previewHtml, type SitePreview } from "@/site/preview";
 import { specFromFacts } from "@/site/calculator";
 
@@ -75,6 +75,23 @@ describe("page documents", () => {
 });
 
 describe("the page template", () => {
+  it("serves a page an agent built in an origin of its own, and refuses one that loads or sends anything elsewhere", () => {
+    const html = `<!doctype html><html lang="en"><head><title>T</title><link rel="canonical" href="https://x.example"></head><body><h1>Costs</h1><img src="image:11111111-1111-4111-8111-111111111111"><a href="https://legiit.com/categories/seo">Order</a><script>1</script></body></html>`;
+    const built = pageFromRequest({ title: "Costs", text: "Costs", destination: dest, site: { kind: "tool", html, slug: "costs" } });
+    expect(validatePage(built)).toMatchObject({ ok: true });
+    expect(sellerRuleDefects(built)).toEqual([]);
+    const out = renderPage(built, opts).html;
+    expect(declaredHashes(out)).toEqual({ state: "a".repeat(64), version: "b".repeat(64) });
+    expect(out).toContain('src="/i/11111111-1111-4111-8111-111111111111"');
+    expect(out).not.toContain("x.example");
+    expect(cspFor(built, "public")).toMatch(/^sandbox allow-scripts /);
+    expect(cspFor(built, "public")).not.toContain("allow-same-origin");
+    expect(cspFor(doc(), "public")).toBe(SITE_CSP);
+    for (const bad of ['<script src="https://evil.example/a.js"></script>', '<iframe src="/x"></iframe>', '<form action="https://evil.example">', '<meta http-equiv="refresh" content="0;url=https://evil.example">', '<img src="//evil.example/a.png">'])
+      expect(validatePage({ ...built, html: html.replace("<h1>", `${bad}<h1>`) })).toMatchObject({ ok: false });
+    expect(sellerRuleDefects({ ...built, html: html.replace("Costs</h1>", "Become a seller on Legiit</h1>") })).not.toEqual([]);
+  });
+
   it("escapes every text, has no scripts and declares its state and version", () => {
     const evil = doc({ title: `<script>alert("x")</script>`, summary: `"><img src=x onerror=alert(1)>`, sections: [{ heading: "<h1>", paragraphs: ["</p><script>1</script>"], bullets: ["<b>bold</b>"] }] });
     const { html } = renderPage(evil, opts);

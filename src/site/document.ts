@@ -1,7 +1,8 @@
 /**
  * The Overvoid marketing site's page model (docs/contracts/site-api.md). A page version is a plain-data document:
- * text fields only, no markup. Every page is rendered by the deterministic templates in src/site/render.ts, which
- * escape everything; nothing a model writes is ever treated as HTML.
+ * text fields only, no markup, rendered by the deterministic templates in src/site/render.ts, which escape everything.
+ * The one exception is `html`: a complete page an agent built (D-125). It is served in an origin of its own (a sandbox
+ * with scripts and nothing else), so it can reach no cookie, session, form or outside address of Legiit's.
  *
  * Hashes. A document's content hash is SHA-256 over its canonical JSON (object keys sorted, no whitespace, arrays in
  * order). A page's state hash covers what the public sees: the control version, and the variant version with its
@@ -51,6 +52,8 @@ export interface PageDocument {
   event: PageEvent | null;
   tool: CalculatorSpec | null;
   sources: PageSource[];
+  /** A complete page an agent built, with its styles and scripts inside it. */
+  html?: string;
 }
 
 /** What the public sees for a page: the control version and, while a variant runs, the variant with its share. */
@@ -133,7 +136,8 @@ export function validatePage(input: unknown): { ok: true; doc: PageDocument } | 
   const e: string[] = [];
   if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, errors: ["the document must be an object"] };
   const d = input as Record<string, any>;
-  keysOnly(d, ["v", "kind", "lang", "title", "summary", "sections", "cta", "event", "tool", "sources"], "document", e);
+  keysOnly(d, ["v", "kind", "lang", "title", "summary", "sections", "cta", "event", "tool", "sources", "html"], "document", e);
+  if (d.html !== undefined) e.push(...htmlProblems(d.html));
   if (d.v !== 1) e.push("document.v must be 1");
   if (!PAGE_KINDS.includes(d.kind)) e.push(`document.kind must be one of ${PAGE_KINDS.join(", ")}`);
   if (typeof d.lang !== "string" || !LANG.test(d.lang)) e.push("document.lang must be a language tag such as en or en-GB");
@@ -170,7 +174,7 @@ export function validatePage(input: unknown): { ok: true; doc: PageDocument } | 
       if (ev.location !== null && !isText(ev.location, 200)) e.push("document.event.location must be null or 1-200 characters");
     }
   } else if (d.event !== null) e.push("document.event is only for event pages (null otherwise)");
-  if (d.kind === "tool") {
+  if (d.kind === "tool" && d.html === undefined) {
     const t = validateCalculatorSpec(d.tool);
     if (!t.ok) e.push(...t.errors.map((x) => `document.tool: ${x}`));
   } else if (d.tool !== null) e.push("document.tool is only for tool pages (null otherwise)");
@@ -182,6 +186,21 @@ export function validatePage(input: unknown): { ok: true; doc: PageDocument } | 
       if (!isText(s.title, 200) || !isSafeHref(s.url) || typeof s.readAt !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(s.readAt)) e.push(`document.sources[${i}] needs a title, an https url and a read date`);
     });
   return e.length ? { ok: false, errors: e } : { ok: true, doc: d as PageDocument };
+}
+
+const linksIn = (html: string): string[] => [...html.matchAll(/https?:\/\/[^\s"'<>)\\]+/gi)].map((m) => m[0].replace(/&amp;/g, "&"));
+
+const HTML_MAX = 600_000;
+/** What a complete page may not carry: anything loaded from elsewhere, a frame, a form sent somewhere, a new base. */
+export function htmlProblems(html: unknown): string[] {
+  if (typeof html !== "string" || !/<\/html>\s*$/i.test(html)) return ["document.html must be a complete HTML page"];
+  const e: string[] = [];
+  if (html.length > HTML_MAX) e.push(`document.html must be at most ${HTML_MAX} characters`);
+  if (/<(?:script|link|img|source|video|audio|iframe|object|embed)\b[^>]*\b(?:src|href|data)\s*=\s*["']?\s*(?:https?:)?\/\//i.test(html.replace(/<link\b[^>]*canonical[^>]*>/gi, ""))) e.push("document.html loads something from outside the page");
+  if (/<(?:iframe|object|embed|base)\b/i.test(html)) e.push("document.html holds a frame, an embed or a base address");
+  if (/<form\b[^>]*\baction\s*=\s*["']?\s*https?:/i.test(html)) e.push("document.html sends a form to another address");
+  if (/<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh/i.test(html)) e.push("document.html forwards its visitors");
+  return e;
 }
 
 function isTimeZone(z: unknown): boolean {
@@ -209,6 +228,10 @@ export function sellerRuleDefects(doc: PageDocument | null, redirectTarget?: str
     });
     if (doc.cta) fields["cta.text"] = doc.cta.text;
     if (doc.tool) doc.tool.services.forEach((s, i) => (fields[`tool.services[${i}].label`] = `${s.label} ${s.unit}`));
+    if (doc.html) {
+      fields.html = doc.html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;|\s+/g, " ");
+      for (const u of linksIn(doc.html)) if (isRecruitmentUrl(u)) out.push(`the page links to a seller-recruitment URL: ${u}`);
+    }
     for (const h of findRecruitmentWording(fields)) out.push(`recruitment wording in ${h.field}: "${h.match}"`);
     if (doc.cta && isRecruitmentUrl(doc.cta.href)) out.push(`the call to action links to a seller-recruitment URL: ${doc.cta.href}`);
     for (const s of doc.sources) if (isRecruitmentUrl(s.url)) out.push(`a source links to a seller-recruitment URL: ${s.url}`);
@@ -274,6 +297,8 @@ export interface SiteRequest {
   event?: PageEvent;
   sources?: PageSource[];
   change?: { kind: "content" } | { kind: "cta" } | { kind: "tool" } | { kind: "variant"; share: number } | { kind: "revert_variant" };
+  /** A complete page an agent built. */
+  html?: string;
   redirect?: { path: string; target?: string | null; status?: 301 | 302 | 307 | 308 };
 }
 
@@ -300,11 +325,12 @@ export function pageFromRequest(p: Record<string, any>): PageDocument {
     lang: site.lang ?? (typeof p.locale === "string" && /^[a-z]{2}(-[A-Z]{2})?$/.test(p.locale) ? p.locale : "en"),
     title: String(p.title ?? "").trim().slice(0, LIMITS.title),
     summary: site.summary ?? (firstPara.length <= LIMITS.summary ? firstPara : ""),
-    sections,
-    cta: ctaFrom(p, site),
+    sections: site.html ? [] : sections,
+    cta: site.html ? null : ctaFrom(p, site),
     event: kind === "event" ? (site.event ?? null) : null,
     tool: kind === "tool" ? (site.tool ?? null) : null,
     sources: site.sources ?? [],
+    ...(site.html ? { html: site.html } : {}),
   };
 }
 

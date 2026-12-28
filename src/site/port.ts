@@ -18,6 +18,8 @@ export interface SitePort {
   /** Uniform in [0, 1): which version a view is shown while a variant runs. */
   random(): number;
   log(event: string, detail?: Record<string, unknown>): void;
+  /** A stored picture by its key. */
+  picture?(key: string): Promise<Uint8Array | null>;
 }
 
 let provided: (() => Promise<SitePort>) | null = null;
@@ -32,5 +34,5 @@ export const cryptoRandom = (): number => randomInt(0, 2 ** 48) / 2 ** 48;
 export async function sitePort(): Promise<SitePort> {
   if (provided) return provided();
   const deps = await runtime();
-  return { db: deps.db, now: () => deps.clock.now(), config: readSiteConfig(deps.settings ?? process.env), credential: (id) => deps.providerCtx.credential(id), random: cryptoRandom, log: deps.log };
+  return { db: deps.db, now: () => deps.clock.now(), config: readSiteConfig(deps.settings ?? process.env), credential: (id) => deps.providerCtx.credential(id), random: cryptoRandom, log: deps.log, picture: async (key) => (await deps.media?.store?.get(key)) ?? null };
 }
