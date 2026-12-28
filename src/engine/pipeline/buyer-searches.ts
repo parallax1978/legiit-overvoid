@@ -193,7 +193,7 @@ export const sayAngle = (angle: PieceAngle, name: string): string => angle.text.
  */
 export function* piecesFor(line: keyof typeof ANGLES, list: readonly SearchCluster[], first: ReadonlySet<string> = new Set()): Generator<{ cluster: SearchCluster; angle: PieceAngle; campaign: boolean }> {
   for (const campaign of [true, false]) {
-    const part = list.filter((x) => first.has(x.group) === campaign);
+    const part = list.filter((x) => (first.has(x.group) || first.has(x.key)) === campaign);
     for (let round = 0; round < 2; round++) {
       for (const cluster of part) {
         const angle = ANGLES[line][cluster.intent][round];

@@ -6,8 +6,6 @@
  * `groups` are the buyer searches that belong to the campaign: each gets its own page, article and post, which is
  * where most of the campaign's pieces come from. `pieces` are the ones no search asks for by name.
  */
-import type { SearchGroup } from "./buyer-searches";
-
 export interface CampaignPiece {
   key: string;
   form: "article" | "landing_page" | "newsletter" | "post" | "topic";
@@ -30,7 +28,8 @@ export interface BigCampaignSpec {
   /** People a month, and in six months, if everything works. */
   reachMonth: number;
   reach: number;
-  groups: SearchGroup[];
+  /** Whole groups of searches (price, switch, ai), or single ones by their key. */
+  groups: string[];
   /** What this week's posts and emails to other sites point to. */
   push: { post: string; pitch: string };
   pieces: CampaignPiece[];

@@ -33,7 +33,7 @@ export const CHAT_TASK = { id: "chat", title: "Ask Overvoid", what: "Answers que
 /** Each role's part of its kind of work, in a few plain words. */
 const WORK: Record<string, string> = {
   extractor: "reading", seller_rule_classifier: "the recruitment check", reply_classifier: "sorting replies",
-  strategist: "creative briefs", cmo: "the strategy", planner: "campaign plans",
+  strategist: "creative briefs", cmo: "the strategy", planner: "campaign plans", proposer: "the week's three campaigns",
   copywriter: "copy", responder: "reply drafts", designer: "text for images", localiser: "local spelling",
   analyst: "analysis", reviewer: "the final review", editor: "editorial judgement",
 };

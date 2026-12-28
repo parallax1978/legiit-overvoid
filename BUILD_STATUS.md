@@ -1,8 +1,18 @@
 # BUILD_STATUS.md
 
-Updated: 2026-12-26, with the marketing-intelligence release (D-070 to D-092).
+Updated: 2026-12-28, with D-124.
 
-**Resume here.** Read "Marketing-intelligence release" below first: it is the live state. The text after it describes the releases before it and is kept as history.
+**Resume here.** Read "Live now" below first. The text after it describes the releases before it and is kept as history.
+
+## Live now (2026-12-28): the biggest work first (D-123, D-124)
+
+- **Live revision:** the newest commit that carries D-124, migrations 0069 and 0070 applied. Rollback targets, newest first: `f55e299`, `5c5655e`, `41bbf76`. The migrations only add tables and change numbers, so the older code runs on them.
+- **What it does:** three big campaigns wait on Needs attention for the owner's pick; without one in 24 hours the biggest is built. Every hour the day's work is looked at: 50 pitches, 20 pages, 10 articles, 10 X posts and the emails for lapsed customers.
+- **Every week by itself (D-124):** on Sunday the study of companies with the same buyers and their customers' complaints, on Monday three new big campaigns to Slack and Needs attention. First run: 3 and 4 January 2027.
+- **Next:**
+  1. Audience sizes for new sites found. Needs an Ahrefs API key from the owner and a place to save it (`src/connections/catalog.ts`). Without it their size is reported as not known and they come after the known ones.
+  2. Campaign 3 (Who Does AI Recommend?) needs a job that asks the engines and records who is named, if the owner picks it.
+- **Known failures, older than this release:** `tests/owner-decisions/requested-items.test.ts` 1 (the same on `5c5655e`), `tests/db/campaign-pieces.test.ts` 1, 17 to 18 in `tests/families` (compared with `5c5655e` on 13 of 22 files: the same tests; the other 9 files pass).
 
 ## Latest release (2026-12-27): every channel in one pass (D-110)
 

@@ -118,7 +118,14 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
     // While the owner's daily numbers are in force the day's work is looked at every hour, from midnight UTC on, so it
     // never waits for something else to be found first, and a piece that was turned away is replaced the same day (D-123).
     const daily = await one(c, `select 1 from ov.operating_choices where key = 'output.daily_min' and superseded_at is null limit 1`);
-    if (daily) await enqueue(c, { key: `select:day:${now.toISOString().slice(0, 13)}`, class: "select", payload: { via: "daily" }, dueAt: now, fairnessKey: "select" });
+    if (daily) {
+      const day = now.toISOString().slice(0, 10);
+      await enqueue(c, { key: `select:day:${now.toISOString().slice(0, 13)}`, class: "select", payload: { via: "daily" }, dueAt: now, fairnessKey: "select" });
+      // Sunday: what companies with the same buyers do and what their customers complain about. Monday: three big
+      // campaigns for the owner to pick from.
+      if (now.getUTCDay() === 0) await enqueue(c, { key: `market_study:${day}`, class: "market_study", payload: {}, dueAt: now, fairnessKey: "campaign_ideas" });
+      if (now.getUTCDay() === 1) await enqueue(c, { key: `campaign_ideas:${day}`, class: "campaign_ideas", payload: {}, dueAt: now, fairnessKey: "campaign_ideas" });
+    }
     res.dispatchSwept = await sweepDue(c, now, false);
     await advanceWorkOrders(c, now, choices, env);
     const batch = num(choices, "scheduler.claim_batch_size", [], now, env);

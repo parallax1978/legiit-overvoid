@@ -51,6 +51,7 @@ export function effortFor(spec: Pick<RoleSpec, "id" | "prefer">, input: unknown,
   switch (spec.id) {
     case "cmo":
     case "planner":
+    case "proposer":
       return "high";
     case "copywriter":
       return SALES_FORMS.has(String(i.brief?.form ?? "")) && i.brief?.creative?.sell === "direct" ? "high" : "medium";

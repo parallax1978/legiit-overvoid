@@ -1,3 +1,5 @@
+import { marketStudyHandler } from "./pipeline/market-study";
+import { campaignIdeasHandler } from "./pipeline/campaign-ideas";
 import type { Handler } from "./runner";
 import { dispatchHandler } from "./dispatch";
 import { reconcileHandler } from "./reconcile";
@@ -69,6 +71,8 @@ export const coreHandlers: Record<string, Handler> = {
   evidence_recheck: evidenceRecheckHandler,
   strategy: strategyHandler,
   campaign_plan: campaignPlanHandler,
+  market_study: marketStudyHandler,
+  campaign_ideas: campaignIdeasHandler,
   team_tasks: teamTasksHandler,
   rework: reworkHandler,
 };

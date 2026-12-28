@@ -2327,3 +2327,18 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Uncertain.** Every best case assumes the first place in search for every phrase it names; nothing has been measured yet. The audience of most sites, shows and channels is not known: those come after the known ones and are reported as not known. Pages can be read by the public only once the team publishes them or the marketing site has its address.
 
 **Proof.** `src/engine/pipeline/buyer-searches.test.ts`, `src/core/core.test.ts`, `tests/db/daily-output.test.ts`.
+
+## D-124. Three new big campaigns every Monday, from a weekly study of the market (2026-12-28)
+
+**Decision (the owner's second order of 28 December 2026: "Every Monday, bring me 3 big, very different campaigns", "Build whatever you need to study competitors and their reviews").** The first three were written by hand. From now on the app does it.
+
+**Now.**
+- **Sunday, the study** (`market-study.ts`, `ov.market_notes`): 22 web searches through the search already connected. What companies with the same buyers put effort into (guides, reports, free tools, partners, sponsorships, launches; 16 companies, four a week in turn), what customers complain about, and what is changing in how businesses hire. It counts in how many weeks a thing is seen, which is how the app knows a company keeps doing it. No new key. About 11 cents a week.
+- **Monday, the campaigns** (`campaign-ideas.ts`, the role `proposer`): one model call designs three from those notes, what buyers search for and how earlier campaigns did, each with the five answers. Turned away in code: a best case under 10,000 people in six months, fewer than fifty pieces, two that reach the same buyers, any figure that was not given to it, any invitation to sell. The best case is worked out in code from the searches a campaign names.
+- **To the owner:** the three go to Slack and to Needs attention. He picks one there; after 24 hours the biggest is built. When no usable answer comes by Monday evening, the biggest ones nobody has picked are put to him again.
+
+**Models.** The proposer only writes plans, so it is asked without a model test, like the marketing lead and the planner (D-123). No paid test runs for it.
+
+**Uncertain.** The first real run is Sunday 3 and Monday 4 January 2027. The study sees what a search shows, not visitor numbers; those need an Ahrefs key, and there is no place to save one yet.
+
+**Proof.** `tests/db/campaign-ideas.test.ts`.

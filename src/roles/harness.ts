@@ -358,8 +358,8 @@ async function keepAnswer<O>(deps: Deps, k: Kept, run: RoleRun<O>): Promise<void
  * check safety, facts and recruitment, and every other kind of work, are asked only of a tested model.
  */
 const DRAFT_CAPABILITY = "write";
-/** The marketing lead and the campaign planner only write plans, and a plan sends nothing (D-123). */
-const PLANS_ONLY = new Set(["cmo", "planner"]);
+/** The marketing lead, the campaign planner and the proposer only write plans, and a plan sends nothing (D-123). */
+const PLANS_ONLY = new Set(["cmo", "planner", "proposer"]);
 /** Whether a role may be asked without a passed test: the writers and the planners. Never a classifier or a reviewer. */
 const mayRunUntested = (spec: { id: string; capability: string }, draft: boolean) => (spec.capability === DRAFT_CAPABILITY && (draft || !WRITING_TEST)) || (!WRITING_TEST && PLANS_ONLY.has(spec.id));
 
