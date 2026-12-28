@@ -17,7 +17,6 @@ import { openException, resolveException } from "../exceptions";
 import { redact } from "../../core/redact";
 import { runRole, RoleRefused, type RoleRun } from "../../roles/harness";
 import { observeLiveState } from "./live-state";
-import { isBlogPage } from "../../families/blog-pages";
 import { joinOpenChange, settlePages } from "./page-changes";
 import { blockPage, contentVerdict, existingContentOf, withContentBlock } from "../content-clearance";
 import { cadenceFromRecord, recordRetests } from "./retest";
@@ -210,7 +209,6 @@ export const discoverHandler: Handler = async (ctx) => {
     waitReason = await extractSignals(ctx, source, kind, family, todo, evidenceClass, now, add);
   }
 
-  if (total.opportunities) await ctx.tx("ov_app", (c) => enqueue(c, { key: `select:${Math.floor(now.getTime() / 60_000)}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" }));
   return finishSource(ctx, source, now, {
     outcome: held && !fresh.length ? "held" : fresh.length || total.findings ? "read" : "unchanged",
     detail: waitReason ?? held, cursor, pendingOnly, items: items.length, newItems: fresh.length,
@@ -314,21 +312,13 @@ export async function ingestFindings(c: pg.PoolClient, family: FamilyModule, dra
     );
     if (r) rows.push(r);
   }
-  let opportunities = 0;
-  let retired = 0;
+  const opportunities = 0;
+  const retired = 0;
   if (!rows.length) return { findingIds: [], opportunities, retired };
   for (const t of family.tickets?.(fctx, rows) ?? []) {
     await c.query(`insert into ov.tickets (family, url, kind, detail, dedupe_key) values ($1,$2,$3,$4,$5) on conflict (dedupe_key) do nothing`, [family.id, t.url, t.kind, t.detail, t.dedupeKey]);
   }
-  for (const o of family.fromFindings(fctx, rows)) {
-    const res = await insertOpportunity(c, o, evidenceClass, now);
-    if (res === "inserted") opportunities++;
-    // A page that now waits for its current revision is read at the next pulse, not at the source's next interval.
-    if (res === "inserted" && o.workKind === "modify_published" && isBlogPage(String(o.meta?.liveUrl ?? ""))) {
-      await c.query(`update ov.sources set next_run_at = $1 where kind = 'blog.revisions' and active and next_run_at > $1`, [now]);
-    }
-    if (res === "retired") retired++;
-  }
+  // What was found is information the agents read. Code no longer turns a finding into work (D-125).
   return { findingIds: rows.map((r) => r.id), opportunities, retired };
 }
 

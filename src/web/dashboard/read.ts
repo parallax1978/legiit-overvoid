@@ -753,7 +753,7 @@ export async function touches(c: pg.PoolClient, now: Date) {
 export async function workOrder(c: pg.PoolClient, id: string) {
   const w = await one(c, `select * from ov.work_orders where id = $1`, [id]);
   if (!w) return null;
-  const opp = w.opportunity_id ? await one(c, `select id, family, origin, angle, products, objective, score_value, components, decision, deadline from ov.opportunities where id = $1`, [w.opportunity_id]) : null;
+  const opp = w.opportunity_id ? await one(c, `select id, family, origin, angle, products, objective, score_value, components, decision, deadline, meta from ov.opportunities where id = $1`, [w.opportunity_id]) : null;
   const assets = await all(c, `select v.id, v.version, a.kind, a.channel, v.content, v.quality, v.quality_passed, v.claims, v.created_at from ov.asset_versions v join ov.assets a on a.id = v.asset_id where a.work_order_id = $1 order by v.created_at`, [id]);
   const actions = await all(c, `select id, channel, operation, kind, state, state_reason, public_url, external_id, submitted_at, verified_at, evidence_class from ov.actions where work_order_id = $1 order by created_at`, [id]);
   const receipts = actions.length ? await all(c, `select action_id, kind, evidence, external_id, evidence_class, observed_at from ov.receipts where action_id = any($1::uuid[]) order by observed_at`, [actions.map((a) => a.id)]) : [];

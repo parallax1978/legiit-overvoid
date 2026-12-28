@@ -171,17 +171,6 @@ export async function renderDestinations(ctx: JobCtx, only: string[] | null): Pr
       );
       if (health.status === "healthy" && d.product === "marketplace") await savePrices(c, d.url, m.inventory?.prices, now);
     }
-    // Work that waits for a healthy page of a product is brought forward when one turns healthy (the time logic sits
-    // in SET, so a concurrent update of the same row cannot skip it).
-    // Work that names one exact page (meta.exactDestination) is brought forward when that page turns healthy.
-    if (healed.size || healedUrls.size) {
-      const r = await c.query(
-        `update ov.opportunities set next_check_at = least(coalesce(next_check_at, $3), $3)
-          where state in ('detected', 'scored') and meta ? 'awaitingDestination' and (meta->'awaitingDestination' ?| $1::text[] or meta->>'exactDestination' = any($2::text[]))`,
-        [[...healed], [...healedUrls], now],
-      );
-      if (r.rowCount) await enqueue(c, { key: `select:healed:${now.toISOString()}`, class: "select", payload: { via: "destination_healthy" }, dueAt: now, fairnessKey: "select" });
-    }
     // The rest of a long directory, and once more (twice at most) the pages that could not be rendered this time.
     if (rest.length) await enqueue(c, { key: `destination_check:rest:${ctx.job.id}`, class: "destination_check", payload: { via: "rest", urls: rest }, dueAt: now, fairnessKey: "destination_check" });
     if (again.length && tries < 2 && sweep) {
@@ -312,9 +301,10 @@ export const costCollectHandler: Handler = async (ctx) => {
     for (const r of rows) {
       await c.query(`insert into ov.costs (provider, category, amount_minor, usage, period_start, period_end, basis, job_class) values ($1, $2, $3, $4, $5, $6, $8, $7)`, [r.provider, r.category, r.amount, r.usage, start, end, r.jobClass, r.basis ?? "estimate"]);
     }
-    // Usage guard: compare each job class's events and calls with its own prior daily range.
+    // A jump in what one type of work uses, against its own prior daily range, is reported once. Nothing is stopped:
+    // the owner's order of 28 December 2026 removed the automatic shut-off (D-125).
     const factor = numOrNull(choices, "alerts.usage_outlier_factor", [], now, env);
-    const isolated: string[] = [];
+    const jumped: string[] = [];
     if (factor !== null) {
       for (const u of usage) {
         const hist = await all(c, `select coalesce((usage->>'events')::numeric, (usage->>'runs')::numeric, 0) + coalesce((usage->>'providerCalls')::numeric, 0) as v from ov.costs where category = 'workflow' and job_class = $1 and period_end <= $2 and period_end > $3 order by period_end`, [u.class, start, new Date(start.getTime() - 28 * DAY)]);
@@ -325,17 +315,12 @@ export const costCollectHandler: Handler = async (ctx) => {
         const ev2 = durableEvents(Number(u.events), u.durable, rates);
         const current = (ev2 ?? u.runs) + Number(u.calls);
         if (p99 > 0 && current > factor * p99) {
-          const ins = await one(c, `insert into ov.job_class_isolation (job_class, isolated_at, reason) values ($1, $2, $3)
-             on conflict (job_class) do update set isolated_at = excluded.isolated_at, reason = excluded.reason, released_at = null, released_by = null
-             where ov.job_class_isolation.released_at is not null returning job_class`, [u.class, now, `usage ${current} > ${factor} × p99 ${p99}`]);
-          if (ins) {
-            isolated.push(u.class);
-            await openException(c, { kind: "usage_outlier", scope: `job_class:${u.class}`, summary: `Job class ${u.class} used ${current} events and calls in the last period, more than ${factor} times its own measured p99 (${p99}). It is isolated; everything else continues.`, tried: ["compared with the trailing 28 days of its own usage"], ifNoAnswer: "The job class stays isolated; other work continues.", smallestFix: "An operator inspects the job class and releases it from the dashboard." });
-          }
+          jumped.push(u.class);
+          await openException(c, { kind: "usage_outlier", scope: `job_class:${u.class}`, summary: `The work "${u.class.replace(/_/g, " ")}" used ${Math.round(current / p99)} times what it normally does in a day. It keeps running.`, tried: ["compared with the last 28 days"], ifNoAnswer: "It keeps running.", smallestFix: "Nothing, unless you want it stopped." });
         }
       }
     }
-    return { kind: "done" as const, result: { rows: rows.length, unknownAmounts: rows.filter((r) => r.amount === null).length, isolated, runway } };
+    return { kind: "done" as const, result: { rows: rows.length, unknownAmounts: rows.filter((r) => r.amount === null).length, jumped, runway } };
   });
 };
 

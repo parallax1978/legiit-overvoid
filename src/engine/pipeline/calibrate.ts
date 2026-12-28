@@ -230,15 +230,6 @@ export const calibrateHandler: Handler = async (ctx) => {
 
   const schedules = await scheduleSources(ctx, accountId, now);
   written.push(...schedules.written);
-  // A newly recorded account choice (a posting ceiling, a gap, a measurement period) can make held work placeable:
-  // opportunities waiting for a recheck are brought forward. The condition is on the state alone, so a selection
-  // in progress (which may have read the choices before this record) is waited for and then rechecked.
-  if (ctx.job.payload.recheck === true || written.some((w) => w.includes("@account:"))) {
-    await ctx.tx("ov_app", async (c) => {
-      const r = await c.query(`update ov.opportunities set next_check_at = least(coalesce(next_check_at, $1), $1) where state in ('detected', 'scored')`, [now]);
-      if (r.rowCount) await enqueue(c, { key: `select:calibrated:${accountId}:${now.toISOString()}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" });
-    });
-  }
   return { kind: "done", result: { written, reactivated: schedules.reactivated, history: history.length } };
 };
 

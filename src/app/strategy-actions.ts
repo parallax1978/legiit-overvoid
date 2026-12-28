@@ -116,11 +116,7 @@ export async function tellOvervoidAction(form: FormData) {
   return run(form, "/strategy", async ({ db, now, s }) => {
     const r = await tellOvervoid(db, s, { text: str(form, "text") }, now);
     return {
-      notice: !r.asked
-        ? "Recorded. Overvoid follows it the next time the plan is written."
-        : r.queued
-          ? "Recorded. Overvoid is rewriting the plan now. It shows here when it is ready, and it waits for your approval."
-          : "Recorded. A rewrite was already asked for a moment ago; Overvoid is on it.",
+      notice: r.asked ? "Recorded. The marketing lead starts on it within a few minutes." : "Recorded.",
       anchor: "tell",
     };
   });

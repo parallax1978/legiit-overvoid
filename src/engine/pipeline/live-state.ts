@@ -24,11 +24,10 @@ export async function observeLiveState(c: pg.PoolClient, obs: LiveObservation, n
   // A change to this page that was waiting for a read of it can now be planned: bring it forward. Selection holds
   // these rows locked while it plans; the condition is on the state alone, so this update waits for a selection in
   // progress (which may have read the page before this read was stored) and then moves its recheck to now.
-  const waiting = await c.query(
+  await c.query(
     `update ov.opportunities set next_check_at = least(coalesce(next_check_at, $2), $2) where work_kind = 'modify_published' and meta->>'liveUrl' = $1 and state in ('detected', 'scored')`,
     [obs.url, now],
   );
-  if (waiting.rowCount) await enqueue(c, { key: `select:live:${now.toISOString()}`, class: "select", payload: {}, dueAt: now, fairnessKey: "select" });
   const stale = await all(
     c,
     `select a.id, a.work_order_id from ov.actions a

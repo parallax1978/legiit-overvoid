@@ -25,6 +25,8 @@ import { one } from "../../db/pool";
 import { enqueue } from "../jobs";
 import { loadChoices, num } from "../choices";
 import { envClass } from "../deps";
+import { evidenceClassOfEnv } from "../../core/types";
+import { queueRun } from "../../agents/store";
 
 export const REWORK_KINDS = ["approve", "reject", "rewrite", "angle", "edit"] as const;
 export type ReworkKind = (typeof REWORK_KINDS)[number];
@@ -131,6 +133,11 @@ export const reworkHandler: Handler = async (ctx) => {
     // Write it again, take another angle, or keep the person's own wording.
     const closed = wo.state === "retired" ? closedFor(meta.retired) : null;
     if (closed) return keep(closed);
+    if (meta.agent && kind !== "edit") {
+      const goal = `A person on the team read the ${meta.agent.form ?? wo.channel} "${meta.agent.title ?? ""}" (id ${woId}) and wants ${kind === "angle" ? "another angle" : "it written again"}.${note ? ` They said: "${note}"` : ""}\n\nRead it with past_work, do what they ask, make it better than it was, and save it with replaces set to ${woId}. If they said something every later piece should follow, record it with remember.`;
+      await queueRun(c, { role: "worker", channel: meta.agent.channel ?? null, goal, why: "A person asked for it." }, now, evidenceClassOfEnv(deps.env.name));
+      return keep();
+    }
     const revision = Number(meta.revision ?? 1) + 1;
     const next = {
       ...record,

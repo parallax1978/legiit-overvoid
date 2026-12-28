@@ -1,10 +1,8 @@
-import { marketStudyHandler } from "./pipeline/market-study";
-import { campaignIdeasHandler } from "./pipeline/campaign-ideas";
 import type { Handler } from "./runner";
+import { agentsHandler } from "../agents/supervise";
 import { dispatchHandler } from "./dispatch";
 import { reconcileHandler } from "./reconcile";
 import { discoverHandler } from "./pipeline/discover";
-import { selectHandler } from "./pipeline/select";
 import { produceHandler } from "./pipeline/produce";
 import { measureHandler } from "./pipeline/measure";
 import { learnHandler } from "./pipeline/learn";
@@ -28,18 +26,17 @@ import { reviewControlOnHandler } from "./pipeline/review-controls";
 import { retentionHandler } from "./pipeline/retention";
 import { ruleRecheckHandler } from "./pipeline/rule-recheck";
 import { evidenceRecheckHandler } from "./pipeline/evidence-recheck";
-import { campaignPlanHandler, strategyHandler } from "./pipeline/strategy";
 import { teamTasksHandler } from "./pipeline/team-tasks";
 import { reworkHandler } from "./pipeline/rework";
 
 /** Job class → handler. Every job class the engine or a schedule creates has exactly one handler here. */
 export const coreHandlers: Record<string, Handler> = {
   dispatch: dispatchHandler,
+  agents: agentsHandler,
   scheduler_tune: schedulerTuneHandler,
   model_gate: modelGateHandler,
   reconcile: reconcileHandler,
   discover: discoverHandler,
-  select: selectHandler,
   produce: produceHandler,
   measure: measureHandler,
   learn: learnHandler,
@@ -69,10 +66,6 @@ export const coreHandlers: Record<string, Handler> = {
   retention: retentionHandler,
   rule_recheck: ruleRecheckHandler,
   evidence_recheck: evidenceRecheckHandler,
-  strategy: strategyHandler,
-  campaign_plan: campaignPlanHandler,
-  market_study: marketStudyHandler,
-  campaign_ideas: campaignIdeasHandler,
   team_tasks: teamTasksHandler,
   rework: reworkHandler,
 };

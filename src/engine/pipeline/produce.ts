@@ -316,7 +316,7 @@ async function produceOnce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnT
   // it pays for those earlier steps once, not at every retry.
   const ahead = rolesAhead(wo, mediaPlanFor({ ...wo, variant: chosenVariant })?.kind === "image");
   const harder = refusedLevelOf(wo);
-  let ownBrief = !!wo.meta?.daily;
+  let ownBrief = !!wo.meta?.daily || !!wo.meta?.agent;
   for (const roleId of ahead) {
     // A private preview is a draft that is never sent: its writer does not wait for the writing test (D-094).
     const draft = !!wo.preview && (roleId === "copywriter" || roleId === "localiser");
@@ -735,7 +735,8 @@ async function produceOnce(ctx: Parameters<Handler>[0]): Promise<Awaited<ReturnT
       ...foreignUrls([content.title ?? "", written(content.text), ...(content.headlines ?? []), ...(content.descriptions ?? [])].join("\n"), linkable),
       ...attachments.flatMap((a) => foreignUrls(`${a.title}\n${written(a.body ?? "")}`, linkable).map((d) => ({ ...d, detail: `item: ${d.detail}` }))),
     ];
-    for (const ld of linkDefects) if (!defects.some((x) => x.code === ld.code && (x.detail === ld.detail || x.detail === `item: ${ld.detail}`))) defects.push(ld);
+    // A finished draft an agent wrote may link the pages it names as its sources: a person posts it (D-125).
+    for (const ld of wo.meta?.agent && wo.preview ? [] : linkDefects) if (!defects.some((x) => x.code === ld.code && (x.detail === ld.detail || x.detail === `item: ${ld.detail}`))) defects.push(ld);
     // Each requested item is in the text that will be sent exactly as recorded, once (requested-items.ts).
     const inMessage = attachments.flatMap((a) => (typeof a.body === "string" ? itemInMessageDefects(content.text, { kind: a.kind, title: a.title, body: a.body }) : []));
     for (const d of inMessage) if (!defects.some((x) => x.code === d.code && x.detail === d.detail)) defects.push(d);
@@ -1011,7 +1012,7 @@ interface PieceShape {
   role?: string | null;
   action_kind?: string | null;
   preview?: boolean | null;
-  meta?: { pitch?: unknown; daily?: unknown; personEdit?: { text?: unknown } | null; editOf?: unknown; requestedItem?: unknown; locale?: unknown } | null;
+  meta?: { pitch?: unknown; daily?: unknown; agent?: unknown; personEdit?: { text?: unknown } | null; editOf?: unknown; requestedItem?: unknown; locale?: unknown } | null;
 }
 /** What a person's wording for a piece that waits for approval is meant to replace (rework.ts, D-104), if this is one. */
 function editOfPiece(wo: { preview?: boolean | null; meta?: Record<string, any> | null }): { actionId: string; itemId: string; by: string | null; at: string | null } | null {
@@ -1027,7 +1028,7 @@ function refusedLevelOf(wo: { meta?: { modelWait?: unknown } | null }): { roleId
 /** A follow-up to a first pitch that proposed Chris: its sequence recorded the approved pitch, and code builds it. */
 const isRuleCFollowUp = (wo: PieceShape): boolean => wo.action_kind === "follow_up" && typeof wo.meta?.pitch === "string" && wo.meta.pitch.trim().length > 0;
 /** A private draft, or a piece that waits for approval, that carries a person's own wording (rework.ts): the copy as they wrote it. */
-const hasOwnWording = (wo: PieceShape): boolean => (!!wo.preview || !!wo.meta?.editOf) && typeof wo.meta?.personEdit?.text === "string" && wo.meta.personEdit.text.trim().length > 0;
+const hasOwnWording = (wo: PieceShape): boolean => (!!wo.preview || !!wo.meta?.editOf || !!wo.meta?.agent) && typeof wo.meta?.personEdit?.text === "string" && wo.meta.personEdit.text.trim().length > 0;
 
 /**
  * The model roles a piece passes through, in the order it reaches them, from the same conditions its steps use. A
@@ -1047,7 +1048,7 @@ function everyRoleAhead(wo: PieceShape, image: boolean): RoleId[] {
   const own = hasOwnWording(wo);
   const localised = !own && typeof wo.meta?.locale === "string" && BRITISH_LOCALES.test(wo.meta.locale);
   // Wording for a piece that waits for approval keeps the brief of the version it replaces: no strategist either.
-  return [...((own && !wo.preview) || wo.meta?.daily ? [] : (["strategist"] as const)), ...(own ? [] : (["copywriter"] as const)), "reviewer", ...(own ? [] : (["editor"] as const)), ...(localised ? (["localiser"] as const) : []), ...(image ? (["designer"] as const) : []), "seller_rule_classifier"];
+  return [...((own && !wo.preview) || wo.meta?.daily || wo.meta?.agent ? [] : (["strategist"] as const)), ...(own ? [] : (["copywriter"] as const)), "reviewer", ...(own ? [] : (["editor"] as const)), ...(localised ? (["localiser"] as const) : []), ...(image ? (["designer"] as const) : []), "seller_rule_classifier"];
 }
 
 /**

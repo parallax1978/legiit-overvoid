@@ -120,12 +120,6 @@ export async function modelChoice(c: pg.PoolClient, capability: string): Promise
   return row ? (row.value as { modelId: string; timeoutMs?: number }) : null;
 }
 
-function containsUntrusted(v: unknown): boolean {
-  if (!v || typeof v !== "object") return false;
-  if ((v as any).__untrusted === true) return true;
-  return Object.values(v as object).some(containsUntrusted);
-}
-
 function renderPrompt(input: unknown): string {
   // Untrusted text is fenced and labelled as data. Everything else is typed JSON.
   const fences: string[] = [];
@@ -220,9 +214,8 @@ export async function runRole<R extends RoleId>(deps: Deps, roleId: R, input: Ro
   const spec = ROLE_SPECS[roleId] as unknown as RoleSpec<RoleInput<R>, RoleOutput<R>>;
   const parsedIn = spec.input.safeParse(input);
   if (!parsedIn.success) throw new RoleRefused("schema_invalid", `input for ${roleId}: ${parsedIn.error.message}`);
-  if (containsUntrusted(input) && (spec.tools.length > 0 || !(spec.kind === "extractor" || spec.kind === "classifier"))) {
-    throw new RoleRefused("untrusted_to_tool_role", `raw external text may reach only tool-less extraction and classifier roles, not ${roleId}`);
-  }
+  // Outside text may reach any role, with or without tools: it arrives marked as information and is never an order
+  // (the owner's order of 28 December 2026, D-125). What may leave is decided by the checks and approvals, not by it.
   if (!deps.model) throw new RoleRefused("no_model", "no model provider is configured");
   if (deps.model.kind === "test_double" && deps.env.name === "production") throw new RoleRefused("test_double_in_production", "the test double never runs in production");
   if (opts.candidate && opts.purpose !== "gate") throw new Error("a candidate configuration runs only in the private gate");

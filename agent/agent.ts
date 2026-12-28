@@ -1,18 +1,17 @@
 /**
- * The conversational CMO (plan section 9, item 12). eve hosts only the chat: default tools are off, every tool is
- * authored in agent/tools and calls the same services and policy engine as the background jobs. The model is the
- * one Chris configures for the chat (on the dashboard, or OV_CMO_MODEL on the host); without it the chat is unavailable and
- * marketing continues unaffected.
+ * The agent service. It hosts two things on one setup: the chat with a signed-in person (Ask Overvoid), and
+ * Overvoid's own agents, which the background job starts: the marketing lead, a lead for every channel and their
+ * workers (D-125). Default tools are off; every tool is authored in agent/tools and goes through the same services,
+ * checks and approval switches as everything else. The model is the one Chris configures (on the dashboard, or
+ * OV_CMO_MODEL on the host). There is no cap on what a session may use: the owner's order of 28 December 2026.
  */
 import { defineAgent } from "eve";
 import { defineDynamic } from "eve/models";
-import { runtime } from "../src/runtime/wiring";
+import { sessionModel } from "../src/agents/eve-glue";
+import { runOf } from "../src/agents/access";
 
 export default defineAgent({
   defaultTools: false,
-  model: defineDynamic(async () => {
-    const id = ((await runtime()).settings ?? process.env).OV_CMO_MODEL;
-    if (!id) throw new Error("The chat has no model. Choose one on the dashboard under Accounts, AI providers and models. Marketing continues without the chat.");
-    return id;
-  }),
+  model: defineDynamic((ctx) => sessionModel(!!runOf(ctx.session.auth.current))),
+  limits: { sessionUsage: false },
 });

@@ -71,6 +71,11 @@ export default async function Work({ params }: { params: Promise<{ id: string }>
             `No link${wo.mention_target ? `, a mention of ${wo.mention_target}` : ""}`
           )}
         </p>
+        {wo.meta?.agent?.html && (
+          <a className="btn btn-primary" href={`/work/${wo.id}/page-preview`} target="_blank" rel="noreferrer">
+            Open the page
+          </a>
+        )}
         {latest?.kind === "article" && (
           <a className="btn" href={`/work/${wo.id}/cms/${latest.id}`} download>
             <Icon name="download" size={17} /> CMS export (JSON)
@@ -81,8 +86,27 @@ export default async function Work({ params }: { params: Promise<{ id: string }>
       {isPreview && story && <Answer story={story} me={s.userId} mayAnswer={can(s, "reviewer")} mayTeach={mayTeach} now={now} zone={zone} />}
 
       <Card title={isPreview ? "Why this draft?" : "Why this was chosen"} id="why">
-        <p>{why}</p>
-        {evidence ? <EvidenceBlock e={evidence} now={now} zone={zone} /> : <p className="muted">No outside source: it comes from Legiit&apos;s own records.</p>}
+        {wo.meta?.agent ? (
+          <>
+            <p>
+              {wo.meta.agent.reachWhy} It could reach about {Number(wo.meta.agent.reach).toLocaleString("en-US")} people.
+            </p>
+            {wo.meta.agent.place && <p>Where it goes: {wo.meta.agent.place}</p>}
+            {w.opportunity?.meta?.contact && <p>Goes to: {[w.opportunity.meta.contactName, w.opportunity.meta.contact].filter(Boolean).join(", ")}</p>}
+            {(wo.meta.agent.sources ?? []).length > 0 && (
+              <Fold summary="What it is based on">
+                <ul className="bullets small">
+                  {(wo.meta.agent.sources as string[]).map((u) => (
+                    <li key={u}>{/^https?:/.test(u) ? <a href={u} target="_blank" rel="noreferrer nofollow">{u}</a> : u}</li>
+                  ))}
+                </ul>
+              </Fold>
+            )}
+          </>
+        ) : (
+          <p>{why}</p>
+        )}
+        {evidence ? <EvidenceBlock e={evidence} now={now} zone={zone} /> : wo.meta?.agent ? null : <p className="muted">No outside source: it comes from Legiit&apos;s own records.</p>}
         {o && <More href={`/opportunities/${o.id}`}>See the whole opportunity</More>}
       </Card>
 

@@ -30,7 +30,6 @@ export const calendarRollHandler: Handler = async (ctx) => {
         if (await enqueue(c, { key: `discover:${s.id}:${now.toISOString()}`, class: "discover", payload: { sourceId: s.id, family: s.family, channel: s.channel, accountId: s.account_id, widened: true }, dueAt: now, fairnessKey: `discover:${s.channel ?? s.family}` })) widened++;
       }
     }
-    await enqueue(c, { key: `select:calendar:${now.toISOString()}`, class: "select", payload: { via: "calendar_roll" }, dueAt: now, fairnessKey: "select" });
     const body = {
       horizonDays: 30,
       scheduled: scheduled.map((a) => ({ id: a.id, channel: a.channel, account: a.account_id, kind: a.kind, family: a.family, at: a.wake_at })),

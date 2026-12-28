@@ -297,7 +297,7 @@ export async function tellOvervoid(db: Db, s0: WebSession | null, input: unknown
   const s = requireSession(s0);
   const text = parse(z.string().trim().min(1, "Say what should change.").max(4000), (input as { text?: unknown } | null)?.text);
   const direction = await addDirection(db, s, text);
-  if (!s.isOwner) return { direction, asked: false, queued: false };
-  const r = await refreshStrategy(db, s, {}, now);
-  return { direction, asked: true, queued: r.queued };
+  // The marketing lead starts on a new direction at the next pulse (src/agents/supervise.ts).
+  void now;
+  return { direction, asked: true, queued: true };
 }

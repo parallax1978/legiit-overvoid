@@ -111,10 +111,8 @@ export async function tick(deps: Deps, via: "pulse" | "recovery" | "manual" = "p
       )
         res.discovery++;
     }
-    // An opportunity's recheck time is a wake time: when one falls due, one selection run is queued, keyed on that due
-    // time, so a row selection leaves unchanged cannot queue runs in a loop.
-    const recheck = await one(c, `select min(next_check_at) as at from ov.opportunities where state in ('detected', 'scored') and next_check_at <= $1`, [now]);
-    if (recheck?.at) await enqueue(c, { key: `select:recheck:${new Date(recheck.at).toISOString()}`, class: "select", payload: { via: "recheck" }, dueAt: now, fairnessKey: "select" });
+    // The agents: every pulse one job starts what is due and keeps what is running going (src/agents/supervise.ts).
+    await enqueue(c, { key: `agents:${Math.floor(now.getTime() / 60_000)}`, class: "agents", payload: {}, dueAt: now, fairnessKey: "agents" });
     res.dispatchSwept = await sweepDue(c, now, false);
     await advanceWorkOrders(c, now, choices, env);
     const batch = num(choices, "scheduler.claim_batch_size", [], now, env);

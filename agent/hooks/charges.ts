@@ -5,10 +5,13 @@
  */
 import { defineHook } from "eve/hooks";
 import { recordChatCharge } from "../../src/cmo/eve-glue";
+import { recordRunCall } from "../../src/agents/eve-glue";
 
 export default defineHook({
   events: {
     async "usage.recorded"(event, ctx) {
+      const run = { principal: ctx.session.auth.current, usage: event.data.usage, reference: ctx.occurrence.idempotencyKey };
+      if (await recordRunCall(run)) return;
       await recordChatCharge({ principal: ctx.session.auth.current, usage: event.data.usage, reference: ctx.occurrence.idempotencyKey });
     },
   },
