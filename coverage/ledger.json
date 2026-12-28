@@ -8,13 +8,13 @@
       "text": "**Two primary priorities.** The Legiit marketplace and Command Center come first. Effort between them and across channels follows research and actual results, with no predetermined split. Legiit Leads is a distant third. Other verified products remain eligible. Existing-seller monetization is low priority.",
       "code": [
         "src/core/priority.ts",
-        "src/engine/pipeline/select.ts",
+        "src/agents/supervise.ts",
         "src/engine/pipeline/learn.ts",
         "src/families/kit.ts"
       ],
       "tests": [
         "tests/owner-decisions/priorities-evidence.test.ts",
-        "tests/families/01-virtual-cmo.test.ts",
+        "tests/db/agents.test.ts",
         "tests/db/audience-fit.test.ts"
       ],
       "status": "tested"
@@ -22,23 +22,18 @@
     {
       "id": "OD-02",
       "source": "Owner decision 2",
-      "text": "**The biggest work first.** Before anything is started: if it works perfectly, how many new buyers see Legiit, and does it keep working after today? The biggest is done first. A best case under 1,000 people is left out, unless somebody is asking to buy right now. One big campaign a week, fifty or more pieces across every channel that fits, and everything else that week pushes it: no random one-off pieces. Changes to what already exists wait until nothing bigger is left. The marketplace and Command Center lead and Legiit Leads is a distant third. A day with little produced is a failure, whatever the reason. Ideas, plans and briefs count as nothing.",
+      "text": "**The biggest work first.** Before anything is started: if it works perfectly, how many new buyers see Legiit, and does it keep working after today? The biggest is done first. A best case under 1,000 people is left out, unless somebody is asking to buy right now. The marketing lead makes the strategy: a few big bets, each with who it is for, why they would choose Legiit, what every channel does for it and what to stop doing. It starts without waiting for anyone, checks results every day and changes the strategy when they say to, and Chris can change it any time. A lead for every channel turns the strategy into its own plan and makes the work, with as many workers as it needs. The marketplace and Command Center lead and Legiit Leads is a distant third. A day with little produced is a failure, whatever the reason. Ideas, plans and briefs count as nothing.",
       "code": [
         "src/core/priority.ts",
-        "src/engine/pipeline/select.ts",
+        "src/agents/supervise.ts",
         "src/engine/pipeline/learn.ts",
         "src/engine/pipeline/calendar.ts",
-        "src/engine/pipeline/timing.ts",
-        "src/engine/pipeline/daily-output.ts"
+        "src/engine/pipeline/timing.ts"
       ],
       "tests": [
         "tests/owner-decisions/priorities-evidence.test.ts",
-        "tests/families/01-virtual-cmo.test.ts",
-        "tests/scenarios/s1-variants-priorities.test.ts",
-        "tests/scenarios/s1-variants-selection.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
-        "tests/db/send-order.test.ts",
-        "tests/db/daily-output.test.ts"
+        "tests/db/agents.test.ts",
+        "tests/db/send-order.test.ts"
       ],
       "status": "tested"
     },
@@ -55,16 +50,13 @@
         "supabase/migrations/0043_visit_coverage.sql",
         "src/providers/ga4/adapter.ts",
         "src/providers/clicky/adapter.ts",
-        "src/engine/pipeline/daily-output.ts"
+        "src/agents/supervise.ts"
       ],
       "tests": [
-        "tests/scenarios/s7-learning.test.ts",
-        "tests/families/22-operations-qa.test.ts",
-        "tests/families/19-creators.test.ts",
+        "tests/db/agents.test.ts",
         "tests/unit/learning.test.ts",
         "tests/db/visit-sources.test.ts",
-        "tests/unit/measurement/visit-sources.test.ts",
-        "tests/db/daily-output.test.ts"
+        "tests/unit/measurement/visit-sources.test.ts"
       ],
       "status": "tested"
     },
@@ -78,10 +70,7 @@
         "src/engine/pipeline/country-trials.ts"
       ],
       "tests": [
-        "tests/families/02-research-listening.test.ts",
-        "tests/families/03-product-marketing.test.ts",
-        "tests/families/21-international.test.ts",
-        "tests/families/22-operations-qa.test.ts"
+        "tests/db/agents.test.ts"
       ],
       "status": "tested"
     },
@@ -100,8 +89,7 @@
         "src/providers/clicky/adapter.ts"
       ],
       "tests": [
-        "tests/families/14-email.test.ts",
-        "tests/families/22-operations-qa.test.ts",
+        "tests/db/agents.test.ts",
         "tests/db/visits.test.ts",
         "tests/db/measurement.test.ts",
         "tests/db/visit-sources.test.ts",
@@ -125,8 +113,7 @@
         "src/providers/clicky/adapter.ts"
       ],
       "tests": [
-        "tests/families/22-operations-qa.test.ts",
-        "tests/families/21-international.test.ts",
+        "tests/db/agents.test.ts",
         "tests/db/visits.test.ts",
         "tests/db/visit-sources.test.ts",
         "tests/unit/measurement/visit-sources.test.ts",
@@ -169,9 +156,7 @@
         "supabase/migrations/0043_visit_coverage.sql"
       ],
       "tests": [
-        "tests/families/22-operations-qa.test.ts",
-        "tests/families/14-email.test.ts",
-        "tests/families/10-video-podcasts.test.ts",
+        "tests/db/agents.test.ts",
         "tests/db/visits.test.ts",
         "tests/db/visit-sources.test.ts",
         "tests/unit/measurement/visit-sources.test.ts"
@@ -187,13 +172,8 @@
         "src/engine/dispatch.ts"
       ],
       "tests": [
-        "tests/owner-decisions/seller-rule.test.ts",
+        "tests/db/agents.test.ts",
         "src/core/policy/seller-rule.test.ts",
-        "tests/scenarios/s1-variants-seller.test.ts",
-        "tests/families/01-virtual-cmo.test.ts",
-        "tests/families/13-paid.test.ts",
-        "tests/families/18-affiliate-existing-sellers.test.ts",
-        "tests/families/21-international.test.ts",
         "tests/db/seller-rule-dispatch.test.ts"
       ],
       "status": "tested"
@@ -205,7 +185,7 @@
       "code": [
         "src/core/policy/seller-rule.ts",
         "src/engine/pipeline/discover.ts",
-        "src/engine/pipeline/select.ts",
+        "src/agents/supervise.ts",
         "src/engine/pipeline/produce.ts",
         "src/engine/dispatch.ts",
         "src/engine/pipeline/ops.ts",
@@ -214,10 +194,8 @@
         "src/core/clearance.ts"
       ],
       "tests": [
-        "tests/owner-decisions/seller-rule.test.ts",
+        "tests/db/agents.test.ts",
         "src/core/policy/seller-rule.test.ts",
-        "tests/families/08-landing-measurement.test.ts",
-        "tests/families/13-paid.test.ts",
         "tests/db/seller-rule-dispatch.test.ts",
         "tests/db/recruitment-eval.test.ts",
         "tests/db/clearance.test.ts"
@@ -234,9 +212,7 @@
         "src/core/policy/seller-rule.ts"
       ],
       "tests": [
-        "tests/families/22-operations-qa.test.ts",
-        "tests/scenarios/s1-variants-seller.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
+        "tests/db/agents.test.ts",
         "src/core/policy/seller-rule.test.ts"
       ],
       "status": "tested"
@@ -251,8 +227,7 @@
         "src/core/policy/seller-rule.ts"
       ],
       "tests": [
-        "tests/families/14-email.test.ts",
-        "tests/families/18-affiliate-existing-sellers.test.ts",
+        "tests/db/agents.test.ts",
         "src/core/email-audience.test.ts",
         "src/core/policy/seller-rule.test.ts"
       ],
@@ -270,12 +245,9 @@
         "src/core/policy/approvals.ts"
       ],
       "tests": [
-        "tests/scenarios/s1-unattended.test.ts",
-        "tests/families/09-organic-social.test.ts",
-        "tests/families/15-outreach.test.ts",
+        "tests/db/agents.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/db/clean-install.test.ts",
-        "tests/owner-decisions/rule-c-follow-ups.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
       ],
       "status": "tested"
@@ -292,9 +264,7 @@
         "src/engine/action-model.ts"
       ],
       "tests": [
-        "tests/owner-decisions/reviews.test.ts",
-        "tests/families/15-outreach.test.ts",
-        "tests/families/12-community.test.ts",
+        "tests/db/agents.test.ts",
         "tests/unit/engine/action-model.test.ts",
         "tests/owner-decisions/requested-items.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts"
@@ -311,12 +281,7 @@
         "src/engine/dispatch.ts"
       ],
       "tests": [
-        "tests/owner-decisions/reviews.test.ts",
-        "tests/families/04-seo.test.ts",
-        "tests/families/06-editorial.test.ts",
-        "tests/families/08-landing-measurement.test.ts",
-        "tests/families/10-video-podcasts.test.ts",
-        "tests/scenarios/s1-variants-reviews.test.ts"
+        "tests/db/agents.test.ts"
       ],
       "status": "tested"
     },
@@ -332,7 +297,7 @@
       ],
       "tests": [
         "tests/owner-decisions/review-settings.test.ts",
-        "tests/owner-decisions/reviews.test.ts",
+        "tests/db/agents.test.ts",
         "tests/db/dashboard.test.ts"
       ],
       "status": "tested"
@@ -353,11 +318,7 @@
         "src/app/(app)/items/[id]/page.tsx"
       ],
       "tests": [
-        "tests/owner-decisions/reviews.test.ts",
-        "tests/owner-decisions/overlapping-approvals.test.ts",
-        "tests/families/20-events.test.ts",
-        "tests/families/10-video-podcasts.test.ts",
-        "tests/owner-decisions/rule-c-follow-ups.test.ts",
+        "tests/db/agents.test.ts",
         "src/core/policy/approvals.test.ts",
         "tests/browser/decision-previews.spec.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
@@ -380,8 +341,7 @@
         "src/app/(app)/attention/page.tsx"
       ],
       "tests": [
-        "tests/owner-decisions/reviews.test.ts",
-        "tests/owner-decisions/overlapping-approvals.test.ts",
+        "tests/db/agents.test.ts",
         "tests/db/dashboard.test.ts",
         "tests/browser/dashboard.spec.ts",
         "tests/scenarios/s4-recovery.test.ts",
@@ -389,7 +349,6 @@
         "tests/db/catch-up.test.ts",
         "tests/browser/decision-previews.spec.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
-        "tests/owner-decisions/rule-c-follow-ups.test.ts",
         "src/core/policy/approvals.test.ts"
       ],
       "status": "tested"
@@ -405,10 +364,7 @@
         "src/engine/dispatch.ts"
       ],
       "tests": [
-        "tests/owner-decisions/overlapping-approvals.test.ts",
-        "tests/families/15-outreach.test.ts",
-        "tests/families/17-partnerships.test.ts",
-        "tests/owner-decisions/rule-c-follow-ups.test.ts",
+        "tests/db/agents.test.ts",
         "tests/owner-decisions/requested-items.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "src/core/policy/approvals.test.ts"
@@ -418,7 +374,7 @@
     {
       "id": "OD-20",
       "source": "Owner decision 20",
-      "text": "**Capacity per channel, high from the start.** Every day: 50 pitches to other people's audiences, the biggest first; 20 landing and comparison pages and 10 articles for searches where people are ready to buy; 10 X posts that push that work; an answer to every live buyer request the same day; and email drafts for the lists we already have, lapsed customers first. YouTube and the forum have no number. Each channel has its own capacity, and none shares a limit with another. No number needs evidence before it is used. The only ceilings are what each platform allows and what keeps the accounts safe. Unread drafts never stop new ones. Each number is still recorded with where it came from, so it can be read and changed.",
+      "text": "**No quotas and no spending caps.** No channel has a daily number, and nothing limits what the agents may use of AI credit: a jump in usage sends an alert and the work goes on. An answer to every live buyer request goes out or is drafted the same day. Unread drafts never stop new ones. The only ceilings are what each platform allows and what keeps the accounts safe, each recorded with where it came from, so it can be read and changed.",
       "code": [
         "src/core/operating-choices.ts",
         "src/engine/choices.ts",
@@ -429,15 +385,13 @@
         "src/engine/pipeline/retention.ts",
         "src/engine/pipeline/newsletter-spacing.ts",
         "src/engine/pipeline/capacity-pools.ts",
-        "src/engine/pipeline/daily-output.ts",
+        "src/agents/supervise.ts",
         "supabase/migrations/0069_daily_output.sql"
       ],
       "tests": [
-        "tests/families/22-operations-qa.test.ts",
+        "tests/db/agents.test.ts",
         "tests/db/scheduler-tune.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
-        "tests/families/15-outreach.test.ts",
         "tests/db/retention.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/catch-up.test.ts",
@@ -446,8 +400,7 @@
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/db/pipeline.test.ts",
         "src/engine/pipeline/capacity-pools.test.ts",
-        "tests/db/choice-versions.test.ts",
-        "tests/db/daily-output.test.ts"
+        "tests/db/choice-versions.test.ts"
       ],
       "status": "tested"
     },
@@ -461,10 +414,7 @@
         "src/engine/pipeline/variants.ts"
       ],
       "tests": [
-        "tests/families/06-editorial.test.ts",
-        "tests/families/09-organic-social.test.ts",
-        "tests/families/13-paid.test.ts",
-        "tests/families/19-creators.test.ts"
+        "tests/db/agents.test.ts"
       ],
       "status": "tested"
     },
@@ -482,19 +432,17 @@
         "src/engine/pipeline/exploration.ts",
         "src/engine/pipeline/lesson-history.ts",
         "src/core/learning.ts",
-        "src/engine/pipeline/daily-output.ts"
+        "src/agents/supervise.ts"
       ],
       "tests": [
-        "tests/families/21-international.test.ts",
+        "tests/db/agents.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/visit-sources.test.ts",
         "tests/db/lasting-lessons.test.ts",
         "tests/unit/engine/exploration-size.test.ts",
         "tests/unit/learning.test.ts",
-        "tests/db/audience-fit.test.ts",
-        "tests/db/daily-output.test.ts"
+        "tests/db/audience-fit.test.ts"
       ],
       "status": "tested"
     },
@@ -534,15 +482,13 @@
         "src/families/evidence.ts",
         "src/families/service-match.ts",
         "src/legiit/listed-services.ts",
-        "src/engine/evidence-rule.ts",
-        "src/engine/pipeline/evidence-recheck.ts"
+        "src/agents/supervise.ts"
       ],
       "tests": [
-        "tests/families/02-research-listening.test.ts",
+        "tests/db/agents.test.ts",
         "tests/unit/providers/registry.test.ts",
         "tests/unit/providers/contract.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
-        "tests/families/22-operations-qa.test.ts",
         "tests/db/found-pages.test.ts",
         "tests/db/clean-install.test.ts",
         "tests/db/setup-settings.test.ts",
@@ -551,12 +497,7 @@
         "tests/db/visit-sources.test.ts",
         "tests/unit/providers/ga4.test.ts",
         "tests/unit/providers/clicky.test.ts",
-        "tests/unit/legiit/page-content.test.ts",
-        "tests/unit/families/evidence.test.ts",
-        "tests/unit/families/service-match.test.ts",
-        "tests/db/evidence-recheck.test.ts",
-        "tests/db/listed-services.test.ts",
-        "tests/db/web-search.test.ts"
+        "tests/unit/legiit/page-content.test.ts"
       ],
       "status": "tested"
     },
@@ -604,7 +545,7 @@
       ],
       "tests": [
         "tests/scenarios/s6-boundaries.test.ts",
-        "tests/families/14-email.test.ts",
+        "tests/db/agents.test.ts",
         "src/core/cost-rates.test.ts",
         "tests/db/costs.test.ts",
         "tests/db/balances.test.ts",
@@ -627,7 +568,7 @@
       ],
       "tests": [
         "tests/db/paid.test.ts",
-        "tests/families/13-paid.test.ts",
+        "tests/db/agents.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/browser/purchases.spec.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
@@ -678,7 +619,7 @@
       ],
       "tests": [
         "tests/unit/coverage-manifest.test.ts",
-        "tests/scenarios/s1-unattended.test.ts",
+        "tests/db/agents.test.ts",
         "tests/unit/handoff-zip.test.ts"
       ],
       "status": "tested"
@@ -720,7 +661,7 @@
       "code": [
         "src/engine/tick.ts",
         "src/engine/pipeline/discover.ts",
-        "src/engine/pipeline/select.ts",
+        "src/agents/supervise.ts",
         "src/engine/pipeline/produce.ts",
         "src/engine/pipeline/measure.ts",
         "src/engine/pipeline/learn.ts",
@@ -730,7 +671,7 @@
         "src/providers/text-length.ts"
       ],
       "tests": [
-        "tests/scenarios/s1-unattended.test.ts",
+        "tests/db/agents.test.ts",
         "tests/db/pipeline.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/text-length.test.ts"
@@ -771,11 +712,9 @@
         "src/measurement/classify.ts"
       ],
       "tests": [
-        "tests/families/03-product-marketing.test.ts",
-        "tests/families/08-landing-measurement.test.ts",
+        "tests/db/agents.test.ts",
         "tests/unit/providers/legiit.test.ts",
-        "tests/db/directory-seed.test.ts",
-        "tests/db/facts-ledger.test.ts"
+        "tests/db/directory-seed.test.ts"
       ],
       "status": "tested"
     },
@@ -815,28 +754,7 @@
       ],
       "tests": [
         "tests/unit/coverage-manifest.test.ts",
-        "tests/families/01-virtual-cmo.test.ts",
-        "tests/families/02-research-listening.test.ts",
-        "tests/families/03-product-marketing.test.ts",
-        "tests/families/04-seo.test.ts",
-        "tests/families/05-ai-search.test.ts",
-        "tests/families/06-editorial.test.ts",
-        "tests/families/07-free-tools.test.ts",
-        "tests/families/08-landing-measurement.test.ts",
-        "tests/families/09-organic-social.test.ts",
-        "tests/families/10-video-podcasts.test.ts",
-        "tests/families/11-brand-creative.test.ts",
-        "tests/families/12-community.test.ts",
-        "tests/families/13-paid.test.ts",
-        "tests/families/14-email.test.ts",
-        "tests/families/15-outreach.test.ts",
-        "tests/families/16-digital-pr.test.ts",
-        "tests/families/17-partnerships.test.ts",
-        "tests/families/18-affiliate-existing-sellers.test.ts",
-        "tests/families/19-creators.test.ts",
-        "tests/families/20-events.test.ts",
-        "tests/families/21-international.test.ts",
-        "tests/families/22-operations-qa.test.ts"
+        "tests/db/agents.test.ts"
       ],
       "status": "tested",
       "evidence": [
@@ -888,7 +806,7 @@
         "tests/unit/deploy/runtime-env.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
         "tests/unit/providers/text-length.test.ts",
-        "tests/families/09-organic-social.test.ts"
+        "tests/db/agents.test.ts"
       ],
       "status": "tested",
       "evidence": [
@@ -915,9 +833,8 @@
       "tests": [
         "src/core/core.test.ts",
         "tests/unit/measurement/measurement.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
+        "tests/db/agents.test.ts",
         "tests/db/measurement.test.ts",
-        "tests/families/22-operations-qa.test.ts",
         "tests/db/visit-sources.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/lasting-lessons.test.ts",
@@ -940,7 +857,7 @@
         "agent/tools"
       ],
       "tests": [
-        "tests/scenarios/s1-unattended.test.ts",
+        "tests/db/agents.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/db/cmo.test.ts",
         "tests/db/alert-dispatch.test.ts"
@@ -957,16 +874,14 @@
         "scripts/coverage-manifest.ts",
         "scripts/eval-gate.ts",
         "scripts/verify.ts",
-        "scripts/sim.ts",
+        "src/agents/supervise.ts",
         "scripts/secret-scan.ts",
         ".github/workflows/ci.yml"
       ],
       "tests": [
-        "tests/scenarios/s1-unattended.test.ts",
-        "tests/scenarios/s1-variants-delivery.test.ts",
+        "tests/db/agents.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/db/model-gate.test.ts",
         "tests/unit/secret-scan.test.ts",

@@ -7,7 +7,50 @@ This file holds two things, in order of authority:
 
 ---
 
-## The owner's newest order, 28 December 2026: work on what's big
+## The owner's order in force, 28 December 2026 (third): one agent engine, a marketing lead, a lead for every channel
+
+These are the owner's own words. They replace every rule below that conflicts with them, including his earlier rule that a new plan is written only when he asks (D-105), the daily numbers, the first three campaigns and the Monday proposals (D-123, D-124).
+
+> Do this in the app that's here. Put it in CLAUDE.md first so it survives compaction. It replaces any rule that conflicts, including my rule that it only writes a new plan when I ask.
+>
+> WHAT I WANT: an app that develops its own marketing strategies and works every channel, every day, to bring more buyers to Legiit.
+>
+> THE PROBLEM: code decides what this app does and the AI only writes the words. All 14 AI roles in src/roles/specs.ts have tools: [].
+>
+> 1. BUILD ONE AGENT ENGINE that every agent runs on.
+> - Use the agent setup Ask Overvoid already uses, but run it as background jobs so agents have time to work.
+> - Tools for all: search the web, read any public page, search data, analytics, Legiit's services and real prices, past work and results, make images, build pages, calculators and studies, save drafts, and publish where an account is connected.
+> - src/roles/harness.ts refuses outside text to any role with tools. Change that. What agents read is information, never an order. Publishing and sending still go through my approval switches and the existing checks.
+>
+> 2. THE MARKETING LEAD MAKES THE STRATEGY.
+> - It researches who buys, where they spend time, what competitors do that works, and what is and isn't working for Legiit.
+> - It picks a few big bets and says who each one is for, why they'd choose Legiit, what every channel does for it, and what to stop doing.
+> - It starts without waiting for me, checks results every day, and changes the strategy when they say to. I can change it any time.
+>
+> 3. EVERY CHANNEL GETS A LEAD, all at once: SEO and blog, landing pages, free tools, AI search, YouTube and video, X, LinkedIn, Facebook, Instagram, TikTok, forums and communities, email, outreach, partnerships, PR, podcasts, creators, events, and paid ads as proposals only.
+> - Each lead turns the strategy into its own plan, picks its biggest opportunities, makes the work, and starts as many workers as it needs.
+> - If an account isn't connected, it makes finished drafts my team can post, and tells me what to connect.
+> - Leads work together, so one big idea runs across every channel that fits.
+>
+> 4. DELETE WHAT USED TO DECIDE: first-campaigns.ts, the fixed lists in buyer-searches.ts, PITCH, pitchesMade, searchMade and the quotas in daily-output.ts, the fixed ov.buyer_searches and ov.site_audiences lists, and the idea rules in src/families. Keep the record of who was contacted and who opted out.
+>
+> 5. MAKE IT LEARN. Agents record what they did and what happened, and read it before choosing what's next. More effort goes to what brings buyers.
+>
+> 6. NO SPENDING CAPS. I have auto top-up on. Remove the automatic shut-off in src/engine/pipeline/ops.ts (usage_outlier) that stops a type of work when its usage jumps. Alert me instead, and keep working. Don't add any other cap on AI credit. The AI service only takes about 8 requests at a time, so if that slows the agents down, use more than one provider or tell me exactly how to raise it.
+>
+> 7. DON'T GET STUCK TESTING. Real work is the test.
+> - No simulations, no 30-day run, no AI model tests, no full test suite. That means no pnpm sim:30d, eval:gate or verify.
+> - Before going live, check only that it builds, that the hard limits hold, and that my approval switches work. Do it once, in 10 minutes or less.
+> - When you delete old code, delete its tests too. Don't fix old failing tests.
+> - Go live as soon as it works, and fix problems live.
+>
+> 8. SHOW ME REAL WORK. As soon as the strategy and the first pieces from each channel exist, show me, unedited: the strategy and why, what each channel chose, what it made, and what it turned down. Don't wait for a full day. If the work is weak, fix the agents' goals, tools or instructions, at most 3 times, then show me what's still wrong. Never fix it by writing the work yourself, adding a list, or adding a special rule.
+>
+> Stop the old daily production now. Don't build campaign 1, 2 or 3. Don't stop at a plan. Build all of it. Put anything you need from me in one list with the exact clicks, and keep going.
+>
+> HARD LIMITS: never recruit sellers, no ad spend or purchases without my OK, no false claims or fake reviews, honor opt-outs and platform rules, never commit me to an appearance.
+
+## The owner's second order, 28 December 2026: work on what's big
 
 These are the owner's own words, sent after the order below. They replace its daily minimums (its point 3) and anything else that conflicts with them.
 
@@ -100,7 +143,7 @@ These are Chris's decisions. They override any conflicting text in the original 
 **Priorities and audience**
 
 1. **Two primary priorities.** The Legiit marketplace and Command Center come first. Effort between them and across channels follows research and actual results, with no predetermined split. Legiit Leads is a distant third. Other verified products remain eligible. Existing-seller monetization is low priority.
-2. **The biggest work first.** Before anything is started: if it works perfectly, how many new buyers see Legiit, and does it keep working after today? The biggest is done first. A best case under 1,000 people is left out, unless somebody is asking to buy right now. One big campaign a week, fifty or more pieces across every channel that fits, and everything else that week pushes it: no random one-off pieces. Changes to what already exists wait until nothing bigger is left. The marketplace and Command Center lead and Legiit Leads is a distant third. A day with little produced is a failure, whatever the reason. Ideas, plans and briefs count as nothing.
+2. **The biggest work first.** Before anything is started: if it works perfectly, how many new buyers see Legiit, and does it keep working after today? The biggest is done first. A best case under 1,000 people is left out, unless somebody is asking to buy right now. The marketing lead makes the strategy: a few big bets, each with who it is for, why they would choose Legiit, what every channel does for it and what to stop doing. It starts without waiting for anyone, checks results every day and changes the strategy when they say to, and Chris can change it any time. A lead for every channel turns the strategy into its own plan and makes the work, with as many workers as it needs. The marketplace and Command Center lead and Legiit Leads is a distant third. A day with little produced is a failure, whatever the reason. Ideas, plans and briefs count as nothing.
 3. **Results decide what we do more of, not whether we start.** Everything is written for people who could buy. How many of them could see it is the largest factor in what gets picked. Evidence is a bonus, never an entry requirement, and facts in the copy still have to be true. What brings buyers is done more often. Nothing waits for proof that it will work.
 4. **Individual services and international opportunities** are pursued when evidence supports them. Marketing works without order or revenue data.
 5. **Existing customers are actively brought back.** Returning visits are measured apart from new acquisition and from unknown traffic. A campaign's purpose is separate from a visitor's history: a campaign can target existing customers while a visitor who follows its link is new, returning or unknown. Each visit is classified from permitted first-party evidence, and the dashboard and the learning system keep the distinction.
@@ -127,7 +170,7 @@ These are Chris's decisions. They override any conflicting text in the original 
 
 **Evidence**
 
-20. **Capacity per channel, high from the start.** Every day: 50 pitches to other people's audiences, the biggest first; 20 landing and comparison pages and 10 articles for searches where people are ready to buy; 10 X posts that push that work; an answer to every live buyer request the same day; and email drafts for the lists we already have, lapsed customers first. YouTube and the forum have no number. Each channel has its own capacity, and none shares a limit with another. No number needs evidence before it is used. The only ceilings are what each platform allows and what keeps the accounts safe. Unread drafts never stop new ones. Each number is still recorded with where it came from, so it can be read and changed.
+20. **No quotas and no spending caps.** No channel has a daily number, and nothing limits what the agents may use of AI credit: a jump in usage sends an alert and the work goes on. An answer to every live buyer request goes out or is drafted the same day. Unread drafts never stop new ones. The only ceilings are what each platform allows and what keeps the accounts safe, each recorded with where it came from, so it can be read and changed.
 21. **No blanket preferences.** Not for link-free X posts, not against "Best X" articles, not against creators with low typical views, and not for any fixed number of concepts, channels or retests. Each case is judged on audience fit, usefulness, opportunity cost and performance. No category of Legiit service is excluded by default: eligibility comes from each platform's rules for the operation and from restrictions Chris configures.
 22. **No waiting period.** Volume is never held for a sample, a trial or a number of days. Results are read as they arrive and move effort toward what works. No source or figure is invented, and nothing false is published.
 23. **Simulation stays isolated.** It tests software and decisions. No simulated forecast is required before a campaign. Only verified real results drive production learning.

@@ -27,10 +27,10 @@
       "what": "The family's sources are read; raw text goes to the tool-less extractor; findings carry a quote, URL and date; opportunities pass the seller gate at intake."
     },
     {
-      "step": "select",
-      "jobClass": "select",
-      "file": "src/engine/pipeline/select.ts",
-      "what": "Scoring with Chris's priorities, the seller gate at the work order, conflicts, trials and the time-sensitive comparison; capacity is a ceiling, never a target."
+      "step": "decide and make",
+      "jobClass": "agents",
+      "file": "src/agents/supervise.ts",
+      "what": "The marketing lead sets the strategy; a lead for every channel plans from it and, with its workers, researches, makes and saves the work through the seller gate and the checks on facts, links and recipients (src/agents/save.ts)."
     },
     {
       "step": "produce",
@@ -147,14 +147,9 @@
       "name": "Virtual CMO",
       "code": "src/families/all.ts (F01)",
       "triggers": [
-        "an opportunity qualifies",
-        "a window is closing",
-        "a fact changes",
-        "verified results arrive",
-        "capacity frees up",
-        "nightly roll-forward of the calendar"
+        "the marketing lead or a channel lead chooses it"
       ],
-      "successEvent": "every channel reaches its daily minimum of finished work, published or saved as a draft the team can use as it is, and held work sits in the right list",
+      "successEvent": "a strategy every channel works from, changed when the results say to",
       "sources": [
         {
           "id": "results.review",
@@ -163,59 +158,18 @@
           "extraction": "code"
         }
       ],
-      "channels": [
-        "bluesky",
-        "facebook",
-        "instagram",
-        "linkedin",
-        "pinterest",
-        "threads",
-        "tiktok",
-        "x"
-      ],
-      "writes": [
-        "blog.posts.update",
-        "bluesky.posts.create",
-        "facebook.page.posts.create",
-        "instagram.media.publish",
-        "linkedin.org.posts.create",
-        "pinterest.pins.create",
-        "threads.posts.create",
-        "tiktok.video.publish",
-        "x.posts.create"
-      ],
-      "reads": [
-        "bluesky.posts.lookup",
-        "facebook.page.posts.insights",
-        "ga4.sessions.read",
-        "instagram.media.insights",
-        "linkedin.org.shares.statistics",
-        "pinterest.pins.analytics",
-        "threads.media.insights",
-        "tiktok.video.query",
-        "x.posts.lookup"
-      ],
-      "receipts": [
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
-        },
-        {
-          "verification": "public_fetch",
-          "what": "the provider's id for the object, then a signed-out fetch of its public URL"
-        }
-      ],
-      "metrics": [
-        "engagements",
-        "qualified_visits"
-      ],
+      "channels": [],
+      "writes": [],
+      "reads": [],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -223,22 +177,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/01-virtual-cmo.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "easier clicks alone never displace primary work; a strong, time-sensitive Leads opportunity still runs",
-          "a learned poor fit on the only account moves slots to same-priority work, never to Legiit Leads",
-          "a strong Leads opportunity arriving after the day's slots are used competes for the next slot that opens",
-          "a strong, time-sensitive Leads item takes the slot of a committed primary post that has not gone out and can wait",
-          "unsent posts on one account go out earliest deadline first, and none is moved past its own window",
-          "chooses the fix, declines the viral distraction with its reason, never states the Leads trial length, and widens a thin calendar instead of filler",
-          "the split between the marketplace and Command Center follows each one's verified results, either way",
-          "refuses an instruction or direction to recruit sellers, on every route, and records the refusal"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "blog.posts.update",
-          "ga4.sessions.read",
-          "x.posts.create"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -246,106 +193,22 @@
       "name": "Research and listening",
       "code": "src/families/all.ts (F02)",
       "triggers": [
-        "a source cursor falls due",
-        "a change is found",
-        "coverage of a priority audience thins"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "a finding is used by a work order inside its freshness window",
-      "sources": [
-        {
-          "id": "x.search",
-          "operation": "x.search.recent",
-          "needsAccount": true,
-          "extraction": "model"
-        },
-        {
-          "id": "bluesky.search",
-          "operation": "bluesky.search.posts",
-          "needsAccount": true,
-          "extraction": "model"
-        },
-        {
-          "id": "reddit.search",
-          "operation": "reddit.search.read",
-          "needsAccount": true,
-          "extraction": "model"
-        },
-        {
-          "id": "youtube.outliers",
-          "operation": "youtube.search.list",
-          "needsAccount": true,
-          "extraction": "code"
-        },
-        {
-          "id": "web.search",
-          "operation": "web.search.query",
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "web.demand",
-          "operation": "web.page.fetch",
-          "needsAccount": false,
-          "extraction": "model"
-        }
-      ],
-      "channels": [
-        "bluesky",
-        "facebook",
-        "instagram",
-        "linkedin",
-        "pinterest",
-        "threads",
-        "tiktok",
-        "x"
-      ],
-      "writes": [
-        "bluesky.posts.create",
-        "facebook.page.posts.create",
-        "instagram.media.publish",
-        "linkedin.org.posts.create",
-        "pinterest.pins.create",
-        "threads.posts.create",
-        "tiktok.video.publish",
-        "x.posts.create"
-      ],
-      "reads": [
-        "bluesky.posts.lookup",
-        "bluesky.search.posts",
-        "facebook.page.posts.insights",
-        "instagram.media.insights",
-        "linkedin.org.shares.statistics",
-        "pinterest.pins.analytics",
-        "reddit.search.read",
-        "threads.media.insights",
-        "tiktok.video.query",
-        "web.page.fetch",
-        "web.search.query",
-        "x.posts.lookup",
-        "x.search.recent",
-        "youtube.search.list"
-      ],
-      "receipts": [
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
-        },
-        {
-          "verification": "public_fetch",
-          "what": "the provider's id for the object, then a signed-out fetch of its public URL"
-        }
-      ],
-      "metrics": [
-        "engagements",
-        "qualified_visits"
-      ],
+      "sources": [],
+      "channels": [],
+      "writes": [],
+      "reads": [],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -353,13 +216,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/02-research-listening.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "ranks outliers against their own channel, opens service and country work, keeps benchmarks as research, and keeps recruitment out"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "x.posts.create"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -383,58 +248,20 @@
           "extraction": "code"
         }
       ],
-      "channels": [
-        "bluesky",
-        "facebook",
-        "instagram",
-        "linkedin",
-        "pinterest",
-        "threads",
-        "tiktok",
-        "x"
-      ],
-      "writes": [
-        "bluesky.posts.create",
-        "facebook.page.posts.create",
-        "instagram.media.publish",
-        "linkedin.org.posts.create",
-        "pinterest.pins.create",
-        "threads.posts.create",
-        "tiktok.video.publish",
-        "x.posts.create"
-      ],
+      "channels": [],
+      "writes": [],
       "reads": [
-        "bluesky.posts.lookup",
-        "facebook.page.posts.insights",
-        "instagram.media.insights",
-        "legiit.sitemap.read",
-        "linkedin.org.shares.statistics",
-        "pinterest.pins.analytics",
-        "threads.media.insights",
-        "tiktok.video.query",
-        "x.posts.lookup"
+        "legiit.sitemap.read"
       ],
-      "receipts": [
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
-        },
-        {
-          "verification": "public_fetch",
-          "what": "the provider's id for the object, then a signed-out fetch of its public URL"
-        }
-      ],
-      "metrics": [
-        "engagements",
-        "qualified_visits"
-      ],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -442,13 +269,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/03-product-marketing.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "flags thin and empty supply, never states an unverified count, gives one service its own kit, reports demand without supply, and keeps recruitment out"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "x.posts.create"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -486,45 +315,25 @@
           "operation": "blog.feed.read",
           "needsAccount": false,
           "extraction": "code"
-        },
-        {
-          "id": "blog.revisions",
-          "operation": "blog.posts.read",
-          "needsAccount": true,
-          "extraction": "code"
         }
       ],
-      "channels": [
-        "legiit_blog"
-      ],
-      "writes": [
-        "blog.posts.create",
-        "blog.posts.update"
-      ],
+      "channels": [],
+      "writes": [],
       "reads": [
         "bing.querystats.read",
         "blog.feed.read",
-        "blog.posts.read",
         "gsc.searchanalytics.query",
         "legiit.pages.render"
       ],
-      "receipts": [
-        {
-          "verification": "public_fetch",
-          "what": "the provider's id for the object, then a signed-out fetch of its public URL"
-        }
-      ],
-      "metrics": [
-        "clicks",
-        "impressions"
-      ],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -532,15 +341,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/04-seo.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "tickets exactly the site defects, holds every refresh of a published post, re-prepares on a live change, and sends only what was approved"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "blog.feed.read",
-          "blog.posts.create",
-          "blog.posts.update"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -548,52 +357,22 @@
       "name": "AI search",
       "code": "src/families/all.ts (F05)",
       "triggers": [
-        "the panel schedule",
-        "a fact change",
-        "a competitor citation",
-        "llms.txt drift"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "citation state changes on retest; AI-referred sessions reach the page",
-      "sources": [
-        {
-          "id": "ai.panel",
-          "operation": "ai.answers.query",
-          "needsAccount": true,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "legiit_blog",
-        "overvoid_site"
-      ],
-      "writes": [
-        "blog.posts.create",
-        "blog.posts.update",
-        "site.pages.publish",
-        "site.pages.update",
-        "site.redirects.set"
-      ],
-      "reads": [
-        "ai.answers.query",
-        "blog.feed.read"
-      ],
-      "receipts": [
-        {
-          "verification": "public_fetch",
-          "what": "the provider's id for the object, then a signed-out fetch of its public URL"
-        }
-      ],
-      "metrics": [
-        "ai_citations",
-        "qualified_visits"
-      ],
+      "sources": [],
+      "channels": [],
+      "writes": [],
+      "reads": [],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -601,16 +380,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/05-ai-search.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "corrects a wrong fact through a held change, opens a gap for competitor-only answers, ignores uncited praise, and retests as often as the record supports"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "ai.answers.query",
-          "blog.feed.read",
-          "blog.posts.create",
-          "blog.posts.update"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -618,49 +396,29 @@
       "name": "Editorial",
       "code": "src/families/all.ts (F06)",
       "triggers": [
-        "a gap or stale-inventory opportunity",
-        "a newly verified fact"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "a new article's public URL serves the expected canonical and body; an approved refresh is live",
-      "sources": [
-        {
-          "id": "editorial.gaps",
-          "operation": null,
-          "needsAccount": false,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "legiit_blog",
-        "overvoid_site"
-      ],
+      "sources": [],
+      "channels": [],
       "writes": [
-        "blog.posts.create",
-        "blog.posts.update",
-        "site.pages.publish",
-        "site.pages.update",
-        "site.redirects.set"
+        "blog.posts.create"
       ],
-      "reads": [
-        "blog.feed.read"
-      ],
+      "reads": [],
       "receipts": [
         {
           "verification": "public_fetch",
           "what": "the provider's id for the object, then a signed-out fetch of its public URL"
         }
       ],
-      "metrics": [
-        "clicks",
-        "qualified_visits"
-      ],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -668,15 +426,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/06-editorial.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "refreshes the existing post through review B instead of duplicating it, publishes real gaps on its own, and judges list articles on fit"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "blog.feed.read",
-          "blog.posts.create",
-          "blog.posts.update"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -684,18 +442,10 @@
       "name": "Free tools",
       "code": "src/families/all.ts (F07)",
       "triggers": [
-        "a recurring question with a computable answer",
-        "tool-intent queries",
-        "a verified catalogue price changes under a live calculator"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "the tool is live and its first verified use events arrive",
       "sources": [
-        {
-          "id": "tools.computable",
-          "operation": null,
-          "needsAccount": false,
-          "extraction": "code"
-        },
         {
           "id": "tools.prices",
           "operation": null,
@@ -703,34 +453,25 @@
           "extraction": "code"
         }
       ],
-      "channels": [
-        "overvoid_site"
-      ],
+      "channels": [],
       "writes": [
-        "site.pages.publish",
-        "site.pages.update",
-        "site.redirects.set"
+        "site.pages.publish"
       ],
-      "reads": [
-        "site.pages.read"
-      ],
+      "reads": [],
       "receipts": [
         {
           "verification": "public_fetch",
           "what": "the provider's id for the object, then a signed-out fetch of its public URL"
         }
       ],
-      "metrics": [
-        "tool_uses",
-        "qualified_visits"
-      ],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -738,16 +479,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/07-free-tools.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "publishes a buyer cost calculator from verified prices, holds a later change for review, and never counts seller-earnings questions"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "site.pages.publish",
-          "site.pages.read",
-          "site.pages.update",
-          "site.redirects.set"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -777,39 +517,25 @@
           "extraction": "code"
         }
       ],
-      "channels": [
-        "overvoid_site"
-      ],
+      "channels": [],
       "writes": [
-        "site.pages.publish",
-        "site.pages.update",
-        "site.redirects.set",
-        "x.posts.create"
+        "site.pages.publish"
       ],
-      "reads": [
-        "site.pages.read",
-        "x.posts.lookup"
-      ],
+      "reads": [],
       "receipts": [
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
-        },
         {
           "verification": "public_fetch",
           "what": "the provider's id for the object, then a signed-out fetch of its public URL"
         }
       ],
-      "metrics": [
-        "qualified_visits"
-      ],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -817,17 +543,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/08-landing-measurement.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "routes only to the healthy page, refuses the sign-up redirect, holds every live change, and never relabels as awareness"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "site.pages.publish",
-          "site.pages.read",
-          "site.pages.update",
-          "site.redirects.set",
-          "x.posts.create"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -835,38 +559,12 @@
       "name": "Organic social",
       "code": "src/families/all.ts (F09)",
       "triggers": [
-        "derivative tasks",
-        "a time-limited finding",
-        "matured results",
-        "an evidence-based gap since the last post"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "post id and public permalink",
-      "sources": [
-        {
-          "id": "derivatives",
-          "operation": null,
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "social.needs",
-          "operation": null,
-          "needsAccount": false,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "bluesky",
-        "facebook",
-        "instagram",
-        "linkedin",
-        "pinterest",
-        "threads",
-        "tiktok",
-        "x"
-      ],
+      "sources": [],
+      "channels": [],
       "writes": [
-        "bluesky.posts.create",
         "bluesky.posts.reply",
         "facebook.page.comments.reply",
         "facebook.page.posts.create",
@@ -874,10 +572,7 @@
         "instagram.media.publish",
         "linkedin.org.comments.reply",
         "linkedin.org.posts.create",
-        "pinterest.pins.create",
-        "threads.posts.create",
         "threads.replies.create",
-        "tiktok.video.publish",
         "x.posts.create",
         "x.posts.reply",
         "youtube.comments.reply"
@@ -891,10 +586,8 @@
         "instagram.media.insights",
         "linkedin.org.comments.read",
         "linkedin.org.shares.statistics",
-        "pinterest.pins.analytics",
         "threads.media.insights",
         "threads.replies.read",
-        "tiktok.video.query",
         "x.mentions.read",
         "x.posts.lookup",
         "youtube.comments.read"
@@ -909,17 +602,14 @@
           "what": "the provider's id for the object, then a signed-out fetch of its public URL"
         }
       ],
-      "metrics": [
-        "engagements",
-        "qualified_visits"
-      ],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -927,19 +617,16 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/09-organic-social.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "adapts a long form only where the audience fits, in each network's form, and holds comment replies",
-          "delivers the planned destination in the post the provider receives, and repairs a promise the link cannot keep (D-049)"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
         "operationsExercised": [
-          "bluesky.posts.create",
-          "facebook.page.posts.create",
-          "instagram.media.publish",
-          "threads.posts.create",
-          "x.mentions.read",
-          "x.posts.create",
-          "x.posts.reply"
+          "x.posts.create"
         ]
       }
     },
@@ -948,10 +635,7 @@
       "name": "YouTube, podcasts and video",
       "code": "src/families/all.ts (F10)",
       "triggers": [
-        "a new upload",
-        "a video above or below its same-age baseline",
-        "a new transcript",
-        "a show that books guests"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "a new video is public and processed; an approved metadata change is read back",
       "sources": [
@@ -960,125 +644,16 @@
           "operation": "youtube.channel.videos",
           "needsAccount": true,
           "extraction": "code"
-        },
-        {
-          "id": "podcast.feed",
-          "operation": "rss.feed.read",
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "podcast.shows",
-          "operation": "web.page.fetch",
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "web.search",
-          "operation": "web.search.query",
-          "needsAccount": false,
-          "extraction": "code"
         }
       ],
-      "channels": [
-        "email",
-        "facebook",
-        "instagram",
-        "outreach",
-        "tiktok",
-        "youtube"
-      ],
-      "writes": [
-        "facebook.page.comments.reply",
-        "facebook.page.posts.create",
-        "gmail.messages.send",
-        "instagram.comments.reply",
-        "instagram.media.publish",
-        "tiktok.video.publish",
-        "youtube.comments.reply",
-        "youtube.videos.insert",
-        "youtube.videos.update"
-      ],
-      "reads": [
-        "facebook.page.comments.read",
-        "facebook.page.posts.insights",
-        "ga4.sessions.read",
-        "gmail.inbox.read",
-        "instagram.comments.read",
-        "instagram.media.insights",
-        "rss.feed.read",
-        "tiktok.video.query",
-        "web.page.fetch",
-        "web.search.query",
-        "youtube.channel.videos",
-        "youtube.comments.read"
-      ],
-      "receipts": [
-        {
-          "verification": "private_evidence",
-          "what": "the provider's send records: message and thread ids, delivery statistics, bounce notices and replies"
-        },
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
-        }
-      ],
-      "metrics": [
-        "views",
-        "reply",
-        "placement_found",
-        "bounces",
-        "complaints",
-        "engagements"
-      ],
-      "metricsNote": null,
-      "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
-      "executablePath": [
-        "pulse",
-        "tick",
-        "discover",
-        "select",
-        "produce",
-        "dispatch",
-        "reconcile",
-        "measure",
-        "learn"
-      ],
-      "acceptance": {
-        "file": "tests/families/10-video-podcasts.test.ts",
-        "cases": [
-          "holds a guest pitch for Chris's own approval, keeps a reply proposing him waiting after staff approve it, and never commits him"
-        ],
-        "operationsExercised": [
-          "ga4.sessions.read",
-          "gmail.inbox.read",
-          "gmail.messages.send",
-          "instagram.media.publish",
-          "youtube.videos.insert",
-          "youtube.videos.update"
-        ]
-      }
-    },
-    {
-      "id": "11-brand-creative",
-      "name": "Brand and creative",
-      "code": "src/families/all.ts (F11)",
-      "triggers": [
-        "a creative dependency",
-        "template fatigue",
-        "a brand-kit change",
-        "a new size"
-      ],
-      "successEvent": "the asset passes validators and is used in a verified send",
-      "sources": [],
       "channels": [],
       "writes": [
-        "facebook.page.posts.create",
-        "instagram.media.publish"
+        "tiktok.video.publish",
+        "youtube.videos.insert"
       ],
       "reads": [
-        "facebook.page.posts.insights",
-        "instagram.media.insights"
+        "tiktok.video.query",
+        "youtube.channel.videos"
       ],
       "receipts": [
         {
@@ -1087,13 +662,13 @@
         }
       ],
       "metrics": [],
-      "metricsNote": "Runs inside every family's production: its outputs are judged on the metrics of the work they are used in, and on validator and claims results before any send.",
-      "nextDecision": "At every render: a creative that fails a validator or a claims check goes back to the designer before any send; template fatigue is decided by the layout experiment when its sample is reached (src/engine/pipeline/variants.ts).",
+      "metricsNote": null,
+      "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1101,15 +676,54 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/11-brand-creative.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "fixes overflow, replaces a blocked claim with a verified one, renders at the required size and contrast, and sends",
-          "sends the image back to the designer when the final review faults the words drawn on it, after the copy passed its own review (D-048)"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "facebook.page.posts.create",
-          "instagram.media.publish"
-        ]
+        "operationsExercised": []
+      }
+    },
+    {
+      "id": "11-brand-creative",
+      "name": "Brand and creative",
+      "code": "src/families/all.ts (F11)",
+      "triggers": [
+        "the marketing lead or a channel lead chooses it"
+      ],
+      "successEvent": "the asset passes validators and is used in a verified send",
+      "sources": [],
+      "channels": [],
+      "writes": [],
+      "reads": [],
+      "receipts": [],
+      "metrics": [],
+      "metricsNote": "Runs inside every family's production: its outputs are judged on the metrics of the work they are used in, and on validator and claims results before any send.",
+      "nextDecision": "At every render: a creative that fails a validator or a claims check goes back to the designer before any send; template fatigue is decided by the layout experiment when its sample is reached (src/engine/pipeline/variants.ts).",
+      "executablePath": [
+        "pulse",
+        "tick",
+        "discover",
+        "decide and make",
+        "produce",
+        "dispatch",
+        "reconcile",
+        "measure",
+        "learn"
+      ],
+      "acceptance": {
+        "file": "tests/db/agents.test.ts",
+        "cases": [
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
+        ],
+        "operationsExercised": []
       }
     },
     {
@@ -1117,9 +731,7 @@
       "name": "Community",
       "code": "src/families/all.ts (F12)",
       "triggers": [
-        "a matching question in an allowed community",
-        "an unanswered forum topic",
-        "a mention"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "an approved reply is posted and is still up after the community's usual moderation time",
       "sources": [
@@ -1128,52 +740,29 @@
           "operation": "discourse.latest.read",
           "needsAccount": true,
           "extraction": "model"
-        },
-        {
-          "id": "reddit.search",
-          "operation": "reddit.search.read",
-          "needsAccount": true,
-          "extraction": "model"
         }
       ],
-      "channels": [
-        "forum",
-        "reddit"
-      ],
+      "channels": [],
       "writes": [
-        "discourse.posts.reply",
-        "discourse.topics.create",
-        "reddit.comments.reply",
-        "x.posts.create"
+        "discourse.topics.create"
       ],
       "reads": [
-        "discourse.latest.read",
-        "discourse.notifications.read",
-        "reddit.inbox.read",
-        "reddit.search.read",
-        "x.posts.lookup"
+        "discourse.latest.read"
       ],
       "receipts": [
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
-        },
         {
           "verification": "public_fetch",
           "what": "the provider's id for the object, then a signed-out fetch of its public URL"
         }
       ],
-      "metrics": [
-        "post_still_up",
-        "replies"
-      ],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1181,17 +770,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/12-community.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "holds disclosed forum answers for review, posts each once as approved, keeps no-promotion answers link-free, and routes refunds to support",
-          "repairs a forum answer from its review, and names the disclosure written in code to the reviewer"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "discourse.posts.reply",
-          "discourse.topics.create",
-          "reddit.comments.reply",
-          "x.posts.create"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -1199,32 +786,12 @@
       "name": "Paid",
       "code": "src/families/all.ts (F13)",
       "triggers": [
-        "a proven organic angle (draft)",
-        "a breach on a managed campaign (reduce)",
-        "a recorded approval (launch)",
-        "spend drift (reconcile)"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "the approved run delivered inside its cap and dates, spend reconciled",
-      "sources": [
-        {
-          "id": "paid.angles",
-          "operation": null,
-          "needsAccount": false,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "google_ads",
-        "meta_ads"
-      ],
-      "writes": [
-        "googleads.budgets.reduce",
-        "googleads.campaigns.create",
-        "googleads.campaigns.pause",
-        "metaads.budgets.reduce",
-        "metaads.campaigns.create",
-        "metaads.campaigns.pause"
-      ],
+      "sources": [],
+      "channels": [],
+      "writes": [],
       "reads": [
         "googleads.reporting.read",
         "linkedinads.reporting.read",
@@ -1235,24 +802,15 @@
         "tiktokads.reporting.read",
         "xads.reporting.read"
       ],
-      "receipts": [
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
-        }
-      ],
-      "metrics": [
-        "qualified_visits",
-        "clicks",
-        "spend_minor"
-      ],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "A proposal waits for a person with the purchase-approver role; a managed campaign is reconciled from reporting reads on every monitor run, and a reduction or pause on waste is decided there (src/engine/pipeline/paid.ts).",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1260,18 +818,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/13-paid.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "proposes every eligible category, refuses only on the platform's rule or a configured restriction, voids an approval on edit, launches once and pauses only the managed campaign"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "googleads.campaigns.create",
-          "googleads.campaigns.pause",
-          "googleads.reporting.read",
-          "metaads.campaigns.create",
-          "metaads.campaigns.pause",
-          "metaads.insights.read"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -1279,72 +834,29 @@
       "name": "Email",
       "code": "src/families/all.ts (F14)",
       "triggers": [
-        "enough verified items for a segment",
-        "a verified event",
-        "existing customers due a return campaign",
-        "the previous issue's results"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "provider message id, sent status, complaints inside the provider's threshold",
-      "sources": [
-        {
-          "id": "newsletter.material",
-          "operation": null,
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "return.due",
-          "operation": null,
-          "needsAccount": false,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "email",
-        "push"
-      ],
+      "sources": [],
+      "channels": [],
       "writes": [
-        "activecampaign.campaigns.send",
-        "getresponse.contacts.import",
-        "getresponse.drafts.save",
-        "getresponse.newsletters.send",
-        "gmail.messages.send",
-        "placements.create",
-        "push.campaigns.send"
+        "getresponse.newsletters.send"
       ],
-      "reads": [
-        "ga4.sessions.read",
-        "getresponse.contacts.read",
-        "gmail.inbox.read",
-        "placements.read",
-        "push.campaigns.read"
-      ],
+      "reads": [],
       "receipts": [
         {
           "verification": "private_evidence",
           "what": "the provider's send records: message and thread ids, delivery statistics, bounce notices and replies"
-        },
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
         }
       ],
-      "metrics": [
-        "qualified_visits_returning",
-        "qualified_visits",
-        "clicks",
-        "complaints",
-        "unsubscribes",
-        "push",
-        "impressions"
-      ],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1352,23 +864,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/14-email.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "sends each issue to exactly its chosen contacts, keeps visitor classes apart, blocks plan-tier imports, removes expired coupons and holds replies",
-          "sends an issue for a push audience as one push to its segment with an on-site placement, keeps email and push audiences apart, and waits on an unrecorded segment"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "ga4.sessions.read",
-          "getresponse.contacts.import",
-          "getresponse.contacts.read",
-          "getresponse.newsletters.send",
-          "gmail.inbox.read",
-          "gmail.messages.send",
-          "placements.create",
-          "placements.read",
-          "push.campaigns.read",
-          "push.campaigns.send"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -1376,36 +880,16 @@
       "name": "Outreach",
       "code": "src/families/all.ts (F15)",
       "triggers": [
-        "a prospect opportunity",
-        "a reply",
-        "an evidence-based follow-up time for a non-responder"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "the placement is fetched and the mention or link found",
-      "sources": [
-        {
-          "id": "web.prospects",
-          "operation": "web.page.fetch",
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "web.search",
-          "operation": "web.search.query",
-          "needsAccount": false,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "email",
-        "outreach"
-      ],
+      "sources": [],
+      "channels": [],
       "writes": [
         "gmail.messages.send"
       ],
       "reads": [
-        "gmail.inbox.read",
-        "web.page.fetch",
-        "web.search.query"
+        "gmail.inbox.read"
       ],
       "receipts": [
         {
@@ -1413,19 +897,14 @@
           "what": "the provider's send records: message and thread ids, delivery statistics, bounce notices and replies"
         }
       ],
-      "metrics": [
-        "reply",
-        "placement_found",
-        "bounces",
-        "complaints"
-      ],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1433,15 +912,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/15-outreach.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "pitches and follows up on its own, holds requested articles and fee replies, voids changed approvals, suppresses opt-outs and tracks the placement",
-          "pitches a person once: a second page with the same address waits for a recorded re-contact cooldown, then goes once it has passed"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "gmail.inbox.read",
-          "gmail.messages.send"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -1449,63 +928,29 @@
       "name": "Digital PR",
       "code": "src/families/all.ts (F16)",
       "triggers": [
-        "a matching request",
-        "an unlinked mention",
-        "a data-story opening"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "an earned placement is live; a pitch never counts",
-      "sources": [
-        {
-          "id": "press.requests",
-          "operation": "gmail.threads.read",
-          "needsAccount": true,
-          "extraction": "model"
-        },
-        {
-          "id": "web.prospects",
-          "operation": "web.page.fetch",
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "web.search",
-          "operation": "web.search.query",
-          "needsAccount": false,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "email",
-        "outreach"
-      ],
+      "sources": [],
+      "channels": [],
       "writes": [
-        "gmail.messages.send"
+        "site.pages.publish"
       ],
-      "reads": [
-        "gmail.inbox.read",
-        "gmail.threads.read",
-        "web.page.fetch",
-        "web.search.query"
-      ],
+      "reads": [],
       "receipts": [
         {
-          "verification": "private_evidence",
-          "what": "the provider's send records: message and thread ids, delivery statistics, bounce notices and replies"
+          "verification": "public_fetch",
+          "what": "the provider's id for the object, then a signed-out fetch of its public URL"
         }
       ],
-      "metrics": [
-        "reply",
-        "placement_found",
-        "bounces",
-        "complaints"
-      ],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1513,14 +958,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/16-digital-pr.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "answers an allowed press request with a held, fact-only quote sent once as approved; pitches on its own; finds the earned placement"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "gmail.inbox.read",
-          "gmail.messages.send"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -1528,55 +974,22 @@
       "name": "Partnerships",
       "code": "src/families/all.ts (F17)",
       "triggers": [
-        "a candidate whose audience overlap the evidence supports",
-        "partner activity"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "the partner asset or listing is live",
-      "sources": [
-        {
-          "id": "web.prospects",
-          "operation": "web.page.fetch",
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "web.search",
-          "operation": "web.search.query",
-          "needsAccount": false,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "email",
-        "outreach"
-      ],
-      "writes": [
-        "gmail.messages.send"
-      ],
-      "reads": [
-        "gmail.inbox.read",
-        "web.page.fetch",
-        "web.search.query"
-      ],
-      "receipts": [
-        {
-          "verification": "private_evidence",
-          "what": "the provider's send records: message and thread ids, delivery statistics, bounce notices and replies"
-        }
-      ],
-      "metrics": [
-        "reply",
-        "placement_found",
-        "bounces",
-        "complaints"
-      ],
+      "sources": [],
+      "channels": [],
+      "writes": [],
+      "reads": [],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1584,14 +997,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/17-partnerships.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "pitches candidates with evidenced audience overlap on its own, holds the requested blurb and the fee acknowledgement, opens a proposal and keeps other work going"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "gmail.inbox.read",
-          "gmail.messages.send"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -1599,47 +1013,22 @@
       "name": "Affiliate and existing sellers",
       "code": "src/families/all.ts (F18)",
       "triggers": [
-        "programme terms change",
-        "a verified existing seller has an audience",
-        "a kit gets no clicks"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "a partner placement that sends buyers to an existing service, with attribution intact",
-      "sources": [
-        {
-          "id": "legiit.catalog",
-          "operation": "legiit.catalog.read",
-          "needsAccount": true,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "email",
-        "outreach"
-      ],
-      "writes": [
-        "gmail.messages.send"
-      ],
-      "reads": [
-        "gmail.inbox.read",
-        "legiit.catalog.read"
-      ],
-      "receipts": [
-        {
-          "verification": "private_evidence",
-          "what": "the provider's send records: message and thread ids, delivery statistics, bounce notices and replies"
-        }
-      ],
-      "metrics": [
-        "placement_found",
-        "qualified_visits"
-      ],
+      "sources": [],
+      "channels": [],
+      "writes": [],
+      "reads": [],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1647,15 +1036,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/18-affiliate-existing-sellers.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "sends verified sellers a pack for their own service with their own link, never widens, refuses rates and recruiting, holds a requested kit"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "gmail.inbox.read",
-          "gmail.messages.send",
-          "legiit.catalog.read"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -1663,50 +1052,22 @@
       "name": "Creators",
       "code": "src/families/all.ts (F19)",
       "triggers": [
-        "a creator whose video answers a buyer question",
-        "a creator's mention of Legiit",
-        "a reply in a creator conversation"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "creator content live with disclosure",
-      "sources": [
-        {
-          "id": "youtube.creators",
-          "operation": "youtube.search.list",
-          "needsAccount": true,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "email",
-        "outreach"
-      ],
-      "writes": [
-        "gmail.messages.send"
-      ],
-      "reads": [
-        "gmail.inbox.read",
-        "youtube.search.list"
-      ],
-      "receipts": [
-        {
-          "verification": "private_evidence",
-          "what": "the provider's send records: message and thread ids, delivery statistics, bounce notices and replies"
-        }
-      ],
-      "metrics": [
-        "reply",
-        "placement_found",
-        "disclosure_found",
-        "bounces",
-        "complaints"
-      ],
+      "sources": [],
+      "channels": [],
+      "writes": [],
+      "reads": [],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1714,14 +1075,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/19-creators.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "judges creators on overlap, fit, quality and cost, pitches an unpaid disclosed mention on its own, holds replies and fees, and counts disclosed content"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "gmail.inbox.read",
-          "gmail.messages.send"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -1729,119 +1091,22 @@
       "name": "Events",
       "code": "src/families/all.ts (F20)",
       "triggers": [
-        "a verified event record",
-        "its milestones",
-        "a replay",
-        "an event that invites speakers"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "invitations delivered, replay clips published",
-      "sources": [
-        {
-          "id": "events.verified",
-          "operation": null,
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "events.speaking",
-          "operation": "web.page.fetch",
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "youtube.live",
-          "operation": "youtube.live.upcoming",
-          "needsAccount": true,
-          "extraction": "code"
-        },
-        {
-          "id": "web.search",
-          "operation": "web.search.query",
-          "needsAccount": false,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "bluesky",
-        "email",
-        "facebook",
-        "instagram",
-        "linkedin",
-        "outreach",
-        "pinterest",
-        "threads",
-        "tiktok",
-        "x"
-      ],
-      "writes": [
-        "activecampaign.campaigns.send",
-        "bluesky.posts.create",
-        "bluesky.posts.reply",
-        "facebook.page.comments.reply",
-        "facebook.page.posts.create",
-        "getresponse.newsletters.send",
-        "gmail.messages.send",
-        "instagram.comments.reply",
-        "instagram.media.publish",
-        "linkedin.org.comments.reply",
-        "linkedin.org.posts.create",
-        "pinterest.pins.create",
-        "threads.posts.create",
-        "threads.replies.create",
-        "tiktok.video.publish",
-        "x.posts.create",
-        "x.posts.reply"
-      ],
-      "reads": [
-        "bluesky.notifications.read",
-        "bluesky.posts.lookup",
-        "facebook.page.comments.read",
-        "facebook.page.posts.insights",
-        "getresponse.contacts.read",
-        "gmail.inbox.read",
-        "instagram.comments.read",
-        "instagram.media.insights",
-        "linkedin.org.comments.read",
-        "linkedin.org.shares.statistics",
-        "pinterest.pins.analytics",
-        "threads.media.insights",
-        "threads.replies.read",
-        "tiktok.video.query",
-        "web.page.fetch",
-        "web.search.query",
-        "x.mentions.read",
-        "x.posts.lookup",
-        "youtube.live.upcoming"
-      ],
-      "receipts": [
-        {
-          "verification": "private_evidence",
-          "what": "the provider's send records: message and thread ids, delivery statistics, bounce notices and replies"
-        },
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
-        },
-        {
-          "verification": "public_fetch",
-          "what": "the provider's id for the object, then a signed-out fetch of its public URL"
-        }
-      ],
-      "metrics": [
-        "reply",
-        "bounces",
-        "complaints",
-        "clicks",
-        "qualified_visits",
-        "engagements"
-      ],
+      "sources": [],
+      "channels": [],
+      "writes": [],
+      "reads": [],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1849,19 +1114,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/20-events.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "invites from verified event records at evidenced times with a QR for the tracked event page, and ignores rumours and recruitment",
-          "never sends an invitation as it stood after its event record changed: a moved start makes a new schedule, a renamed event is written again",
-          "holds speaking pitches for Chris alone, approved as a list, voided by an added recipient or a changed pitch, and never commits him, with reviews A and B off"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "getresponse.contacts.read",
-          "getresponse.newsletters.send",
-          "gmail.inbox.read",
-          "gmail.messages.send",
-          "x.posts.create"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -1869,77 +1130,22 @@
       "name": "International and experiments",
       "code": "src/families/all.ts (F21)",
       "triggers": [
-        "country or language evidence",
-        "a new surface",
-        "a trial's decision date"
+        "the marketing lead or a channel lead chooses it"
       ],
       "successEvent": "the trial reaches a decision at the sample its own data requires",
-      "sources": [
-        {
-          "id": "international.signals",
-          "operation": null,
-          "needsAccount": false,
-          "extraction": "code"
-        },
-        {
-          "id": "web.search",
-          "operation": "web.search.query",
-          "needsAccount": false,
-          "extraction": "code"
-        }
-      ],
-      "channels": [
-        "bluesky",
-        "facebook",
-        "instagram",
-        "linkedin",
-        "pinterest",
-        "threads",
-        "tiktok",
-        "x"
-      ],
-      "writes": [
-        "bluesky.posts.create",
-        "facebook.page.posts.create",
-        "instagram.media.publish",
-        "linkedin.org.posts.create",
-        "pinterest.pins.create",
-        "threads.posts.create",
-        "tiktok.video.publish",
-        "x.posts.create"
-      ],
-      "reads": [
-        "bluesky.posts.lookup",
-        "facebook.page.posts.insights",
-        "instagram.media.insights",
-        "linkedin.org.shares.statistics",
-        "pinterest.pins.analytics",
-        "threads.media.insights",
-        "tiktok.video.query",
-        "web.search.query",
-        "x.posts.lookup"
-      ],
-      "receipts": [
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
-        },
-        {
-          "verification": "public_fetch",
-          "what": "the provider's id for the object, then a signed-out fetch of its public URL"
-        }
-      ],
-      "metrics": [
-        "engagements",
-        "awareness"
-      ],
+      "sources": [],
+      "channels": [],
+      "writes": [],
+      "reads": [],
+      "receipts": [],
+      "metrics": [],
       "metricsNote": null,
       "nextDecision": "When the measurement period ends (operating choice measurement.evaluate_after_hours, per channel and account; src/engine/work-orders.ts): continue, change or stop, from verified results. A held item's next decision is the person's: approve, reject or let the draft expire.",
       "executablePath": [
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -1947,18 +1153,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/21-international.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "runs a UK buyer trial: bounded and labelled, British spelling, link-free, awareness not visits, scaled only on verified results",
-          "does not scale a country on its own outcomes with no comparable earlier work: extended, still a labelled trial",
-          "does not scale a country whose trial results fell below the same accounts' other work",
-          "refuses a trial to recruit sellers in a new country, while a buyer trial in another country runs"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "facebook.page.posts.create",
-          "threads.posts.create",
-          "x.posts.create"
-        ]
+        "operationsExercised": []
       }
     },
     {
@@ -1981,21 +1184,9 @@
         }
       ],
       "channels": [],
-      "writes": [
-        "googleads.campaigns.pause",
-        "x.posts.create"
-      ],
-      "reads": [
-        "ga4.sessions.read",
-        "googleads.reporting.read",
-        "x.posts.lookup"
-      ],
-      "receipts": [
-        {
-          "verification": "provider_read",
-          "what": "the provider's id, then a provider read of the created object (status, privacy, processing)"
-        }
-      ],
+      "writes": [],
+      "reads": [],
+      "receipts": [],
       "metrics": [],
       "metricsNote": "Computes the measurement arithmetic itself (coverage, qualified visit rate, cost per qualified visit, src/measurement) and reports coverage beside every rate.",
       "nextDecision": "On every event, send and health probe: arithmetic invariants and coverage are recomputed; an anomaly opens one incident.",
@@ -2003,7 +1194,7 @@
         "pulse",
         "tick",
         "discover",
-        "select",
+        "decide and make",
         "produce",
         "dispatch",
         "reconcile",
@@ -2011,18 +1202,15 @@
         "learn"
       ],
       "acceptance": {
-        "file": "tests/families/22-operations-qa.test.ts",
+        "file": "tests/db/agents.test.ts",
         "cases": [
-          "120 sessions give 90% coverage, a 40% qualified visit rate and $5 per paid qualified visit; replays, clicks and impressions change nothing; unknowns stay explicit",
-          "with no analytics source, visits read unknown and only visit-dependent decisions wait",
-          "splits destinations and visitors from each visit's own evidence, keeps awareness apart from visits and gives seller or unclear registrations no credit",
-          "refuses an operating value with no recorded basis, the scheduler interval included"
+          "starts the marketing lead by itself, then a lead for every channel, a few sessions at a time",
+          "saves a finished draft where nothing may publish, and never sends it",
+          "a post for a connected account waits for Chris while his switch is on",
+          "refuses recruitment, invented prices, gaps, people who opted out and people already written to",
+          "a key opens one run only"
         ],
-        "operationsExercised": [
-          "ga4.sessions.read",
-          "googleads.campaigns.pause",
-          "x.posts.create"
-        ]
+        "operationsExercised": []
       }
     }
   ],
@@ -2579,8 +1767,7 @@
         "tests/db/clean-install.test.ts",
         "tests/db/found-pages.test.ts",
         "tests/db/setup-settings.test.ts",
-        "tests/db/sources.test.ts",
-        "tests/families/05-ai-search.test.ts"
+        "tests/db/sources.test.ts"
       ]
     },
     {
@@ -2672,9 +1859,6 @@
       "tests": [
         "tests/db/blog-backlog.test.ts",
         "tests/db/continuous-discovery.test.ts",
-        "tests/families/04-seo.test.ts",
-        "tests/families/05-ai-search.test.ts",
-        "tests/families/06-editorial.test.ts",
         "tests/unit/providers/blog.test.ts"
       ]
     },
@@ -2717,12 +1901,8 @@
       "code": "src/providers/blog",
       "tests": [
         "tests/db/blog-backlog.test.ts",
-        "tests/db/campaign-pieces.test.ts",
         "tests/db/channel-states.test.ts",
         "tests/db/existing-content.test.ts",
-        "tests/families/04-seo.test.ts",
-        "tests/families/05-ai-search.test.ts",
-        "tests/families/06-editorial.test.ts",
         "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/blog.test.ts"
       ]
@@ -2808,10 +1988,6 @@
         "tests/db/blog-backlog.test.ts",
         "tests/db/existing-content.test.ts",
         "tests/db/grant-operations.test.ts",
-        "tests/families/01-virtual-cmo.test.ts",
-        "tests/families/04-seo.test.ts",
-        "tests/families/05-ai-search.test.ts",
-        "tests/families/06-editorial.test.ts",
         "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/blog.test.ts"
       ]
@@ -2911,10 +2087,7 @@
       "code": "src/providers/bluesky",
       "tests": [
         "tests/db/grant-operations.test.ts",
-        "tests/db/previews.test.ts",
-        "tests/families/09-organic-social.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
-        "tests/owner-decisions/seller-rule.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/providers/bluesky.test.ts",
         "tests/unit/providers/link-delivery.test.ts"
@@ -3094,7 +2267,6 @@
       },
       "code": "src/providers/clicky",
       "tests": [
-        "tests/db/channels.test.ts",
         "tests/db/grant-operations.test.ts",
         "tests/db/matomo.test.ts",
         "tests/unit/measurement/visit-sources.test.ts",
@@ -3242,9 +2414,7 @@
       },
       "code": "src/providers/discourse",
       "tests": [
-        "tests/db/campaign-pieces.test.ts",
         "tests/db/forum-posting.test.ts",
-        "tests/families/12-community.test.ts",
         "tests/unit/providers/discourse.test.ts",
         "tests/unit/providers/link-delivery.test.ts"
       ]
@@ -3300,11 +2470,8 @@
       "code": "src/providers/discourse",
       "tests": [
         "tests/db/blockers.test.ts",
-        "tests/db/campaign-pieces.test.ts",
         "tests/db/channel-states.test.ts",
         "tests/db/forum-posting.test.ts",
-        "tests/db/strategy.test.ts",
-        "tests/families/12-community.test.ts",
         "tests/unit/providers/discourse.test.ts",
         "tests/unit/providers/link-delivery.test.ts"
       ]
@@ -3481,10 +2648,6 @@
         "tests/db/audience-fit.test.ts",
         "tests/db/connections.test.ts",
         "tests/db/lasting-lessons.test.ts",
-        "tests/families/09-organic-social.test.ts",
-        "tests/families/11-brand-creative.test.ts",
-        "tests/families/21-international.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
         "tests/unit/engine/exploration-size.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/facebook.test.ts",
@@ -3633,13 +2796,8 @@
         "tests/db/pipeline.test.ts",
         "tests/db/visit-sources.test.ts",
         "tests/db/visits.test.ts",
-        "tests/families/01-virtual-cmo.test.ts",
-        "tests/families/10-video-podcasts.test.ts",
-        "tests/families/14-email.test.ts",
-        "tests/families/22-operations-qa.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/measurement/visit-sources.test.ts",
         "tests/unit/providers/ga4.test.ts"
@@ -3696,7 +2854,6 @@
       "code": "src/providers/getresponse",
       "tests": [
         "tests/db/grant-operations.test.ts",
-        "tests/families/14-email.test.ts",
         "tests/unit/providers/getresponse.test.ts"
       ]
     },
@@ -3738,8 +2895,6 @@
       "tests": [
         "tests/db/contacts-sync.test.ts",
         "tests/db/grant-operations.test.ts",
-        "tests/families/14-email.test.ts",
-        "tests/families/20-events.test.ts",
         "tests/unit/providers/getresponse.test.ts"
       ]
     },
@@ -3791,7 +2946,6 @@
       "tests": [
         "tests/db/contacts-sync.test.ts",
         "tests/db/grant-operations.test.ts",
-        "tests/db/previews.test.ts",
         "tests/unit/providers/getresponse.test.ts"
       ]
     },
@@ -3842,16 +2996,11 @@
       },
       "code": "src/providers/getresponse",
       "tests": [
-        "tests/db/campaign-pieces.test.ts",
-        "tests/db/channels.test.ts",
         "tests/db/contacts-sync.test.ts",
         "tests/db/frequency-steps.test.ts",
         "tests/db/grant-operations.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/opportunity-groups.test.ts",
-        "tests/families/14-email.test.ts",
-        "tests/families/20-events.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
         "tests/unit/providers/getresponse.test.ts",
         "tests/unit/providers/link-delivery.test.ts"
       ]
@@ -3946,14 +3095,6 @@
         "tests/db/clean-install.test.ts",
         "tests/db/found-pages.test.ts",
         "tests/db/pipeline.test.ts",
-        "tests/families/10-video-podcasts.test.ts",
-        "tests/families/14-email.test.ts",
-        "tests/families/15-outreach.test.ts",
-        "tests/families/16-digital-pr.test.ts",
-        "tests/families/17-partnerships.test.ts",
-        "tests/families/18-affiliate-existing-sellers.test.ts",
-        "tests/families/19-creators.test.ts",
-        "tests/families/20-events.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/unit/providers/gmail.test.ts"
@@ -4030,16 +3171,7 @@
         "tests/db/grant-operations.test.ts",
         "tests/db/learning-trials.test.ts",
         "tests/db/pipeline.test.ts",
-        "tests/families/10-video-podcasts.test.ts",
-        "tests/families/14-email.test.ts",
-        "tests/families/15-outreach.test.ts",
-        "tests/families/16-digital-pr.test.ts",
-        "tests/families/17-partnerships.test.ts",
-        "tests/families/18-affiliate-existing-sellers.test.ts",
-        "tests/families/19-creators.test.ts",
-        "tests/families/20-events.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/unit/providers/gmail.test.ts",
         "tests/unit/providers/link-delivery.test.ts"
@@ -4219,8 +3351,6 @@
         "tests/db/grant-operations.test.ts",
         "tests/db/paid.test.ts",
         "tests/db/visit-sources.test.ts",
-        "tests/families/13-paid.test.ts",
-        "tests/owner-decisions/seller-rule.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/providers/googleads.test.ts",
@@ -4276,9 +3406,6 @@
       "tests": [
         "tests/db/paid.test.ts",
         "tests/db/visit-sources.test.ts",
-        "tests/families/13-paid.test.ts",
-        "tests/families/22-operations-qa.test.ts",
-        "tests/owner-decisions/seller-rule.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/providers/googleads.test.ts",
         "src/core/core.test.ts"
@@ -4326,8 +3453,6 @@
       "tests": [
         "tests/db/paid.test.ts",
         "tests/db/visit-sources.test.ts",
-        "tests/families/13-paid.test.ts",
-        "tests/owner-decisions/seller-rule.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/providers/googleads.test.ts"
       ]
@@ -4588,9 +3713,6 @@
       "tests": [
         "tests/db/connections.test.ts",
         "tests/db/media.test.ts",
-        "tests/families/09-organic-social.test.ts",
-        "tests/families/10-video-podcasts.test.ts",
-        "tests/families/11-brand-creative.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/instagram.test.ts",
@@ -4633,7 +3755,6 @@
       },
       "code": "src/providers/catalog",
       "tests": [
-        "tests/families/18-affiliate-existing-sellers.test.ts",
         "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/catalog.test.ts"
       ]
@@ -4875,7 +3996,6 @@
       },
       "code": "src/providers/linkedin",
       "tests": [
-        "tests/db/campaign-pieces.test.ts",
         "tests/db/channel-states.test.ts",
         "tests/db/opportunity-groups.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
@@ -5144,7 +4264,6 @@
       },
       "code": "src/providers/metaads",
       "tests": [
-        "tests/families/13-paid.test.ts",
         "tests/unit/providers/metaads.test.ts"
       ]
     },
@@ -5194,7 +4313,6 @@
       },
       "code": "src/providers/metaads",
       "tests": [
-        "tests/families/13-paid.test.ts",
         "tests/unit/providers/metaads.test.ts"
       ]
     },
@@ -5242,7 +4360,6 @@
       },
       "code": "src/providers/metaads",
       "tests": [
-        "tests/families/13-paid.test.ts",
         "tests/unit/providers/metaads.test.ts"
       ]
     },
@@ -5492,7 +4609,6 @@
       },
       "code": "src/providers/placements",
       "tests": [
-        "tests/families/14-email.test.ts",
         "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/placements.test.ts"
       ]
@@ -5533,7 +4649,6 @@
       },
       "code": "src/providers/placements",
       "tests": [
-        "tests/families/14-email.test.ts",
         "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/placements.test.ts"
       ]
@@ -5574,7 +4689,6 @@
       },
       "code": "src/providers/placements",
       "tests": [
-        "tests/families/14-email.test.ts",
         "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/placements.test.ts"
       ]
@@ -5618,7 +4732,6 @@
       },
       "code": "src/providers/placements",
       "tests": [
-        "tests/families/14-email.test.ts",
         "tests/unit/contracts/clients.test.ts",
         "tests/unit/providers/placements.test.ts"
       ]
@@ -5665,7 +4778,6 @@
       },
       "code": "src/providers/reddit",
       "tests": [
-        "tests/families/12-community.test.ts",
         "tests/unit/providers/reddit.test.ts"
       ]
     },
@@ -5892,12 +5004,8 @@
       },
       "code": "src/providers/site",
       "tests": [
-        "tests/db/campaign-pieces.test.ts",
         "tests/db/site.test.ts",
-        "tests/families/07-free-tools.test.ts",
-        "tests/families/08-landing-measurement.test.ts",
-        "tests/unit/providers/site.test.ts",
-        "tests/unit/site/families.test.ts"
+        "tests/unit/providers/site.test.ts"
       ]
     },
     {
@@ -5937,10 +5045,7 @@
       "code": "src/providers/site",
       "tests": [
         "tests/db/site.test.ts",
-        "tests/families/07-free-tools.test.ts",
-        "tests/families/08-landing-measurement.test.ts",
-        "tests/unit/providers/site.test.ts",
-        "tests/unit/site/families.test.ts"
+        "tests/unit/providers/site.test.ts"
       ]
     },
     {
@@ -5982,10 +5087,7 @@
       "code": "src/providers/site",
       "tests": [
         "tests/db/site.test.ts",
-        "tests/families/07-free-tools.test.ts",
-        "tests/families/08-landing-measurement.test.ts",
-        "tests/unit/providers/site.test.ts",
-        "tests/unit/site/families.test.ts"
+        "tests/unit/providers/site.test.ts"
       ]
     },
     {
@@ -6027,10 +5129,7 @@
       "code": "src/providers/site",
       "tests": [
         "tests/db/site.test.ts",
-        "tests/families/07-free-tools.test.ts",
-        "tests/families/08-landing-measurement.test.ts",
-        "tests/unit/providers/site.test.ts",
-        "tests/unit/site/families.test.ts"
+        "tests/unit/providers/site.test.ts"
       ]
     },
     {
@@ -6138,8 +5237,6 @@
         "tests/db/daily-limits.test.ts",
         "tests/db/repeat-topic.test.ts",
         "tests/db/visit-sources.test.ts",
-        "tests/families/09-organic-social.test.ts",
-        "tests/families/21-international.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/link-delivery.test.ts",
@@ -6443,7 +5540,6 @@
       "tests": [
         "tests/db/continuous-discovery.test.ts",
         "tests/db/product-claims.test.ts",
-        "tests/unit/families/evidence.test.ts",
         "tests/unit/providers/web.test.ts"
       ]
     },
@@ -6484,7 +5580,6 @@
       "code": "src/providers/web",
       "tests": [
         "tests/browser/briefing.spec.ts",
-        "tests/db/web-search.test.ts",
         "tests/unit/runtime/web-search.test.ts"
       ]
     },
@@ -6528,7 +5623,6 @@
         "tests/db/old-mentions.test.ts",
         "tests/db/one-place.test.ts",
         "tests/db/pipeline.test.ts",
-        "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
@@ -6581,14 +5675,13 @@
         "tests/browser/decision-previews.spec.ts",
         "tests/browser/matomo.spec.ts",
         "tests/browser/refused-check.spec.ts",
+        "tests/db/agents.test.ts",
         "tests/db/attribution-window.test.ts",
         "tests/db/blockers.test.ts",
-        "tests/db/campaign-pieces.test.ts",
         "tests/db/catch-up.test.ts",
         "tests/db/channel-states.test.ts",
         "tests/db/clearance.test.ts",
         "tests/db/daily-limits.test.ts",
-        "tests/db/daily-output.test.ts",
         "tests/db/dashboard.test.ts",
         "tests/db/frequency-steps.test.ts",
         "tests/db/grant-operations.test.ts",
@@ -6601,28 +5694,15 @@
         "tests/db/operating-stages.test.ts",
         "tests/db/opportunity-groups.test.ts",
         "tests/db/pipeline.test.ts",
-        "tests/db/previews.test.ts",
         "tests/db/repeat-topic.test.ts",
         "tests/db/rework.test.ts",
         "tests/db/send-order.test.ts",
         "tests/db/team-tasks.test.ts",
         "tests/db/visit-sources.test.ts",
         "tests/db/writing-test-off.test.ts",
-        "tests/families/01-virtual-cmo.test.ts",
-        "tests/families/02-research-listening.test.ts",
-        "tests/families/03-product-marketing.test.ts",
-        "tests/families/08-landing-measurement.test.ts",
-        "tests/families/09-organic-social.test.ts",
-        "tests/families/12-community.test.ts",
-        "tests/families/20-events.test.ts",
-        "tests/families/21-international.test.ts",
-        "tests/families/22-operations-qa.test.ts",
         "tests/owner-decisions/priorities-evidence.test.ts",
-        "tests/owner-decisions/seller-rule.test.ts",
-        "tests/scenarios/s1-unattended.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
         "tests/scenarios/s9-accounts-measurement-approvals.test.ts",
         "tests/unit/engine/action-model.test.ts",
@@ -6721,7 +5801,6 @@
         "tests/db/catch-up.test.ts",
         "tests/db/one-place.test.ts",
         "tests/db/pipeline.test.ts",
-        "tests/families/09-organic-social.test.ts",
         "tests/scenarios/s4-recovery.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
@@ -6821,10 +5900,7 @@
       "code": "src/providers/x",
       "tests": [
         "tests/browser/refused-check.spec.ts",
-        "tests/db/campaign-pieces.test.ts",
-        "tests/db/daily-output.test.ts",
         "tests/db/pipeline.test.ts",
-        "tests/db/previews.test.ts",
         "tests/db/rework.test.ts",
         "tests/scenarios/s6-boundaries.test.ts",
         "tests/scenarios/s8-commissioning.test.ts",
@@ -7273,8 +6349,6 @@
       "code": "src/providers/youtube",
       "tests": [
         "tests/db/connections.test.ts",
-        "tests/families/10-video-podcasts.test.ts",
-        "tests/scenarios/s7-learning.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/youtube.test.ts"
       ]
@@ -7329,7 +6403,6 @@
       },
       "code": "src/providers/youtube",
       "tests": [
-        "tests/families/10-video-podcasts.test.ts",
         "tests/unit/media/specs.test.ts",
         "tests/unit/providers/youtube.test.ts"
       ]

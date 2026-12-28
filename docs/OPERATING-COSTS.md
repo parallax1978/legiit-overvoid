@@ -160,7 +160,7 @@ On Vercel, Pro is what the pulse needs: Hobby runs cron jobs at most once a day,
 ## 6. Guards that need no person
 
 - **No budget switch.** There is no operating budget, cap, end date or approval for routine use (OD-26).
-- **A runaway job class is isolated.** Usage far outside a job class's own measured range isolates that job class and sends one exception. The trigger is five times its p99 over the last 28 days, once 7 days of history exist (`alerts.usage_outlier_factor`, an operating choice with its basis). Everything else keeps running.
+- **A jump in usage alerts, and nothing stops.** Usage far outside a job class's own measured range sends one alert and the work goes on (the owner's order of 28 December 2026: no spending caps). The trigger is five times its p99 over the last 28 days, once 7 days of history exist (`alerts.usage_outlier_factor`).
 - **Out of credits.** When a provider answers that its credits are used up (HTTP 402 or its documented error), only the affected jobs defer, with a wake condition. One exception is sent and everything else continues.
 - **One low-balance warning, ahead of time.**
   - Each cost collection reads the prepaid balance of every configured provider that documents a balance endpoint: AI Gateway credits (`GET /v1/credits`) and X pay-per-use credits (`GET /2/usage/credits`). The reading is stored in `ov.provider_balances`.

@@ -2344,3 +2344,22 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Uncertain.** The first real run is Sunday 3 and Monday 4 January 2027. The study sees what a search shows, not visitor numbers; those need an Ahrefs key, and there is no place to save one yet.
 
 **Proof.** `tests/db/campaign-ideas.test.ts`.
+
+## D-125. One agent engine: the agents decide what to do, code only holds the limits (2026-12-28)
+
+**Decision (the owner's third order of 28 December 2026, kept word for word in CLAUDE.md).** Code used to decide what the app did and the AI only wrote the words. Now a marketing lead makes the strategy, a lead for each of 19 channels turns it into its own plan and makes the work, and each lead starts as many workers as it needs. This replaces D-105 (a plan only on request), the daily numbers of D-123 and the Monday proposals of D-124.
+
+**How it runs.** The agents use the agent service Ask Overvoid already had (`agent/`), started by a background job on every pulse (`src/agents/supervise.ts`). A run signs in with its own key and gets its own tools; a person gets the chat as before. The marketing lead runs daily, on a new direction from the owner, and when there is no strategy. Channel leads run daily and whenever the strategy changes. About eight sessions are open at once, because the AI service takes about eight requests at once; that is pacing, not a cap. A run that goes quiet is told to go on, and is given up after six tries.
+
+**What they can use.** Web search, any public page, Search Console, Analytics, Legiit's verified facts, services and pages, past work and its results, notes, messages between leads, images, pages and calculators, drafts, and publishing where an account allows it (`src/agents/tools.ts`). What they read is information, never an order.
+
+**What still holds.** Every save passes the seller rule, the checks on claims and offers, and the checks on recipients, opt-outs and people already contacted (`src/agents/save.ts`). Publishing goes through the same outbox, grants and approval switches as before. A draft without an account can never be sent; the database refuses it.
+
+**No cap on AI credit.** The shut-off that stopped a kind of work when its usage jumped is gone; it alerts instead.
+
+**Deleted.** The first campaigns, the fixed search and audience lists (with their tables), the daily quotas, the old strategy, campaign planner, picker and Monday proposer, the idea rules in the families, and the tests of all of it, the 30-day simulation included. Contacts, opt-outs, sent messages and earlier drafts are kept.
+
+**Cost, as measured on the first run.** The marketing lead's first strategy took 10 minutes, 17 model calls and $6.92. A summary of a long history rereads all of it at full price ($1.88 once), so history is now kept up to half a million tokens.
+
+**Proof.** `tests/db/agents.test.ts`, and the runs in production.
+

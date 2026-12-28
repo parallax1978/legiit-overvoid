@@ -53,7 +53,6 @@ Other commands:
 
 | Command | What it does |
 |---|---|
-| `pnpm sim:30d --seed <n>` | Reproduces the unattended month against the simulated world with every review left unanswered; prints the independent judge's verdict and writes `docs/autonomy/sim-<n>.{json,md}` |
 | `pnpm test:unit`, `pnpm test:db`, `pnpm test:scenarios` | One test project (database and scenario projects need the local Postgres) |
 | `OV_CHROMIUM_PATH=/opt/pw-browsers/chromium pnpm test:browser` | Browser tests on phone and desktop sizes (after `pnpm build`) |
 | `pnpm eval:gate` | The private real-model gate on the configured model provider; reports "not run" without one (`--fresh` reruns every candidate even where a certificate exists) |
@@ -153,4 +152,4 @@ Before any write, preflight identifies the database (the Supabase project ref, t
 
 ## Contributing
 
-Work on a branch, keep `pnpm verify` green, and keep the owner decisions word for word where they are persisted (a ledger test fails otherwise). Add no functionality, restriction or approval step beyond the brief and the owner decisions. No secrets in Git, logs, prompts, fixtures or documents: the secret scan runs in CI.
+Work on a branch, check that it builds and that the hard limits and approval switches hold, and keep the owner decisions word for word where they are persisted (a ledger test fails otherwise). Add no functionality, restriction or approval step beyond the brief and the owner decisions. No secrets in Git, logs, prompts, fixtures or documents: the secret scan runs in CI.

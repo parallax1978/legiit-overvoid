@@ -19,6 +19,7 @@ import { FAMILIES } from "../../src/families/all";
 import { SOCIAL } from "../../src/families/kit";
 import { ADAPTERS } from "../../src/providers/registry";
 import { CHANNELS } from "../../src/core/types";
+import { PIECE_FORMS } from "../../src/agents/roles";
 import { FAMILY_BY_CHANNEL } from "../../src/engine/pipeline/inbound";
 import type { OperationSpec, VerificationMethod } from "../../src/providers/types";
 
@@ -115,7 +116,7 @@ const EXECUTABLE_PATH = [
   { step: "pulse", jobClass: null, file: "src/app/api/tick/route.ts", what: "The host scheduler calls the authenticated tick route at the recorded pulse interval; the database monitor calls src/app/api/recover/route.ts when the pulse is later than the deployed scheduler normally is." },
   { step: "tick", jobClass: null, file: "src/engine/tick.ts", what: "Heartbeat, pause state, expired leases back to the queue, due schedules, a future discovery job for every active source, fair claims across channels and job classes." },
   { step: "discover", jobClass: "discover", file: "src/engine/pipeline/discover.ts", what: "The family's sources are read; raw text goes to the tool-less extractor; findings carry a quote, URL and date; opportunities pass the seller gate at intake." },
-  { step: "select", jobClass: "select", file: "src/engine/pipeline/select.ts", what: "Scoring with Chris's priorities, the seller gate at the work order, conflicts, trials and the time-sensitive comparison; capacity is a ceiling, never a target." },
+  { step: "decide and make", jobClass: "agents", file: "src/agents/supervise.ts", what: "The marketing lead sets the strategy; a lead for every channel plans from it and, with its workers, researches, makes and saves the work through the seller gate and the checks on facts, links and recipients (src/agents/save.ts)." },
   { step: "produce", jobClass: "produce", file: "src/engine/pipeline/produce.ts", what: "Drafting through the role harness, code checks and the family's network validators, review in fresh context, repair, the audience gate and the send time." },
   { step: "dispatch", jobClass: "dispatch", file: "src/engine/dispatch.ts", what: "Every applicable rule rechecked on the actual action (reviews A and B, rule C, purchases, the seller send gate, grant, pause, capability); one provider call through the outbox." },
   { step: "reconcile", jobClass: "reconcile", file: "src/engine/reconcile.ts", what: "The only writer of delivery states: verified from a signed-out view or provider evidence; an unconfirmed action stays unverified and is never retried." },
@@ -279,7 +280,6 @@ export function buildManifest(): Manifest {
     };
   });
 
-  const familyTests = readdirSync(join(ROOT, "tests/families")).filter((f) => f.endsWith(".test.ts"));
   const families = FAMILIES.map((f) => {
     const n = f.id.slice(0, 2);
     const block = familyBlock(allSrc, n);
@@ -298,11 +298,10 @@ export function buildManifest(): Manifest {
       ...(f.id === "09-organic-social" ? specs.filter((s) => repliesOwnedBy09(s.spec)).map((s) => s.spec.id) : []),
     ]);
     const reads = new Set([...f.sourceKinds.map((s) => s.operation).filter((o): o is string => !!o && byId.has(o)), ...literalOps.filter((id) => byId.get(id)!.isRead)]);
-    const file = familyTests.find((t) => t.startsWith(`${n}-`));
-    if (!file) throw new Error(`family ${n}: no acceptance test in tests/families`);
-    const text = readFileSync(join(ROOT, "tests/families", file), "utf8");
-    const exercised = specs.filter((s) => quoted(s.spec.id).test(text)).map((s) => s.spec.id);
-    for (const id of exercised) (byId.get(id)!.isRead ? reads : writes).add(id);
+    // What decides and makes this family's work is the agents' engine, and its check is theirs.
+    for (const form of PIECE_FORMS.filter((x) => x.family === f.id && byId.has(x.operation))) (byId.get(form.operation)!.isRead ? reads : writes).add(form.operation);
+    const text = readFileSync(join(ROOT, "tests/db/agents.test.ts"), "utf8");
+    const exercised = specs.filter((s) => writes.has(s.spec.id) && quoted(s.spec.id).test(text)).map((s) => s.spec.id);
     const writeList = [...writes].sort();
     // The family's results and conversations are read by the shared steps on the networks it writes to.
     const writeChannels = new Set(writeList.map((id) => byId.get(id)!.channel));
@@ -328,7 +327,7 @@ export function buildManifest(): Manifest {
       metricsNote: metrics.length ? null : (METRICS_NOTE_BY_FAMILY[f.id] ?? null),
       nextDecision: NEXT_DECISION_BY_FAMILY[f.id] ?? NEXT_DECISION,
       executablePath: EXECUTABLE_PATH.map((s) => s.step),
-      acceptance: { file: `tests/families/${file}`, cases: caseTitles(text), operationsExercised: exercised },
+      acceptance: { file: "tests/db/agents.test.ts", cases: caseTitles(text), operationsExercised: exercised },
     };
   });
 
