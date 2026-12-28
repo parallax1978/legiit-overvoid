@@ -91,6 +91,13 @@ describe("the daily minimum of every channel", () => {
     expect(await byChannel()).toMatchObject({ x: 4, legiit_blog: 3 });
   }, 120_000);
 
+  it("starts by itself within the hour, with nothing found and nobody asking", async () => {
+    await start({ min: { x: 2 } });
+    await pulses(12);
+    expect((await byChannel()).x).toBe(2);
+    expect((await h!.su(`select count(*)::int as n from ov.jobs where key like 'select:day:%'`))[0].n).toBeLessThanOrEqual(2);
+  }, 60_000);
+
   it("starts again the next day although nothing of the day before was read, on different subjects", async () => {
     await start({ min: { x: 3, legiit_blog: 2 } });
     await run();
