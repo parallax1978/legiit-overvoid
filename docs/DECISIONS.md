@@ -2370,3 +2370,7 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 **Now.** A page document may carry a complete HTML page (`src/site/document.ts`). It passes the seller rule on its text and links, and it is refused when it loads anything from outside, holds a frame, sends a form elsewhere or forwards its visitors. It is served in a sandbox of its own: its scripts run, and they reach no cookie, storage or outside address (`src/site/render.ts`). Publishing uses the same outbox, grant and approval switches as every post, and the reviewer sees the exact page. Pages finished before the address exists are offered once when it does (`publishWaitingPages` in `src/agents/save.ts`).
 
 **Look.** Every agent session starts with Legiit's recorded colours, and `build_page` places Legiit's logo.
+
+## D-127 The workers run on Claude Opus 5.5 (2026-12-28)
+
+Chris chose it: "Move workers to Opus 5.5". It costs half as much per token as Claude Fable 5.2. The marketing lead, the channel leads and Ask Overvoid keep the model he set. The first day ran about $5 a worker on the old model.

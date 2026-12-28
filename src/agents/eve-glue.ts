@@ -41,15 +41,21 @@ const waitTurn: LanguageModelMiddleware = {
   },
 };
 
+/** The workers' model, chosen by the owner on 28 December 2026: half the price. The leads and the chat keep OV_CMO_MODEL. */
+const WORKER_MODEL = "anthropic/claude-opus-5.5";
+type Settings = Record<string, string | undefined>;
+const modelFor = (run: ReturnType<typeof runOf>, env: Settings): string | undefined => (run?.role === "worker" ? WORKER_MODEL : env.OV_CMO_MODEL);
+
 /**
  * The model for a session: the one the owner chose. An agent's calls wait their turn. Its history is summarized only
  * past half a million tokens: a summary rereads everything at full price, while keeping it costs a fortieth.
  */
-export async function sessionModel(isRun: boolean) {
+export async function sessionModel(principal: unknown) {
+  const run = runOf(principal as never);
   const env = (await runtime()).settings ?? process.env;
-  const id = env.OV_CMO_MODEL;
+  const id = modelFor(run, env as Settings);
   if (!id) throw new Error("There is no model. Choose one on the dashboard under Accounts, AI providers and models.");
-  if (!isRun) return id;
+  if (!run) return id;
   const gateway = createGateway(env.AI_GATEWAY_API_KEY ? { apiKey: env.AI_GATEWAY_API_KEY } : {});
   return { model: wrapLanguageModel({ model: gateway(id), middleware: waitTurn }), modelContextWindowTokens: 500_000 };
 }
@@ -87,7 +93,7 @@ export async function recordRunCall(e: { principal: unknown; usage: { inputToken
   try {
     const deps = await runtime();
     await recordCharge(deps.db, {
-      provider: "ai_gateway", kind: "chat", modelId: (deps.settings ?? process.env).OV_CMO_MODEL ?? "unnamed", reference: e.reference, costUsd: e.usage.costUsd ?? null, ok: true, detail: `agent:${run.channel ?? run.role}`,
+      provider: "ai_gateway", kind: "chat", modelId: modelFor(run, (deps.settings ?? process.env) as Settings) ?? "unnamed", reference: e.reference, costUsd: e.usage.costUsd ?? null, ok: true, detail: `agent:${run.channel ?? run.role}`,
       usage: { inputTokens: e.usage.inputTokens ?? null, outputTokens: e.usage.outputTokens ?? null, cacheReadTokens: e.usage.cacheReadTokens ?? null, run: run.id },
     });
     await deps.db.tx("ov_app", (c) => c.query(`update ov.agent_runs set last_seen_at = ov.now(), model_calls = model_calls + 1, cost_usd = cost_usd + $2 where id = $1`, [run.id, e.usage.costUsd ?? 0]));
