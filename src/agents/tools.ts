@@ -15,7 +15,7 @@ import { okResponse, request } from "../providers/http";
 import { factStatement } from "../families/claims";
 import { familyContext } from "../engine/pipeline/context";
 import { makeImage } from "./images";
-import { contactProblem, savePiece } from "./save";
+import { checkPage, contactProblem, savePiece } from "./save";
 import { AGENT_CHANNELS, agentChannel, pieceForm } from "./roles";
 import { agentRun, channelNames, directions, isChannel, latestPlans, latestStrategy, piecesOf, queueRun, type AgentRun } from "./store";
 
@@ -86,13 +86,22 @@ const RESEARCH: Record<string, AgentTool> = {
     },
   },
   search_data: {
-    description: "Legiit's own Google Search Console data: the searches its pages appear for, with clicks, impressions and position, by page. Filter by words in the search or the page address. Position 8 to 20 with many impressions is a page close to winning.",
-    input: z.object({ days: z.number().int().min(7).max(480).default(28), contains: z.string().max(80).optional(), page_contains: z.string().max(200).optional(), sort: z.enum(["impressions", "clicks", "position"]).default("impressions"), limit: z.number().int().min(1).max(200).default(60) }),
+    description: "Legiit's own Google Search Console data: the searches its pages appear for, with clicks, impressions and position, by page. Filter by words in the search or the page address, and by the searcher's country (usa, gbr, can, aus; everything together when left out). Position 8 to 20 with many impressions is a page close to winning.",
+    input: z.object({ days: z.number().int().min(7).max(480).default(28), contains: z.string().max(80).optional(), page_contains: z.string().max(200).optional(), countries: z.array(z.string().length(3)).max(20).optional(), sort: z.enum(["impressions", "clicks", "position"]).default("impressions"), limit: z.number().int().min(1).max(200).default(60) }),
     async run(deps, _run, i) {
-      const rows = (await readOp(deps, "gsc.searchanalytics.read", { periodDays: i.days, maxItems: 5_000 })).filter((r) => r.kind === "query");
-      const hit = rows.filter((r) => (!i.contains || String(r.text).toLowerCase().includes(i.contains.toLowerCase())) && (!i.page_contains || String(r.url).includes(i.page_contains)));
-      hit.sort((a, b) => (i.sort === "position" ? Number(a.metrics.position) - Number(b.metrics.position) : Number(b.metrics[i.sort] ?? 0) - Number(a.metrics[i.sort] ?? 0)));
-      return { found: hit.length, rows: hit.slice(0, i.limit).map((r) => ({ search: r.text, page: r.url, country: r.meta?.country, clicks: r.metrics.clicks, impressions: r.metrics.impressions, position: Math.round(Number(r.metrics.position) * 10) / 10, clicksBefore: r.metrics.prevClicks })) };
+      const from = i.countries?.map((x: string) => x.toLowerCase());
+      const rows = (await readOp(deps, "gsc.searchanalytics.query", { periodDays: i.days })).filter((r) => r.kind === "query" && (!from?.length || from.includes(String(r.meta?.country))) && (!i.contains || String(r.text).toLowerCase().includes(i.contains.toLowerCase())) && (!i.page_contains || String(r.url).includes(i.page_contains)));
+      // One line per search and page, over the countries asked for; the position is weighted by how often it was shown.
+      const by = new Map<string, { search: string; page: string; clicks: number; impressions: number; weighted: number; clicksBefore: number }>();
+      for (const r of rows) {
+        const k = `${r.text}\n${r.url}`;
+        const t = by.get(k) ?? { search: r.text, page: r.url, clicks: 0, impressions: 0, weighted: 0, clicksBefore: 0 };
+        const shown = Number(r.metrics.impressions ?? 0);
+        by.set(k, { ...t, clicks: t.clicks + Number(r.metrics.clicks ?? 0), impressions: t.impressions + shown, weighted: t.weighted + Number(r.metrics.position ?? 0) * shown, clicksBefore: t.clicksBefore + Number(r.metrics.prevClicks ?? 0) });
+      }
+      const hit = [...by.values()].filter((t) => t.impressions).map(({ weighted, ...t }) => ({ ...t, position: Math.round((weighted / t.impressions) * 10) / 10 }));
+      hit.sort((a, b) => (i.sort === "position" ? a.position - b.position : b[i.sort as "clicks" | "impressions"] - a[i.sort as "clicks" | "impressions"]));
+      return { found: hit.length, rows: hit.slice(0, i.limit) };
     },
   },
   analytics: {
@@ -120,8 +129,8 @@ const RESEARCH: Record<string, AgentTool> = {
     },
   },
   legiit: {
-    description: "What Legiit really offers: its verified facts and prices, the services buyers can order, and the pages that work and may be linked. The only source for any claim, price or link about Legiit. Search by words.",
-    input: z.object({ what: z.enum(["facts_and_prices", "services", "pages"]), contains: z.string().max(80).optional(), limit: z.number().int().min(1).max(200).default(60) }),
+    description: "What Legiit really offers: its verified facts and prices, the services buyers can order, and the pages that work and may be linked. The only source for any claim, price or link about Legiit. Search by words. For a Legiit page that is not in the list yet, ask for pages with its full address: it is opened and checked, and can be linked a few minutes later if it works.",
+    input: z.object({ what: z.enum(["facts_and_prices", "services", "pages"]), contains: z.string().max(200).optional(), limit: z.number().int().min(1).max(200).default(60) }),
     async run(deps, _run, i) {
       const q = i.contains?.toLowerCase();
       return deps.db.tx("ov_app", async (c) => {
@@ -135,6 +144,7 @@ const RESEARCH: Record<string, AgentTool> = {
           return { found: s.length, services: s.slice(0, i.limit) };
         }
         const rows = await all(c, `select url, title, main_offer, product, destination_class from ov.destinations where status = 'healthy' and destination_class in ('buyer', 'neutral') and ($1::text is null or url ilike '%' || $1 || '%' or title ilike '%' || $1 || '%') order by url limit $2`, [i.contains ?? null, i.limit]);
+        if (!rows.length && i.contains && (await checkPage(c, i.contains, deps.clock.now()))) return { pages: [], note: "That page is being opened and checked now. Ask again in a few minutes; carry on with other work until then." };
         return { pages: rows };
       });
     },

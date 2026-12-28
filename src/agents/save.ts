@@ -9,7 +9,7 @@ import type { Deps } from "../engine/deps";
 import { evidenceClassOfEnv } from "../core/types";
 import { all, one } from "../db/pool";
 import { enqueue } from "../engine/jobs";
-import { insertOpportunity } from "../engine/pipeline/discover";
+import { insertOpportunity, registerDestinations } from "../engine/pipeline/discover";
 import { createWorkOrders } from "../engine/pipeline/work-orders";
 import { familyContext } from "../engine/pipeline/context";
 import { trackedUrl } from "../engine/pipeline/produce";
@@ -101,6 +101,22 @@ export async function contactProblem(c: pg.PoolClient, to: NonNullable<PieceInpu
   return null;
 }
 
+/** Has a Legiit page that nobody has checked yet opened and checked as a visitor sees it. True while that is under way. */
+export async function checkPage(c: pg.PoolClient, address: string, now: Date): Promise<boolean> {
+  let u: URL;
+  try {
+    u = new URL(address);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:" || !/^(?:[a-z0-9-]+\.)*(?:legiit|legiitleads)\.com$/.test(u.hostname)) return false;
+  const row = await one(c, `select status from ov.destinations where url = $1`, [address]);
+  if (row) return row.status === "unknown";
+  const product = u.hostname.endsWith("legiitleads.com") ? "legiit_leads" : /command-center|^cc\./.test(u.hostname + u.pathname) ? "command_center" : "marketplace";
+  await registerDestinations(c, { registerDestinations: [{ url: address, destinationClass: "buyer", product }] }, now);
+  return true;
+}
+
 /** The account that may publish this form now, if there is one. */
 export async function publisherOf(c: pg.PoolClient, form: PieceForm, now: Date): Promise<string | null> {
   if (!form.sends) return null;
@@ -138,7 +154,7 @@ export async function savePiece(deps: Deps, run: AgentRun, p: PieceInput): Promi
     // A piece an account can publish links the page through the pipeline's own tracked address; a draft carries its links in its text.
     const linked = p.link && p.link.startsWith("https://") ? p.link : null;
     const known = linked ? await one(c, `select 1 from ov.destinations where url = $1 and status = 'healthy' and destination_class = 'buyer'`, [linked]) : null;
-    if (accountId && linked && !known) return { saved: false, fix: [`${linked} is not a page Overvoid has checked, so a post that goes out by itself cannot link to it. Use a page from the legiit tool.`] };
+    if (accountId && linked && !known) return { saved: false, fix: [(await checkPage(c, linked, now)) ? `${linked} is being opened and checked now, because a post that goes out by itself links only to a page that works. Save this again in a few minutes, or link a page from the legiit tool.` : `${linked} did not pass its check, so a post that goes out by itself cannot link to it. Use a page from the legiit tool.`] };
 
     const agent = { run: run.id, channel: lead?.key ?? null, role: run.role, form: form.id, title, reach: p.reach, reachWhy: p.reachWhy, bet: p.bet ?? null, link: linked, sources: (p.sources ?? []).slice(0, 30), place: p.place ?? null, ...(p.html ? { html: p.html } : {}) };
     const words = { title, text, by: "agent", at: now.toISOString() };
