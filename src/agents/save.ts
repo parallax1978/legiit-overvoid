@@ -164,12 +164,17 @@ export async function savePiece(deps: Deps, run: AgentRun, p: PieceInput): Promi
 
     const agent = { run: run.id, channel: lead?.key ?? null, role: run.role, form: form.id, title, reach: p.reach, reachWhy: p.reachWhy, bet: p.bet ?? null, link: linked, sources: (p.sources ?? []).slice(0, 30), place: p.place ?? null, ...(p.html ? { html: p.html } : {}) };
     const words = { title, text, by: "agent", at: now.toISOString() };
-    if (p.replaces) {
-      const old = /^[0-9a-f-]{36}$/.test(p.replaces) ? await one(c, `select id, state, preview, channel, account_id, family from ov.work_orders where id = $1 and meta ? 'agent' for update`, [p.replaces]) : null;
+    // The same agent saving the same title again means a better version of it, never a second copy.
+    const again = p.replaces ? null : await one<{ id: string }>(c, `select id from ov.work_orders where preview and state in ('preview', 'blocked', 'queued', 'producing') and meta->'agent'->>'run' = $1 and meta->'agent'->>'form' = $2 and lower(meta->'agent'->>'title') = lower($3) order by created_at desc limit 1`, [run.id, form.id, title]);
+    const replaces = p.replaces ?? again?.id ?? null;
+    if (replaces) {
+      const old = /^[0-9a-f-]{36}$/.test(replaces) ? await one(c, `select id, state, preview, channel, account_id, family from ov.work_orders where id = $1 and meta ? 'agent' for update`, [replaces]) : null;
       if (!old) return { saved: false, fix: ["There is no earlier piece with that id. Save it as a new one."] };
-      if (!old.preview || !["preview", "blocked"].includes(String(old.state))) return { saved: false, fix: ["That piece is no longer a draft, so it cannot be replaced. Save a new one if it is really needed."] };
+      if (old.preview && ["producing", "checking", "repairing"].includes(String(old.state))) return { saved: false, fix: [`Piece ${old.id} is being filed this minute. Go on with something else and save this again in a few minutes with replaces set to that id, so there is one version of it, not two.`] };
+      if (!old.preview || !["preview", "blocked", "queued"].includes(String(old.state))) return { saved: false, fix: ["That piece is no longer a draft, so it cannot be replaced. Save a new one if it is really needed."] };
       await c.query(`update ov.work_orders set state = 'queued', meta = meta || $2, updated_at = $3 where id = $1`, [old.id, { agent, personEdit: { ...words, text: tracked(form, text, { id: String(old.id), channel: form.channel, family: form.family }) }, media: images }, now]);
-      await enqueue(c, { key: `produce:${old.id}:${now.getTime()}`, class: "produce", payload: { workOrderId: old.id, channel: old.channel, accountId: old.account_id, family: old.family }, dueAt: now, fairnessKey: `produce:${old.channel}` });
+      // One still waiting to be filed has its job already and takes the new words from the record.
+      if (old.state !== "queued") await enqueue(c, { key: `produce:${old.id}:${now.getTime()}`, class: "produce", payload: { workOrderId: old.id, channel: old.channel, accountId: old.account_id, family: old.family }, dueAt: now, fairnessKey: `produce:${old.channel}` });
       await recordImages(c, String(old.id), images);
       return { saved: true, id: String(old.id), what: stateWords(false) };
     }

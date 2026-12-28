@@ -63,6 +63,22 @@ describe("agents", () => {
     expect((await h!.su(`select count(*)::int as n from ov.actions where work_order_id = $1`, [s.id]))[0]!.n).toBe(0);
   });
 
+  it("keeps one version of a piece saved again", async () => {
+    await start();
+    const id = await leadOf("seo_blog");
+    const piece = { form: "article", title: "What one link should cost", text: words, reach: 5000, reach_why: "monthly searches" };
+    const first: any = await callTool(h!.deps, id, "save_piece", piece);
+    const second: any = await callTool(h!.deps, id, "save_piece", { ...piece, text: `${words} Ask who writes the page.` });
+    expect(second, JSON.stringify(second)).toMatchObject({ saved: true, id: first.id });
+    for (let i = 0; i < 4; i++) {
+      await h!.tick();
+      h!.clock.advance(60);
+    }
+    const w = await h!.su(`select v.content->>'text' as text from ov.work_orders w join ov.assets a on a.work_order_id = w.id join ov.asset_versions v on v.asset_id = a.id where w.meta ? 'agent'`);
+    expect(w).toHaveLength(1);
+    expect(w[0]!.text).toContain("Ask who writes the page");
+  });
+
   it("a post for a connected account waits for Chris while his switch is on", async () => {
     await start();
     await fixtureAccount(h!.t.su, "x:1", "legiit", "x", "x", ["x.posts.create"]);

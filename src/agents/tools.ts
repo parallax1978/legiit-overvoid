@@ -17,6 +17,7 @@ import { familyContext } from "../engine/pipeline/context";
 import { askAssistants } from "./assistants";
 import { makeImage } from "./images";
 import { LOGO } from "./logo";
+import { loadBrandKit } from "../media/brand";
 import { checkPage, contactProblem, savePiece } from "./save";
 import { AGENT_CHANNELS, agentChannel, pieceForm } from "./roles";
 import { agentRun, channelNames, directions, isChannel, latestPlans, latestStrategy, piecesOf, queueRun, type AgentRun } from "./store";
@@ -346,6 +347,9 @@ const MAKE: Record<string, AgentTool> = {
       if (outsideFiles.length) fix.push(`It loads outside files (${outsideFiles.join(", ")}). Put everything inside the page.`);
       const page = readPage(i.html, "https://legiit.com/", { maxText: 200_000, maxLinks: 400 }) as any;
       const text = String(page.content || page.text || "").trim();
+      const kit = await deps.db.tx("ov_app", (c) => loadBrandKit(c, "legiit"));
+      if (!Object.keys(LOGO).some((name) => i.html.includes(name))) fix.push(`Legiit's logo is missing. Put it at the top with src="logo:for-light-background" or src="logo:for-dark-background".`);
+      if (kit.ok && !kit.kit.neutralDefault && !i.html.toLowerCase().includes(kit.kit.colors.accent.toLowerCase())) fix.push(`It does not look like Legiit. Use Legiit's main colour ${kit.kit.colors.accent}, with ${kit.kit.colors.onAccent} on it, for buttons and highlights, and ${kit.kit.colors.text} for text.`);
       if (text.length < 200) fix.push("The page shows almost no text. Buyers and search engines need words, also before any script runs.");
       if (fix.length) return { saved: false, fix };
       const html = Object.entries(LOGO).reduce((h, [name, data]) => h.replaceAll(name, data), String(i.html));
