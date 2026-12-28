@@ -18,13 +18,24 @@ import { ModelOutputInvalid, ModelRequestRejected, ModelUnavailable } from "./mo
  */
 export type ProviderCallOptions = Record<string, Record<string, string | number | boolean | null>>;
 
-export function createAiSdkModel(resolve: (modelId: string) => LanguageModel, opts: { providerOptions?: ProviderCallOptions } = {}): ModelPort {
+/**
+ * The provider takes only so many requests at once from one account, and turns the rest away unanswered and uncharged
+ * ("Too many requests in progress"; production, 28 December 2026: about eight at a time). That is a queue, not a
+ * fault: the same request is asked again shortly, with the same model, for at most this long.
+ */
+export interface WaitTurn {
+  forMs: number;
+  sleep: (ms: number) => Promise<void>;
+  random: () => number;
+}
+const allBusy = (e: unknown): boolean => e instanceof ModelUnavailable && e.reason === "rate_limit" && /in progress|concurren/i.test(e.message);
+
+export function createAiSdkModel(resolve: (modelId: string) => LanguageModel, opts: { providerOptions?: ProviderCallOptions; waitTurn?: WaitTurn } = {}): ModelPort {
   return {
     kind: "live",
     async generate<T>(call: ModelCall<T>): Promise<ModelResult<T>> {
-      let res;
-      try {
-        res = await generateText({
+      const ask = () =>
+        generateText({
           model: resolve(call.modelId),
           system: call.system,
           prompt: call.prompt,
@@ -36,8 +47,19 @@ export function createAiSdkModel(resolve: (modelId: string) => LanguageModel, op
           ...(call.reasoning ? { reasoning: call.reasoning } : {}),
           ...(opts.providerOptions ? { providerOptions: opts.providerOptions } : {}),
         });
-      } catch (e) {
-        throw classifyProviderError(e);
+      let res: Awaited<ReturnType<typeof ask>>;
+      for (let waited = 0; ; ) {
+        try {
+          res = await ask();
+          break;
+        } catch (e) {
+          const why = classifyProviderError(e);
+          const turn = opts.waitTurn;
+          if (!turn || !allBusy(why) || waited >= turn.forMs) throw why;
+          const ms = 5_000 + Math.round(turn.random() * 10_000);
+          waited += ms;
+          await turn.sleep(ms);
+        }
       }
       const reported = res.response?.modelId;
       return {

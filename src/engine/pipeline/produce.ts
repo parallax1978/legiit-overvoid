@@ -1201,6 +1201,8 @@ function repeatDefects(text: string, said: ReadonlyMap<string, Date>): Defect[] 
 function toContent(wo: any, out: { title: string | null; text: string; altText: string | null; headlines?: string[]; descriptions?: string[] }, destination: string | null): AssetDraftContent {
   // Where the provider follows links written in the text, the planned destination is written into the copy when the
   // writer left it out, before the checks and the review read it: what is reviewed is what is sent (D-049).
+  // An email's subject has its own place; a writer sometimes repeats it as the first line of the text.
+  if (out.title && /^subject:/i.test(out.text.trimStart())) out = { ...out, text: out.text.trimStart().replace(/^subject:[^\n]*\n+/i, "") };
   out = { ...out, text: textWithDestination(wo.operation, out.text, destination) };
   const links = (out.text.match(/\bhttps?:\/\/[^\s)]+/g) ?? []).filter((u: string, i: number, a: string[]) => a.indexOf(u) === i);
   if (destination && !links.includes(destination)) links.push(destination);

@@ -2339,6 +2339,8 @@ Scoring did not hold it back. No quota or share is added for it: the fixes are t
 
 **Models.** The proposer only writes plans, so it is asked without a model test, like the marketing lead and the planner (D-123). No paid test runs for it.
 
+**Waiting for a turn.** On the first full day (28 December 2026, 09:23 UTC) the AI provider took about eight requests at once and turned the other twelve away, uncharged. A request turned away only because others are in progress is now asked again with the same model for up to four minutes, instead of failing the piece and falling to another writer (`ai-sdk-model.ts`).
+
 **Uncertain.** The first real run is Sunday 3 and Monday 4 January 2027. The study sees what a search shows, not visitor numbers; those need an Ahrefs key, and there is no place to save one yet.
 
 **Proof.** `tests/db/campaign-ideas.test.ts`.

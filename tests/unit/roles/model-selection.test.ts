@@ -7,11 +7,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-const sdk = vi.hoisted(() => ({ calls: [] as Array<Record<string, unknown>>, answer: { output: { ok: true }, response: { modelId: "provider/model-a" }, usage: { inputTokens: 12, outputTokens: 3 } } as Record<string, any> }));
+const sdk = vi.hoisted(() => ({ faults: [] as unknown[], calls: [] as Array<Record<string, unknown>>, answer: { output: { ok: true }, response: { modelId: "provider/model-a" }, usage: { inputTokens: 12, outputTokens: 3 } } as Record<string, any> }));
 vi.mock("ai", async (orig) => ({
   ...(await orig<typeof import("ai")>()),
   generateText: vi.fn(async (args: Record<string, unknown>) => {
     sdk.calls.push(args);
+    if (sdk.faults.length) throw sdk.faults.shift();
     return sdk.answer;
   }),
 }));
@@ -185,6 +186,26 @@ describe("provider failures: another model, or the whole gateway", () => {
     expect((await port.generate({ roleId: "copywriter", modelId: "provider/model-a", system: "s", prompt: "p", schema: z.object({ ok: z.boolean() }), timeoutMs: 1000 })).usage).toMatchObject({ costUsd: 0.00012, generationId: "gen_1" });
     sdk.answer = { output: { ok: true }, response: {}, usage: {} };
     expect((await port.generate({ roleId: "copywriter", modelId: "provider/model-a", system: "s", prompt: "p", schema: z.object({ ok: z.boolean() }), timeoutMs: 1000 })).servedModelId).toBeNull();
+  });
+
+  it("waits its turn when the provider is busy with this account's other requests, and only then", async () => {
+    const waits: number[] = [];
+    const turn = { forMs: 30_000, sleep: async (ms: number) => void waits.push(ms), random: () => 0.5 };
+    const port = createAiSdkModel((id) => ({ id }) as never, { waitTurn: turn });
+    const ask = () => port.generate({ roleId: "copywriter", modelId: "provider/model-a", system: "s", prompt: "p", schema: z.object({ ok: z.boolean() }), timeoutMs: 1000 });
+    const busy = Object.assign(new Error("Too many requests in progress for your team. Wait for a request to finish and try again."), { statusCode: 429 });
+    sdk.answer = { output: { ok: true }, response: {}, usage: {} };
+    sdk.faults = [busy, busy];
+    expect((await ask()).output).toEqual({ ok: true });
+    expect(waits).toEqual([10_000, 10_000]);
+    // Never longer than it is given, and never for a limit that waiting does not lift.
+    sdk.faults = [busy, busy, busy, busy, busy];
+    await expect(ask()).rejects.toMatchObject({ reason: "rate_limit" });
+    expect(waits).toHaveLength(5);
+    sdk.faults = [Object.assign(new Error("Daily limit reached"), { statusCode: 429 })];
+    await expect(ask()).rejects.toMatchObject({ reason: "rate_limit" });
+    expect(waits).toHaveLength(5);
+    sdk.faults = [];
   });
 });
 

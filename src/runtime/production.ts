@@ -73,7 +73,7 @@ export function modelPortFor(cfg: Pick<RuntimeConfig, "modelProvider">, env: Rec
     // Google cache a repeated start of a prompt by themselves; Anthropic caches only what a request marks, and with
     // caching "auto" the gateway adds those marks (AI Gateway provider documentation, "Prompt Caching", read
     // 2026-12-25). The charge the gateway reports for each call already reflects what was read from the cache.
-    return Object.assign(createAiSdkModel((id) => provider(id) as LanguageModel, { providerOptions: { gateway: { caching: "auto" } } }), {
+    return Object.assign(createAiSdkModel((id) => provider(id) as LanguageModel, { providerOptions: { gateway: { caching: "auto" } }, waitTurn: { forMs: 240_000, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), random: Math.random } }), {
       // GET /v1/credits (https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api): the team's remaining AI Gateway
       // Credits in USD, as a decimal string; Token Pass credit is not included.
       credits: async () => gatewayBalance((await provider.getCredits()).balance),
