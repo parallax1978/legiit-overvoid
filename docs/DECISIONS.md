@@ -2397,5 +2397,5 @@ Chris: "Switch to Sonnet 5.6", in answer to moving the workers and channel leads
 
 - The daily runs came 20 hours apart, which made more than one a day and moved them earlier each day. Now they are a day apart.
 - The leads wait while the marketing lead works. Otherwise a strategy changed late would make all 19 work twice.
-- Strategy version 2 stopped all new drafts until the finished ones are public. That is against the owner's rule that unread drafts never stop new ones, which the agents' instructions did not contain. They do now. Chris, the same day: "That's for me to worry about". Publishing what waits is his; the agents make new work.
+- Strategy version 2 stopped all new drafts until the finished ones are public. That is against the owner's rule that unread drafts never stop new ones, which the agents' instructions did not contain. They do now. Chris, the same day: "That's for me to worry about", then "not all publishing... things iove said need to stay in draft". So a person sends only what he has said stays a draft: emails, newsletters, pitches and blog articles. Everything else the agents publish wherever an account is connected, through his approval switches.
 - The question tool for AI assistants says what a question costs: 49 of them cost $4.78 on 29 December.
