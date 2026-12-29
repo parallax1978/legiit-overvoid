@@ -21,7 +21,7 @@ import { saveEmailDrafts } from "../engine/pipeline/email-drafts";
  * can be open than the AI service answers at the same moment. Eight at once had no refusal in 107 calls (2026-12-28).
  */
 const AT_ONCE = 16;
-const DAILY_MS = 20 * 3_600_000;
+const DAILY_MS = 24 * 3_600_000 - 5 * 60_000;
 const QUIET_MS = 9 * 60_000;
 const NUDGES = 6;
 
@@ -75,7 +75,9 @@ export async function queueDue(deps: Deps, now: Date): Promise<string[]> {
           : "Check the strategy against the results since the last run. Keep what works, change what does not, and record a new version only if something should change.";
       if (await queueRun(c, { role: "marketing_lead", goal, strategyVersion: strategy?.version ?? null }, now, ec)) queued.push("marketing");
     }
-    if (strategy) {
+    // The leads start once the marketing lead is done, so a changed strategy never makes them work the same day twice.
+    const deciding = queued.length > 0 || ["queued", "running"].includes(last?.state ?? "");
+    if (strategy && !deciding) {
       const runs = new Map((await all(c, `select distinct on (channel) channel, created_at, strategy_version, state from ov.agent_runs where role = 'channel_lead' order by channel, created_at desc`)).map((r) => [String(r.channel), r]));
       for (const ch of AGENT_CHANNELS) {
         const r = runs.get(ch.key);

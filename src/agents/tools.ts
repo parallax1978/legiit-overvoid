@@ -160,7 +160,7 @@ const RESEARCH: Record<string, AgentTool> = {
     },
   },
   ask_ai_assistants: {
-    description: "Ask ChatGPT, Gemini and Perplexity a question the way a buyer would, and see who each one names and which pages it cites. Answers vary from one time to the next, so ask what matters more than once.",
+    description: "Ask ChatGPT, Gemini and Perplexity a question the way a buyer would, and see who each one names and which pages it cites. Each question costs about ten cents, so ask what you will act on. Answers vary; ask again only where the difference would change what you do.",
     input: z.object({ question: z.string().min(8).max(500) }),
     run: async (deps, run, i) => outside("AI assistants, through their APIs", await askAssistants(deps, run, i.question)),
   },

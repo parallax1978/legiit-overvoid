@@ -2392,3 +2392,10 @@ This is no cap: how many runs there are, and what they may do, is unchanged.
 ## D-129 Channel leads and workers run on Claude Sonnet 5.6 (2026-12-28)
 
 Chris: "Switch to Sonnet 5.6", in answer to moving the workers and channel leads there and keeping the marketing lead on Opus. It costs half of Opus 5.6 ($2 per million tokens in, $10 out). The marketing lead and Ask Overvoid stay on `OV_CMO_MODEL` (`anthropic/claude-opus-5.6`). This replaces D-127 for the leads and workers. To go back, change `TEAM_MODEL` in `src/agents/eve-glue.ts`.
+
+## D-130 One run a day, after the strategy, and no freeze on new work (2026-12-29)
+
+- The daily runs came 20 hours apart, which made more than one a day and moved them earlier each day. Now they are a day apart.
+- The leads wait while the marketing lead works. Otherwise a strategy changed late would make all 19 work twice.
+- Strategy version 2 stopped all new drafts until the finished ones are public. That is against the owner's rule that unread drafts never stop new ones, which the agents' instructions did not contain. They do now.
+- The question tool for AI assistants says what a question costs: 49 of them cost $4.78 on 29 December.
