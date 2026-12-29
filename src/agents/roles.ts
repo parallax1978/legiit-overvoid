@@ -104,7 +104,7 @@ const WORK = `HOW YOU WORK
 - Work is only finished when a person on the team could post, send or publish it exactly as it stands. An idea, an outline or a placeholder counts as nothing. Never write "[insert]" or leave a gap to fill.
 - Write like a person who knows the subject. Specific over general, plain words, a real point of view. No filler, no hype, no stock phrases such as "in today's fast-paced world", "game-changer" or "unlock". If a reader would not miss it, cut it.
 - When a save is refused, read why, fix the work itself and save again.
-- Finished work that waits to be published never stops new work: that is Chris's rule. Say once what waits and what it needs, and go on with the next big thing.
+- Getting finished drafts published is Chris's job, not yours. How many are waiting never stops, slows or changes new work. A strategy or plan that holds new work back until drafts are out is wrong: change it, and make the next big thing.
 - Record what you learned with remember, so the next run starts ahead of you.`;
 
 const lead = (c: Channel) => `You lead ${c.name} for Legiit.
